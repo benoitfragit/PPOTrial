@@ -3,13 +3,11 @@ from __future__ import annotations
 
 from collections import Counter
 from itertools import groupby
-import hashlib
 import json
 from pathlib import Path
 import unittest
 
-import dispatch_next_gate as dispatcher
-import progressive_gate as gate
+import gate_schedule as gate
 import rehearsal_profiles as profiles
 
 
@@ -176,69 +174,6 @@ class RehearsalProfileTests(unittest.TestCase):
                 profiles.select_weighted_stage(with_zones, index, block,
                                                history, "balanced_v1")["id"])
 
-    def test_legacy_schedule_is_unchanged(self):
-        stages = reduced_gates()
-        for block in range(80):
-            selected = gate.select_training_stage(
-                stages, 4, block, 8, ["1v0", "2v0", "1v1", "2v1"])
-            expected = ("1v0", "2v0", "1v1", "2v1")[
-                (block // 8) % 4] if (block + 1) % 8 == 0 else "2v2"
-            self.assertEqual(selected["id"], expected)
-
-    def test_dispatch_propagates_profile_and_rejects_mismatch(self):
-        stages = reduced_gates()
-        config = json.dumps(dict(
-            formatVersion=1, rehearsalEveryBlocks=8,
-            gates=stages)).encode()
-        digest = hashlib.sha256(config).hexdigest()
-        state = dict(
-            gateConfigSha256=digest, gate="2v1", gateIndex=3,
-            passed=True, validatedGates=["1v0", "2v0", "1v1", "2v1"],
-            lastCheckpointUpdates=1240, rehearsalProfile="balanced_v1",
-            sameThresholdAllGates=False)
-        result = dict(
-            gateConfigSha256=digest, gate="2v1", passed=True,
-            optimizerUpdates=1240, rehearsalProfile="balanced_v1",
-            nextGate="2v2", nextThresholdPercent=75,
-            nextMaxSeconds=14400, autoAdvance=True,
-            sameThresholdAllGates=False)
-        self.assertEqual(
-            dispatcher.next_dispatch_from_checkpoint(
-                result, state, config, "41948019589")["rehearsal_profile"],
-            "balanced_v1")
-        with self.assertRaisesRegex(ValueError, "profiles differ"):
-            dispatcher.next_dispatch_from_checkpoint(
-                dict(result, rehearsalProfile="legacy"),
-                state, config, "41948019589")
-
-    def test_fixed_threshold_restart_keeps_profile_and_single_dispatch(self):
-        stages = reduced_gates()
-        config = json.dumps(dict(
-            formatVersion=1, rehearsalEveryBlocks=8,
-            gates=stages)).encode()
-        digest = hashlib.sha256(config).hexdigest()
-        cycle = dict(schemaVersion=1, bootstrapRunId=123456,
-                     sourceRunId=41948019589, sameThresholdAllGates=True,
-                     autoAdvance=True, successPercent=95.0,
-                     rehearsalProfile="patrol_focus_v1")
-        state = dict(
-            gateConfigSha256=digest, gate="2v1", gateIndex=3,
-            passed=True, validatedGates=["1v0", "2v0", "1v1", "2v1"],
-            lastCheckpointUpdates=1240, rehearsalProfile="patrol_focus_v1",
-            restartCycle=cycle)
-        result = dict(
-            gateConfigSha256=digest, gate="2v1", passed=True,
-            optimizerUpdates=1240, rehearsalProfile="patrol_focus_v1",
-            nextGate="2v2", nextThresholdPercent=75,
-            nextMaxSeconds=14400, autoAdvance=False,
-            thresholdPercent=95, sameThresholdAllGates=True,
-            uniformThresholdPercent=95.0)
-        inputs = dispatcher.next_dispatch_from_checkpoint(
-            result, state, config, "41948019589")
-        self.assertEqual(inputs["rehearsal_profile"], "patrol_focus_v1")
-        self.assertEqual(inputs["auto_advance"], "false")
-        self.assertEqual(inputs["success_percent"], "95")
-
     def test_workflow_choices_are_opt_in_and_legacy_defaults(self):
         root = Path(__file__).resolve().parents[3]
         progressive = (root / ".github/workflows/mappo-training-windows.yml"
@@ -250,9 +185,7 @@ class RehearsalProfileTests(unittest.TestCase):
             self.assertIn("        default: legacy", workflow)
             for profile in profiles.PROFILES:
                 self.assertIn("          - " + profile, workflow)
-        self.assertIn(
-            '$pythonArgs += @("--rehearsal-profile", $env:REHEARSAL_PROFILE)',
-            progressive)
+        self.assertIn('"--profile", $env:REHEARSAL_PROFILE', progressive)
         self.assertIn(
             'inputs[rehearsal_profile]=${REHEARSAL_PROFILE}', restart)
 

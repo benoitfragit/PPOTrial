@@ -1,0 +1,855 @@
+/**
+ * @file PPOKit/include/ppokit/graph/blocks.hpp
+ * @brief Differentiable blocks of PPOKit graphs: dense, entity encoder, masked attention,
+ *        masked pooling and concatenation.
+ * @details Each block owns its parameters and the buffers of one forward pass, allocated
+ * in its constructor and by Reserve: Forward and Backward never allocate. Backward computes
+ * the exact gradient of the outputs it receives, accumulates parameter gradients and
+ * returns the gradient of its inputs. Sets are row-major `[capacity x features]` with a
+ * presence mask: absent entities never influence an output nor receive a gradient.
+ *
+ * Batches: a pass takes `rows` rows at once (one by default), each input being its rows one
+ * after the other, up to the rows given to Reserve. The buffers a block returns hold the
+ * reserved rows; the first `rows` are those of the pass. A batch is the same arithmetic as
+ * its rows passed one by one, in the same order: every output, every input gradient and
+ * every accumulated parameter gradient is the same, bit for bit. Dense::ForwardRows is the
+ * one kernel a faster, reordered product (BLAS) would replace.
+ *
+ * Masking by fill value (LibTorch's `masked_fill` networks, e.g. the red RLMission agents):
+ * an entity encoder that encodes absent entities too, a maximum that counts them as the fill
+ * value, an attention that adds the fill value to their scores and softmaxes over every
+ * entity. With no present entity these networks output what LibTorch computed (the fill
+ * value propagates), where the default masking outputs zeros.
+ * Design: docs/architecture/ppokit-graph-blocks.md.
+ */
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace ppokit::graph {
+
+namespace detail {
+
+/** @brief Checks the rows of a pass against the rows a block reserved storage for. */
+inline void RequireReservedRows(std::size_t rows, std::size_t reserved)
+{
+    if (rows == 0 || rows > reserved)
+    {
+        throw std::length_error("PPOKit graph: a pass of " + std::to_string(rows) + " row(s) with "
+            + std::to_string(reserved) + " reserved");
+    }
+}
+
+/** @brief Number of rows to reserve, at least one. */
+inline std::size_t RequireRows(std::size_t rows)
+{
+    if (rows == 0)
+    {
+        throw std::invalid_argument("PPOKit graph: at least one row must be reserved");
+    }
+    return rows;
+}
+
+} // namespace detail
+
+/** @brief Activation of a dense layer. */
+enum class Activation : std::uint8_t
+{
+    Identity,
+    Relu,
+    Tanh,
+};
+
+/** @brief Values of one parameter tensor and their accumulated gradient. */
+struct Parameter final
+{
+    std::vector<float> value;
+    std::vector<float> gradient;
+
+    explicit Parameter(std::size_t size = 0) : value(size, 0.F), gradient(size, 0.F) {}
+    void ZeroGradient() noexcept { std::fill(gradient.begin(), gradient.end(), 0.F); }
+};
+
+/** @brief Applies an activation to a pre-activation value. */
+inline float Activate(Activation activation, float x) noexcept
+{
+    switch (activation)
+    {
+    case Activation::Relu:
+        return x > 0.F ? x : 0.F;
+    case Activation::Tanh:
+        return std::tanh(x);
+    case Activation::Identity:
+        break;
+    }
+    return x;
+}
+
+/** @brief Derivative of the activation, from its pre-activation and output values. */
+inline float ActivationSlope(Activation activation, float preActivation, float output) noexcept
+{
+    switch (activation)
+    {
+    case Activation::Relu:
+        return preActivation > 0.F ? 1.F : 0.F;
+    case Activation::Tanh:
+        return 1.F - output * output;
+    case Activation::Identity:
+        break;
+    }
+    return 1.F;
+}
+
+/**
+ * @brief Fully connected layer y = activation(W x + b), W of shape [outputs x inputs].
+ * @details Also the per-entity transform of EntityEncoder, which calls the row-level
+ * helpers on each present entity with shared weights.
+ */
+class Dense final
+{
+public:
+    Dense(std::size_t inputs, std::size_t outputs, Activation activation)
+        : inputs_(inputs), outputs_(outputs), activation_(activation), weights_(inputs * outputs),
+          biases_(outputs), transposedWeights_(inputs * outputs)
+    {
+        if (inputs == 0 || outputs == 0)
+        {
+            throw std::invalid_argument("PPOKit dense: sizes must be positive");
+        }
+        Reserve(1);
+    }
+
+    /**
+     * @brief Weights and biases uniform in +/- 1 / sqrt(inputs): the default of rl_tools
+     *        (init_kaiming with a = sqrt(5), as PyTorch), that of the FlightControl3D
+     *        learner. Every dense layer, heads included.
+     */
+    template<typename Engine>
+    void Initialize(Engine& rng)
+    {
+        float const bound = 1.F / std::sqrt(static_cast<float>(inputs_));
+        std::uniform_real_distribution<float> uniform(-bound, bound);
+        for (float& weight : weights_.value)
+        {
+            weight = uniform(rng);
+        }
+        for (float& bias : biases_.value)
+        {
+            bias = uniform(rng);
+        }
+    }
+
+    std::size_t Inputs() const noexcept { return inputs_; }
+    std::size_t Outputs() const noexcept { return outputs_; }
+
+    /** @brief Storage for passes of up to `rows` rows (one after construction); forgets the last pass. */
+    void Reserve(std::size_t rows)
+    {
+        reservedRows_ = detail::RequireRows(rows);
+        rows_ = 0;
+        preActivation_.assign(rows * outputs_, 0.F);
+        output_.assign(rows * outputs_, 0.F);
+        inputGradient_.assign(rows * inputs_, 0.F);
+    }
+
+    /**
+     * @brief Forward pass on `rows` input rows; `input` must stay valid until Backward.
+     * @return [reserved rows x outputs]; the first `rows` rows are those of this pass.
+     */
+    std::vector<float> const& Forward(float const* input, std::size_t rows = 1)
+    {
+        detail::RequireReservedRows(rows, reservedRows_);
+        lastInput_ = input;
+        rows_ = rows;
+        ForwardRows(input, rows, preActivation_.data(), output_.data());
+        return output_;
+    }
+
+    /**
+     * @brief Backward pass of the last Forward: accumulates parameter gradients row after row.
+     * @param outputGradient One gradient row per row of the last Forward.
+     * @return d input, [reserved rows x inputs].
+     */
+    std::vector<float> const& Backward(float const* outputGradient)
+    {
+        for (std::size_t row = 0; row < rows_; ++row)
+        {
+            BackwardRow(lastInput_ + row * inputs_, &preActivation_[row * outputs_], &output_[row * outputs_],
+                outputGradient + row * outputs_, &inputGradient_[row * inputs_]);
+        }
+        return inputGradient_;
+    }
+
+    /** @brief y = activation(W x + b) for one row, writing the pre-activation and the output. */
+    void ForwardRow(float const* input, float* preActivation, float* output) const noexcept
+    {
+        for (std::size_t out = 0; out < outputs_; ++out)
+        {
+            float sum = biases_.value[out];
+            float const* row = &weights_.value[out * inputs_];
+            for (std::size_t in = 0; in < inputs_; ++in)
+            {
+                sum += row[in] * input[in];
+            }
+            preActivation[out] = sum;
+            output[out] = Activate(activation_, sum);
+        }
+    }
+
+    /**
+     * @brief ForwardRow on `rows` consecutive rows, each giving the values it gives alone.
+     * @param present Null, or one flag per row: a row whose flag is 0 is left untouched.
+     * @details Every pre-activation is the sum of ForwardRow, its terms added in the same
+     * order. From RowsWorthTransposing rows on, the terms of all the outputs of a row are
+     * added together, reading a transposed copy of the weights made for this call: the
+     * loop over the outputs is contiguous and independent, which a compiler vectorizes,
+     * where the sum of one output alone is a chain of dependent additions.
+     */
+    void ForwardRows(float const* input, std::size_t rows, float* preActivation, float* output,
+        std::uint8_t const* present = nullptr)
+    {
+        bool const transposed = rows >= RowsWorthTransposing;
+        if (transposed)
+        {
+            TransposeWeights();
+        }
+        for (std::size_t row = 0; row < rows; ++row)
+        {
+            if (present != nullptr && present[row] == 0)
+            {
+                continue;
+            }
+            float const* const rowInput = input + row * inputs_;
+            float* const rowPreActivation = preActivation + row * outputs_;
+            float* const rowOutput = output + row * outputs_;
+            if (transposed)
+            {
+                ForwardRowTransposed(rowInput, rowPreActivation, rowOutput);
+            }
+            else
+            {
+                ForwardRow(rowInput, rowPreActivation, rowOutput);
+            }
+        }
+    }
+
+    /** @brief Gradient of one row: accumulates dW and db, writes d input (overwritten). */
+    void BackwardRow(float const* input, float const* preActivation, float const* output, float const* outputGradient,
+        float* inputGradient) noexcept
+    {
+        std::fill(inputGradient, inputGradient + inputs_, 0.F);
+        for (std::size_t out = 0; out < outputs_; ++out)
+        {
+            float const delta = outputGradient[out] * ActivationSlope(activation_, preActivation[out], output[out]);
+            biases_.gradient[out] += delta;
+            float* gradientRow = &weights_.gradient[out * inputs_];
+            float const* row = &weights_.value[out * inputs_];
+            for (std::size_t in = 0; in < inputs_; ++in)
+            {
+                gradientRow[in] += delta * input[in];
+                inputGradient[in] += delta * row[in];
+            }
+        }
+    }
+
+    /** @brief Output of the last Forward. */
+    std::vector<float> const& Output() const noexcept { return output_; }
+    Parameter& Weights() noexcept { return weights_; }
+    Parameter& Biases() noexcept { return biases_; }
+
+private:
+    /** @brief Rows from which a transposed copy of the weights pays for itself. */
+    static constexpr std::size_t RowsWorthTransposing = 4;
+
+    /** @brief Copies the weights as [inputs x outputs]; they may have changed since the last call. */
+    void TransposeWeights() noexcept
+    {
+        for (std::size_t out = 0; out < outputs_; ++out)
+        {
+            float const* row = &weights_.value[out * inputs_];
+            for (std::size_t in = 0; in < inputs_; ++in)
+            {
+                transposedWeights_[in * outputs_ + out] = row[in];
+            }
+        }
+    }
+
+    /** @brief ForwardRow from the transposed weights: one input after the other, for every output. */
+    void ForwardRowTransposed(float const* input, float* preActivation, float* output) const noexcept
+    {
+        std::copy(biases_.value.begin(), biases_.value.end(), preActivation);
+        for (std::size_t in = 0; in < inputs_; ++in)
+        {
+            float const value = input[in];
+            float const* column = &transposedWeights_[in * outputs_];
+            for (std::size_t out = 0; out < outputs_; ++out)
+            {
+                preActivation[out] += column[out] * value;
+            }
+        }
+        for (std::size_t out = 0; out < outputs_; ++out)
+        {
+            output[out] = Activate(activation_, preActivation[out]);
+        }
+    }
+
+    std::size_t inputs_;
+    std::size_t outputs_;
+    Activation activation_;
+    Parameter weights_;
+    Parameter biases_;
+    /** @brief Scratch of ForwardRows: the weights as [inputs x outputs]. */
+    std::vector<float> transposedWeights_;
+    std::size_t reservedRows_ = 1;
+    /** @brief Rows of the last Forward. */
+    std::size_t rows_ = 0;
+    std::vector<float> preActivation_;
+    std::vector<float> output_;
+    std::vector<float> inputGradient_;
+    float const* lastInput_ = nullptr;
+};
+
+/**
+ * @brief Encodes every present entity of a set with the same dense layer.
+ * @details Output set [capacity x width]; absent entities give zero rows and no gradient,
+ * unless `encodeAbsent`: then every entity is encoded and receives its gradient, as a
+ * LibTorch network without masking did (the mask still travels with the set).
+ */
+class EntityEncoder final
+{
+public:
+    EntityEncoder(std::size_t capacity, std::size_t features, std::size_t width, Activation activation,
+        bool encodeAbsent = false)
+        : capacity_(capacity), encodeAbsent_(encodeAbsent), dense_(features, width, activation)
+    {
+        if (capacity == 0)
+        {
+            throw std::invalid_argument("PPOKit entity encoder: the capacity must be positive");
+        }
+        Reserve(1);
+    }
+
+    template<typename Engine>
+    void Initialize(Engine& rng)
+    {
+        dense_.Initialize(rng);
+    }
+
+    std::size_t Width() const noexcept { return dense_.Outputs(); }
+
+    /** @brief Storage for passes of up to `rows` sets (one after construction); forgets the last pass. */
+    void Reserve(std::size_t rows)
+    {
+        reservedRows_ = detail::RequireRows(rows);
+        entities_ = 0;
+        std::size_t const entities = rows * capacity_;
+        preActivation_.assign(entities * dense_.Outputs(), 0.F);
+        output_.assign(entities * dense_.Outputs(), 0.F);
+        inputGradient_.assign(entities * dense_.Inputs(), 0.F);
+    }
+
+    /**
+     * @param input `rows` sets [capacity x features], one after the other.
+     * @param mask One flag per entity of each set, true when present.
+     * @return The encoded sets, [reserved rows x capacity x width].
+     */
+    std::vector<float> const& Forward(float const* input, std::uint8_t const* mask, std::size_t rows = 1)
+    {
+        detail::RequireReservedRows(rows, reservedRows_);
+        lastInput_ = input;
+        lastMask_ = mask;
+        entities_ = rows * capacity_;
+        // The entities of the pass are the rows of the dense layer; absent ones stay zero.
+        std::fill(output_.begin(), output_.begin() + entities_ * dense_.Outputs(), 0.F);
+        dense_.ForwardRows(input, entities_, preActivation_.data(), output_.data(), encodeAbsent_ ? nullptr : mask);
+        return output_;
+    }
+
+    /** @param outputGradient One gradient set per set of the last Forward. */
+    std::vector<float> const& Backward(float const* outputGradient)
+    {
+        std::size_t const features = dense_.Inputs();
+        std::size_t const width = dense_.Outputs();
+        std::fill(inputGradient_.begin(), inputGradient_.begin() + entities_ * features, 0.F);
+        for (std::size_t entity = 0; entity < entities_; ++entity)
+        {
+            if (encodeAbsent_ || lastMask_[entity] != 0)
+            {
+                dense_.BackwardRow(lastInput_ + entity * features, &preActivation_[entity * width],
+                    &output_[entity * width], outputGradient + entity * width, &inputGradient_[entity * features]);
+            }
+        }
+        return inputGradient_;
+    }
+
+    Dense& Layer() noexcept { return dense_; }
+
+private:
+    std::size_t capacity_;
+    bool encodeAbsent_;
+    Dense dense_;
+    std::size_t reservedRows_ = 1;
+    /** @brief Entities of the last Forward: its rows times the capacity. */
+    std::size_t entities_ = 0;
+    std::vector<float> preActivation_;
+    std::vector<float> output_;
+    std::vector<float> inputGradient_;
+    float const* lastInput_ = nullptr;
+    std::uint8_t const* lastMask_ = nullptr;
+};
+
+/**
+ * @brief Single-head scaled dot-product attention of a query over the present entities.
+ * @details p_i = softmax_i(q . k_i / sqrt(d)) over present entities, output = sum_i p_i v_i.
+ * An empty set outputs zeros. The values v_i are the entity embeddings; the keys k_i are
+ * the same embeddings, or a separate set of the same shape (e.g. a projection of them).
+ *
+ * With a fill value f (LibTorch's masked_fill): s_i = q . k_i / sqrt(d) + (absent ? f : 0),
+ * in float, and the softmax runs over every entity. Absent entities then weigh nothing
+ * beside a present one (exp underflows), and with no present entity the output is what
+ * LibTorch computed rather than zeros.
+ */
+class MaskedAttention final
+{
+public:
+    MaskedAttention(std::size_t capacity, std::size_t width, std::optional<float> fill = std::nullopt)
+        : capacity_(capacity), width_(width), fill_(fill), everyEntity_(capacity, std::uint8_t{1})
+    {
+        if (capacity == 0 || width == 0)
+        {
+            throw std::invalid_argument("PPOKit attention: sizes must be positive");
+        }
+        Reserve(1);
+    }
+
+    /** @brief Storage for passes of up to `rows` rows (one after construction); forgets the last pass. */
+    void Reserve(std::size_t rows)
+    {
+        reservedRows_ = detail::RequireRows(rows);
+        rows_ = 0;
+        probabilities_.assign(rows * capacity_, 0.F);
+        present_.assign(rows, 0);
+        output_.assign(rows * width_, 0.F);
+        queryGradient_.assign(rows * width_, 0.F);
+        setGradient_.assign(rows * capacity_ * width_, 0.F);
+        keyGradient_.assign(rows * capacity_ * width_, 0.F);
+    }
+
+    /** @brief Attention whose keys are the values themselves. */
+    std::vector<float> const& Forward(float const* query, float const* set, std::uint8_t const* mask,
+        std::size_t rows = 1)
+    {
+        return Forward(query, set, set, mask, rows);
+    }
+
+    /**
+     * @brief Attention with keys apart from the values; `keys` may be `set`.
+     * @param query `rows` queries of `width` values, one after the other.
+     * @param keys `rows` sets of capacity x width keys, read for the scores.
+     * @param set `rows` sets of capacity x width values, averaged by the attention weights.
+     * @return The attended values, [reserved rows x width].
+     */
+    std::vector<float> const& Forward(float const* query, float const* keys, float const* set, std::uint8_t const* mask,
+        std::size_t rows = 1)
+    {
+        detail::RequireReservedRows(rows, reservedRows_);
+        lastQuery_ = query;
+        lastKeys_ = keys;
+        lastSet_ = set;
+        lastMask_ = mask;
+        rows_ = rows;
+        std::size_t const setSize = capacity_ * width_;
+        for (std::size_t row = 0; row < rows; ++row)
+        {
+            float const* const rowQuery = query + row * width_;
+            float const* const rowKeys = keys + row * setSize;
+            float const* const rowSet = set + row * setSize;
+            std::uint8_t const* const rowMask = mask + row * capacity_;
+            float* const probabilities = &probabilities_[row * capacity_];
+            float* const output = &output_[row * width_];
+            present_[row] = fill_ ? ForwardFilledRow(rowQuery, rowKeys, rowSet, rowMask, probabilities, output)
+                                  : ForwardMaskedRow(rowQuery, rowKeys, rowSet, rowMask, probabilities, output);
+        }
+        return output_;
+    }
+
+    /**
+     * @brief Writes d query, d values and d keys of every row of the last Forward; read them
+     *        with QueryGradient, SetGradient and KeyGradient. Without separate keys, the set
+     *        gradient holds both parts.
+     * @param outputGradient One gradient row per row of the last Forward.
+     */
+    void Backward(float const* outputGradient)
+    {
+        std::size_t const setSize = capacity_ * width_;
+        std::fill(queryGradient_.begin(), queryGradient_.begin() + rows_ * width_, 0.F);
+        std::fill(setGradient_.begin(), setGradient_.begin() + rows_ * setSize, 0.F);
+        std::fill(keyGradient_.begin(), keyGradient_.begin() + rows_ * setSize, 0.F);
+        for (std::size_t row = 0; row < rows_; ++row)
+        {
+            if (present_[row] != 0)
+            {
+                BackwardRow(row, outputGradient + row * width_);
+            }
+        }
+    }
+
+    /** @brief Gradients of the last Backward, [reserved rows x ...]. */
+    std::vector<float> const& QueryGradient() const noexcept { return queryGradient_; }
+    std::vector<float> const& SetGradient() const noexcept { return setGradient_; }
+    /** @brief Gradient of the separate keys (zeros when the keys are the values). */
+    std::vector<float> const& KeyGradient() const noexcept { return keyGradient_; }
+    /** @brief Attention weights of the last Forward, [reserved rows x capacity]. */
+    std::vector<float> const& Weights() const noexcept { return probabilities_; }
+
+private:
+    float Dot(float const* left, float const* right) const noexcept
+    {
+        float sum = 0.F;
+        for (std::size_t d = 0; d < width_; ++d)
+        {
+            sum += left[d] * right[d];
+        }
+        return sum;
+    }
+
+    /**
+     * @brief Forward of one row over its present entities.
+     * @return The number of present entities; without any, the output is zero.
+     */
+    std::size_t ForwardMaskedRow(float const* query, float const* keys, float const* set, std::uint8_t const* mask,
+        float* probabilities, float* output) const noexcept
+    {
+        float const scale = 1.F / std::sqrt(static_cast<float>(width_));
+        float largest = -std::numeric_limits<float>::infinity();
+        std::size_t present = 0;
+        for (std::size_t entity = 0; entity < capacity_; ++entity)
+        {
+            probabilities[entity] = 0.F;
+            if (mask[entity] == 0)
+            {
+                continue;
+            }
+            ++present;
+            probabilities[entity] = Dot(query, keys + entity * width_) * scale;
+            largest = std::max(largest, probabilities[entity]);
+        }
+        std::fill(output, output + width_, 0.F);
+        if (present == 0)
+        {
+            return present;
+        }
+        // Softmax shifted by the largest score for numerical stability.
+        float denominator = 0.F;
+        for (std::size_t entity = 0; entity < capacity_; ++entity)
+        {
+            if (mask[entity] != 0)
+            {
+                probabilities[entity] = std::exp(probabilities[entity] - largest);
+                denominator += probabilities[entity];
+            }
+        }
+        for (std::size_t entity = 0; entity < capacity_; ++entity)
+        {
+            if (mask[entity] == 0)
+            {
+                continue;
+            }
+            probabilities[entity] /= denominator;
+            for (std::size_t d = 0; d < width_; ++d)
+            {
+                output[d] += probabilities[entity] * set[entity * width_ + d];
+            }
+        }
+        return present;
+    }
+
+    /**
+     * @brief Forward of one row with a fill value: every entity takes part, an absent one
+     *        with the fill added to its score.
+     * @return The capacity: Backward then treats every entity as present.
+     */
+    std::size_t ForwardFilledRow(float const* query, float const* keys, float const* set, std::uint8_t const* mask,
+        float* probabilities, float* output) const noexcept
+    {
+        // q . k / sqrt(d) as LibTorch divides, then the fill in float.
+        float const root = std::sqrt(static_cast<float>(width_));
+        float largest = -std::numeric_limits<float>::infinity();
+        for (std::size_t entity = 0; entity < capacity_; ++entity)
+        {
+            float score = Dot(query, keys + entity * width_) / root;
+            if (mask[entity] == 0)
+            {
+                score += *fill_;
+            }
+            probabilities[entity] = score;
+            largest = std::max(largest, score);
+        }
+        float denominator = 0.F;
+        for (std::size_t entity = 0; entity < capacity_; ++entity)
+        {
+            probabilities[entity] = std::exp(probabilities[entity] - largest);
+            denominator += probabilities[entity];
+        }
+        std::fill(output, output + width_, 0.F);
+        for (std::size_t entity = 0; entity < capacity_; ++entity)
+        {
+            probabilities[entity] /= denominator;
+            for (std::size_t d = 0; d < width_; ++d)
+            {
+                output[d] += probabilities[entity] * set[entity * width_ + d];
+            }
+        }
+        return capacity_;
+    }
+
+    /** @brief Gradients of one row that had entities taking part; its gradient buffers are zero. */
+    void BackwardRow(std::size_t row, float const* outputGradient) noexcept
+    {
+        std::size_t const setSize = capacity_ * width_;
+        float const* const query = lastQuery_ + row * width_;
+        float const* const keys = lastKeys_ + row * setSize;
+        float const* const set = lastSet_ + row * setSize;
+        // With a fill value every entity took part in the softmax.
+        std::uint8_t const* const mask = fill_ ? everyEntity_.data() : lastMask_ + row * capacity_;
+        float const* const probabilities = &probabilities_[row * capacity_];
+        float* const queryGradient = &queryGradient_[row * width_];
+        float* const setGradient = &setGradient_[row * setSize];
+        float* const keyGradient = lastKeys_ == lastSet_ ? setGradient : &keyGradient_[row * setSize];
+        float const scale = 1.F / std::sqrt(static_cast<float>(width_));
+        // d out / d p_i = v_i; through the softmax: d s_i = p_i (g . v_i - sum_j p_j g . v_j).
+        float expected = 0.F;
+        for (std::size_t entity = 0; entity < capacity_; ++entity)
+        {
+            if (mask[entity] != 0)
+            {
+                expected += probabilities[entity] * Dot(outputGradient, set + entity * width_);
+            }
+        }
+        for (std::size_t entity = 0; entity < capacity_; ++entity)
+        {
+            if (mask[entity] == 0)
+            {
+                continue;
+            }
+            float const* value = set + entity * width_;
+            float const* key = keys + entity * width_;
+            float const scoreGradient = probabilities[entity] * (Dot(outputGradient, value) - expected) * scale;
+            for (std::size_t d = 0; d < width_; ++d)
+            {
+                setGradient[entity * width_ + d] += probabilities[entity] * outputGradient[d];
+                keyGradient[entity * width_ + d] += scoreGradient * query[d];
+                queryGradient[d] += scoreGradient * key[d];
+            }
+        }
+    }
+
+    std::size_t capacity_;
+    std::size_t width_;
+    std::optional<float> fill_;
+    /** @brief The mask of a filled attention's backward: every entity took part. */
+    std::vector<std::uint8_t> everyEntity_;
+    std::size_t reservedRows_ = 1;
+    /** @brief Rows of the last Forward. */
+    std::size_t rows_ = 0;
+    std::vector<float> probabilities_;
+    /** @brief Entities that took part in the softmax of each row of the last Forward. */
+    std::vector<std::size_t> present_;
+    std::vector<float> output_;
+    std::vector<float> queryGradient_;
+    std::vector<float> setGradient_;
+    std::vector<float> keyGradient_;
+    float const* lastQuery_ = nullptr;
+    float const* lastKeys_ = nullptr;
+    float const* lastSet_ = nullptr;
+    std::uint8_t const* lastMask_ = nullptr;
+};
+
+/** @brief Reduction of a masked pool. */
+enum class PoolMode : std::uint8_t
+{
+    Mean,
+    Max,
+};
+
+/**
+ * @brief Mean or maximum over the present entities, per feature; zeros for an empty set.
+ * @details A maximum with a fill value counts absent entities as that value (LibTorch's
+ * masked_fill before the max): the maximum of the present ones, or the fill for an empty set.
+ */
+class MaskedPool final
+{
+public:
+    MaskedPool(std::size_t capacity, std::size_t width, PoolMode mode, std::optional<float> fill = std::nullopt)
+        : capacity_(capacity), width_(width), mode_(mode), fill_(fill)
+    {
+        if (capacity == 0 || width == 0)
+        {
+            throw std::invalid_argument("PPOKit pooling: sizes must be positive");
+        }
+        if (fill && mode != PoolMode::Max)
+        {
+            throw std::invalid_argument("PPOKit pooling: a fill value applies to a maximum only");
+        }
+        Reserve(1);
+    }
+
+    /** @brief Storage for passes of up to `rows` sets (one after construction); forgets the last pass. */
+    void Reserve(std::size_t rows)
+    {
+        reservedRows_ = detail::RequireRows(rows);
+        rows_ = 0;
+        present_.assign(rows, 0);
+        output_.assign(rows * width_, 0.F);
+        inputGradient_.assign(rows * capacity_ * width_, 0.F);
+    }
+
+    /**
+     * @param set `rows` sets [capacity x width], one after the other, with their masks.
+     * @return The pooled values, [reserved rows x width].
+     */
+    std::vector<float> const& Forward(float const* set, std::uint8_t const* mask, std::size_t rows = 1)
+    {
+        detail::RequireReservedRows(rows, reservedRows_);
+        lastSet_ = set;
+        lastMask_ = mask;
+        rows_ = rows;
+        for (std::size_t row = 0; row < rows; ++row)
+        {
+            ForwardRow(set + row * capacity_ * width_, mask + row * capacity_, present_[row], &output_[row * width_]);
+        }
+        return output_;
+    }
+
+    /** @param outputGradient One gradient row per row of the last Forward. */
+    std::vector<float> const& Backward(float const* outputGradient)
+    {
+        std::size_t const setSize = capacity_ * width_;
+        std::fill(inputGradient_.begin(), inputGradient_.begin() + rows_ * setSize, 0.F);
+        for (std::size_t row = 0; row < rows_; ++row)
+        {
+            if (present_[row] != 0)
+            {
+                BackwardRow(row, outputGradient + row * width_, &inputGradient_[row * setSize]);
+            }
+        }
+        return inputGradient_;
+    }
+
+private:
+    /** @brief Pools one set; `present` receives its number of present entities. */
+    void ForwardRow(float const* set, std::uint8_t const* mask, std::size_t& present, float* output) const noexcept
+    {
+        present = 0;
+        for (std::size_t entity = 0; entity < capacity_; ++entity)
+        {
+            present += mask[entity] != 0 ? 1 : 0;
+        }
+        std::fill(output, output + width_, fill_.value_or(0.F));
+        if (present == 0)
+        {
+            return;
+        }
+        for (std::size_t d = 0; d < width_; ++d)
+        {
+            output[d] = mode_ == PoolMode::Mean ? MeanOf(set, mask, present, d) : MaxOf(set, mask, d);
+        }
+    }
+
+    /** @brief Gradient of one set that has present entities; its gradient buffer is zero. */
+    void BackwardRow(std::size_t row, float const* outputGradient, float* inputGradient) const noexcept
+    {
+        float const* const set = lastSet_ + row * capacity_ * width_;
+        std::uint8_t const* const mask = lastMask_ + row * capacity_;
+        for (std::size_t d = 0; d < width_; ++d)
+        {
+            if (mode_ == PoolMode::Max)
+            {
+                DistributeMaxGradient(set, mask, output_[row * width_ + d], d, outputGradient[d], inputGradient);
+                continue;
+            }
+            float const share = outputGradient[d] / static_cast<float>(present_[row]);
+            for (std::size_t entity = 0; entity < capacity_; ++entity)
+            {
+                if (mask[entity] != 0)
+                {
+                    inputGradient[entity * width_ + d] = share;
+                }
+            }
+        }
+    }
+
+    float MeanOf(float const* set, std::uint8_t const* mask, std::size_t present, std::size_t d) const noexcept
+    {
+        float sum = 0.F;
+        for (std::size_t entity = 0; entity < capacity_; ++entity)
+        {
+            if (mask[entity] != 0)
+            {
+                sum += set[entity * width_ + d];
+            }
+        }
+        return sum / static_cast<float>(present);
+    }
+
+    float MaxOf(float const* set, std::uint8_t const* mask, std::size_t d) const noexcept
+    {
+        float best = fill_.value_or(-std::numeric_limits<float>::infinity());
+        for (std::size_t entity = 0; entity < capacity_; ++entity)
+        {
+            if (mask[entity] != 0)
+            {
+                best = std::max(best, set[entity * width_ + d]);
+            }
+        }
+        return best;
+    }
+
+    /**
+     * @brief Shares the gradient of a maximum equally between the entities that reach it.
+     * @param best The maximum of feature `d`, as Forward output it.
+     * @details Ties are exact (several entities saturating tanh, or duplicates); sharing
+     * gives the mean subgradient, as the hand-written Blue attention does.
+     */
+    void DistributeMaxGradient(float const* set, std::uint8_t const* mask, float best, std::size_t d, float gradient,
+        float* inputGradient) const noexcept
+    {
+        std::size_t ties = 0;
+        for (std::size_t entity = 0; entity < capacity_; ++entity)
+        {
+            ties += mask[entity] != 0 && set[entity * width_ + d] == best ? 1 : 0;
+        }
+        for (std::size_t entity = 0; entity < capacity_; ++entity)
+        {
+            if (mask[entity] != 0 && set[entity * width_ + d] == best)
+            {
+                inputGradient[entity * width_ + d] = gradient / static_cast<float>(ties);
+            }
+        }
+    }
+
+    std::size_t capacity_;
+    std::size_t width_;
+    PoolMode mode_;
+    std::optional<float> fill_;
+    std::size_t reservedRows_ = 1;
+    /** @brief Rows of the last Forward. */
+    std::size_t rows_ = 0;
+    /** @brief Present entities of each set of the last Forward. */
+    std::vector<std::size_t> present_;
+    std::vector<float> output_;
+    std::vector<float> inputGradient_;
+    float const* lastSet_ = nullptr;
+    std::uint8_t const* lastMask_ = nullptr;
+};
+
+} // namespace ppokit::graph
