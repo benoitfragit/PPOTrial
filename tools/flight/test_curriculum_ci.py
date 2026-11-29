@@ -19,6 +19,16 @@ class RepositoryWiringTests(unittest.TestCase):
         self.assertIn("build/flight-training/T6/checkpoints/**", workflow)
         self.assertNotIn("curriculum_ci.py", workflow)
 
+    def test_t6_workflow_can_start_from_scratch(self):
+        workflow = (ROOT / ".github" / "workflows" / "flight-control-training.yml").read_text()
+        self.assertIn("from_scratch:", workflow)
+        self.assertIn('if [ "$FROM_SCRATCH" = "true" ]; then start=(--fresh); fi', workflow)
+        self.assertIn('--max-seconds 16800 "${start[@]}"', workflow)
+        # A fresh start and the artifact of an earlier run exclude each other.
+        self.assertIn("it cannot be combined with resume_run_id", workflow)
+        # The repository's run, archived by --fresh, is not part of the resumable artifact.
+        self.assertIn("!build/flight-training/T6/checkpoints/archive/**", workflow)
+
     def test_pc7_workflow_is_isolated_from_the_t6(self):
         workflow = (ROOT / ".github" / "workflows" / "flight-control-pc7-training.yml").read_text()
         self.assertIn("-DCMAKE_BUILD_TYPE=Release", workflow)
