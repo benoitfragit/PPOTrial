@@ -64,6 +64,15 @@
  *
  * A single-agent class keeps the members above: its agent is always present and its reward
  * is the sum of its channels.
+ *
+ * Optional, for a training run that steps several environments together (training.json
+ * "environments"): a class whose objects share no state that Reset, BeginStep or Step changes
+ * (no global, no mutable static, no library that is not thread-safe) says so, and ppokit-run
+ * then steps its objects on several threads. Without it they step one after the other.
+ *
+ * @code
+ *     static constexpr bool ParallelInstances = true;
+ * @endcode
  */
 #pragma once
 
@@ -103,6 +112,30 @@ template<typename Environment>
 struct IsTeam<Environment, std::void_t<decltype(Environment::Agents)>> : std::true_type
 {
 };
+
+/** @brief Whether Environment declares ParallelInstances. */
+template<typename Environment, typename = void>
+struct DeclaresParallelInstances : std::false_type
+{
+};
+template<typename Environment>
+struct DeclaresParallelInstances<Environment, std::void_t<decltype(Environment::ParallelInstances)>> : std::true_type
+{
+};
+
+/** @brief Whether objects of Environment may step on different threads at once (false unless declared). */
+template<typename Environment>
+constexpr bool ParallelInstancesOf() noexcept
+{
+    if constexpr (DeclaresParallelInstances<Environment>::value)
+    {
+        return Environment::ParallelInstances;
+    }
+    else
+    {
+        return false;
+    }
+}
 
 /** @brief Rows of agents of Environment's buffers (1 for a single agent). */
 template<typename Environment>
@@ -446,6 +479,7 @@ void Destroy(PpokitEnvironment* opaque) noexcept
         info->rewardChannels = static_cast<std::uint32_t>(RewardChannels);                                          \
         info->worldSize = static_cast<std::uint32_t>(WorldSize);                                                    \
         info->metricCount = static_cast<std::uint32_t>(ppokit::environment::sdk::MetricCountOf<Class>());          \
+        info->parallelInstances = ppokit::environment::sdk::ParallelInstancesOf<Class>() ? 1u : 0u;                 \
         info->task = TaskName;                                                                                      \
     }                                                                                                               \
     extern "C" PPOKIT_ENVIRONMENT_EXPORT PpokitEnvironment* ppokit_environment_create(                              \

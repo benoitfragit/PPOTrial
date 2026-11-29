@@ -363,6 +363,29 @@ std::string Shown(double value)
     return text.str();
 }
 
+/**
+ * @brief The environments stepped together share the rollout equally: its steps are a
+ *        multiple of their number. The message proposes the nearest rollouts that are.
+ */
+void RequireSharedRollout(core::PpoParameterValues const& values, ErrorReporter const& errors)
+{
+    std::size_t const rollout = values.RolloutSteps();
+    std::size_t const environments = values.Environments();
+    if (rollout % environments == 0)
+    {
+        return;
+    }
+    std::size_t const below = rollout - rollout % environments;
+    std::string proposal = "rollout_steps " + std::to_string(below + environments);
+    if (below != 0)
+    {
+        proposal = "rollout_steps " + std::to_string(below) + " or " + std::to_string(below + environments);
+    }
+    errors.Fail("ppo.environments", std::to_string(environments) + " environments cannot share "
+        + std::to_string(rollout) + " rollout steps equally: use " + proposal
+        + ", or a number of environments that divides the rollout");
+}
+
 /** @brief The "ppo" object: known names only, each value finite, in range and whole when needed. */
 core::PpoParameterValues ReadPpoSection(Json const& section, ErrorReporter const& errors)
 {
@@ -396,6 +419,7 @@ core::PpoParameterValues ReadPpoSection(Json const& section, ErrorReporter const
     {
         errors.Fail("ppo", error.what());
     }
+    RequireSharedRollout(values, errors);
     return values;
 }
 

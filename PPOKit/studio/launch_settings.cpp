@@ -18,6 +18,10 @@ namespace {
 constexpr int MinimumStopSeconds = 1;
 constexpr int MaximumStopSeconds = 300;
 constexpr float StopSliderWidthInEms = 8.F;
+/** @brief Bounds of an explicit number of collection threads, and the width of its field. */
+constexpr int MinimumCollectionThreads = 1;
+constexpr int MaximumCollectionThreads = 256;
+constexpr float ThreadsFieldWidthInEms = 8.F;
 
 void EraseOptions(std::vector<std::string>& args, std::initializer_list<std::string_view> flags, bool withValue)
 {
@@ -85,6 +89,12 @@ std::vector<std::string> LaunchSettings::Arguments(schema::ProjectCommand comman
             EraseOptions(args, {"--updates", "--until-update"}, true);
             args.insert(args.end(), {budget == Budget::Additional ? "--updates" : "--until-update", std::to_string(updates)});
         }
+        // Automatic is ppokit-run's own default: only an explicit number becomes an argument.
+        if (collectionThreads != 0)
+        {
+            EraseOptions(args, {"--threads"}, true);
+            args.insert(args.end(), {"--threads", std::to_string(collectionThreads)});
+        }
     }
     else
     {
@@ -126,6 +136,31 @@ void LaunchSettings::Draw(schema::Project const& project, std::vector<schema::Po
     ImGui::EndPopup();
 }
 
+void LaunchSettings::DrawCollectionThreads()
+{
+    ImGui::SeparatorText("Collection threads");
+    bool automatic = collectionThreads == 0;
+    if (ImGui::Checkbox("Automatic", &automatic))
+    {
+        collectionThreads = automatic ? 0 : MinimumCollectionThreads;
+    }
+    ItemTooltip("The training times its first steps, then uses as many threads as its environments and the "
+                "processor allow when the steps cost enough for threads to pay, and one thread otherwise.");
+    if (!automatic)
+    {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * ThreadsFieldWidthInEms);
+        ImGui::InputInt("Threads", &collectionThreads);
+        collectionThreads = std::clamp(collectionThreads, MinimumCollectionThreads, MaximumCollectionThreads);
+        ItemTooltip("Threads of the training program (ppokit-run) that step the environments, its main thread "
+                    "included. 1 steps them one after the other.");
+    }
+    MutedWrapped("A training that collects from several environments (training setting \"environments\") steps "
+                 "them on these threads when the environment library declares that its instances may run in "
+                 "parallel; otherwise they step one after the other. The number of threads changes the speed "
+                 "only: the training gives the same result with any number.");
+}
+
 void LaunchSettings::DrawRunnerOptions(schema::Project const& project,
     std::vector<schema::PolicyReference> const& references)
 {
@@ -147,6 +182,7 @@ void LaunchSettings::DrawRunnerOptions(schema::Project const& project,
     auto const resume = project.LatestCheckpoint();
     ImGui::TextWrapped("Resume checkpoint [%s]  %s", std::filesystem::is_regular_file(resume) ? "available" : "missing",
         resume.string().c_str());
+    DrawCollectionThreads();
     ImGui::SeparatorText("Evaluation and inference");
     MutedWrapped("Choose a policy for each command. LATEST is the last trained policy. BEST uses the promoted "
                  "policy or the declared historical reference if no promotion exists.");

@@ -18,7 +18,9 @@ enum class Command : std::uint16_t
     Pause = 5,
     Resume,
     Stop,
-    SetRewards
+    SetRewards,
+    /** @brief Choose the environment the observers (the viewer) watch during training. */
+    Observe
 };
 enum class State : std::uint8_t
 {
@@ -66,6 +68,11 @@ class Supervisor final
     /** @brief Queue a command. Stop supersedes all pending commands and remains latched. */
     bool Request(Command command);
     bool SetRewards(runtime::WeightRequest const &request);
+    /**
+     * @brief Ask the run to show environment `environment` to its observers from its next step.
+     * @return False while another command is pending or the run is stopping.
+     */
+    bool Observe(std::uint32_t environment);
     std::optional<runtime::WeightAnswer> TakeAnswer();
     /** @brief Latest command outcome, including receipt and indeterminate application. */
     std::optional<CommandResult> LastCommandResult() const;
@@ -92,6 +99,15 @@ class Worker final
     bool Continue();
     bool Stopping() const noexcept;
     void Saving() noexcept;
+    /**
+     * @brief Environments the supervisor may ask to observe, once the training has created them.
+     * @details A request for an environment beyond them is refused with its reason. A request
+     * that comes before (the run still loads) is kept: the training only watches an environment
+     * it has. A run that does not train refuses every request.
+     */
+    void SetObservableEnvironments(std::uint32_t environments) noexcept;
+    /** @brief Environment the supervisor last asked to observe (0 until it asks); read at each step. */
+    std::uint32_t ObservedEnvironment() const noexcept;
     /** @brief Only the learner thread takes and applies reward changes at a complete update. */
     std::optional<runtime::WeightRequest> TakeWeights();
     void Answer(runtime::WeightAnswer const &answer);

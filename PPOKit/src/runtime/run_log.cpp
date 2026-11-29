@@ -338,6 +338,38 @@ std::string HistoryUpTo(std::string const& text, std::uint64_t update)
     return kept;
 }
 
+/** @brief The header setting that says how many environments collect the updates that follow. */
+constexpr char const* EnvironmentsSetting = "environments";
+
+/**
+ * @brief The kept history, its header saying how many environments the resumed run steps.
+ * @details The other settings of the header stay those of the run that started the journal.
+ * A header without the setting is a run of one environment, and stays without it for one.
+ */
+std::string WithEnvironmentsOf(RunHeader const& header, std::string history)
+{
+    std::size_t const end = history.find('\n');
+    if (end == std::string::npos)
+    {
+        return history;
+    }
+    Json start = Json::parse(history.substr(0, end));
+    Json& settings = start.at("settings");
+    Json resumed;
+    for (auto const& [name, value] : header.settings)
+    {
+        if (name == EnvironmentsSetting) resumed = Number(value);
+    }
+    Json const kept = settings.contains(EnvironmentsSetting) ? settings.at(EnvironmentsSetting) : Json();
+    if (kept == resumed)
+    {
+        return history;
+    }
+    if (resumed.is_null()) settings.erase(EnvironmentsSetting);
+    else settings[EnvironmentsSetting] = resumed;
+    return start.dump() + history.substr(end);
+}
+
 } // namespace
 
 RunLogWriter RunLogWriter::Resume(std::filesystem::path path, RunHeader const& header, std::uint64_t resumedUpdates,
@@ -372,9 +404,9 @@ RunLogWriter RunLogWriter::Resume(std::filesystem::path path, RunHeader const& h
     {
         return RunLogWriter(std::move(path), header);
     }
-    std::string const history = HistoryUpTo(text, resumedUpdates);
-    // Rewritten only when something is dropped: Windows cannot replace a file another
-    // process (or a session not yet closed) has open.
+    std::string const history = WithEnvironmentsOf(header, HistoryUpTo(text, resumedUpdates));
+    // Rewritten only when something is dropped or the environments changed: Windows cannot
+    // replace a file another process (or a session not yet closed) has open.
     if (history != text)
     {
         artifacts::WriteFileAtomically(

@@ -125,9 +125,9 @@ public:
           settings_(core::ValidatePpoSettings(settings)), actor_(std::move(actor)), critic_(std::move(critic)),
           distribution_(std::move(layout.heads), actionSize_, observationSize_),
           actorInputs_(std::move(layout.actorInputs), observationSize_),
-          criticInputs_(std::move(layout.criticInputs), observationSize_), valuedObservation_(observationSize_),
-          rng_(settings.seed)
+          criticInputs_(std::move(layout.criticInputs), observationSize_), rng_(settings.seed)
     {
+        ReserveEnvironments(1);
         CheckLayout();
         TieSharedBlocks(layout.sharedBlocks);
         Initialize();
@@ -143,13 +143,38 @@ public:
             std::make_unique<Adam>(critic_.Parameters(), AdamFor(settings_, settings_.criticLearningRate));
     }
 
-    /** @brief Samples into actionSize values; observation contains observationSize values. */
-    void Decide(float const* observation, float* action, double& logProbability, double& value)
+    /**
+     * @brief Storage for the states of `environments` environments collected together (one
+     *        after construction): Value keeps the last value of each of them.
+     * @throws std::invalid_argument for zero environments.
+     */
+    void ReserveEnvironments(std::size_t environments)
     {
+        if (environments == 0)
+        {
+            throw std::invalid_argument("PPOKit graph learner: at least one environment is required");
+        }
+        valuedObservation_.assign(environments * observationSize_, 0.F);
+        knownValue_.assign(environments, 0.0);
+        valueKnown_.assign(environments, 0);
+    }
+
+    /** @brief Environments whose states the learner follows (ReserveEnvironments). */
+    std::size_t Environments() const noexcept { return knownValue_.size(); }
+
+    /**
+     * @brief Samples into actionSize values; observation contains observationSize values.
+     * @param environment Environment the observation comes from (see Value).
+     */
+    void Decide(float const* observation, float* action, double& logProbability, double& value,
+        std::size_t environment = 0)
+    {
+        // Before anything is drawn: a refused call leaves the sampling stream where it was.
+        RequireEnvironment(environment);
         RunActor(observation);
         LearnerRandom random(rng_);
         logProbability = distribution_.Sample(random, action);
-        value = Value(observation);
+        value = KeptValue(observation, environment);
     }
 
     /**
@@ -170,22 +195,14 @@ public:
      * changed: an update or a load forgets it. Once the critic graph has been handed out
      * (Critic), its parameters may change at any time without the learner knowing, so
      * nothing is kept any more and every call evaluates the critic.
+     * @param environment Environment the observation comes from: each one keeps its own last
+     *        value, so environments collected together still value each state once.
+     * @throws std::out_of_range for an environment beyond those reserved.
      */
-    double Value(float const* observation)
+    double Value(float const* observation, std::size_t environment = 0)
     {
-        if (valueKnown_
-            && std::memcmp(observation, valuedObservation_.data(), observationSize_ * sizeof(float)) == 0)
-        {
-            return knownValue_;
-        }
-        double const value = EvaluateCritic(observation);
-        if (keepsValue_)
-        {
-            knownValue_ = value;
-            std::copy_n(observation, observationSize_, valuedObservation_.begin());
-            valueKnown_ = true;
-        }
-        return value;
+        RequireEnvironment(environment);
+        return KeptValue(observation, environment);
     }
 
     /**
@@ -217,7 +234,7 @@ public:
             [](std::size_t) {});
         updateEngine_.ResetOrder(buffer.Size());
         // The critic changes from the first minibatch on, and stays changed if the update fails.
-        valueKnown_ = false;
+        ForgetKeptValues();
         policyBackup_.Capture(Joint() ? *jointOptimizer_ : *actorOptimizer_);
         if (criticOptimizer_)
         {
@@ -275,7 +292,7 @@ public:
      */
     void ReserveBatch(std::size_t rows)
     {
-        valueKnown_ = false;
+        ForgetKeptValues();
         actor_.Reserve(rows);
         critic_.Reserve(rows);
         actorInputs_.Reserve(rows);
@@ -324,7 +341,7 @@ public:
      */
     void LoadTraining(std::filesystem::path const& path, artifacts::ArtifactIdentity const& expected)
     {
-        valueKnown_ = false;
+        ForgetKeptValues();
         Read(path, expected, true);
     }
 
@@ -334,7 +351,7 @@ public:
      */
     void LoadPolicy(std::filesystem::path const& path, artifacts::ArtifactIdentity const& expected)
     {
-        valueKnown_ = false;
+        ForgetKeptValues();
         Read(path, expected, false);
     }
 
@@ -366,7 +383,7 @@ public:
     Graph& Critic() noexcept
     {
         keepsValue_ = false;
-        valueKnown_ = false;
+        ForgetKeptValues();
         return critic_;
     }
 
@@ -473,6 +490,43 @@ private:
             outputGradients_[categoricalOutput_] = categoricalGradient_.data();
         }
     }
+
+    void RequireEnvironment(std::size_t environment) const
+    {
+        if (environment >= knownValue_.size())
+        {
+            RefuseEnvironment(environment);
+        }
+    }
+
+    /** @brief Apart from the check, which runs at every step. */
+    [[noreturn]] void RefuseEnvironment(std::size_t environment) const
+    {
+        throw std::out_of_range("PPOKit graph learner: environment " + std::to_string(environment) + " of "
+            + std::to_string(knownValue_.size()));
+    }
+
+    /** @brief Value for a reserved environment: the one kept for this observation, or the critic's. */
+    double KeptValue(float const* observation, std::size_t environment)
+    {
+        float* const valued = &valuedObservation_[environment * observationSize_];
+        if (valueKnown_[environment] != 0
+            && std::memcmp(observation, valued, observationSize_ * sizeof(float)) == 0)
+        {
+            return knownValue_[environment];
+        }
+        double const value = EvaluateCritic(observation);
+        if (keepsValue_)
+        {
+            knownValue_[environment] = value;
+            std::copy_n(observation, observationSize_, valued);
+            valueKnown_[environment] = 1;
+        }
+        return value;
+    }
+
+    /** @brief The critic may have changed: no value kept by Value holds any more. */
+    void ForgetKeptValues() noexcept { std::fill(valueKnown_.begin(), valueKnown_.end(), std::uint8_t{0}); }
 
     /** @brief Forward pass of the critic on one observation, checked and counted. */
     double EvaluateCritic(float const* observation)
@@ -1017,10 +1071,10 @@ private:
     std::vector<float const*> outputGradients_;
     std::vector<float> valueGradient_;
     runtime::PpoUpdateEngine updateEngine_;
-    /** @brief Last observation valued by Value and its value, valid while valueKnown_. */
+    /** @brief Per environment: the last observation valued by Value and its value, valid while valueKnown_. */
     std::vector<float> valuedObservation_;
-    double knownValue_ = 0.0;
-    bool valueKnown_ = false;
+    std::vector<double> knownValue_;
+    std::vector<std::uint8_t> valueKnown_;
     /** @brief False once Critic() handed out the graph: its parameters may then change unseen. */
     bool keepsValue_ = true;
     std::uint64_t criticEvaluations_ = 0;

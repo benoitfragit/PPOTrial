@@ -1,16 +1,19 @@
 /**
  * @file PPOKit/tests/runtime_tests.cpp
  * @brief Rollout buffer, GAE over episodes, advantage normalization, explained variance
- *        and Owned-mode collection on a toy corridor task, with its reward ledger.
+ *        and Owned-mode collection on a toy corridor task, with its reward ledger; several
+ *        environments in one buffer keep their own advantage traces.
  */
 #include "ppokit/runtime/collector.hpp"
 #include "ppokit/runtime/rollout.hpp"
 
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 
@@ -296,6 +299,204 @@ void RejectsInvalidUse()
     Check(rejected, "appending to a full buffer is an error");
 }
 
+/** @brief Step `step` of environment `stream` of the streams test: every field differs from row to row. */
+ppokit::runtime::DynamicTransition StreamRow(std::size_t stream, std::size_t step)
+{
+    ppokit::runtime::DynamicTransition row;
+    row.observation = {static_cast<float>(stream), static_cast<float>(step)};
+    row.action = {static_cast<float>(stream) - 0.1F * static_cast<float>(step)};
+    row.logProbability = -0.5 - 0.01 * static_cast<double>(step);
+    row.reward = 0.3 * static_cast<double>(stream + 1) - 0.07 * static_cast<double>(step);
+    row.value = 0.11 * static_cast<double>(step) + 0.5 * static_cast<double>(stream);
+    row.nextValue = row.value + 0.13 * static_cast<double>(stream + 1);
+    // Episodes end at different steps in each environment: a time limit, then a real end.
+    if (step == 1 + stream)
+    {
+        row.end = StepEnd::Truncated;
+    }
+    else if (step == 4 + stream)
+    {
+        row.end = StepEnd::Terminated;
+    }
+    return row;
+}
+
+bool SameBits(double left, double right) noexcept
+{
+    return std::memcmp(&left, &right, sizeof(double)) == 0;
+}
+
+/**
+ * @brief Environments stepped together share one buffer: each one's advantages are those of
+ *        its own steps alone, bit for bit, whatever the others did (an episode end, a
+ *        truncation, the rollout boundary).
+ */
+void StreamsKeepTheirOwnTraces()
+{
+    using ppokit::runtime::DynamicRolloutBuffer;
+    constexpr std::size_t Streams = 3;
+    constexpr std::size_t Steps = 8;
+    constexpr double Gamma = 0.97;
+    constexpr double Lambda = 0.9;
+    DynamicRolloutBuffer together(Streams * Steps, 2, 1, Streams);
+    std::vector<DynamicRolloutBuffer> alone;
+    for (std::size_t stream = 0; stream < Streams; ++stream)
+    {
+        alone.emplace_back(Steps, 2, 1);
+    }
+    for (std::size_t step = 0; step < Steps; ++step)
+    {
+        for (std::size_t stream = 0; stream < Streams; ++stream)
+        {
+            together.Append(StreamRow(stream, step), stream);
+            alone[stream].Append(StreamRow(stream, step));
+        }
+    }
+    Check(together.Full() && together.Streams() == Streams, "a buffer of several streams fills with all of them");
+    std::size_t const learnable = together.ComputeAdvantages(Gamma, Lambda);
+    bool same = true;
+    for (std::size_t stream = 0; stream < Streams; ++stream)
+    {
+        alone[stream].ComputeAdvantages(Gamma, Lambda);
+        for (std::size_t step = 0; step < Steps; ++step)
+        {
+            auto const& shared = together[step * Streams + stream];
+            auto const& own = alone[stream][step];
+            same = same && SameBits(shared.advantage, own.advantage) && SameBits(shared.valueTarget, own.valueTarget)
+                && shared.observation == own.observation;
+        }
+    }
+    Check(same && learnable == Streams * Steps,
+        "each stream's advantages are those of its own steps alone, bit for bit (no trace across streams)");
+    // The last step of a stream starts its trace from zero: a one-step estimate on its own next value.
+    auto const& last = together[(Steps - 1) * Streams + 1];
+    Check(SameBits(last.advantage, last.reward + Gamma * last.nextValue - last.value),
+        "the last step of each stream bootstraps on its own next value");
+
+    // A single stream is the buffer it always was.
+    DynamicRolloutBuffer single(Steps, 2, 1, 1);
+    for (std::size_t step = 0; step < Steps; ++step)
+    {
+        single.Append(StreamRow(0, step));
+    }
+    single.ComputeAdvantages(Gamma, Lambda);
+    bool unchanged = true;
+    for (std::size_t step = 0; step < Steps; ++step)
+    {
+        unchanged = unchanged && SameBits(single[step].advantage, alone[0][step].advantage);
+    }
+    Check(unchanged && single.Streams() == 1, "one stream is the single-environment buffer");
+}
+
+/**
+ * @brief The advantages of several streams against the definition, computed stream by stream:
+ *        A_t is the sum of the discounted residuals of its own stream up to the end of its
+ *        episode (a real end does not bootstrap, a time limit does) or of the rollout.
+ */
+void StreamsMatchTheDefinition()
+{
+    using ppokit::runtime::DynamicRolloutBuffer;
+    constexpr std::size_t Streams = 3;
+    static constexpr std::size_t Steps = 11;
+    constexpr double Gamma = 0.95;
+    constexpr double Lambda = 0.8;
+    // Episodes of different lengths in each stream; stream 1 never ends (the rollout cuts
+    // it), stream 2 ends at its first step and at the last one of the rollout.
+    auto const endOf = [](std::size_t stream, std::size_t step) {
+        if (stream == 0) return step == 2 ? StepEnd::Terminated : (step == 7 ? StepEnd::Truncated : StepEnd::Running);
+        if (stream == 1) return StepEnd::Running;
+        if (step == 0) return StepEnd::Truncated;
+        return step == 5 || step == Steps - 1 ? StepEnd::Terminated : StepEnd::Running;
+    };
+    DynamicRolloutBuffer buffer(Streams * Steps, 2, 1, Streams);
+    for (std::size_t step = 0; step < Steps; ++step)
+    {
+        for (std::size_t stream = 0; stream < Streams; ++stream)
+        {
+            auto row = StreamRow(stream, step);
+            row.end = endOf(stream, step);
+            buffer.Append(row, stream);
+        }
+    }
+    buffer.ComputeAdvantages(Gamma, Lambda);
+    bool same = true;
+    for (std::size_t stream = 0; stream < Streams; ++stream)
+    {
+        for (std::size_t first = 0; first < Steps; ++first)
+        {
+            double expected = 0.0;
+            double weight = 1.0;
+            for (std::size_t step = first; step < Steps; ++step)
+            {
+                auto const& row = buffer[step * Streams + stream];
+                double const bootstrap = row.end == StepEnd::Terminated ? 0.0 : Gamma * row.nextValue;
+                expected += weight * (row.reward + bootstrap - row.value);
+                if (row.end != StepEnd::Running) break;
+                weight *= Gamma * Lambda;
+            }
+            auto const& row = buffer[first * Streams + stream];
+            same = same && Near(row.advantage, expected) && Near(row.valueTarget, row.value + expected);
+        }
+    }
+    Check(same, "the advantages of every stream are the discounted residuals of its own episodes");
+}
+
+/** @brief Streams append in turn, and share the rows equally. */
+void StreamsAppendInTurn()
+{
+    using ppokit::runtime::DynamicRolloutBuffer;
+    DynamicRolloutBuffer buffer(4, 2, 1, 2);
+    buffer.Append(StreamRow(0, 0), 0);
+    bool rejected = false;
+    try
+    {
+        buffer.Append(StreamRow(0, 1), 0);
+    }
+    catch (std::logic_error const&)
+    {
+        rejected = true;
+    }
+    Check(rejected && buffer.Size() == 1, "a stream that appends out of turn is refused and nothing is stored");
+    rejected = false;
+    try
+    {
+        buffer.ComputeAdvantages(0.99, 0.95);
+    }
+    catch (std::logic_error const&)
+    {
+        rejected = true;
+    }
+    Check(rejected, "advantages need a complete step of every stream");
+    buffer.Append(StreamRow(1, 0), 1);
+    buffer.Append(StreamRow(0, 1), 0);
+    buffer.Append(StreamRow(1, 1), 1);
+    Check(buffer.Full(), "the streams fill the buffer in turn");
+    buffer.Clear();
+    rejected = false;
+    try
+    {
+        buffer.Append(StreamRow(1, 0), 1);
+    }
+    catch (std::logic_error const&)
+    {
+        rejected = true;
+    }
+    Check(rejected, "a cleared buffer starts again with stream 0");
+    for (std::size_t const streams : {std::size_t{0}, std::size_t{3}})
+    {
+        rejected = false;
+        try
+        {
+            DynamicRolloutBuffer uneven(4, 2, 1, streams);
+        }
+        catch (std::invalid_argument const&)
+        {
+            rejected = true;
+        }
+        Check(rejected, "the streams share the rows equally (and there is at least one)");
+    }
+}
+
 } // namespace
 
 int main()
@@ -307,6 +508,9 @@ int main()
     NormalizesLearnableRowsOnly();
     ExplainedVarianceRange();
     RejectsInvalidUse();
+    StreamsKeepTheirOwnTraces();
+    StreamsMatchTheDefinition();
+    StreamsAppendInTurn();
     if (failures != 0)
     {
         std::cerr << failures << " runtime check(s) failed\n";

@@ -394,7 +394,8 @@ Learner learner(plan.ppo.Settings());            // PpoSettings
 Learner::Buffer buffer(plan.ppo.RolloutSteps());
 ```
 
-Paramètres : `gamma`, `lambda`, `rollout_steps`, `minibatch`, `epochs`,
+Paramètres : `gamma`, `lambda`, `rollout_steps`, `environments` (copies de
+l'environnement qui collectent ensemble, voir plus bas), `minibatch`, `epochs`,
 `actor_learning_rate`, `critic_learning_rate`, `clip`, `target_kl` (0 : coupé),
 `entropy_coefficient`, `value_coefficient` (poids de la perte de valeur,
 utilisé quand le critique partage des couches de l'acteur),
@@ -405,6 +406,31 @@ les autres learners refusent une valeur non nulle),
 bornes et défauts : `ppokit/core/ppo_parameters.hpp`). Une erreur nomme la
 clé et dit quoi corriger : `train.json: ppo.gama: unknown PPO parameter (did
 you mean 'gamma'?)`, `ppo.clip: 3 is outside [0.01, 1]`.
+
+Collecter sur plusieurs environnements : `"environments": 4` fait avancer
+quatre copies de l'environnement, chacune avec sa graine et ses épisodes.
+`rollout_steps` reste le nombre de pas d'une mise à jour, partagé également
+(un partage inégal est refusé : `ppo.environments: 3 environments cannot share
+1000 rollout steps equally: use rollout_steps 999 or 1002, or a number of
+environments that divides the rollout`). `ppokit-run train --threads auto|N`
+(dans le studio : réglages de lancement, « Collection threads ») choisit le
+nombre de threads qui font avancer ces copies. `auto`, le défaut, mesure les
+premiers pas sur un thread, puis prend le plus petit du nombre
+d'environnements et du nombre de cœurs seulement si les pas coûtent assez
+pour que des threads fassent gagner du temps (`ppokit-run` dit son choix) ;
+un environnement très bon marché reste donc sur un thread. Le nombre de
+threads ne change pas le résultat, et avec un environnement l'entraînement
+est celui d'avant, bit pour bit. Les threads ne font gagner du temps que sur
+la part passée dans l'environnement. Les copies
+n'avancent en parallèle que si la DLL d'environnement le déclare (`static
+constexpr bool ParallelInstances = true;` dans la classe, à n'écrire que si
+un pas ne modifie aucune donnée globale ou statique ; l'environnement de
+FlightControl3D le déclare) ; sinon elles avancent l'une après l'autre et
+`ppokit-run` le dit. Pendant l'entraînement, les blocs Visualiseur regardent
+un seul environnement : la liste à côté du bouton de la vue le choisit.
+L'évaluation et l'inférence utilisent un environnement. Seuls les réseaux en
+graphe collectent sur plusieurs environnements. Détail :
+`docs/architecture/ppokit-framework-design.md`, §18.11.
 
 Arithmétique d'Adam (réseaux en graphe) : section `optimizer`, facultative.
 `"adam": "reference"` (défaut, epsilon 1e-8) divise les moments par

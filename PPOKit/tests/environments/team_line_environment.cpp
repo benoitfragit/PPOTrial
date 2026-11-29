@@ -47,6 +47,8 @@ class TeamLineEnvironment final
 public:
     static constexpr std::size_t Agents = Capacity;
     static constexpr std::size_t MetricCount = 2;
+    /** @brief Every state is in the object: several environments of a run may step on several threads. */
+    static constexpr bool ParallelInstances = true;
 
     TeamLineEnvironment(std::filesystem::path const& /*project*/, std::uint64_t seed)
         : random_(static_cast<std::uint32_t>(seed))

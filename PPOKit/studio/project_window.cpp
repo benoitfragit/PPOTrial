@@ -78,6 +78,8 @@ constexpr SectionInfo Sections[] = {
 constexpr float NavigationEntryLines = 2.F;
 /** @brief Width of the selector of an action's kind, in font sizes. */
 constexpr float ActionKindSelectorWidthInEms = 9.F;
+/** @brief Width, in font sizes, of the selector of the environment the viewer watches. */
+constexpr float WatchedEnvironmentWidthInEms = 6.F;
 /** @brief Title, and identifier, of the confirmation of a change of kind. */
 constexpr char ActionKindPopup[] = "Change action kind";
 /** @brief The kinds an action can take, in the order of the selector. */
@@ -411,6 +413,12 @@ bool ProjectWindow::Launch(schema::ProjectCommand command)
         return false;
     }
     running_ = command;
+    // A training starts with its observers on environment 0; the saved settings say how many it steps.
+    runEnvironments_ = command == schema::ProjectCommand::Train && training_
+        ? training_->Document().Values().Environments() : 1;
+    runObserved_ = runEnvironments_ > 1 && HasObservers();
+    watchedEnvironment_ = 0;
+    requestedEnvironment_ = 0;
     ApplyEditingPolicy();
     started_ = std::chrono::steady_clock::now();
     stopRequested_ = false;
@@ -490,8 +498,52 @@ void ProjectWindow::Kill()
     Poll();
 }
 
+void ProjectWindow::WatchEnvironment(std::uint32_t environment) noexcept
+{
+    if (ChoosesWatchedEnvironment() && environment < runEnvironments_)
+    {
+        watchedEnvironment_ = environment;
+    }
+}
+
+bool ProjectWindow::ChoosesWatchedEnvironment() const noexcept
+{
+    return running_ == schema::ProjectCommand::Train && control_ && runEnvironments_ > 1 && runObserved_;
+}
+
+bool ProjectWindow::HasObservers() const
+{
+    if (!task_)
+    {
+        return false;
+    }
+    try
+    {
+        return !schema::LoadBlockGraph(project_.Network(), *task_).observers.empty();
+    }
+    catch (std::exception const&)
+    {
+        // A network that does not load starts no training: nothing to watch.
+        return false;
+    }
+}
+
+void ProjectWindow::SendWatchedEnvironment()
+{
+    if (!ChoosesWatchedEnvironment() || watchedEnvironment_ == requestedEnvironment_ || !control_->Connected())
+    {
+        return;
+    }
+    // Refused while another command is pending: asked again at the next poll.
+    if (control_->Observe(watchedEnvironment_))
+    {
+        requestedEnvironment_ = watchedEnvironment_;
+    }
+}
+
 void ProjectWindow::Poll()
 {
+    SendWatchedEnvironment();
     if (control_) control_->Tick();
     if (viewerControl_) viewerControl_->Tick();
     if (viewerStopAt_ && std::chrono::steady_clock::now() - *viewerStopAt_ >= InteractiveStopTimeout)
@@ -673,6 +725,8 @@ void ProjectWindow::DrawActions()
     char const* viewerLabel = viewer_.Running() ? "Close viewer" : "View";
     float width = IconLabelButtonWidth(StopLabel()) + IconLabelButtonWidth("Save") + IconLabelButtonWidth(viewerLabel)
         + style.ItemSpacing.x * 3.F;
+    if (ChoosesWatchedEnvironment())
+        width += ImGui::GetFontSize() * WatchedEnvironmentWidthInEms + style.ItemSpacing.x;
     for (CommandButton const& button : CommandButtons)
         width += IconLabelButtonWidth(schema::CommandName(button.command)) + style.ItemSpacing.x;
     bool const compact = ImGui::GetContentRegionAvail().x < width;
@@ -711,6 +765,34 @@ void ProjectWindow::DrawActions()
         if (viewer_.Running()) RequestViewerStop();
         else OpenViewer();
     }
+    DrawWatchedEnvironment();
+}
+
+void ProjectWindow::DrawWatchedEnvironment()
+{
+    if (!ChoosesWatchedEnvironment())
+    {
+        return;
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * WatchedEnvironmentWidthInEms);
+    std::string const current = "Env " + std::to_string(watchedEnvironment_);
+    if (ImGui::BeginCombo("##watched-environment", current.c_str()))
+    {
+        for (std::uint32_t environment = 0; environment < runEnvironments_; ++environment)
+        {
+            std::string const label = "Env " + std::to_string(environment);
+            if (ImGui::Selectable(label.c_str(), environment == watchedEnvironment_))
+            {
+                WatchEnvironment(environment);
+            }
+        }
+        ImGui::EndCombo();
+    }
+    std::string const help = "Environment the viewer shows. This training steps " + std::to_string(runEnvironments_)
+        + " environments together and the viewer watches one of them; choose another at any time, the view "
+          "starts over on it at the next step. Watching changes nothing in the training.";
+    ItemTooltip(help.c_str());
 }
 
 namespace {

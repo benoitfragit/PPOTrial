@@ -225,6 +225,47 @@ void ExplainsTheValues()
         "an uneven split names the size of the last minibatch");
 }
 
+/**
+ * @brief "environments": read and written like any PPO setting; the environments share the
+ *        rollout equally, which the editor explains while editing and the loader requires.
+ */
+void SharesTheRolloutBetweenEnvironments()
+{
+    PpoParameterValues values;
+    Check(values.Environments() == 1 && values.IsDefault(PpoParameter::Environments),
+        "one environment unless the file says otherwise");
+    auto const read = ppokit::schema::ParsePpoParameters(
+        R"({ "schema": "ppokit.train/1", "ppo": { "rollout_steps": 4096, "environments": 8 } })", "train.json");
+    Check(read.Environments() == 8 && read.RolloutSteps() == 4096, "the number of environments is read");
+    Check(Contains(ErrorOf(R"({ "schema": "ppokit.train/1", "ppo": { "rollout_steps": 1000, "environments": 3 } })"),
+              "ppo.environments: 3 environments cannot share 1000 rollout steps equally: "
+              "use rollout_steps 999 or 1002"),
+        "a rollout the environments cannot share names the nearest ones that they can");
+    Check(Contains(ErrorOf(R"({ "schema": "ppokit.train/1", "ppo": { "rollout_steps": 2, "environments": 4 } })"),
+              "use rollout_steps 4,"),
+        "a rollout smaller than the environments is not proposed an empty one");
+    Check(Contains(ErrorOf(R"({ "schema": "ppokit.train/1", "ppo": { "environments": 0 } })"), "is outside [1, 256]")
+            && Contains(ErrorOf(R"({ "schema": "ppokit.train/1", "ppo": { "environments": 1.5 } })"),
+                "expected a whole number"),
+        "the number of environments is a whole number of at least one");
+
+    values.Set(PpoParameter::Environments, 4);
+    auto advice = ppokit::editor::CheckPpoParameters(values);
+    Check(HasAdvice(advice, AdviceLevel::Info, "4 environments step together: each collects 512 of the 2048 steps"),
+        "the share of each environment is spelled out");
+    values.Set(PpoParameter::Environments, 3);
+    advice = ppokit::editor::CheckPpoParameters(values);
+    Check(HasAdvice(advice, AdviceLevel::Warning, "3 environments cannot share 2048 rollout steps equally")
+            && HasAdvice(advice, AdviceLevel::Warning, "rollout_steps 2046 or 2049"),
+        "an uneven share warns before the training refuses it, with the nearest rollouts");
+
+    auto document = TrainSettingsDocument::Open({}, "train.json");
+    document.Set(PpoParameter::Environments, 4);
+    Check(Contains(document.Text(), "\"environments\": 4"), "the editor writes the number of environments");
+    document.Reset(PpoParameter::Environments);
+    Check(!Contains(document.Text(), "environments"), "one environment is the default: nothing is written");
+}
+
 } // namespace
 
 int main()
@@ -238,6 +279,7 @@ int main()
         ReadsThePpoSection();
         EditsAndKeepsTheRestOfTheFile();
         ExplainsTheValues();
+        SharesTheRolloutBetweenEnvironments();
     }
     catch (std::exception const& error)
     {

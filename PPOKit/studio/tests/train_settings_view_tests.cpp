@@ -111,6 +111,28 @@ int Run()
         Frame(view);
         view.Document().Set(PpoParameter::Seed, 7);
         Check(view.Save() && std::filesystem::exists(created), "a new file is created by the first save");
+
+        // The environments of the collection are a setting of this panel, explained as they are edited.
+        std::string panel;
+        Frame(view, &panel);
+        Check(panel.find("Environments") != std::string::npos, "the panel offers the number of environments");
+        view.Document().Set(PpoParameter::Environments, 4);
+        Frame(view);
+        Frame(view, &panel);
+        Check(panel.find("4 environments step together: each collects 512 of the 2048 steps") != std::string::npos,
+            "the share of each environment is shown while editing");
+        view.Document().Set(PpoParameter::Environments, 3);
+        Frame(view);
+        Frame(view, &panel);
+        Check(panel.find("3 environments cannot share 2048 rollout steps equally") != std::string::npos,
+            "an uneven share is explained before saving");
+        Check(!view.Save() && view.Status().find("cannot share 2048 rollout steps equally") != std::string::npos,
+            "a rollout the environments cannot share is not saved, and the reason is shown: " + view.Status());
+        view.Document().Set(PpoParameter::Environments, 4);
+        Check(view.Save() && ReadFile(created).find("\"environments\": 4") != std::string::npos,
+            "an even share is saved");
+        view.Document().Reset(PpoParameter::Environments);
+        Check(view.Save(), "back to one environment");
     }
     {
         ppokit::schema::TaskSchema team;

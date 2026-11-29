@@ -77,10 +77,10 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PPOKitTask.cmake")
 
 # --- ppokit::runtime : curriculum (stages, promotion, persistence) -----------
 add_library(ppokit_training STATIC src/runtime/curriculum.cpp src/runtime/run_log.cpp src/runtime/run_state.cpp src/runtime/writer_lock.cpp
-    src/runtime/weight_request.cpp src/runtime/observers.cpp src/runtime/publication.cpp)
+    src/runtime/weight_request.cpp src/runtime/observers.cpp src/runtime/publication.cpp src/runtime/step_pool.cpp)
 add_library(PPOKit::Training ALIAS ppokit_training)
 target_link_libraries(ppokit_training PUBLIC PPOKit::Schema PPOKit::Core
-    PRIVATE PPOKit::Artifacts nlohmann_json::nlohmann_json)
+    PRIVATE PPOKit::Artifacts nlohmann_json::nlohmann_json Threads::Threads)
 
 # --- ppokit::network : clients of the network and environment DLLs (stable C APIs) ---
 add_library(ppokit_network STATIC src/network/network_library.cpp src/environment/environment_library.cpp)
@@ -182,6 +182,10 @@ if (PPO_BUILD_CORE_TESTS)
     add_executable(PPOKitRuntimeTests tests/runtime_tests.cpp)
     target_link_libraries(PPOKitRuntimeTests PRIVATE PPOKit::Core)
     add_test(NAME PPOKitRuntimeTests COMMAND PPOKitRuntimeTests)
+
+    add_executable(PPOKitStepPoolTests tests/step_pool_tests.cpp)
+    target_link_libraries(PPOKitStepPoolTests PRIVATE PPOKit::Training)
+    add_test(NAME PPOKitStepPoolTests COMMAND PPOKitStepPoolTests)
 
     add_executable(PPOKitHeadsTests tests/heads_tests.cpp)
     target_link_libraries(PPOKitHeadsTests PRIVATE PPOKit::Core)
@@ -459,26 +463,41 @@ if (PPO_BUILD_CORE_TESTS)
     target_link_libraries(reach_test_environment PRIVATE PPOKit::Core)
     ppokit_bind_task_contract(TARGET reach_test_environment TASK "${_ppokit_reach}/task.json" HEADER reach_layout.hpp)
     set_target_properties(reach_test_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
+    # The same environment without the declaration of parallel instances: its environments take turns.
+    add_library(reach_serial_environment SHARED tests/environments/reach_environment.cpp)
+    target_include_directories(reach_serial_environment PRIVATE "${_ppokit_reach}")
+    target_link_libraries(reach_serial_environment PRIVATE PPOKit::Core)
+    target_compile_definitions(reach_serial_environment PRIVATE PPOKIT_TEST_SERIAL_INSTANCES=1)
+    ppokit_bind_task_contract(TARGET reach_serial_environment TASK "${_ppokit_reach}/task.json" HEADER reach_layout.hpp)
+    set_target_properties(reach_serial_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
     # A team environment (three agent rows, two agents present) for ppokit-run's team loop.
     add_library(team_line_environment SHARED tests/environments/team_line_environment.cpp)
     target_link_libraries(team_line_environment PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)
     ppokit_bind_task_contract(TARGET team_line_environment TASK tests/fixtures/team_line_task.json)
     set_target_properties(team_line_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
+    # The same team with a centralized critic input: the task of the PPOKit graph networks (MAPPO).
+    add_library(team_line_graph_environment SHARED tests/environments/team_line_environment.cpp)
+    target_link_libraries(team_line_graph_environment PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)
+    ppokit_bind_task_contract(TARGET team_line_graph_environment TASK tests/fixtures/team_line_graph/task.json)
+    set_target_properties(team_line_graph_environment PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX "")
     add_executable(PPOKitSessionControlTests tests/session_control_tests.cpp)
     target_link_libraries(PPOKitSessionControlTests PRIVATE PPOKit::Live)
     add_test(NAME PPOKitSessionControlTests COMMAND PPOKitSessionControlTests)
     add_executable(PPOKitRunTests tests/ppokit_run_tests.cpp)
     target_link_libraries(PPOKitRunTests PRIVATE PPOKit::Live nlohmann_json::nlohmann_json)
-    add_dependencies(PPOKitRunTests ppokit-run reach_test_environment ppokit_graph_network ppokit_test_components
-        team_line_environment team_line_network)
+    add_dependencies(PPOKitRunTests ppokit-run reach_test_environment reach_serial_environment ppokit_graph_network
+        ppokit_test_components team_line_environment team_line_graph_environment team_line_network)
     target_compile_definitions(PPOKitRunTests PRIVATE
         PPOKIT_RUN="$<TARGET_FILE:ppokit-run>"
         PPOKIT_TEAM_LINE_TASK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/team_line_task.json"
         PPOKIT_REACH_DIR="${_ppokit_reach}"
         PPOKIT_REACH_ENVIRONMENT="$<TARGET_FILE:reach_test_environment>"
+        PPOKIT_REACH_SERIAL_ENVIRONMENT="$<TARGET_FILE:reach_serial_environment>"
         PPOKIT_REACH_NETWORK="$<TARGET_FILE:ppokit_graph_network>"
         PPOKIT_TEAM_LINE_ENVIRONMENT="$<TARGET_FILE:team_line_environment>"
         PPOKIT_TEAM_LINE_NETWORK="$<TARGET_FILE:team_line_network>"
+        PPOKIT_TEAM_LINE_GRAPH_PROJECT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/team_line_graph"
+        PPOKIT_TEAM_LINE_GRAPH_ENVIRONMENT="$<TARGET_FILE:team_line_graph_environment>"
         PPOKIT_TEST_COMPONENTS="$<TARGET_FILE:ppokit_test_components>")
     add_test(NAME PPOKitRunTests COMMAND PPOKitRunTests)
 endif()

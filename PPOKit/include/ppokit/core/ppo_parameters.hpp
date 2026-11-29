@@ -59,8 +59,10 @@ public:
         adamEpsilon_ = epsilon;
     }
 
-    /** @brief Environment steps collected per update. */
+    /** @brief Environment steps collected per update, all environments together. */
     std::size_t RolloutSteps() const noexcept { return Whole(PpoParameter::RolloutSteps); }
+    /** @brief Environments stepped together during collection; they share the rollout equally. */
+    std::size_t Environments() const noexcept { return Whole(PpoParameter::Environments); }
 
     /** @brief The learner settings; values not in the catalog keep their PpoSettings default. */
     PpoSettings Settings() const noexcept

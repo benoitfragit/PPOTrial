@@ -234,6 +234,29 @@ int main()
         partial.Save({}, partialPolicy);
         network::Policy readable(shared, project, partialPolicy);
         readable.Act(observation.data(), mean.data(), true);
+        // Several environments (training.json "environments"): the learner says how many it
+        // collects from, they append in turn, and each is named when it decides.
+        Check(sharedLearner.Environments() == 1, "a learner collects from one environment without the setting");
+        auto const twoEnvironments = folder / "two-environments";
+        std::filesystem::copy(project, twoEnvironments, std::filesystem::copy_options::recursive);
+        std::ofstream(twoEnvironments / "training.json")
+            << R"({"schema":"ppokit.train/1","ppo":{"rollout_steps":64,"environments":2}})";
+        network::Learner together(shared, twoEnvironments, Seed);
+        Check(together.Environments() == 2, "a learner collects from the environments of training.json");
+        together.Decide(observation.data(), action.data(), logProbability, value, 0);
+        pending.logProbability = logProbability;
+        pending.value = value;
+        pending.nextValue = value;
+        together.Append(pending, 0);
+        bool outOfTurn = false;
+        try { together.Append(pending, 0); }
+        catch (std::exception const& error) { outOfTurn = Contains(error.what(), "appended out of turn"); }
+        Check(outOfTurn, "the environments of a learner append in turn");
+        together.Append(pending, 1);
+        bool unknownEnvironment = false;
+        try { together.Decide(observation.data(), action.data(), logProbability, value, 2); }
+        catch (std::exception const& error) { unknownEnvironment = Contains(error.what(), "environment 2 of 2"); }
+        Check(unknownEnvironment, "a decision names an environment the learner has");
         bool wrongBoundTask = false;
         try { network::Learner invalid(other, project, Seed); }
         catch (std::exception const& error) { wrongBoundTask = Contains(error.what(), "bound graph task contract differs"); }

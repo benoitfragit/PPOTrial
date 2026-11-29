@@ -1206,6 +1206,10 @@ La même DLL porte l'apprentissage pour `ppokit-run` : création depuis
 `task.json` et `graph.json`, collecte, mise à jour, statistiques, sauvegarde
 et reprise. Un en-tête C++ fin enveloppe l'API C.
 
+API réseau 4 : l'apprenant annonce de combien d'environnements il collecte
+(`ppokit_learner_environments`, `ppokit_team_learner_environments`) et reçoit
+l'environnement de chaque décision (§18.11).
+
 ### 18.3 DLL d'environnement
 
 L'exemple fournit son environnement en DLL (API C) : contrat (`task.json`),
@@ -1213,6 +1217,9 @@ reset, step, observations, récompenses par canal, ports `world.*` (§18.4),
 réglage des poids. `ppokit-run` ne connaît que cette API. Les programmes
 actuels (FlightControlHeadless, PPO.exe pour Blue et Airspace) deviennent ces
 DLL.
+
+API d'environnement 8 : la DLL déclare si plusieurs de ses instances peuvent
+avancer en même temps (`parallelInstances`, non par défaut, §18.11).
 
 ### 18.4 Blocs Visualiseur
 
@@ -1234,6 +1241,8 @@ DLL.
 - **Quand il tourne** : `ppokit-run` l'appelle après chaque pas
   d'environnement (collecte, évaluation, inférence), **jamais** pendant les
   passes d'optimisation PPO. Sans allocation, sans attente.
+  Quand l'entraînement collecte sur plusieurs environnements, il n'en regarde
+  qu'un, choisi dans le studio (§18.11).
 - **Ce qu'il cache** : le transport. Le bloc Visualiseur des exemples envoie
   ses entrées en UDP (`udp://hôte:port` dans sa configuration) : un paquet
   « schéma » répété de temps en temps, puis des paquets de données (numéro,
@@ -1258,7 +1267,7 @@ avec le port du bloc (bouton « View »).
 
 Socket local entre le studio et `ppokit-run`. Messages versionnés :
 - du studio : pause, play, stop (sauvegarde puis arrêt), poids des récompenses,
-  demande d'évaluation ;
+  demande d'évaluation, environnement regardé par les observateurs (§18.11) ;
 - de `ppokit-run` : état, mesures par pas et par mise à jour (récompenses par
   canal, pertes, entropie, KL, sondes), fin de bloc, erreurs.
 
@@ -1585,3 +1594,112 @@ deux côtés, `measureText`) et l'API d'environnement à 4
 curriculum, `ppokit-run play` non plus désormais (ni les évaluations) ; seul
 `train` le fait. L'inférence des projets T6 et PC7 vole en temps réel
 (`--step-seconds 0.1`, la durée simulée d'une action) jusqu'au Stop du studio.
+
+### 18.11 Collecte sur plusieurs environnements
+
+Un entraînement peut faire avancer plusieurs copies de son environnement en
+même temps. Rien d'autre ne change : un seul apprenant, une seule mise à jour,
+un seul chemin de code. Avec un environnement, l'entraînement est celui
+d'avant, bit pour bit (mêmes tirages, mêmes checkpoints, même journal).
+
+**Réglages.**
+- `ppo.environments` de `training.json` (1 par défaut) : le nombre de copies.
+  Il change l'apprentissage, il est donc dans le projet, et le studio le
+  montre avec les autres paramètres PPO. `rollout_steps` reste le nombre de
+  pas d'une mise à jour : chaque environnement en collecte
+  `rollout_steps / environments`. Un partage inégal est refusé au chargement,
+  avec les deux valeurs de `rollout_steps` les plus proches qui conviennent.
+- `ppokit-run train --threads auto|N` (réglage de lancement « Collection
+  threads » du studio) : le nombre de threads qui font avancer ces copies, le
+  thread principal compris. `auto`, le défaut, chronomètre les 64 premiers
+  pas sur un thread, puis prend le plus petit du nombre d'environnements et
+  du nombre de cœurs seulement si cela fait gagner plus de 25 µs par pas ;
+  sinon la collecte reste sur un thread. Il ne change **pas** le résultat :
+  un run à 1 thread et un run à 8 threads écrivent les mêmes fichiers.
+
+**Un pas de collecte.** Les phases sont synchrones :
+1. les environnements dont l'épisode est fini repartent ;
+2. le thread principal décide, dans l'ordre des environnements (le seul flux
+   aléatoire de l'apprenant est donc lu dans un ordre fixe) ;
+3. chaque environnement fait son pas, sur son thread ;
+4. barrière : le thread principal attend la fin de tous les pas ;
+5. le thread principal lit les résultats dans l'ordre des environnements :
+   observateurs, transitions, récompenses, mesures, curriculum.
+
+Une erreur levée par un pas est relancée sur le thread principal après la
+barrière (la première dans l'ordre des environnements). La pause et l'arrêt
+sont lus entre deux pas de collecte, donc à la barrière.
+
+**Threads** (`ppokit/runtime/step_pool.hpp`). Une même instance n'est jamais
+appelée par deux threads à la fois. Elle peut l'être par des threads
+différents à des moments différents : les pas et les remises à zéro tournent
+dans les threads de collecte, les appels de contrôle (état, poids, étape du
+curriculum) et, pour l'environnement regardé, `begin_step` sur le thread
+principal. Aucun pas n'alloue ni ne prend de verrou dans les données de
+l'apprentissage, les environnements ne partageant rien. Avec un seul thread
+(un environnement, ou `--threads 1`), aucun thread n'est créé : la collecte
+est une simple boucle. Entre deux pas, un thread guette le pas suivant
+pendant un court instant avant de dormir, pour que la barrière ne coûte pas
+un réveil par pas ; s'il y a plus de threads que de cœurs, il dort tout de
+suite. Les threads ne font gagner du temps que sur la part passée dans
+l'environnement (les décisions et la mise à jour PPO restent sur un thread).
+
+**Graines.** L'environnement 0 garde la graine d'avant ; les autres en
+dérivent, chacun la sienne.
+
+**Rollout** (`ppokit/runtime/rollout.hpp`). Les lignes d'un pas sont rangées
+dans l'ordre des environnements ; les avantages suivent chaque environnement
+séparément (une fin d'épisode, terminale ou tronquée, ne touche que le sien).
+Pour une équipe (MAPPO), les lignes d'un pas sont celles de tous les agents
+de tous les environnements, et le critique centralisé ne voit que l'équipe de
+sa ligne.
+
+**API réseau 4** (`ppokit/network/network_abi.h`). `decide`, `value` et
+`append` reçoivent l'indice de l'environnement : l'apprenant garde par
+environnement la valeur qu'il vient de calculer. Une équipe reçoit, en un
+appel, un tampon par environnement (`act`, `observe`). Les réseaux en graphe
+collectent sur plusieurs environnements ; un apprenant natif
+(`team_sdk.hpp`) en annonce un seul, et un projet qui en demande davantage
+est refusé au lancement, avec la correction.
+
+**API d'environnement 8** (`ppokit/environment/environment_abi.h`). Une DLL
+dit si plusieurs de ses instances peuvent avancer sur des threads
+différents : `static constexpr bool ParallelInstances = true;` dans la classe
+(SDK), sinon non. Sans cette déclaration les copies avancent l'une après
+l'autre sur le thread principal, quel que soit `--threads`, et `ppokit-run`
+le dit, dans un ordre qui ne dépend pas de l'environnement regardé (tous les
+pas, les observateurs, puis tous les `begin_step`). Le résultat est le même.
+La déclaration n'est à écrire que pour un environnement vérifié : aucune donnée globale ou statique modifiée par un
+pas ou une remise à zéro. Les environnements sont créés et détruits un par
+un, pendant qu'aucun autre n'est appelé. FlightControl3D la porte (un modèle
+JSBSim par instance, pour les modèles t6texan2 et pc7) ; BlueDefense et
+Airspace ne la portent pas.
+
+Un environnement qui tient son propre curriculum (FlightControl3D) le tient
+par copie : chaque copie a son niveau et sa fenêtre de promotion, sauvegardés
+avec elle.
+
+**Curriculum.** Le moteur est unique ; chaque environnement lui donne ses
+épisodes, dans l'ordre des environnements. Quand une étape change en cours de
+rollout, un environnement entre deux épisodes la prend tout de suite, les
+autres à la fin de leur épisode en cours, et un épisode commencé sous
+l'ancienne étape ne compte pas dans la fenêtre de la nouvelle. Un changement
+à une frontière de mise à jour abandonne tous les épisodes en cours.
+
+**Checkpoint.** L'état d'entraînement de chaque environnement est sauvegardé
+(`environment` pour le premier, `other_environments` pour les suivants). Un
+checkpoint écrit avec un autre nombre d'environnements se reprend : ceux qui
+n'ont pas d'état repartent d'un état vide.
+
+**Journal.** L'en-tête porte `environments` quand il y en a plusieurs ; une
+reprise avec un autre nombre le met à jour.
+
+**Observateurs.** Les blocs Visualiseur regardent un seul environnement, le 0
+au départ. Le studio propose les autres dans une liste à côté du bouton de la
+vue ; le choix part par le canal de commande, s'applique à la frontière de pas
+suivante, et la vue repart d'une image vide (pas de traces mêlées). Les
+observateurs sont appelés sur le thread principal, après la barrière, et ne
+font que lire.
+
+**Ce qui reste en série.** L'évaluation, l'inférence (`play`) et les
+campagnes pendant l'entraînement utilisent un environnement.

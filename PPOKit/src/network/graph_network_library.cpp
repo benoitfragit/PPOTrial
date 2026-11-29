@@ -50,6 +50,8 @@ struct ProjectNetworks final
     ppokit::core::PpoSettings settings;
     /** @brief Steps per rollout (training.json), or a default without one. */
     std::size_t rolloutSteps = 2048;
+    /** @brief Environments stepped together (training.json "environments"): they share the rollout. */
+    std::size_t environments = 1;
     /** @brief Interval between probed updates; zero disables probes. */
     std::size_t probeEvery = 0;
     ppokit::artifacts::ArtifactIdentity identity;
@@ -92,6 +94,7 @@ ProjectNetworks ReadProject(std::filesystem::path const& folder, std::uint64_t e
         ppokit::schema::TrainingPlan const plan = ppokit::schema::LoadTrainingPlan(files.Training(), project.task);
         project.settings = plan.ppo.Settings();
         project.rolloutSteps = plan.ppo.RolloutSteps();
+        project.environments = plan.ppo.Environments();
         project.probeEvery = plan.probeEvery;
     }
     project.identity = ppokit::schema::ArtifactIdentityOf(project.task, project.graphs);
@@ -157,6 +160,17 @@ ppokit::runtime::StepEnd ToStepEnd(std::uint32_t end)
     }
 }
 
+#if defined(PPOKIT_DYNAMIC_GRAPH)
+/** @brief The step ends of a team learner's environments, as the learner reads them. */
+void ReadStepEnds(std::uint32_t const* ends, std::vector<ppokit::runtime::StepEnd>& converted)
+{
+    for (std::size_t environment = 0; environment < converted.size(); ++environment)
+    {
+        converted[environment] = ToStepEnd(ends[environment]);
+    }
+}
+#endif
+
 } // namespace
 
 struct PpokitPolicy final
@@ -193,7 +207,8 @@ struct PpokitTeamLearner final
 {
     explicit PpokitTeamLearner(ProjectNetworks networks)
         : project(std::move(networks)),
-          learner(project.task, project.graphs, project.settings, project.rolloutSteps)
+          learner(project.task, project.graphs, project.settings, project.rolloutSteps, project.environments),
+          ends(project.environments)
     {
         if (project.probeEvery != 0)
         {
@@ -237,6 +252,8 @@ struct PpokitTeamLearner final
     std::vector<ppokit::runtime::BlockProbe> actorSummary;
     std::vector<ppokit::runtime::BlockProbe> criticSummary;
     bool probing = false;
+    /** @brief The step end of each environment, converted for the learner at each Observe. */
+    std::vector<ppokit::runtime::StepEnd> ends;
     /** @brief Message of the last failed call; also set by the const probe query. */
     mutable std::string error;
 };
@@ -333,7 +350,9 @@ PPOKIT_NETWORK_EXPORT PpokitLearner* ppokit_learner_create(char const* project, 
             networks.settings.seed = seed;
         }
         Learner learner = MakeLearner(networks);
-        Rollout buffer(networks.rolloutSteps, networks.task.observation.size, networks.task.actionSize);
+        learner.ReserveEnvironments(networks.environments);
+        Rollout buffer(networks.rolloutSteps, networks.task.observation.size, networks.task.actionSize,
+            networks.environments);
         auto row = MakeTransition(networks);
         return new PpokitLearner{std::move(networks), std::move(learner), std::move(buffer), std::move(row), {}};
     }
@@ -344,20 +363,27 @@ PPOKIT_NETWORK_EXPORT PpokitLearner* ppokit_learner_create(char const* project, 
     return nullptr;
 }
 
-PPOKIT_NETWORK_EXPORT int ppokit_learner_decide(PpokitLearner* learner, float const* observation, float* action,
-    double* logProbability, double* value)
+PPOKIT_NETWORK_EXPORT std::uint32_t ppokit_learner_environments(PpokitLearner const* learner)
+{
+    return static_cast<std::uint32_t>(learner->buffer.Streams());
+}
+
+PPOKIT_NETWORK_EXPORT int ppokit_learner_decide(PpokitLearner* learner, std::uint32_t environment,
+    float const* observation, float* action, double* logProbability, double* value)
 {
     return Guarded(learner->error, [&] {
-        learner->learner.Decide(observation, action, *logProbability, *value);
+        learner->learner.Decide(observation, action, *logProbability, *value, environment);
     });
 }
 
-PPOKIT_NETWORK_EXPORT int ppokit_learner_value(PpokitLearner* learner, float const* observation, double* value)
+PPOKIT_NETWORK_EXPORT int ppokit_learner_value(PpokitLearner* learner, std::uint32_t environment,
+    float const* observation, double* value)
 {
-    return Guarded(learner->error, [&] { *value = learner->learner.Value(observation); });
+    return Guarded(learner->error, [&] { *value = learner->learner.Value(observation, environment); });
 }
 
-PPOKIT_NETWORK_EXPORT int ppokit_learner_append(PpokitLearner* learner, PpokitTransition const* transition)
+PPOKIT_NETWORK_EXPORT int ppokit_learner_append(PpokitLearner* learner, std::uint32_t environment,
+    PpokitTransition const* transition)
 {
     return Guarded(learner->error, [&] {
         auto& row = learner->row;
@@ -368,7 +394,7 @@ PPOKIT_NETWORK_EXPORT int ppokit_learner_append(PpokitLearner* learner, PpokitTr
         row.reward = transition->reward;
         row.nextValue = transition->nextValue;
         row.end = ToStepEnd(transition->end);
-        learner->buffer.Append(row);
+        learner->buffer.Append(row, environment);
     });
 }
 
@@ -490,18 +516,25 @@ PPOKIT_NETWORK_EXPORT PpokitTeamLearner* ppokit_graph_team_learner_create(char c
     return nullptr;
 }
 
-PPOKIT_NETWORK_EXPORT int ppokit_team_learner_act(PpokitTeamLearner* learner, float const* observations,
-    std::uint8_t const* available, float* actions, int deterministic)
+PPOKIT_NETWORK_EXPORT std::uint32_t ppokit_team_learner_environments(PpokitTeamLearner const* learner)
+{
+    return static_cast<std::uint32_t>(learner->learner.Environments());
+}
+
+PPOKIT_NETWORK_EXPORT int ppokit_team_learner_act(PpokitTeamLearner* learner, float const* const* observations,
+    std::uint8_t const* const* available, float* const* actions, int deterministic)
 {
     return Guarded(learner->error,
         [&] { learner->learner.Act(observations, available, actions, deterministic != 0); });
 }
 
-PPOKIT_NETWORK_EXPORT int ppokit_team_learner_observe(PpokitTeamLearner* learner, float const* observations,
-    std::uint8_t const* available, double const* rewards, std::uint32_t end, int* updated)
+PPOKIT_NETWORK_EXPORT int ppokit_team_learner_observe(PpokitTeamLearner* learner,
+    float const* const* observations, std::uint8_t const* const* available, double const* const* rewards,
+    std::uint32_t const* ends, int* updated)
 {
     return Guarded(learner->error, [&] {
-        *updated = learner->learner.Observe(observations, available, rewards, ToStepEnd(end)) ? 1 : 0;
+        ReadStepEnds(ends, learner->ends);
+        *updated = learner->learner.Observe(observations, available, rewards, learner->ends.data()) ? 1 : 0;
         if (*updated != 0) learner->FinishUpdate();
     });
 }
