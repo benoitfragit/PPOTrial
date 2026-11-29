@@ -12,6 +12,7 @@
 #include <random>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -336,6 +337,115 @@ void MaskFill(schema::TaskSchema const& blue, std::string const& blueText)
     }
 }
 
+/** @brief Whether `text` is refused with a message containing `expected`; reports the message otherwise. */
+void ExpectError(std::string const& text, schema::TaskSchema const& task, char const* description, char const* expected)
+{
+    try
+    {
+        schema::ParseBlockGraph(text, "graph.json", task);
+        Check(false, std::string("error not detected: ") + description);
+    }
+    catch (SchemaError const& error)
+    {
+        Check(std::string(error.what()).find(expected) != std::string::npos,
+            std::string(description) + ": got '" + error.what() + "'");
+    }
+}
+
+/**
+ * @brief conv1d on the lidar of Blue (61 ranges): parameters and defaults read, shapes
+ *        inferred, part of the identity, built and run, and every mistake named.
+ */
+void Convolution(schema::TaskSchema const& blue)
+{
+    std::string const text = R"({
+      "schema": "ppokit.graph/2",
+      "actor": {
+        "nodes": {
+          "lidar": { "type": "input", "from": "observation.lidar" },
+          "scan": { "type": "conv1d", "filters": 4, "kernel": 5, "padding": "circular", "activation": "relu" },
+          "deeper": { "type": "conv1d", "channels": 4, "filters": 2, "kernel": 3, "stride": 2, "padding": "zero" },
+          "trunk": { "type": "mlp", "layers": 1, "width": 16 },
+          "policy": { "type": "gaussian_head" }
+        },
+        "edges": [ ["lidar", "scan"], ["scan", "deeper"], ["deeper", "trunk"], ["trunk", "policy"] ]
+      },
+      "critic": {
+        "nodes": { "lidar": { "type": "input", "from": "observation.lidar" },
+                   "scan": { "type": "conv1d", "filters": 2, "kernel": 3 },
+                   "value": { "type": "value" } },
+        "edges": [ ["lidar", "scan"], ["scan", "value"] ]
+      }
+    })";
+    BlockGraphSchema const graphs = schema::ParseBlockGraph(text, "graph.json", blue);
+    schema::BlockSpec const* scan = FindBlock(graphs.actor, "scan");
+    schema::BlockSpec const* deeper = FindBlock(graphs.actor, "deeper");
+    schema::BlockSpec const* plain = FindBlock(graphs.critic, "scan");
+    Check(scan != nullptr && scan->type == schema::BlockType::Conv1d && scan->convolution.channels == 1
+            && scan->convolution.filters == 4 && scan->convolution.kernel == 5 && scan->convolution.stride == 1
+            && scan->convolution.padding == graph::ConvPadding::Circular && scan->activation == graph::Activation::Relu,
+        "conv1d: parameters read, one channel and a stride of 1 by default");
+    Check(scan != nullptr && scan->output == graph::Shape::Vector(4 * 61),
+        "conv1d: a ring of 61 ranges gives 4 filters of 61 positions");
+    Check(deeper != nullptr && deeper->output == graph::Shape::Vector(2 * 31),
+        "conv1d: 4 channels of 61 positions, a stride of 2 gives 2 filters of 31 positions");
+    Check(plain != nullptr && plain->convolution.padding == graph::ConvPadding::None
+            && plain->activation == graph::Activation::Tanh && plain->output == graph::Shape::Vector(2 * 59),
+        "conv1d: no padding and tanh by default, the output loses kernel - 1 positions");
+    Check(schema::BlockTypeFromName("conv1d") == schema::BlockType::Conv1d
+            && std::string(schema::BlockTypeName(schema::BlockType::Conv1d)) == "conv1d"
+            && (schema::BlockInputPorts(schema::BlockType::Conv1d, 0) == std::vector<std::string>{"in"}),
+        "conv1d: a block type with one input port");
+
+    // Everything that changes what the weights mean changes the identity.
+    std::uint64_t const identity = schema::ArtifactIdentityOf(blue, graphs).graphHash;
+    for (auto const& [from, to] : {std::pair<char const*, char const*>{R"("kernel": 5)", R"("kernel": 7)"},
+             {R"("padding": "circular")", R"("padding": "zero")"}, {R"("stride": 2)", R"("stride": 1)"},
+             {R"("filters": 4, "kernel": 5)", R"("filters": 8, "kernel": 5)"},
+             {R"("channels": 4, "filters": 2)", R"("channels": 2, "filters": 2)"},
+             {R"("activation": "relu")", R"("activation": "tanh")"}})
+    {
+        BlockGraphSchema const changed = schema::ParseBlockGraph(Replace(text, from, to), "graph.json", blue);
+        Check(schema::ArtifactIdentityOf(blue, changed).graphHash != identity,
+            std::string("conv1d: part of the network identity: ") + from);
+    }
+
+    graph::Graph actor = schema::BuildGraph(graphs.actor);
+    std::mt19937 rng(19);
+    actor.Initialize(rng);
+    std::uniform_real_distribution<float> uniform(0.F, 1.F);
+    std::vector<float> ranges(61);
+    for (float& range : ranges)
+    {
+        range = uniform(rng);
+    }
+    graph::Signal const output = actor.Forward({{ranges.data(), nullptr}});
+    Check(actor.OutputCount() == 1 && std::isfinite(output.values[0]) && std::isfinite(output.values[1]),
+        "conv1d: the built actor runs on a lidar scan");
+
+    ExpectError(Replace(text, R"("filters": 4, "kernel": 5)", R"("channels": 3, "filters": 4, "kernel": 5)"), blue,
+        "channels that do not divide the input",
+        "actor.nodes.scan: PPOKit conv1d: input vector[61] is not a multiple of channels 3");
+    ExpectError(Replace(text, R"("kernel": 5)", R"("kernel": 70)"), blue, "kernel longer than the input",
+        "actor.nodes.scan: PPOKit conv1d: a kernel of 70 is longer than the 61 position(s) of each channel");
+    ExpectError(Replace(text, R"("padding": "circular")", R"("padding": "same")"), blue, "padding name",
+        "actor.nodes.scan.padding: expected \"none\", \"zero\" or \"circular\"");
+    ExpectError(Replace(text, R"("filters": 4, )", ""), blue, "missing filters",
+        "actor.nodes.scan.filters: missing (a positive integer)");
+    ExpectError(Replace(text, R"("kernel": 5, )", ""), blue, "missing kernel",
+        "actor.nodes.scan.kernel: missing (a positive integer)");
+    ExpectError(Replace(text, R"("stride": 2)", R"("stride": 0)"), blue, "stride of zero",
+        "actor.nodes.deeper.stride: expected a positive integer");
+    ExpectError(Replace(text, R"("channels": 4, "filters": 2)", R"("channels": -1, "filters": 2)"), blue,
+        "negative channels", "actor.nodes.deeper.channels: expected a positive integer");
+    ExpectError(Replace(text, R"("filters": 4, "kernel": 5)", R"("filters": 4, "width": 8, "kernel": 5)"), blue,
+        "unknown key", "actor.nodes.scan");
+    ExpectError(Replace(text, R"("from": "observation.lidar" },
+          "scan")", R"("from": "observation.red_tracks" },
+          "scan")"), blue, "a set on a convolution",
+        "actor.nodes.scan.in: expects a vector, node 'lidar' gives set[10 x 13]");
+}
+
 /** @brief Each mistake is refused with the network, node, port or edge named. */
 void Errors(schema::TaskSchema const& task, std::string const& text)
 {
@@ -432,6 +542,7 @@ int main()
         Errors(blue, blueGraph);
         ExtendedBlocks(blue, blueGraph, flight);
         MaskFill(blue, blueGraph);
+        Convolution(blue);
     }
     catch (std::exception const& error)
     {

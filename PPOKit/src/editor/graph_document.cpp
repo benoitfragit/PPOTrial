@@ -81,6 +81,14 @@ std::vector<BlockInfo> MakeCatalog()
         {BlockType::MaskedPool, "Masked pool",
             "Mean or maximum over the present entities, so the output ignores their order and number.",
             Json{{"mode", "mean"}}},
+        {BlockType::Conv1d, "Conv 1D",
+            "Convolution along a line: every filter slides a small kernel over the input and detects one local "
+            "pattern wherever it is (e.g. an obstacle in the ranges of a lidar). The input vector holds its "
+            "channels one after the other; the output holds its filters one after the other, so a second Conv 1D "
+            "takes as many channels as this one has filters. Circular padding joins the two ends (a lidar in "
+            "azimuth).",
+            Json{{"channels", 1}, {"filters", 8}, {"kernel", 3}, {"stride", 1}, {"padding", "zero"},
+                {"activation", "tanh"}}},
         {BlockType::GaussianHead, "Gaussian head",
             "Means of the Gaussian actions of task.json; the log-std is a learned parameter, or a clamped "
             "dense layer of the same input (state).",
@@ -221,6 +229,22 @@ std::map<std::string, graph::Shape> Shapes(schema::BlockNetworkSpec const& netwo
         shapes[block.name] = block.output;
     }
     return shapes;
+}
+
+/** @brief The outputs that have a layout, in words: "8 filters x 36 positions" for a conv1d block. */
+std::map<std::string, std::string> Layouts(schema::BlockNetworkSpec const& network)
+{
+    std::map<std::string, std::string> layouts;
+    for (schema::BlockSpec const& block : network.blocks)
+    {
+        if (block.type == schema::BlockType::Conv1d)
+        {
+            std::size_t const filters = block.convolution.filters;
+            layouts[block.name] = std::to_string(filters) + " filters x "
+                + std::to_string(block.output.width / filters) + " positions";
+        }
+    }
+    return layouts;
 }
 
 /** @brief Longest chain of wires leading to each node (0 for nodes fed by nothing). */
@@ -734,6 +758,8 @@ Validation GraphDocument::Validate(schema::TaskSchema const& task) const
         validation.valid = true;
         validation.actorShapes = Shapes(graphs.actor);
         validation.criticShapes = Shapes(graphs.critic);
+        validation.actorLayouts = Layouts(graphs.actor);
+        validation.criticLayouts = Layouts(graphs.critic);
     }
     catch (schema::SchemaError const& error)
     {

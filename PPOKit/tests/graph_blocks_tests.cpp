@@ -7,6 +7,8 @@
  *
  * Batches: a pass of several rows gives the outputs, the input gradients and the
  * accumulated parameter gradients of the same rows passed one by one, bit for bit.
+ *
+ * Convolution: outputs and gradients computed by hand on small lines, for every padding.
  */
 #include "ppokit/graph/blocks.hpp"
 
@@ -17,9 +19,11 @@
 #include <cstring>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <random>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
@@ -557,6 +561,214 @@ void PoolBatches()
     Check(same, "pooling: a batch of sets gives the outputs and gradients of its sets one by one");
 }
 
+/** @brief Whether a convolution is refused with a message containing `expected`. */
+template<typename Build>
+bool Refuses(Build const& build, char const* expected)
+{
+    try
+    {
+        build();
+    }
+    catch (std::invalid_argument const& error)
+    {
+        return std::string(error.what()).find(expected) != std::string::npos;
+    }
+    return false;
+}
+
+/** @brief One filter [1, 0, -1] with bias 0.5 over the line 1 2 3 4, without activation. */
+Conv1d EdgeFilter(std::size_t stride, ConvPadding padding)
+{
+    Conv1d conv(1, 4, 1, 3, stride, padding, Activation::Identity);
+    conv.Weights().value = {1.F, 0.F, -1.F};
+    conv.Biases().value = {0.5F};
+    return conv;
+}
+
+/** @brief The first `expected.size()` values of `values` are `expected`, exactly. */
+bool StartsWith(std::vector<float> const& values, std::vector<float> const& expected)
+{
+    return values.size() >= expected.size() && std::equal(expected.begin(), expected.end(), values.begin());
+}
+
+/** @brief Outputs and gradients of small convolutions, computed by hand: paddings, stride, channels, filters. */
+void Conv1dByHand()
+{
+    std::vector<float> const line{1.F, 2.F, 3.F, 4.F};
+    std::vector<float> const ones{1.F, 1.F, 1.F, 1.F};
+
+    Conv1d inside = EdgeFilter(1, ConvPadding::None);
+    Check(inside.Outputs() == 2 && StartsWith(inside.Forward(line.data()), {-1.5F, -1.5F}),
+        "conv1d: without padding the kernel stays inside the line");
+
+    // The line between zeros is 0 1 2 3 4 0.
+    Conv1d zero = EdgeFilter(1, ConvPadding::Zero);
+    Check(zero.Outputs() == 4 && StartsWith(zero.Forward(line.data()), {-1.5F, -1.5F, -1.5F, 3.5F}),
+        "conv1d: zero padding keeps the length and reads zeros beyond the ends");
+    Check(StartsWith(zero.Backward(ones.data()), {1.F, 0.F, 0.F, -1.F}),
+        "conv1d: zero padding gives no gradient to the zeros");
+    Check(StartsWith(zero.Weights().gradient, {6.F, 10.F, 9.F}) && zero.Biases().gradient[0] == 4.F,
+        "conv1d: weight and bias gradients of a zero-padded line");
+
+    // The line on a ring is 4 1 2 3 4 1.
+    Conv1d ring = EdgeFilter(1, ConvPadding::Circular);
+    Check(ring.Outputs() == 4 && StartsWith(ring.Forward(line.data()), {2.5F, -1.5F, -1.5F, 2.5F}),
+        "conv1d: circular padding reads the other end of the line");
+    Check(StartsWith(ring.Backward(ones.data()), {0.F, 0.F, 0.F, 0.F}),
+        "conv1d: on a ring every value is read once by each weight");
+    Check(StartsWith(ring.Weights().gradient, {10.F, 10.F, 10.F}),
+        "conv1d: weight gradients of a ring sum the whole line");
+
+    Conv1d strided = EdgeFilter(2, ConvPadding::Zero);
+    Check(strided.Outputs() == 2 && StartsWith(strided.Forward(line.data()), {-1.5F, -1.5F}),
+        "conv1d: a stride of 2 keeps one position out of two");
+    Check(StartsWith(strided.Backward(ones.data()), {0.F, 0.F, 0.F, -1.F}),
+        "conv1d: a stride of 2 gives each value the weights that read it");
+
+    // An even kernel pads after the line only: 1 2 3 4 0, or 1 2 3 4 1 on a ring.
+    Conv1d even(1, 4, 1, 2, 1, ConvPadding::Zero, Activation::Identity);
+    even.Weights().value = {1.F, 1.F};
+    Check(StartsWith(even.Forward(line.data()), {3.F, 5.F, 7.F, 4.F}), "conv1d: an even kernel pads after the line");
+    Conv1d evenRing(1, 4, 1, 2, 1, ConvPadding::Circular, Activation::Identity);
+    evenRing.Weights().value = {1.F, 1.F};
+    Check(StartsWith(evenRing.Forward(line.data()), {3.F, 5.F, 7.F, 5.F}),
+        "conv1d: an even kernel on a ring reads the first value after the last");
+
+    // Two channels 1 2 3 and 10 20 30; the first filter sums the first channel, the second differentiates the second.
+    Conv1d channels(2, 3, 2, 2, 1, ConvPadding::None, Activation::Identity);
+    channels.Weights().value = {1.F, 1.F, 0.F, 0.F, 0.F, 0.F, 1.F, -1.F};
+    channels.Biases().value = {0.F, 1.F};
+    std::vector<float> const twoLines{1.F, 2.F, 3.F, 10.F, 20.F, 30.F};
+    Check(channels.Inputs() == 6 && channels.Outputs() == 4
+            && StartsWith(channels.Forward(twoLines.data()), {3.F, 5.F, -9.F, -9.F}),
+        "conv1d: channels are read one after the other, filters written one after the other");
+
+    Check(ConvOutputLength(61, 5, 1, ConvPadding::Circular) == 61 && ConvOutputLength(61, 5, 1, ConvPadding::None) == 57
+            && ConvOutputLength(61, 3, 2, ConvPadding::Zero) == 31 && ConvPaddingBefore(4, ConvPadding::Zero) == 1
+            && ConvPaddingAfter(4, ConvPadding::Zero) == 2,
+        "conv1d: output lengths and padding sides");
+    Check(Refuses([]() { Conv1d conv(1, 4, 1, 5, 1, ConvPadding::Zero, Activation::Tanh); },
+              "a kernel of 5 is longer than the 4 position(s) of each channel"),
+        "conv1d: a kernel longer than the line is refused");
+    Check(Refuses([]() { Conv1d conv(1, 4, 0, 3, 1, ConvPadding::Zero, Activation::Tanh); }, "sizes must be positive")
+            && Refuses([]() { Conv1d conv(1, 4, 2, 3, 0, ConvPadding::Zero, Activation::Tanh); },
+                "sizes must be positive"),
+        "conv1d: no filter or no stride is refused");
+    Check(Refuses([]() {
+              Conv1d conv(std::numeric_limits<std::size_t>::max() / 2, 4, 4, 3, 1, ConvPadding::None, Activation::Tanh);
+          },
+              "overflow"),
+        "conv1d: sizes that overflow are refused");
+}
+
+/** @brief Input, weight and bias gradients of a convolution against finite differences. */
+void Conv1dGradients()
+{
+    constexpr std::size_t Channels = 2;
+    constexpr std::size_t Length = 7;
+    constexpr std::size_t Filters = 3;
+    std::mt19937 rng(61);
+    struct Variant final
+    {
+        std::size_t kernel;
+        std::size_t stride;
+        ConvPadding padding;
+        Activation activation;
+    };
+    for (Variant const& variant : {Variant{3, 1, ConvPadding::None, Activation::Tanh},
+             Variant{3, 1, ConvPadding::Zero, Activation::Tanh}, Variant{4, 1, ConvPadding::Circular, Activation::Tanh},
+             Variant{3, 2, ConvPadding::Circular, Activation::Identity},
+             Variant{5, 3, ConvPadding::Zero, Activation::Relu}, Variant{7, 1, ConvPadding::Circular, Activation::Tanh}})
+    {
+        Conv1d conv(Channels, Length, Filters, variant.kernel, variant.stride, variant.padding, variant.activation);
+        conv.Initialize(rng);
+        auto input = RandomVector(conv.Inputs(), rng);
+        auto const weights = RandomVector(conv.Outputs(), rng);
+        auto const loss = [&]() { return Weighted(conv.Forward(input.data()), weights); };
+        loss();
+        conv.Weights().ZeroGradient();
+        conv.Biases().ZeroGradient();
+        auto const inputGradient = conv.Backward(weights.data());
+        bool ok = true;
+        for (std::size_t index = 0; index < input.size(); ++index)
+        {
+            ok = ok && MatchesFiniteDifference(input[index], inputGradient[index], loss);
+        }
+        auto const weightGradient = conv.Weights().gradient;
+        for (std::size_t index = 0; index < weightGradient.size(); ++index)
+        {
+            ok = ok && MatchesFiniteDifference(conv.Weights().value[index], weightGradient[index], loss);
+        }
+        auto const biasGradient = conv.Biases().gradient;
+        for (std::size_t index = 0; index < biasGradient.size(); ++index)
+        {
+            ok = ok && MatchesFiniteDifference(conv.Biases().value[index], biasGradient[index], loss);
+        }
+        bool finite = true;
+        for (float const value : conv.Forward(input.data()))
+        {
+            finite = finite && std::isfinite(value);
+        }
+        Check(ok && finite, "conv1d: input, weight and bias gradients, for every padding and stride");
+    }
+}
+
+/** @brief A convolution of several rows is its rows one by one, for every padding and stride. */
+void Conv1dBatches()
+{
+    constexpr std::size_t Channels = 2;
+    constexpr std::size_t Length = 9;
+    constexpr std::size_t Filters = 3;
+    std::mt19937 rng(67);
+    bool same = true;
+    for (ConvPadding const padding : {ConvPadding::None, ConvPadding::Zero, ConvPadding::Circular})
+    {
+        for (std::size_t const stride : {std::size_t{1}, std::size_t{2}})
+        {
+            for (std::size_t const rows : {std::size_t{1}, std::size_t{3}, std::size_t{8}})
+            {
+                Conv1d batched(Channels, Length, Filters, 4, stride, padding, Activation::Tanh);
+                Conv1d single(Channels, Length, Filters, 4, stride, padding, Activation::Tanh);
+                std::mt19937 batchedSeed(13);
+                std::mt19937 singleSeed(13);
+                batched.Initialize(batchedSeed);
+                single.Initialize(singleSeed);
+                batched.Reserve(rows);
+                std::size_t const inputs = batched.Inputs();
+                std::size_t const outputs = batched.Outputs();
+                auto const input = RandomVector(rows * inputs, rng);
+                auto const gradient = RandomVector(rows * outputs, rng);
+                std::vector<float> const output = batched.Forward(input.data(), rows);
+                std::vector<float> const inputGradient = batched.Backward(gradient.data());
+                for (std::size_t row = 0; row < rows; ++row)
+                {
+                    same = same && SameBits(single.Forward(input.data() + row * inputs).data(), &output[row * outputs],
+                        outputs);
+                    same = same && SameBits(single.Backward(gradient.data() + row * outputs).data(),
+                        &inputGradient[row * inputs], inputs);
+                }
+                same = same && SameBits(batched.Weights().gradient, single.Weights().gradient)
+                    && SameBits(batched.Biases().gradient, single.Biases().gradient);
+            }
+        }
+    }
+    Check(same, "conv1d: a batch gives the outputs and gradients of its rows one by one, bit for bit");
+
+    Conv1d reserved(Channels, Length, Filters, 3, 1, ConvPadding::Zero, Activation::Tanh);
+    reserved.Reserve(2);
+    auto const input = RandomVector(3 * reserved.Inputs(), rng);
+    bool refused = false;
+    try
+    {
+        reserved.Forward(input.data(), 3);
+    }
+    catch (std::length_error const&)
+    {
+        refused = true;
+    }
+    Check(refused, "conv1d: a pass of more rows than reserved is refused");
+}
+
 } // namespace
 
 int main()
@@ -571,6 +783,9 @@ int main()
     EntityEncoderBatches();
     AttentionBatches();
     PoolBatches();
+    Conv1dByHand();
+    Conv1dGradients();
+    Conv1dBatches();
     if (failures != 0)
     {
         std::cerr << failures << " graph block check(s) failed\n";

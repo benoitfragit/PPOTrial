@@ -81,6 +81,7 @@ bit ; ce serait une option, jamais le comportement par défaut.
 | `entity_encoder` | `set[c, n]` | `set[c, width]` | `width`, `activation` ; mêmes poids pour chaque entité ; `encode_absent` (booléen, défaut faux) : encode aussi les entités absentes (sinon lignes nulles) |
 | `masked_attention` | `query: vector[d]`, `set: set[c, d]` (+ `keys: set[c, d]`) | `vector[d]` | `keys` (booléen, défaut faux) ; score `q·k/√d` (`k` = `keys` s'il existe, sinon l'entité), softmax sur les entités présentes, sortie = moyenne pondérée de `set`, zéro si l'ensemble est vide ; `mask_fill` (nombre fini) : le score d'une entité absente reçoit cette valeur en plus, et le softmax porte sur toutes les entités |
 | `masked_pool` | `set[c, n]` | `vector[n]` | `mode` : `mean` ou `max` ; zéro si l'ensemble est vide ; en cas d'égalité au max, le gradient est partagé ; `mask_fill` (`max` seulement) : une entité absente compte pour cette valeur (l'ensemble vide donne la valeur) |
+| `conv1d` | `vector[canaux × longueur]` | `vector[filters × longueur de sortie]` | `filters`, `kernel` ; `channels` (défaut 1), `stride` (défaut 1), `padding` (`none` par défaut, `zero`, `circular`), `activation` ; voir « Convolution » |
 
 `encode_absent` et `mask_fill` reproduisent les réseaux LibTorch qui masquaient par
 `masked_fill` (les agents rouges RLMission : −1e9) : sans aucune entité présente, la
@@ -132,6 +133,51 @@ Les attributs `keys`, `log_std: state` et `share` n'entrent dans l'identité
 du réseau (texte canonique) que lorsqu'ils sont utilisés : les réseaux et
 checkpoints existants gardent leur identité.
 
+## Convolution (`conv1d`)
+
+Un `conv1d` cherche le même motif local à toutes les positions d'une ligne :
+les distances d'un lidar, un profil, une courte histoire. Il n'y a pas de
+nouveau type de signal : le bloc lit un `vector` et dit comment le découper.
+
+- **Entrée** : `channels` lignes de même longueur, **l'une après l'autre**
+  (toutes les positions du canal 1, puis celles du canal 2…). La largeur de
+  l'entrée doit être un multiple de `channels`.
+- **Sortie** : les `filters` lignes de sortie, l'une après l'autre. Un
+  second `conv1d` branché derrière prend donc `channels` = les `filters` du
+  premier.
+- **`kernel`** : positions lues à la fois par un filtre (au plus la longueur
+  d'un canal). **`stride`** : pas entre deux sorties.
+- **`padding`** : ce que le filtre lit au-delà des deux bouts.
+  `none` : rien, la sortie perd `kernel - 1` positions. `zero` : des zéros,
+  `kernel - 1` en tout (la moitié arrondie par défaut avant, le reste
+  après). `circular` : l'autre bout de la ligne, pour un anneau comme un
+  lidar sur 360°. Avec `zero` et `circular`, un pas de 1 garde la longueur.
+- Longueur de sortie : `(longueur + padding - kernel) / stride + 1`
+  (division entière).
+- Poids `[filters × channels × kernel]` et biais `[filters]`, initialisés
+  comme une couche dense (uniforme ± 1/√(channels × kernel)).
+- `filters` et `kernel` sont obligatoires. Un `graph.json` qui n'écrit pas
+  `padding` vaut `none` ; la palette du studio, elle, propose `zero` (la
+  longueur est gardée) et écrit tous les réglages dans le fichier.
+
+```json
+"lidar":  { "type": "input", "from": "observation.lidar" },
+"scan":   { "type": "conv1d", "filters": 8, "kernel": 5, "padding": "circular", "activation": "tanh" },
+"deeper": { "type": "conv1d", "channels": 8, "filters": 8, "kernel": 3, "stride": 2, "padding": "circular" },
+"trunk":  { "type": "mlp", "layers": 2, "width": 64 }
+```
+
+Avec 61 distances : `scan` donne `vector[488]` (8 filtres × 61 positions),
+`deeper` `vector[248]` (8 × 31). Le studio affiche ce découpage sous le nœud
+et dans l'inspecteur (« 8 filters x 61 positions »).
+
+Les bords sont traités une fois par ligne, en la recopiant entre ses marges :
+les boucles de calcul parcourent ensuite des positions contiguës, sans test.
+Comme pour les autres blocs, un lot calcule ce que ses lignes calculent une
+par une, bit à bit, et une passe n'alloue rien. Les paramètres du bloc
+entrent dans l'identité du réseau ; les réseaux qui n'en ont pas gardent la
+leur.
+
 ## Critique qui partage des couches de l'acteur
 
 Un nœud `dense`, `mlp` ou `entity_encoder` du critique peut porter
@@ -173,7 +219,9 @@ Chaque erreur nomme le nœud et le port, comme pour les autres fichiers :
 - port inexistant, port d'entrée non relié ou relié deux fois ;
 - `vector` branché sur un port qui attend un `set`, et inversement ;
 - dimensions incompatibles (`masked_attention` : requête et entités de
-  même largeur ; tête de la bonne taille pour les actions de `task.json`) ;
+  même largeur ; tête de la bonne taille pour les actions de `task.json` ;
+  `conv1d` : entrée multiple de `channels`, `kernel` au plus long comme un
+  canal) ;
 - cycle ;
 - nœud dont la sortie n'est utilisée par personne.
 
