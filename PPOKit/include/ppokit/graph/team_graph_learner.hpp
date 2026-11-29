@@ -21,6 +21,13 @@
  * bool const updated = learner.Observe(observations, available, rewards, end);
  * @endcode
  *
+ * Several environments stepped together (the constructor's `environments`): each holds its
+ * own team and its own episode, and the rollout keeps one row per environment, agent and
+ * step (environments x agentCapacity trajectories of teamSteps / environments steps), so an
+ * update trains on as many rows as with one environment. Act and Observe then take one
+ * buffer per environment, in environment order. Sampling draws in that order, and no
+ * advantage trace crosses two environments.
+ *
  * Every buffer is allocated at construction: a team step never allocates. Not thread-safe.
  */
 #pragma once
@@ -82,9 +89,11 @@ public:
      * @param features `capacity` rows of `width` values (the actor block of each row).
      * @param members, alive Of each row; alive implies member.
      * @param critics Receives `capacity` rows of the critic input; rows of non-members are zero.
+     * @param first Row of `members` and `alive` that holds the team's first agent, when they
+     *        list the teams of several environments one after the other.
      */
     void Build(float const* features, std::vector<bool> const& members, std::vector<bool> const& alive,
-        float* critics)
+        float* critics, std::size_t first = 0)
     {
         std::fill(mean_.begin(), mean_.end(), 0.F);
         std::fill(maximum_.begin(), maximum_.end(), -std::numeric_limits<float>::infinity());
@@ -92,8 +101,8 @@ public:
         std::size_t memberCount = 0;
         for (std::size_t agent = 0; agent < capacity_; ++agent)
         {
-            memberCount += members[agent] ? 1 : 0;
-            if (!alive[agent])
+            memberCount += members[first + agent] ? 1 : 0;
+            if (!alive[first + agent])
             {
                 continue;
             }
@@ -111,7 +120,7 @@ public:
         std::fill(critics, critics + capacity_ * criticSize_, 0.F);
         for (std::size_t agent = 0; agent < capacity_; ++agent)
         {
-            if (!members[agent])
+            if (!members[first + agent])
             {
                 continue;
             }
@@ -120,7 +129,7 @@ public:
             for (std::size_t feature = 0; feature < width_; ++feature)
             {
                 // A destroyed member's own block stays zero: that is how the critic sees its death.
-                if (alive[agent])
+                if (alive[first + agent])
                 {
                     critic[ownOffset_ + feature] = row[feature];
                 }
@@ -160,26 +169,29 @@ class TeamGraphLearner final
 public:
     /**
      * @param settings Learner settings (train.json); its seed seeds the weights and sampling.
-     * @param teamSteps Team steps collected per update.
-     * @throws std::invalid_argument for a task that is not a team task, or graphs without
-     *         a "team_critic" section.
+     * @param teamSteps Team steps collected per update, all environments together.
+     * @param environments Environments stepped together (1: a single environment).
+     * @throws std::invalid_argument for a task that is not a team task, graphs without
+     *         a "team_critic" section, or team steps that the environments do not share equally.
      */
     TeamGraphLearner(schema::TaskSchema const& task, schema::BlockGraphSchema const& graphs,
-        core::PpoSettings const& settings, std::size_t teamSteps)
-        : capacity_(RequireTeam(task, graphs)), observationSize_(task.observation.size),
+        core::PpoSettings const& settings, std::size_t teamSteps, std::size_t environments = 1)
+        : capacity_(RequireTeam(task, graphs)), environments_(RequireEnvironments(teamSteps, environments)),
+          rows_(capacity_ * environments_), observationSize_(task.observation.size),
           criticSize_(task.critic->size), actionSize_(task.actionSize), seed_(settings.seed),
           models_(schema::BuildGraph(graphs.actor), schema::BuildGraph(graphs.critic),
               schema::MakeInputSlices(graphs.actor, "actor", task), schema::MakeCriticInputSlices(graphs.critic, task),
               settings, observationSize_, criticSize_, actionSize_, schema::MakeActionHeads(task)),
           random_(settings.seed),
-          trainer_(models_, random_, capacity_, teamSteps, TeamSettingsOf(settings), models_.Heads()),
+          trainer_(models_, random_, rows_, teamSteps / environments_, TeamSettingsOf(settings), models_.Heads()),
           critics_(*graphs.teamCritic, *task.critic, capacity_),
           featureNode_(models_.Actor().Find(graphs.teamCritic->features)), featureWidth_(graphs.teamCritic->width),
-          members_(capacity_, false), alive_(capacity_, false), presence_(capacity_),
-          observationRows_(capacity_, nullptr), criticRows_(capacity_, nullptr),
-          means_(capacity_ * models_.OutputSize()),
-          features_(capacity_ * featureWidth_), criticValues_(capacity_ * criticSize_),
-          rewards_(capacity_), ends_(capacity_)
+          members_(rows_, false), alive_(rows_, false), presence_(rows_),
+          observationRows_(rows_, nullptr), criticRows_(rows_, nullptr),
+          means_(rows_ * models_.OutputSize()),
+          features_(rows_ * featureWidth_), criticValues_(rows_ * criticSize_),
+          rewards_(rows_), ends_(rows_), actions_(environments_ == 1 ? 0 : rows_ * actionSize_),
+          episodeStarts_(environments_, true)
     {
     }
 
@@ -190,11 +202,18 @@ public:
     TeamGraphLearner& operator=(TeamGraphLearner&&) = delete;
 
     std::uint64_t Updates() const noexcept { return updates_; }
+    /** @brief Environments stepped together. */
+    std::size_t Environments() const noexcept { return environments_; }
     runtime::TeamUpdateStatistics const& LastUpdate() const noexcept { return trainer_.LastUpdate(); }
     runtime::TeamPpoSettings const& Settings() const noexcept { return trainer_.Settings(); }
     TeamGraphModels& Models() noexcept { return models_; }
     /** @brief True between two rollouts: nothing collected, nothing pending (save, evaluate). */
     bool AtUpdateBoundary() const noexcept { return trainer_.AtUpdateBoundary(); }
+    /**
+     * @brief Rows of the rollout being collected, for diagnostics and tests: one stream per
+     *        environment and agent (stream = environment x agentCapacity + agent).
+     */
+    runtime::TeamRollout<float> const& Rollout() const noexcept { return trainer_.RolloutRows(); }
 
     /**
      * @brief Actions of the agents of the episode, sampled (and recorded) or their means.
@@ -202,28 +221,43 @@ public:
      * @param available Of each row: an agent that acts now.
      * @param actions Receives agentCapacity rows; rows of agents that do not act are zero.
      * @param deterministic True for the means, nothing recorded (between two rollouts only).
+     * @throws std::logic_error for a learner of several environments (see the other Act).
      */
     void Act(float const* observations, std::uint8_t const* available, float* actions, bool deterministic)
+    {
+        RequireSingleEnvironment();
+        Act(&observations, &available, &actions, deterministic);
+    }
+
+    /**
+     * @brief Actions of the agents of every environment's episode.
+     * @param observations, available, actions One buffer per environment, in environment order,
+     *        each as the single-environment Act takes it.
+     */
+    void Act(float const* const* observations, std::uint8_t const* const* available, float* const* actions,
+        bool deterministic)
     {
         if (deterministic)
         {
             ActMeans(observations, available, actions);
             return;
         }
-        if (episodeStarts_)
+        for (std::size_t environment = 0; environment < environments_; ++environment)
         {
-            BeginEpisode(available);
+            if (episodeStarts_[environment])
+            {
+                BeginEpisode(environment, available[environment]);
+            }
+            ReadTeam(environment, observations[environment], available[environment]);
         }
-        ReadTeam(observations, available);
-        models_.ActorMeansAndFeatures(observationRows_.data(), capacity_, means_.data(), featureNode_, featureWidth_,
-            features_.data());
-        critics_.Build(features_.data(), members_, alive_, criticValues_.data());
-        for (std::size_t agent = 0; agent < capacity_; ++agent)
+        BuildCritics();
+        for (std::size_t row = 0; row < rows_; ++row)
         {
-            presence_[agent] = PresenceOf(agent);
+            presence_[row] = PresenceOf(row);
         }
         trainer_.ChooseActionsFromMeans(observationRows_.data(), means_.data(), criticRows_.data(), presence_.data(),
-            actions);
+            ActionStorage(actions));
+        DeliverActions(actions);
     }
 
     /**
@@ -232,41 +266,53 @@ public:
      * @param rewards Each row's reward (agentCapacity values; ignored for absent rows).
      * @param end The team's episode end.
      * @return True when an update was made.
+     * @throws std::logic_error for a learner of several environments (see the other Observe).
      */
     bool Observe(float const* observations, std::uint8_t const* available, double const* rewards,
         runtime::StepEnd end)
     {
-        ReadTeam(observations, available);
-        models_.ActorMeansAndFeatures(observationRows_.data(), capacity_, means_.data(), featureNode_, featureWidth_,
-            features_.data());
-        critics_.Build(features_.data(), members_, alive_, criticValues_.data());
-        for (std::size_t agent = 0; agent < capacity_; ++agent)
+        RequireSingleEnvironment();
+        return Observe(&observations, &available, &rewards, &end);
+    }
+
+    /**
+     * @brief Records the step every environment made after the sampled actions.
+     * @param observations, available, rewards One buffer per environment, in environment order.
+     * @param ends The episode end of each environment's team.
+     * @return True when an update was made.
+     */
+    bool Observe(float const* const* observations, std::uint8_t const* const* available,
+        double const* const* rewards, runtime::StepEnd const* ends)
+    {
+        for (std::size_t environment = 0; environment < environments_; ++environment)
         {
-            float const reward = static_cast<float>(rewards[agent]);
-            if (members_[agent] && !std::isfinite(reward))
-            {
-                throw std::invalid_argument("PPOKit team learner: non-finite reward for agent " + std::to_string(agent));
-            }
-            rewards_[agent] = members_[agent] ? reward : 0.F;
-            ends_[agent] = end;
+            ReadTeam(environment, observations[environment], available[environment]);
+        }
+        BuildCritics();
+        for (std::size_t environment = 0; environment < environments_; ++environment)
+        {
+            ReadRewards(environment, rewards[environment], ends[environment]);
         }
         bool const updated = trainer_.Observe(criticRows_.data(), rewards_.data(), ends_.data());
-        episodeStarts_ = runtime::EndsEpisode(end);
+        for (std::size_t environment = 0; environment < environments_; ++environment)
+        {
+            episodeStarts_[environment] = runtime::EndsEpisode(ends[environment]);
+        }
         updates_ += updated ? 1 : 0;
         return updated;
     }
 
     /**
-     * @brief Forgets the episode in progress: the host reset its simulation between two
+     * @brief Forgets the episodes in progress: the host reset its simulations between two
      *        rollouts (a curriculum stage). The agents present at the next Act are the members
-     *        of a new episode, which may be another team.
+     *        of new episodes, which may be other teams.
      * @throws std::logic_error during a rollout: the steps already collected would then join
      *         two episodes without an end between them.
      */
     void RestartEpisode()
     {
         RequireBoundary("restart an episode");
-        episodeStarts_ = true;
+        std::fill(episodeStarts_.begin(), episodeStarts_.end(), true);
     }
 
     /** @brief Writes the training state (resumable): networks, both Adams, generator, updates. */
@@ -311,58 +357,152 @@ private:
         return task.maximumAgents;
     }
 
-    /** @brief The members of the episode are the agents present at its first step. */
-    void BeginEpisode(std::uint8_t const* available)
+    /** @brief The environments share the team steps of a rollout equally. */
+    static std::size_t RequireEnvironments(std::size_t teamSteps, std::size_t environments)
     {
-        for (std::size_t agent = 0; agent < capacity_; ++agent)
+        if (environments == 0 || teamSteps % environments != 0)
         {
-            members_[agent] = available[agent] != 0;
+            throw std::invalid_argument("PPOKit team learner: " + std::to_string(teamSteps)
+                + " team steps per update do not split equally between " + std::to_string(environments)
+                + " environments");
         }
-        if (std::find(members_.begin(), members_.end(), true) == members_.end())
-        {
-            throw std::invalid_argument("PPOKit team learner: an episode starts without any agent");
-        }
-        episodeStarts_ = false;
+        return environments;
     }
 
-    /** @brief Row pointers and the living members; an agent cannot join a running episode. */
-    void ReadTeam(float const* observations, std::uint8_t const* available)
+    void RequireSingleEnvironment() const
     {
+        if (environments_ != 1)
+        {
+            throw std::logic_error("PPOKit team learner: " + std::to_string(environments_)
+                + " environments step together; give one buffer per environment");
+        }
+    }
+
+    /** @brief " of environment e" when several environments step together, for error messages. */
+    std::string EnvironmentName(std::size_t environment) const
+    {
+        return environments_ == 1 ? std::string() : " of environment " + std::to_string(environment);
+    }
+
+    /** @brief The members of an environment's episode are the agents present at its first step. */
+    void BeginEpisode(std::size_t environment, std::uint8_t const* available)
+    {
+        std::size_t const first = environment * capacity_;
+        bool anyMember = false;
         for (std::size_t agent = 0; agent < capacity_; ++agent)
         {
+            members_[first + agent] = available[agent] != 0;
+            anyMember = anyMember || available[agent] != 0;
+        }
+        if (!anyMember)
+        {
+            throw std::invalid_argument(
+                "PPOKit team learner: an episode" + EnvironmentName(environment) + " starts without any agent");
+        }
+        episodeStarts_[environment] = false;
+    }
+
+    /** @brief Row pointers and the living members of one environment; an agent cannot join a running episode. */
+    void ReadTeam(std::size_t environment, float const* observations, std::uint8_t const* available)
+    {
+        std::size_t const first = environment * capacity_;
+        for (std::size_t agent = 0; agent < capacity_; ++agent)
+        {
+            std::size_t const row = first + agent;
             bool const present = available[agent] != 0;
-            if (present && !members_[agent])
+            if (present && !members_[row])
             {
                 throw std::invalid_argument("PPOKit team learner: agent " + std::to_string(agent)
+                    + EnvironmentName(environment)
                     + " appeared during an episode (the team is fixed at the episode's first step)");
             }
-            alive_[agent] = present;
-            observationRows_[agent] = members_[agent] ? observations + agent * observationSize_ : nullptr;
-            criticRows_[agent] = criticValues_.data() + agent * criticSize_;
+            alive_[row] = present;
+            observationRows_[row] = members_[row] ? observations + agent * observationSize_ : nullptr;
+            criticRows_[row] = criticValues_.data() + row * criticSize_;
         }
     }
 
-    runtime::AgentPresence PresenceOf(std::size_t agent) const noexcept
+    /** @brief Actor outputs of every row read by ReadTeam, then the critic input of each environment's team. */
+    void BuildCritics()
     {
-        if (!members_[agent])
+        models_.ActorMeansAndFeatures(observationRows_.data(), rows_, means_.data(), featureNode_, featureWidth_,
+            features_.data());
+        for (std::size_t environment = 0; environment < environments_; ++environment)
+        {
+            std::size_t const first = environment * capacity_;
+            critics_.Build(features_.data() + first * featureWidth_, members_, alive_,
+                criticValues_.data() + first * criticSize_, first);
+        }
+    }
+
+    /** @brief Rewards and episode end of one environment's rows, as the trainer takes them. */
+    void ReadRewards(std::size_t environment, double const* rewards, runtime::StepEnd end)
+    {
+        std::size_t const first = environment * capacity_;
+        for (std::size_t agent = 0; agent < capacity_; ++agent)
+        {
+            std::size_t const row = first + agent;
+            float const reward = static_cast<float>(rewards[agent]);
+            if (members_[row] && !std::isfinite(reward))
+            {
+                throw std::invalid_argument("PPOKit team learner: non-finite reward for agent "
+                    + std::to_string(agent) + EnvironmentName(environment));
+            }
+            rewards_[row] = members_[row] ? reward : 0.F;
+            ends_[row] = end;
+        }
+    }
+
+    runtime::AgentPresence PresenceOf(std::size_t row) const noexcept
+    {
+        if (!members_[row])
         {
             return runtime::AgentPresence::Absent;
         }
-        return alive_[agent] ? runtime::AgentPresence::Active : runtime::AgentPresence::Destroyed;
+        return alive_[row] ? runtime::AgentPresence::Active : runtime::AgentPresence::Destroyed;
+    }
+
+    /**
+     * @brief Where the trainer writes the actions of every row: the caller's buffer of a single
+     *        environment, or the learner's own rows, delivered afterwards (DeliverActions).
+     */
+    float* ActionStorage(float* const* actions) noexcept
+    {
+        return environments_ == 1 ? actions[0] : actions_.data();
+    }
+
+    /** @brief Copies each environment's rows of actions into its buffer; nothing to do for a single one. */
+    void DeliverActions(float* const* actions) const noexcept
+    {
+        if (environments_ == 1)
+        {
+            return;
+        }
+        std::size_t const teamValues = capacity_ * actionSize_;
+        for (std::size_t environment = 0; environment < environments_; ++environment)
+        {
+            std::copy_n(actions_.data() + environment * teamValues, teamValues, actions[environment]);
+        }
     }
 
     /** @brief Means of the available agents, zero elsewhere; nothing recorded or drawn. */
-    void ActMeans(float const* observations, std::uint8_t const* available, float* actions)
+    void ActMeans(float const* const* observations, std::uint8_t const* const* available, float* const* actions)
     {
         if (!trainer_.AtUpdateBoundary())
         {
             throw std::logic_error("PPOKit team learner: deterministic actions only between two rollouts");
         }
-        for (std::size_t agent = 0; agent < capacity_; ++agent)
+        for (std::size_t environment = 0; environment < environments_; ++environment)
         {
-            observationRows_[agent] = available[agent] != 0 ? observations + agent * observationSize_ : nullptr;
+            for (std::size_t agent = 0; agent < capacity_; ++agent)
+            {
+                observationRows_[environment * capacity_ + agent] = available[environment][agent] != 0
+                    ? observations[environment] + agent * observationSize_
+                    : nullptr;
+            }
         }
-        trainer_.ChooseDeterministicActions(observationRows_.data(), actions);
+        trainer_.ChooseDeterministicActions(observationRows_.data(), ActionStorage(actions));
+        DeliverActions(actions);
     }
 
     void RequireBoundary(char const* operation) const
@@ -442,6 +582,9 @@ private:
     }
 
     std::size_t capacity_;
+    std::size_t environments_;
+    /** @brief Rows of every buffer: environments x capacity, the rows of one environment together. */
+    std::size_t rows_;
     std::size_t observationSize_;
     std::size_t criticSize_;
     std::size_t actionSize_;
@@ -462,8 +605,11 @@ private:
     std::vector<float> criticValues_;
     std::vector<float> rewards_;
     std::vector<runtime::StepEnd> ends_;
+    /** @brief Actions of every row when several environments step together (empty for one). */
+    std::vector<float> actions_;
+    /** @brief Per environment: its next Act opens an episode. */
+    std::vector<bool> episodeStarts_;
     std::uint64_t updates_ = 0;
-    bool episodeStarts_ = true;
 };
 
 } // namespace ppokit::graph

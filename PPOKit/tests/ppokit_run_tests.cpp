@@ -2,8 +2,10 @@
  * @file PPOKit/tests/ppokit_run_tests.cpp
  * @brief ppokit-run on a project made of the reach environment DLL and the reach network
  *        DLL: it trains, resumes, plays, and calls the observers of network.json with the
- *        world state after every step.
+ *        world state after every step. Several environments stepped together give the same
+ *        run on any number of threads.
  */
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1296,6 +1298,488 @@ void TeamCurriculumChangesTheTeam(fs::path const& root)
         "a team goes on training after a promotion by evaluation changed its size: " + byEvaluation.output);
 }
 
+/** @brief The reach project of MakeProject, collecting from `environments` environments of `library`. */
+fs::path MakeEnvironmentsProject(fs::path const& folder, std::size_t environments,
+    std::string const& library = PPOKIT_REACH_ENVIRONMENT)
+{
+    fs::path const project = MakeProject(folder, 100.0);
+    Json training = ReadJson(project / "training.json");
+    training["ppo"]["environments"] = environments;
+    WriteJson(project / "training.json", training);
+    Json manifest = ReadJson(project / "project.json");
+    manifest["libraries"]["environment"] = library;
+    WriteJson(project / "project.json", manifest);
+    return project;
+}
+
+/** @brief A checkpoint without what differs from one run to the next: the creation time of its header. */
+std::string CheckpointWithoutDate(fs::path const& path)
+{
+    auto header = ppokit::artifacts::ReadArtifactHeader(path);
+    header.created.clear();
+    return ppokit::artifacts::HeaderLine(header) + CheckpointBody(path);
+}
+
+/** @brief The events of a run journal without their wall-clock time. */
+std::vector<std::string> JournalEvents(fs::path const& project)
+{
+    std::ifstream journal(project / "checkpoints" / "metrics.jsonl");
+    std::vector<std::string> events;
+    for (std::string line; std::getline(journal, line);)
+    {
+        Json event = Json::parse(line);
+        event.erase("elapsed_s");
+        events.push_back(event.dump());
+    }
+    return events;
+}
+
+/**
+ * @brief Whether two training runs produced the same thing: learner and policy (weights,
+ *        optimizers, generator, update count), published state and reward weights, journal.
+ */
+bool SameRun(fs::path const& first, fs::path const& second)
+{
+    for (char const* file : {"latest.ppokit", "policy.ppokit"})
+    {
+        if (CheckpointWithoutDate(first / "checkpoints" / file) != CheckpointWithoutDate(second / "checkpoints" / file))
+            return false;
+    }
+    Json const published = ReadJson(first / "checkpoints" / "generation.json");
+    Json const other = ReadJson(second / "checkpoints" / "generation.json");
+    return published.at("state") == other.at("state") && published.at("reward_weights") == other.at("reward_weights")
+        && published.at("update") == other.at("update") && JournalEvents(first) == JournalEvents(second);
+}
+
+/** @brief The trained episodes each environment of the published state counts (the reach test environment's state). */
+std::vector<unsigned long long> PublishedEpisodes(fs::path const& project)
+{
+    Json const state = PublishedState(project);
+    std::vector<unsigned long long> episodes{std::stoull(state.at("environment").get<std::string>())};
+    if (state.contains("other_environments"))
+    {
+        for (Json const& other : state.at("other_environments"))
+            episodes.push_back(std::stoull(other.get<std::string>()));
+    }
+    return episodes;
+}
+
+/**
+ * @brief Several environments stepped together: the threads change nothing, an environment
+ *        library that does not declare parallel instances takes turns, and a rollout the
+ *        environments cannot share equally is refused before anything runs.
+ */
+void SeveralEnvironmentsThreads(fs::path const& root)
+{
+    fs::path const oneThread = MakeEnvironmentsProject(root / "environments-1-thread", 4);
+    fs::path const threads = MakeEnvironmentsProject(root / "environments-3-threads", 4);
+    fs::path const serial =
+        MakeEnvironmentsProject(root / "environments-serial", 4, PPOKIT_REACH_SERIAL_ENVIRONMENT);
+    Outcome const first = Run("train --updates 6 --fresh --threads 1 --project \"" + oneThread.string() + "\"");
+    Outcome const second = Run("train --updates 6 --fresh --threads 3 --project \"" + threads.string() + "\"");
+    Outcome const third = Run("train --updates 6 --fresh --threads 3 --project \"" + serial.string() + "\"");
+    Check(first.code == 0 && Contains(first.output, "Collecting from 4 environments on 1 thread.")
+            && Contains(first.output, "update 6/6"),
+        "four environments on one thread train: " + first.output);
+    Check(second.code == 0 && Contains(second.output, "Collecting from 4 environments on 3 threads."),
+        "four environments on three threads train: " + second.output);
+    Check(third.code == 0 && Contains(third.output, "Collecting from 4 environments on 1 thread.")
+            && Contains(third.output, "does not declare parallel instances"),
+        "environments that do not declare parallel instances step one after the other: " + third.output);
+    if (first.code != 0 || second.code != 0 || third.code != 0) return;
+    Check(SameRun(oneThread, threads), "the number of threads changes no weight, state or journal value");
+    Check(SameRun(oneThread, serial), "environments that take turns give the same run as on threads");
+    auto const log = ppokit::runtime::LoadRunLog(oneThread / "checkpoints" / "metrics.jsonl");
+    bool journaled = false;
+    for (auto const& [name, value] : log.header.settings)
+    {
+        journaled = journaled || (name == "environments" && value == 4.0);
+    }
+    Check(journaled && log.updates.size() == 6 && log.updates.front().rewards.steps == 512,
+        "the journal says how many environments collected, and an update still has the rollout's steps");
+    auto const episodes = PublishedEpisodes(oneThread);
+    Check(episodes.size() == 4 && std::all_of(episodes.begin(), episodes.end(), [](auto count) { return count > 0; }),
+        "the published state keeps the training state of every environment");
+
+    // "auto" needs no option: it times the first steps and takes threads only when they pay.
+    // (A machine of one processor has nothing to choose: one thread from the start.)
+    fs::path const automatic = MakeEnvironmentsProject(root / "environments-auto", 4);
+    Outcome const fourth = Run("train --updates 6 --fresh --threads auto --project \"" + automatic.string() + "\"");
+    Check(fourth.code == 0 && SameRun(oneThread, automatic), "--threads auto gives the same run: " + fourth.output);
+    bool const oneProcessor = Contains(fourth.output, "Collecting from 4 environments on 1 thread.\n");
+    Check(oneProcessor || Contains(fourth.output, "Collection stays on one thread"),
+        "steps that cost next to nothing stay on one thread: " + fourth.output);
+    fs::path const slow = MakeEnvironmentsProject(root / "environments-auto-slow", 4);
+    fs::path const slowOneThread = MakeEnvironmentsProject(root / "environments-slow-1-thread", 4);
+    for (fs::path const& project : {slow, slowOneThread}) std::ofstream(project / "slow-step.fixture") << "";
+    Outcome const fifth = Run("train --updates 2 --fresh --project \"" + slow.string() + "\"");
+    Outcome const sixth = Run("train --updates 2 --fresh --threads 1 --project \"" + slowOneThread.string() + "\"");
+    Check(fifth.code == 0 && (oneProcessor || Contains(fifth.output, "Collection goes on on ")),
+        "steps that cost enough take the threads after the first ones: " + fifth.output);
+    Check(sixth.code == 0 && SameRun(slow, slowOneThread),
+        "taking the threads during the run changes nothing in it: " + fifth.output);
+    Check(Run("play --threads 2 --project \"" + automatic.string() + "\"").code == 2,
+        "--threads is a training option");
+
+    fs::path const uneven = MakeEnvironmentsProject(root / "environments-uneven", 3);
+    Outcome const refused = Run("train --updates 1 --fresh --project \"" + uneven.string() + "\"");
+    Check(refused.code == 1 && Contains(refused.output, "3 environments cannot share 512 rollout steps equally")
+            && Contains(refused.output, "rollout_steps 510 or 513")
+            && !fs::exists(uneven / "checkpoints" / "latest.ppokit"),
+        "a rollout the environments cannot share equally is refused with the nearest ones: " + refused.output);
+}
+
+/** @brief A run of one environment writes what it always did: no trace of several environments. */
+void OneEnvironmentIsUnchanged(fs::path const& root)
+{
+    fs::path const implicit = MakeProject(root / "environments-implicit", 100.0);
+    fs::path const explicitOne = MakeEnvironmentsProject(root / "environments-explicit-one", 1);
+    Outcome const first = Run("train --updates 4 --fresh --project \"" + implicit.string() + "\"");
+    Outcome const second = Run("train --updates 4 --fresh --threads 4 --project \"" + explicitOne.string() + "\"");
+    Check(first.code == 0 && second.code == 0 && !Contains(first.output, "Collecting from")
+            && !Contains(second.output, "Collecting from"),
+        "one environment says nothing of threads: " + second.output);
+    if (first.code != 0 || second.code != 0) return;
+    Check(SameRun(implicit, explicitOne),
+        "\"environments\": 1 is the run without the setting, whatever --threads says");
+    Check(!PublishedState(implicit).contains("other_environments"),
+        "the published state of one environment has no other environment");
+    auto const log = ppokit::runtime::LoadRunLog(implicit / "checkpoints" / "metrics.jsonl");
+    bool journaled = false;
+    for (auto const& setting : log.header.settings) journaled = journaled || setting.first == "environments";
+    Check(!journaled, "the journal of one environment has the settings it always had");
+}
+
+/**
+ * @brief Resuming with several environments: each one gets its state back; a checkpoint of
+ *        a single environment gives it to the first, and the others start afresh; fewer
+ *        environments than saved drop the last ones.
+ */
+void SeveralEnvironmentsResume(fs::path const& root)
+{
+    fs::path const project = MakeEnvironmentsProject(root / "environments-resume", 1);
+    std::string const at = " --project \"" + project.string() + "\"";
+    auto const setEnvironments = [&project](std::size_t environments) {
+        Json training = ReadJson(project / "training.json");
+        training["ppo"]["environments"] = environments;
+        WriteJson(project / "training.json", training);
+    };
+    Check(Run("train --updates 2 --fresh" + at).code == 0, "a run of one environment trains");
+    auto const single = PublishedEpisodes(project);
+    setEnvironments(4);
+    // What the journal's header says of the environments (0: nothing, a run of one).
+    auto const journaled = [&project] {
+        double environments = 0.0;
+        auto const log = ppokit::runtime::LoadRunLog(project / "checkpoints" / "metrics.jsonl");
+        for (auto const& [name, value] : log.header.settings)
+        {
+            if (name == "environments") environments = value;
+        }
+        return environments;
+    };
+    Check(journaled() == 0.0, "the journal of one environment does not mention environments");
+    Outcome const widened = Run("train --updates 2" + at);
+    auto const four = PublishedEpisodes(project);
+    Check(journaled() == 4.0
+            && ppokit::runtime::LoadRunLog(project / "checkpoints" / "metrics.jsonl").updates.size() == 4,
+        "the resumed journal keeps its history and says how many environments now collect");
+    Check(widened.code == 0 && Contains(widened.output, "Resuming from") && single.size() == 1 && four.size() == 4
+            && four[0] > single[0] && four[1] < four[0] && four[1] > 0,
+        "a single-environment checkpoint resumes with four: the first continues its state, the others start theirs: "
+            + widened.output);
+    Outcome const continued = Run("train --updates 2" + at);
+    auto const later = PublishedEpisodes(project);
+    bool grew = continued.code == 0 && later.size() == 4;
+    for (std::size_t index = 0; grew && index < 4; ++index) grew = later[index] > four[index];
+    Check(grew && ppokit::artifacts::ReadArtifactHeader(project / "checkpoints" / "latest.ppokit").updates == 6,
+        "four environments resume each with its own state: " + continued.output);
+    setEnvironments(2);
+    Outcome const narrowed = Run("train --updates 1" + at);
+    auto const two = PublishedEpisodes(project);
+    Check(narrowed.code == 0 && two.size() == 2 && two[0] > later[0] && two[1] > later[1] && journaled() == 2.0,
+        "fewer environments keep the states of the first ones: " + narrowed.output);
+    setEnvironments(1);
+    Outcome const back = Run("train --updates 1" + at);
+    Check(back.code == 0 && !PublishedState(project).contains("other_environments")
+            && PublishedEpisodes(project)[0] > two[0] && journaled() == 0.0,
+        "back to one environment, the state is a single environment's again: " + back.output);
+}
+
+/** @brief An environment that fails during a step ends the run with its reason, on one thread or several. */
+void SeveralEnvironmentsFailure(fs::path const& root)
+{
+    for (char const* threads : {"1", "3"})
+    {
+        fs::path const project = MakeEnvironmentsProject(root / (std::string("environments-failure-") + threads), 4);
+        if (!(std::ofstream(project / "fail-step.fixture") << 5))
+            throw std::runtime_error("cannot write the failing step fixture");
+        Outcome const failed = Run(std::string("train --updates 2 --fresh --threads ") + threads + " --project \""
+            + project.string() + "\"");
+        Check(failed.code == 1 && Contains(failed.output, "the reach environment fails at step 5")
+                && !fs::exists(project / "checkpoints" / "latest.ppokit"),
+            std::string("a step that fails ends the run with its reason (threads ") + threads + "): " + failed.output);
+    }
+}
+
+/**
+ * @brief The curriculum with several environments. A promotion decided when an episode ends
+ *        reaches each other environment at the end of its own episode, and those episodes,
+ *        begun under the former stage, do not count for the new one.
+ */
+void SeveralEnvironmentsCurriculum(fs::path const& root)
+{
+    constexpr std::size_t FirstWindow = 5;
+    Json const stages = Json::array({
+        {{"name", "first"}, {"payload", Json::object()},
+            {"promotion", {{"source", "episode"}, {"metric", "reached"}, {"window", FirstWindow}, {"threshold", 0.0}}}},
+        {{"name", "second"}, {"payload", Json::object()},
+            {"promotion", {{"source", "episode"}, {"metric", "reached"}, {"window", 100000}, {"threshold", 1.0}}}}});
+    // Episodes of the journal, and those the second stage counted, for one and for four environments.
+    std::size_t counted[2] = {0, 0};
+    std::size_t completed[2] = {0, 0};
+    fs::path projects[2];
+    for (std::size_t index = 0; index < 2; ++index)
+    {
+        projects[index] = MakeEnvironmentsProject(root / (index == 0 ? "curriculum-one" : "curriculum-four"),
+            index == 0 ? 1 : 4);
+        WriteCurriculum(projects[index], stages);
+        Outcome const trained = Run("train --updates 4 --fresh --project \"" + projects[index].string() + "\"");
+        Check(trained.code == 0 && Contains(trained.output, "Promoted after 5 eligible episodes"),
+            "the episodes of the environments promote the stage: " + trained.output);
+        if (trained.code != 0) return;
+        Json const curriculum = PublishedCurriculum(projects[index]);
+        Check(curriculum.at("stage") == "second", "the second stage is the one in force");
+        counted[index] = curriculum.at("episodes").get<std::size_t>();
+        auto const log = ppokit::runtime::LoadRunLog(projects[index] / "checkpoints" / "metrics.jsonl");
+        for (auto const& update : log.updates)
+            completed[index] += update.rewards.episodes;
+    }
+    Check(counted[0] == completed[0] - FirstWindow,
+        "one environment: every episode after the promotion counts for the new stage");
+    // The three other environments were in an episode begun under the first stage: those do not count.
+    Check(counted[1] < completed[1] - FirstWindow && counted[1] + 3 >= completed[1] - FirstWindow,
+        "four environments: the episodes begun under the former stage do not count for the new one ("
+            + std::to_string(counted[1]) + " of " + std::to_string(completed[1]) + ")");
+    fs::path const threads = MakeEnvironmentsProject(root / "curriculum-four-threads", 4);
+    WriteCurriculum(threads, stages);
+    Outcome const again = Run("train --updates 4 --fresh --threads 3 --project \"" + threads.string() + "\"");
+    Check(again.code == 0 && SameRun(projects[1], threads),
+        "the curriculum advances the same way on several threads: " + again.output);
+}
+
+/**
+ * @brief The observers watch one environment and only watch: a run is the same with or
+ *        without them, and whichever environment the Studio chooses, even while paused.
+ */
+void SeveralEnvironmentsObservers(fs::path const& root)
+{
+    fs::path const watched = MakeEnvironmentsProject(root / "environments-watched", 4);
+    fs::path const unwatched = MakeEnvironmentsProject(root / "environments-unwatched", 4);
+    Json network = ReadJson(unwatched / "network.json");
+    network.erase("observers");
+    network.erase("components");
+    WriteJson(unwatched / "network.json", network);
+    Outcome const first = Run("train --updates 4 --fresh --project \"" + watched.string() + "\"");
+    Outcome const second = Run("train --updates 4 --fresh --project \"" + unwatched.string() + "\"");
+    Check(first.code == 0 && second.code == 0,
+        "runs with and without observers train: " + first.output + second.output);
+    if (first.code != 0 || second.code != 0) return;
+    Check(SameRun(watched, unwatched), "a run is the same with its observers attached or without any");
+
+    // The Studio chooses environment 2 while the run is paused at its first step, then lets it go on.
+    fs::path const chosen = MakeEnvironmentsProject(root / "environments-chosen", 4);
+    ppokit::ipc::Supervisor supervisor;
+    auto child = std::async(std::launch::async, [&] {
+        return Run("train --updates 4 --fresh --control " + supervisor.Endpoint() + " --project \"" + chosen.string()
+            + "\"");
+    });
+    Check(supervisor.Request(ppokit::ipc::Command::Pause), "pause can be queued before the run starts");
+    bool const paused = PollUntil(supervisor, [&] { return supervisor.LastState() == ppokit::ipc::State::Paused; });
+    Check(paused, "the run pauses before its first collection step");
+    auto const applied = [&supervisor](ppokit::ipc::Command command, ppokit::ipc::CommandState state) {
+        auto const result = supervisor.LastCommandResult();
+        return result && result->command == command && result->state == state;
+    };
+    bool const waited = PollUntil(supervisor, [&] {
+        return applied(ppokit::ipc::Command::Pause, ppokit::ipc::CommandState::Applied);
+    });
+    Check(waited && !supervisor.Request(ppokit::ipc::Command::Observe),
+        "Observe needs its environment: the plain request is refused");
+    Check(supervisor.Observe(9), "an Observe request is queued");
+    bool const rejected = PollUntil(supervisor, [&] {
+        return applied(ppokit::ipc::Command::Observe, ppokit::ipc::CommandState::Rejected);
+    });
+    Check(rejected && Contains(supervisor.LastCommandResult()->message, "4 environment(s)"),
+        "an environment the run does not have is refused with their number");
+    Check(supervisor.Observe(2), "another Observe request is queued");
+    bool const observed = PollUntil(supervisor, [&] {
+        return applied(ppokit::ipc::Command::Observe, ppokit::ipc::CommandState::Applied);
+    });
+    supervisor.Tick();
+    Check(observed && supervisor.LastState() == ppokit::ipc::State::Paused,
+        "choosing the watched environment is applied and leaves the run paused");
+    supervisor.Request(ppokit::ipc::Command::Resume);
+    Check(PollUntil(supervisor, [&] { return child.wait_for(std::chrono::seconds(0)) == std::future_status::ready; },
+              std::chrono::seconds(60)),
+        "the resumed run finishes");
+    Outcome const third = child.get();
+    Check(third.code == 0 && Contains(third.output, "The observers now watch environment 2."),
+        "the run follows the chosen environment: " + third.output);
+    if (third.code != 0) return;
+    // The journal of a supervised run says that it takes weight requests: the learner tells the rest.
+    bool sameLearner = true;
+    for (char const* file : {"latest.ppokit", "policy.ppokit"})
+    {
+        sameLearner = sameLearner && CheckpointWithoutDate(watched / "checkpoints" / file)
+                                         == CheckpointWithoutDate(chosen / "checkpoints" / file);
+    }
+    Check(sameLearner && ReadJson(watched / "checkpoints" / "generation.json").at("state")
+            == ReadJson(chosen / "checkpoints" / "generation.json").at("state"),
+        "watching another environment changes nothing in the training");
+}
+
+/**
+ * @brief Environments of a library that does not declare parallel instances may share state:
+ *        they are called in the same order whether observers watch one of them or not.
+ */
+void SeveralEnvironmentsTakeTurns(fs::path const& root)
+{
+    fs::path const watched =
+        MakeEnvironmentsProject(root / "environments-turns-watched", 2, PPOKIT_REACH_SERIAL_ENVIRONMENT);
+    fs::path const unwatched =
+        MakeEnvironmentsProject(root / "environments-turns-unwatched", 2, PPOKIT_REACH_SERIAL_ENVIRONMENT);
+    Json network = ReadJson(unwatched / "network.json");
+    network.erase("observers");
+    network.erase("components");
+    WriteJson(unwatched / "network.json", network);
+    auto const calls = [](fs::path const& project) {
+        std::ifstream file(project / "calls.txt");
+        return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    };
+    for (fs::path const& project : {watched, unwatched})
+    {
+        std::ofstream(project / "call-order.fixture") << "";
+        Outcome const run = Run("train --updates 2 --fresh --project \"" + project.string() + "\"");
+        Check(run.code == 0, "environments that take turns train: " + run.output);
+    }
+    std::string const order = calls(watched);
+    Check(order.rfind("0 step\n1 step\n0 begin\n1 begin\n", 0) == 0,
+        "environments that take turns all step, then all prepare their next step: " + order.substr(0, 60));
+    Check(!order.empty() && order == calls(unwatched),
+        "the order of their calls does not depend on the observers");
+}
+
+/** @brief A paused run of several environments stops cleanly and publishes every environment's state. */
+void SeveralEnvironmentsStop(fs::path const& root)
+{
+    fs::path const project = MakeEnvironmentsProject(root / "environments-stop", 4);
+    ppokit::ipc::Supervisor supervisor;
+    auto child = std::async(std::launch::async, [&] {
+        return Run("train --updates 100000 --fresh --threads 3 --control " + supervisor.Endpoint() + " --project \""
+            + project.string() + "\"");
+    });
+    // Let it collect and update for a while, then pause it between two steps and stop it.
+    bool const running = PollUntil(supervisor, [&] {
+        return supervisor.Connected() && supervisor.LastState() == ppokit::ipc::State::Running
+            && fs::exists(project / "checkpoints" / "generation.json");
+    }, std::chrono::seconds(60));
+    Check(running, "the run of four environments trains under supervision");
+    supervisor.Request(ppokit::ipc::Command::Pause);
+    bool const paused = PollUntil(supervisor, [&] { return supervisor.LastState() == ppokit::ipc::State::Paused; },
+        std::chrono::seconds(60));
+    Check(paused, "the run pauses between two steps of its environments");
+    supervisor.Request(ppokit::ipc::Command::Stop);
+    Check(PollUntil(supervisor, [&] { return child.wait_for(std::chrono::seconds(0)) == std::future_status::ready; },
+              std::chrono::seconds(60)),
+        "stop during pause ends the run");
+    Outcome const stopped = child.get();
+    Check(stopped.code == 0 && Contains(stopped.output, "Stopped on request at update"),
+        "a stopped run of several environments saves and exits: " + stopped.output);
+    if (stopped.code != 0) return;
+    auto const header = ppokit::artifacts::ReadArtifactHeader(project / "checkpoints" / "latest.ppokit");
+    Check(header.updates >= 1 && ReadJson(project / "checkpoints" / "generation.json").at("update") == header.updates
+            && PublishedEpisodes(project).size() == 4,
+        "the checkpoint of the stop is a complete update with the state of every environment");
+    Outcome const resumed = Run("train --updates 1 --project \"" + project.string() + "\"");
+    Check(resumed.code == 0 && Contains(resumed.output, "Resuming from"), "the stopped run resumes: " + resumed.output);
+}
+
+/** @brief The team_line task with a centralized critic, trained by the PPOKit graph networks (MAPPO). */
+fs::path MakeTeamGraphProject(fs::path const& folder, std::size_t environments)
+{
+    fs::create_directories(folder);
+    fs::path const fixture(PPOKIT_TEAM_LINE_GRAPH_PROJECT);
+    for (char const* file : {"task.json", "network.json"})
+        fs::copy_file(fixture / file, folder / file, fs::copy_options::overwrite_existing);
+    Json training = ReadJson(fixture / "training.json");
+    training["ppo"]["environments"] = environments;
+    WriteJson(folder / "training.json", training);
+    Json project;
+    project["schema"] = "ppokit.project/1";
+    project["name"] = "team_line_graph";
+    project["libraries"] = {{"environment", PPOKIT_TEAM_LINE_GRAPH_ENVIRONMENT}, {"network", PPOKIT_REACH_NETWORK}};
+    project["program"] = {{"executable", "ppokit-run"}, {"train", {"train", "--project", "{project}"}},
+        {"evaluate", {"eval", "--project", "{project}"}}, {"inference", {"play", "--project", "{project}"}}};
+    WriteJson(folder / "project.json", project);
+    return folder;
+}
+
+/**
+ * @brief A team (MAPPO, PPOKit graph networks) on several environments: the threads change
+ *        nothing; curriculum stages that change the team reach every environment between two
+ *        of its episodes; a network library of a single environment refuses several.
+ * @details The team_line environment refuses a step after a stage without a new episode: a
+ * stage given to an environment in the middle of an episode, or an environment left without
+ * its reset, fails the run.
+ */
+void TeamOnSeveralEnvironments(fs::path const& root)
+{
+    fs::path const oneThread = MakeTeamGraphProject(root / "team-environments-1-thread", 2);
+    fs::path const threads = MakeTeamGraphProject(root / "team-environments-2-threads", 2);
+    Outcome const first = Run("train --updates 6 --fresh --threads 1 --project \"" + oneThread.string() + "\"");
+    Outcome const second = Run("train --updates 6 --fresh --threads 2 --project \"" + threads.string() + "\"");
+    Check(first.code == 0 && second.code == 0
+            && Contains(second.output, "Collecting from 2 environments on 2 threads."),
+        "a team trains on two environments: " + first.output + second.output);
+    if (first.code != 0 || second.code != 0) return;
+    Check(SameRun(oneThread, threads), "a team's run does not depend on the number of threads");
+    auto const log = ppokit::runtime::LoadRunLog(oneThread / "checkpoints" / "metrics.jsonl");
+    Check(log.updates.size() == 6 && log.updates.front().rewards.steps > 0,
+        "the journal of a team on several environments has its updates");
+
+    // At an update: two agents, then one, then three, in both environments at once.
+    fs::path const budgeted = MakeTeamGraphProject(root / "team-environments-budget", 2);
+    Json const budget{{"source", "updates"}, {"updates", 2}};
+    WriteCurriculum(budgeted, Json::array({TeamStage("pair", 2, budget), TeamStage("solo", 1, budget),
+        TeamStage("trio", 3, budget)}));
+    Outcome const byBudget =
+        Run("train --until-curriculum --fresh --threads 2 --project \"" + budgeted.string() + "\"");
+    Check(byBudget.code == 0 && Contains(byBudget.output, "Active stage 'solo'")
+            && Contains(byBudget.output, "Active stage 'trio'")
+            && Contains(byBudget.output, "curriculum ended the training at update 6"),
+        "a team on two environments trains across stages of other team sizes: " + byBudget.output);
+
+    // When an episode ends: the other environment takes the new team at the end of its own episode.
+    fs::path const promoted = MakeTeamGraphProject(root / "team-environments-episodes", 2);
+    Json const episodes{{"source", "episode"}, {"metric", "reached"}, {"window", 3}, {"threshold", 0.0}};
+    Json const forever{{"source", "updates"}, {"updates", 100000}};
+    WriteCurriculum(promoted, Json::array({TeamStage("pair", 2, episodes), TeamStage("solo", 1, forever)}));
+    Outcome const byEpisodes = Run("train --updates 8 --fresh --threads 2 --project \"" + promoted.string() + "\"");
+    Check(byEpisodes.code == 0 && Contains(byEpisodes.output, "Promoted after 3 eligible episodes")
+            && PublishedCurriculum(promoted).at("stage") == "solo",
+        "a stage decided at the end of an episode reaches each environment between two of its episodes: "
+            + byEpisodes.output);
+
+    // The test team network (team_sdk.hpp) follows one environment.
+    fs::path const native = MakeTeamProject(root / "team-environments-native", 3);
+    WriteJson(native / "training.json",
+        Json{{"schema", "ppokit.train/1"}, {"ppo", {{"rollout_steps", 16}, {"environments", 2}}}});
+    Outcome const refused = Run("train --updates 1 --fresh --project \"" + native.string() + "\"");
+    Check(refused.code == 1 && Contains(refused.output, "asks for 2 environments")
+            && Contains(refused.output, "collects from 1") && !fs::exists(native / "checkpoints" / "latest.ppokit"),
+        "a network library of a single environment refuses several: " + refused.output);
+}
+
 /** @brief An explicit manifest keeps its checkpoints and journal separate from the default run. */
 void SeparateManifestRuns(fs::path const& root)
 {
@@ -1442,6 +1926,15 @@ int main()
         ActionKindChange(root);
         Team(root);
         TeamCurriculumChangesTheTeam(root);
+        OneEnvironmentIsUnchanged(root);
+        SeveralEnvironmentsThreads(root);
+        SeveralEnvironmentsResume(root);
+        SeveralEnvironmentsFailure(root);
+        SeveralEnvironmentsCurriculum(root);
+        SeveralEnvironmentsObservers(root);
+        SeveralEnvironmentsTakeTurns(root);
+        SeveralEnvironmentsStop(root);
+        TeamOnSeveralEnvironments(root);
         SeparateManifestRuns(root);
 
         fs::remove(project / "project.json");

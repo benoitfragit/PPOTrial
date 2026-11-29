@@ -101,6 +101,16 @@ public:
      */
     bool ChangeActionKind(std::string const& group, editor::ActionKind const& kind);
 
+    /**
+     * @brief Chooses the environment the viewer watches, for a training that steps several
+     *        together (the selector next to the viewer button does the same).
+     * @details The training is asked at the next poll and shows the environment from its next
+     * step. Ignored without such a training, or for an environment it does not have.
+     */
+    void WatchEnvironment(std::uint32_t environment) noexcept;
+    /** @brief Environment chosen for the viewer (0 until another is chosen). */
+    std::uint32_t WatchedEnvironment() const noexcept { return watchedEnvironment_; }
+
     std::string const& Status() const noexcept { return status_; }
     std::vector<std::string> const& ConsoleLines() const noexcept { return console_; }
     /** @brief Model the last evaluation or inference reported loading, if it did. */
@@ -126,6 +136,20 @@ private:
     void StopOrKill();
     /** @brief Stop the viewer independently, with a short forced-termination deadline. */
     void RequestViewerStop();
+    /**
+     * @brief Next to the viewer button, for a training that steps several environments: the
+     *        environment its observers (the viewer) watch.
+     */
+    void DrawWatchedEnvironment();
+    /**
+     * @brief Whether the training in progress has several environments to choose from, and
+     *        observers to show the chosen one to.
+     */
+    bool ChoosesWatchedEnvironment() const noexcept;
+    /** @brief Whether the project's network has observers (a Visualiseur): what a viewer shows. */
+    bool HasObservers() const;
+    /** @brief Asks the training to show the chosen environment, until it has taken the request. */
+    void SendWatchedEnvironment();
     void DrawNavigation();
     void DrawNavigationEntry(Section section, StudioIcon icon, char const* label, char const* help);
     /** @brief The section edits a file with unsaved changes. */
@@ -186,6 +210,13 @@ private:
     std::chrono::steady_clock::time_point stopAt_{};
     std::optional<std::chrono::steady_clock::time_point> savingAt_;
     bool viewerForRun_ = false;
+    /** @brief Environments the training in progress steps together (training.json "environments"). */
+    std::size_t runEnvironments_ = 1;
+    /** @brief Whether the training in progress has observers: without any, no environment is watched. */
+    bool runObserved_ = false;
+    /** @brief Environment chosen for the viewer, and the last one the training was asked to show. */
+    std::uint32_t watchedEnvironment_ = 0;
+    std::uint32_t requestedEnvironment_ = 0;
     std::unique_ptr<ipc::Supervisor> viewerControl_;
     std::optional<std::chrono::steady_clock::time_point> viewerStopAt_;
     bool escalated_ = false;

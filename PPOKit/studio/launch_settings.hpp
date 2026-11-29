@@ -27,6 +27,11 @@ struct LaunchSettings final
     PolicyChoice evaluation, inference;
     /** @brief Seconds a stopped training has to save its checkpoint before it is ended. */
     int stopTimeoutSeconds = 30;
+    /**
+     * @brief Threads that step the environments of a training (ppokit-run --threads); 0 for
+     *        automatic: as many as the environments and the processor allow, when they pay.
+     */
+    int collectionThreads = 0;
 
     /** @brief Apply only explicit choices, preserving manifest arguments unrelated to this launch. */
     std::vector<std::string> Arguments(schema::ProjectCommand command, std::vector<std::string> args) const;
@@ -44,5 +49,7 @@ struct LaunchSettings final
 private:
     /** @brief Choices that become ppokit-run arguments: training start, budget, policies. */
     void DrawRunnerOptions(schema::Project const& project, std::vector<schema::PolicyReference> const& references);
+    /** @brief The threads of a training's collection: automatic, or a number. */
+    void DrawCollectionThreads();
 };
 } // namespace ppokit::studio

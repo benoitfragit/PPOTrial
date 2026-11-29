@@ -182,6 +182,18 @@ void LaunchChoices()
     try { (void)choices.Arguments(Command::Evaluate, {"eval"}); }
     catch (std::runtime_error const&) { rejected = true; }
     Check(rejected, "an empty custom file cannot launch a different policy by accident");
+
+    // Collection threads: automatic leaves the command as it is, a number replaces the declared one.
+    studio::LaunchSettings threads;
+    std::vector<std::string> const declared{"train", "--threads", "8", "--save-every", "3"};
+    Check(threads.Arguments(Command::Train, declared) == declared && threads.collectionThreads == 0,
+        "automatic threads keep the project's command");
+    threads.collectionThreads = 2;
+    Check(threads.Arguments(Command::Train, declared)
+            == std::vector<std::string>{"train", "--save-every", "3", "--threads", "2"},
+        "an explicit number of threads replaces the declared one");
+    Check(threads.Arguments(Command::Inference, {"play"}) == std::vector<std::string>{"play"},
+        "the threads of a training do not reach evaluation or inference");
 }
 
 /** @brief Headless host exposing the launch button's position for interaction tests. */
@@ -233,6 +245,14 @@ void LaunchSettingsPanel(std::filesystem::path const& folder)
     Frame(host, &panel);
     Check(panel.find("Training start") != std::string::npos && panel.find("Graceful stop timeout") != std::string::npos,
         "a project run by ppokit-run chooses its start, its policies and its stop timeout here");
+    Check(panel.find("Collection threads") != std::string::npos && panel.find("Automatic") != std::string::npos
+            && panel.find("same result with any number") != std::string::npos,
+        "the threads of the collection are chosen here, with what they change");
+    host.settings.collectionThreads = 3;
+    Frame(host, &panel);
+    Check(panel.find("Threads") != std::string::npos && host.settings.collectionThreads == 3,
+        "an explicit number of threads shows its field and is kept");
+    host.settings.collectionThreads = 0;
     host.runnerOptions = false;
     Frame(host, &panel);
     Check(panel.find("Training start") == std::string::npos && panel.find("Graceful stop timeout") != std::string::npos,
@@ -300,6 +320,73 @@ void SupervisedProject(std::filesystem::path const& folder)
             + ConsoleText(inference));
     Check(inference.SaveAll() && !inference.Unsaved(), "configuration saving is available after process exit");
     ImGui::GetIO().DisplaySize = previousSize;
+}
+
+/**
+ * @brief A training of several environments shows, next to the viewer button, the selector of
+ *        the environment the viewer watches; choosing one reaches the running ppokit-run.
+ */
+void WatchedEnvironment(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    auto project = schema::LoadProject(folder);
+    project.environmentLibrary = PPOKIT_REACH_ENVIRONMENT;
+    project.networkLibrary = PPOKIT_REACH_NETWORK;
+    project.program.executable = "ppokit-run";
+    project.program.train = schema::ProjectCommandLine{{}, {"train", "--project", "{project}", "--updates", "100000"}};
+    schema::SaveProject(project);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    std::string before;
+    Frame(window, &before);
+    Check(before.find("Env 0") == std::string::npos, "nothing to choose while no training runs");
+    window.Training()->Document().Set(core::PpoParameter::Environments, 4.0);
+    // Without observers nothing watches an environment: there is nothing to choose.
+    Check(window.Launch(schema::ProjectCommand::Train), "Studio starts a training without observers");
+    std::string unobserved;
+    Frame(window, &unobserved);
+    Check(unobserved.find("Env 0") == std::string::npos, "four environments without observers: no selector");
+    Click(window, window.StopButtonCenter());
+    WaitForProgram(window);
+    auto network = ReadOrderedJson(folder / "network.json");
+    network["components"] = nlohmann::ordered_json::array({PPOKIT_TEST_COMPONENTS});
+    network["observers"] = {{"nodes",
+                                {{"target", {{"type", "input"}, {"from", "observation.target"}}},
+                                    {"watch", {{"type", "component:bounded@1"}, {"config", {{"limit", 1.0e6}}}}}}},
+        {"edges", nlohmann::ordered_json::array({nlohmann::ordered_json::array({"target", "watch"})})}};
+    WriteOrderedJson(folder / "network.json", network);
+    Check(window.Launch(schema::ProjectCommand::Train), "Studio starts a training of four environments");
+    std::string running;
+    Frame(window, &running);
+    Check(running.find("Env 0") != std::string::npos && window.WatchedEnvironment() == 0,
+        "a training of several environments offers the watched environment, the first by default");
+    window.WatchEnvironment(9);
+    Check(window.WatchedEnvironment() == 0, "an environment the training does not have is ignored");
+    window.WatchEnvironment(2);
+    auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (!ConsoleHas(window, "The observers now watch environment 2.") && window.Running()
+        && std::chrono::steady_clock::now() < deadline)
+    {
+        Frame(window);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    std::string chosen;
+    Frame(window, &chosen);
+    Check(ConsoleHas(window, "Collecting from 4 environments")
+            && ConsoleHas(window, "The observers now watch environment 2.")
+            && chosen.find("Env 2") != std::string::npos,
+        "the chosen environment reaches the running training: " + ConsoleText(window));
+    Click(window, window.StopButtonCenter());
+    WaitForProgram(window);
+    Check(!window.Running() && ConsoleHas(window, "< exit code 0"), "the training of four environments stops cleanly");
+
+    // A training of one environment has nothing to choose.
+    window.Training()->Document().Set(core::PpoParameter::Environments, 1.0);
+    Check(window.Launch(schema::ProjectCommand::Train), "Studio starts a training of one environment");
+    std::string single;
+    Frame(window, &single);
+    Check(single.find("Env 0") == std::string::npos, "one environment: no selector");
+    Click(window, window.StopButtonCenter());
+    WaitForProgram(window);
 }
 
 void Sections(studio::ProjectWindow& window)
@@ -961,6 +1048,7 @@ int Run()
     LaunchChoices();
     LaunchSettingsPanel(folder);
     SupervisedProject(root / "supervised");
+    WatchedEnvironment(root / "watched_environment");
     StopTraining(folder, programs);
     MissingProgram(folder);
     ProgramSettingsProject(root / "own_program");

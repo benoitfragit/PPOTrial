@@ -261,6 +261,39 @@ void TrainSettingsDocument::Render()
     text_ = root.dump(2) + "\n";
 }
 
+namespace {
+
+/**
+ * @brief How several environments share the rollout: the steps each one collects, or the
+ *        rollouts they can share when the current one does not split equally.
+ */
+void AdviseEnvironments(core::PpoParameterValues const& values, std::vector<PpoAdvice>& advice)
+{
+    double const rollout = values[PpoParameter::RolloutSteps];
+    double const environments = values[PpoParameter::Environments];
+    if (environments <= 1.0)
+    {
+        return;
+    }
+    double const remainder = std::fmod(rollout, environments);
+    if (remainder != 0.0)
+    {
+        double const below = rollout - remainder;
+        std::string const proposal = below > 0.0 ? Shown(below) + " or " + Shown(below + environments)
+                                                 : Shown(below + environments);
+        advice.push_back({AdviceLevel::Warning, {PpoParameter::Environments, PpoParameter::RolloutSteps},
+            Shown(environments) + " environments cannot share " + Shown(rollout)
+                + " rollout steps equally: the training will not start. Use " + NameOf(PpoParameter::RolloutSteps)
+                + " " + proposal + ", or a number of environments that divides the rollout."});
+        return;
+    }
+    advice.push_back({AdviceLevel::Info, {PpoParameter::Environments, PpoParameter::RolloutSteps},
+        Shown(environments) + " environments step together: each collects " + Shown(rollout / environments)
+            + " of the " + Shown(rollout) + " steps of an update."});
+}
+
+} // namespace
+
 std::vector<PpoAdvice> CheckPpoParameters(core::PpoParameterValues const& values)
 {
     std::vector<PpoAdvice> advice;
@@ -336,6 +369,7 @@ std::vector<PpoAdvice> CheckPpoParameters(core::PpoParameterValues const& values
     advice.push_back({AdviceLevel::Info, {PpoParameter::RolloutSteps, PpoParameter::Minibatch, PpoParameter::Epochs},
         "Each update collects " + Shown(rollout) + " steps, then makes " + Shown(steps) + " optimizer steps ("
             + Shown(epochs) + " epochs)."});
+    AdviseEnvironments(values, advice);
     return advice;
 }
 

@@ -86,6 +86,15 @@ std::vector<HelpEntry> const& PpoParameterHelp()
             "Environment steps collected before each update.",
             "1024 to 8192 for a single agent.",
             "Longer rollouts give smoother advantages but fewer updates; they should cover several episodes."},
+        {"environments", "Environments",
+            "Copies of the environment stepped together to collect each rollout, each with its own seed and "
+            "episodes. They share the rollout steps equally, so an update still trains on the same number of steps. "
+            "Their steps run on several threads (launch setting \"Collection threads\") when the environment "
+            "library declares that its instances may run in parallel; otherwise they step one after the other.",
+            "1 (default), or about the number of processor cores when the simulation is the slow part.",
+            "More environments collect the same data faster and from more varied episodes, but each one "
+            "contributes a shorter stretch of time per update: keep rollout_steps / environments well above "
+            "the horizon the advantages need. The result does not depend on the number of threads."},
         {"target_kl", "Target KL",
             "KL budget of one minibatch: when its sampled KL passes a multiple of it, the actor step is skipped "
             "(the critic still learns).",

@@ -21,30 +21,39 @@
  * ppokit_policy_close(policy);
  * @endcode
  *
- * Training (one trajectory stream): decide, step the environment, append, and update
- * when the rollout is full:
+ * Training: decide, step the environment, append, and update when the rollout is full
+ * (environment 0 is the only one of a learner that collects from a single environment):
  * @code
  * PpokitLearner* learner = ppokit_learner_create("projects/T6", 0, error, sizeof error);
- * ppokit_learner_decide(learner, observation, action, &logProbability, &value);
+ * ppokit_learner_decide(learner, 0, observation, action, &logProbability, &value);
  * ... environment step ...
- * ppokit_learner_append(learner, &transition);
+ * ppokit_learner_append(learner, 0, &transition);
  * if (ppokit_learner_full(learner)) ppokit_learner_update(learner, &statistics);
  * @endcode
+ *
+ * Several environments: a learner may collect from several environments stepped together
+ * (training.json "ppo": {"environments": N}); ppokit_learner_environments says how many, 1
+ * for a learner that follows a single one. At each step the host decides for environment 0,
+ * then 1... (the sampling draws in that order), steps them all, then appends one transition
+ * per environment in the same order. A rollout holds as many transitions as with one
+ * environment, shared equally, and no advantage trace crosses two environments.
  *
  * A team (agentCapacity above 1, e.g. MAPPO with a centralized critic) exports the
  * ppokit_team_* functions instead: the learner chooses the actions of every present agent
  * at once, then observes the step that followed and updates by itself when its rollout is
  * full. Buffers have agentCapacity rows, as the environment ABI lays them out; `available`
  * says which rows hold a present agent. How the critic is fed stays inside the learner.
+ * The host gives one buffer per environment (ppokit_team_learner_environments of them, in
+ * environment order): a team learner of a single environment reads the first of each.
  * @code
  * PpokitTeamLearner* learner = ppokit_team_learner_create("projects/BluePatrol", 0, error, sizeof error);
- * ppokit_team_learner_act(learner, observations, available, actions, 0);
+ * ppokit_team_learner_act(learner, &observations, &available, &actions, 0);
  * ... environment step: observations, available, rewards, end ...
- * ppokit_team_learner_observe(learner, observations, available, rewards, end, &updated);
+ * ppokit_team_learner_observe(learner, &observations, &available, &rewards, &end, &updated);
  * if (updated) ppokit_team_learner_statistics(learner, &statistics);
  * @endcode
- * A host that resets the environment without the episode having ended (between two rollouts,
- * for a curriculum stage) says so with ppokit_team_learner_restart_episode.
+ * A host that resets the environments without their episodes having ended (between two
+ * rollouts, for a curriculum stage) says so with ppokit_team_learner_restart_episode.
  */
 #ifndef PPOKIT_NETWORK_ABI_H
 #define PPOKIT_NETWORK_ABI_H
@@ -61,8 +70,11 @@ extern "C" {
 /**
  * @brief ABI version; a client refuses a DLL of another one.
  * @details Version 3: a team learner also exports ppokit_team_learner_restart_episode.
+ * Version 4: a learner says how many environments it collects from (ppokit_learner_environments,
+ * ppokit_team_learner_environments); decide, value and append name their environment; a team
+ * learner's act and observe take one buffer per environment.
  */
-#define PPOKIT_NETWORK_ABI 3u
+#define PPOKIT_NETWORK_ABI 4u
 
 /**
  * @brief Shared graph module with contract-checked creation functions (version 2: also the
@@ -200,12 +212,27 @@ PPOKIT_NETWORK_EXPORT void ppokit_policy_close(PpokitPolicy* policy);
  */
 PPOKIT_NETWORK_EXPORT PpokitLearner* ppokit_learner_create(const char* project, uint64_t seed, char* error,
     size_t errorSize);
-/** @brief Samples an action; writes its log-probability and the critic value. */
-PPOKIT_NETWORK_EXPORT int ppokit_learner_decide(PpokitLearner* learner, const float* observation, float* action,
-    double* logProbability, double* value);
-PPOKIT_NETWORK_EXPORT int ppokit_learner_value(PpokitLearner* learner, const float* observation, double* value);
-/** @brief Stores one step; fails when the rollout is full (update first). */
-PPOKIT_NETWORK_EXPORT int ppokit_learner_append(PpokitLearner* learner, const PpokitTransition* transition);
+/**
+ * @brief Environments the learner collects from at each step (training.json "environments");
+ *        1 for a learner that follows a single environment.
+ */
+PPOKIT_NETWORK_EXPORT uint32_t ppokit_learner_environments(const PpokitLearner* learner);
+/**
+ * @brief Samples an action; writes its log-probability and the critic value.
+ * @param environment Environment the observation comes from (below ppokit_learner_environments).
+ */
+PPOKIT_NETWORK_EXPORT int ppokit_learner_decide(PpokitLearner* learner, uint32_t environment,
+    const float* observation, float* action, double* logProbability, double* value);
+/** @brief Critic value of an observation of `environment`. */
+PPOKIT_NETWORK_EXPORT int ppokit_learner_value(PpokitLearner* learner, uint32_t environment,
+    const float* observation, double* value);
+/**
+ * @brief Stores one step of `environment`; fails when the rollout is full (update first).
+ * @details The environments append in turn at each step, environment 0 first; a step appended
+ * out of turn fails.
+ */
+PPOKIT_NETWORK_EXPORT int ppokit_learner_append(PpokitLearner* learner, uint32_t environment,
+    const PpokitTransition* transition);
 /** @brief 1 when the rollout is full: time to update. */
 PPOKIT_NETWORK_EXPORT int ppokit_learner_full(const PpokitLearner* learner);
 /** @brief One PPO update on the rollout, which is then emptied. */
@@ -237,25 +264,34 @@ PPOKIT_NETWORK_EXPORT void ppokit_team_policy_close(PpokitTeamPolicy* policy);
 PPOKIT_NETWORK_EXPORT PpokitTeamLearner* ppokit_team_learner_create(const char* project, uint64_t seed,
     char* error, size_t errorSize);
 /**
+ * @brief Environments the learner collects from at each step (see the file comment); 1 for a
+ *        learner that follows a single environment.
+ */
+PPOKIT_NETWORK_EXPORT uint32_t ppokit_team_learner_environments(const PpokitTeamLearner* learner);
+/**
  * @brief Actions of the present agents. `deterministic` 0: sampled, and the step awaits its
  *        observation; 1: the means, nothing recorded (only between two updates' rollouts).
+ * @param observations, available, actions One buffer per environment, in environment order.
  */
-PPOKIT_NETWORK_EXPORT int ppokit_team_learner_act(PpokitTeamLearner* learner, const float* observations,
-    const uint8_t* available, float* actions, int deterministic);
+PPOKIT_NETWORK_EXPORT int ppokit_team_learner_act(PpokitTeamLearner* learner, const float* const* observations,
+    const uint8_t* const* available, float* const* actions, int deterministic);
 /**
  * @brief Records the step after the sampled actions: next decision observations and availability (after
  *        begin_step for a continuing episode, before reset at an episode boundary),
  *        each agent's reward, the team's end. Updates when the rollout is full.
+ * @param observations, available, rewards One buffer per environment, in environment order.
+ * @param ends The end of each environment's team.
  * @param updated Receives 1 when an update was made.
  */
-PPOKIT_NETWORK_EXPORT int ppokit_team_learner_observe(PpokitTeamLearner* learner, const float* observations,
-    const uint8_t* available, const double* rewards, uint32_t end, int* updated);
+PPOKIT_NETWORK_EXPORT int ppokit_team_learner_observe(PpokitTeamLearner* learner,
+    const float* const* observations, const uint8_t* const* available, const double* const* rewards,
+    const uint32_t* ends, int* updated);
 /**
- * @brief The host abandoned the episode in progress: it reset the environment between two
+ * @brief The host abandoned the episodes in progress: it reset its environments between two
  *        rollouts (a curriculum stage that rebuilds the world, possibly with another team).
- * @details The learner forgets the episode it was following: the next ppokit_team_learner_act
- * opens a new one, whose present agents are its team. Without this call the learner would
- * read the new episode as the continuation of the abandoned one. Only between two rollouts
+ * @details The learner forgets the episodes it was following: the next ppokit_team_learner_act
+ * opens new ones, whose present agents are their teams. Without this call the learner would
+ * read a new episode as the continuation of the abandoned one. Only between two rollouts
  * (right after an update, or before the first step): fails while a rollout is being
  * collected, whose steps would otherwise join two episodes without an end between them.
  */

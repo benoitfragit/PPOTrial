@@ -97,6 +97,7 @@ std::shared_ptr<NetworkLibrary const> NetworkLibrary::Open(std::string const& re
             Bind(module, "ppokit_graph_learner_create", f.graphLearnerCreate, path);
         else
             Bind(module, "ppokit_learner_create", f.learnerCreate, path);
+        Bind(module, "ppokit_learner_environments", f.learnerEnvironments, path);
         Bind(module, "ppokit_learner_decide", f.learnerDecide, path);
         Bind(module, "ppokit_learner_value", f.learnerValue, path);
         Bind(module, "ppokit_learner_append", f.learnerAppend, path);
@@ -121,6 +122,7 @@ std::shared_ptr<NetworkLibrary const> NetworkLibrary::Open(std::string const& re
             Bind(module, "ppokit_graph_team_learner_create", f.graphTeamLearnerCreate, path);
         else
             Bind(module, "ppokit_team_learner_create", f.teamLearnerCreate, path);
+        Bind(module, "ppokit_team_learner_environments", f.teamLearnerEnvironments, path);
         Bind(module, "ppokit_team_learner_act", f.teamLearnerAct, path);
         Bind(module, "ppokit_team_learner_observe", f.teamLearnerObserve, path);
         Bind(module, "ppokit_team_learner_restart_episode", f.teamLearnerRestartEpisode, path);
@@ -225,21 +227,28 @@ void Learner::Require(int code, char const* call) const
     }
 }
 
-void Learner::Decide(float const* observation, float* action, double& logProbability, double& value)
+std::size_t Learner::Environments() const
 {
-    Require(library_->Functions().learnerDecide(learner_, observation, action, &logProbability, &value), "decide");
+    return library_->Functions().learnerEnvironments(learner_);
 }
 
-double Learner::Value(float const* observation)
+void Learner::Decide(float const* observation, float* action, double& logProbability, double& value,
+    std::uint32_t environment)
+{
+    Require(library_->Functions().learnerDecide(learner_, environment, observation, action, &logProbability, &value),
+        "decide");
+}
+
+double Learner::Value(float const* observation, std::uint32_t environment)
 {
     double value = 0.0;
-    Require(library_->Functions().learnerValue(learner_, observation, &value), "value");
+    Require(library_->Functions().learnerValue(learner_, environment, observation, &value), "value");
     return value;
 }
 
-void Learner::Append(PpokitTransition const& transition)
+void Learner::Append(PpokitTransition const& transition, std::uint32_t environment)
 {
-    Require(library_->Functions().learnerAppend(learner_, &transition), "append");
+    Require(library_->Functions().learnerAppend(learner_, environment, &transition), "append");
 }
 
 bool Learner::Full() const
@@ -345,7 +354,28 @@ void TeamLearner::Require(int code, char const* call) const
     }
 }
 
+std::size_t TeamLearner::Environments() const
+{
+    return library_->Functions().teamLearnerEnvironments(learner_);
+}
+
+void TeamLearner::RequireSingleEnvironment() const
+{
+    if (Environments() != 1)
+    {
+        throw std::logic_error("team learner: " + std::to_string(Environments())
+            + " environments step together; give one buffer per environment");
+    }
+}
+
 void TeamLearner::Act(float const* observations, std::uint8_t const* available, float* actions, bool deterministic)
+{
+    RequireSingleEnvironment();
+    Act(&observations, &available, &actions, deterministic);
+}
+
+void TeamLearner::Act(float const* const* observations, std::uint8_t const* const* available, float* const* actions,
+    bool deterministic)
 {
     Require(library_->Functions().teamLearnerAct(learner_, observations, available, actions, deterministic ? 1 : 0),
         "act");
@@ -354,8 +384,15 @@ void TeamLearner::Act(float const* observations, std::uint8_t const* available, 
 bool TeamLearner::Observe(float const* observations, std::uint8_t const* available, double const* rewards,
     std::uint32_t end)
 {
+    RequireSingleEnvironment();
+    return Observe(&observations, &available, &rewards, &end);
+}
+
+bool TeamLearner::Observe(float const* const* observations, std::uint8_t const* const* available,
+    double const* const* rewards, std::uint32_t const* ends)
+{
     int updated = 0;
-    Require(library_->Functions().teamLearnerObserve(learner_, observations, available, rewards, end, &updated),
+    Require(library_->Functions().teamLearnerObserve(learner_, observations, available, rewards, ends, &updated),
         "observe");
     return updated != 0;
 }

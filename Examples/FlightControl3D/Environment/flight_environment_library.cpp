@@ -220,6 +220,15 @@ class FlightEnvironmentLibrary final
 {
 public:
     static constexpr std::size_t MetricCount = MetricTotal;
+    /**
+     * @brief Several flights may step on different threads.
+     * @details Holds for the models flown here, t6texan2 and pc7 (neither uses JSBSim's
+     * magnetometer nor its MSIS atmosphere, whose tables are shared): each instance owns its
+     * JSBSim model, and what JSBSim shares (debug level, unit table) is only written while an
+     * instance is created, which ppokit-run does one at a time while no other is called.
+     * Another aircraft model must be checked before it flies with this declaration.
+     */
+    static constexpr bool ParallelInstances = true;
 
     FlightEnvironmentLibrary(std::filesystem::path const& project, std::uint64_t seed)
         : config_(CheckedContract(project, flight::LoadConfig(SettingsOf(project)))),

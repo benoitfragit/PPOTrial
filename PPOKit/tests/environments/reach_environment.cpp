@@ -6,14 +6,19 @@
  *        evaluation suites: "reached" (flag) and "distance" (to the target at the end).
  *        Its training state counts the episodes trained (learning on) since the run started,
  *        so ppokit-run's tests see whether a run resumed it, started it afresh or archived it.
+ *        Its objects share nothing, so they may step in parallel; built with
+ *        PPOKIT_TEST_SERIAL_INSTANCES it does not say so (reach_serial_environment), for the
+ *        tests of environments that must take turns.
  */
 #include "task.hpp"
 
 #include "ppokit/environment/sdk.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -32,14 +37,33 @@ class ReachEnvironment final
 public:
     /** @brief "reached" and "distance", in the order of the test's task.json "metrics". */
     static constexpr std::size_t MetricCount = 2;
+#if !defined(PPOKIT_TEST_SERIAL_INSTANCES)
+    /** @brief Every state is in the object: several environments of a run may step on several threads. */
+    static constexpr bool ParallelInstances = true;
+#endif
 
     ReachEnvironment(std::filesystem::path const& project, std::uint64_t seed)
-        : task_(static_cast<std::uint32_t>(seed)), deferClock_(std::filesystem::exists(project / "defer-clock.fixture"))
+        : task_(static_cast<std::uint32_t>(seed)),
+          deferClock_(std::filesystem::exists(project / "defer-clock.fixture")),
+          slowStep_(std::filesystem::exists(project / "slow-step.fixture"))
     {
         // Lets a test see what ppokit-run has done by the time an environment cannot be created.
         if (std::filesystem::exists(project / "refuse-creation.fixture"))
         {
             throw std::runtime_error("the reach environment refuses to start (refuse-creation.fixture)");
+        }
+        // Lets a test see how ppokit-run reports an environment that fails during a step.
+#if defined(PPOKIT_TEST_SERIAL_INSTANCES)
+        // Lets a test read the order in which ppokit-run calls instances that take turns.
+        if (std::filesystem::exists(project / "call-order.fixture") && !Calls().is_open())
+        {
+            Calls().open(project / "calls.txt", std::ios::app);
+        }
+#endif
+        std::ifstream failure(project / "fail-step.fixture");
+        if (failure && !(failure >> failAtStep_))
+        {
+            throw std::runtime_error("fail-step.fixture holds the number of the step that fails");
         }
     }
 
@@ -52,6 +76,19 @@ public:
 
     ppokit::runtime::StepEnd Step(float const* action, float* observation, float* world, double* rewardChannels)
     {
+        NoteCall("step");
+        if (slowStep_)
+        {
+            // Lets a test see what ppokit-run does with an environment whose steps are worth threads.
+            auto const until = std::chrono::steady_clock::now() + std::chrono::microseconds(200);
+            while (std::chrono::steady_clock::now() < until) {}
+        }
+        ++steps_;
+        if (steps_ == failAtStep_)
+        {
+            throw std::runtime_error("the reach environment fails at step " + std::to_string(steps_)
+                + " (fail-step.fixture)");
+        }
         reach_example::Action applied{};
         std::copy(action, action + applied.size(), applied.begin());
         reach_example::Observation next{};
@@ -77,6 +114,7 @@ public:
     /** @brief In the deferred fixture the clock becomes visible at the next decision boundary. */
     void BeginStep(float* observation, std::uint8_t* /*available*/, float* /*world*/)
     {
+        NoteCall("begin");
         if (!deferClock_) return;
         if (!pendingClock_) throw std::logic_error("BeginStep requires a continuing transition");
         observation[Layout::Observation::Clock::Offset] = *pendingClock_;
@@ -111,6 +149,27 @@ public:
     }
 
 private:
+#if defined(PPOKIT_TEST_SERIAL_INSTANCES)
+    /** @brief Shared by the instances, as the state of a library that does not declare parallel instances may be. */
+    static std::ofstream& Calls()
+    {
+        static std::ofstream calls;
+        return calls;
+    }
+    static unsigned NextInstance()
+    {
+        static unsigned created = 0;
+        return created++;
+    }
+    void NoteCall(char const* call)
+    {
+        if (Calls().is_open()) Calls() << instance_ << ' ' << call << '\n';
+    }
+    /** @brief Rank of creation among the instances of the process. */
+    unsigned const instance_ = NextInstance();
+#else
+    void NoteCall(char const* /*call*/) noexcept {}
+#endif
     bool learning_ = true;
     unsigned long long trainedEpisodes_ = 0;
     /** @brief The target's offset is the observation's first two values; the agent is at the origin of it. */
@@ -128,9 +187,13 @@ private:
 
     ReachTask task_;
     bool const deferClock_;
+    bool const slowStep_;
     std::optional<float> pendingClock_;
     bool reached_ = false;
     double distance_ = 0.0;
+    /** @brief Steps made by this environment, and the one that throws (0: none; fail-step.fixture). */
+    unsigned long long steps_ = 0;
+    unsigned long long failAtStep_ = 0;
 };
 
 } // namespace

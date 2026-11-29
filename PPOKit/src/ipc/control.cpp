@@ -44,7 +44,8 @@ enum class Type : std::uint16_t
     Ack,
     Nack,
     Stopped,
-    Error
+    Error,
+    Observe
 };
 struct Frame
 {
@@ -138,7 +139,7 @@ class Socket final
                 continue;
             Frame frame;
             auto const wireType = Get(bytes.data() + 6, 2);
-            if (wireType < static_cast<unsigned>(Type::Hello) || wireType > static_cast<unsigned>(Type::Error))
+            if (wireType < static_cast<unsigned>(Type::Hello) || wireType > static_cast<unsigned>(Type::Observe))
                 continue;
             frame.type = static_cast<Type>(wireType);
             frame.sequence = Get(bytes.data() + 24, 8);
@@ -364,9 +365,14 @@ void Supervisor::Tick()
 }
 bool Supervisor::Request(Command command)
 {
-    if (command == Command::SetRewards)
+    // Commands with a payload have their own request (SetRewards, Observe).
+    if (command == Command::SetRewards || command == Command::Observe)
         return false;
     return impl_->Queue(static_cast<Type>(command), command, {});
+}
+bool Supervisor::Observe(std::uint32_t environment)
+{
+    return impl_->Queue(Type::Observe, Command::Observe, std::to_string(environment));
 }
 bool Supervisor::SetRewards(runtime::WeightRequest const &request)
 {
@@ -406,6 +412,11 @@ struct Worker::Impl
     bool canSetRewards;
     std::atomic<bool> done{false}, stop{false}, pause{false};
     std::atomic<State> state{State::Running};
+    /**
+     * @brief Environments of the run (0 while it loads and has not counted them yet), and the
+     *        one its observers watch (set by an Observe command).
+     */
+    std::atomic<std::uint32_t> observable{0}, observed{0};
     std::mutex mutex;
     std::condition_variable wake;
     std::string terminalError;
@@ -446,7 +457,9 @@ struct Worker::Impl
         if (!handshake)
             return;
         lastSeen = Clock::now();
-        if (frame.type < Type::Pause || frame.type > Type::SetRewards)
+        bool const command =
+            (frame.type >= Type::Pause && frame.type <= Type::SetRewards) || frame.type == Type::Observe;
+        if (!command)
             return;
         if (frame.sequence == lastCommand)
         {
@@ -457,7 +470,7 @@ struct Worker::Impl
             return;
         lastCommand = frame.sequence;
         waitingForWeights = frame.type == Type::SetRewards;
-        if (frame.type != Type::SetRewards && !frame.payload.empty())
+        if (frame.type != Type::SetRewards && frame.type != Type::Observe && !frame.payload.empty())
         {
             Reply(Type::Nack, "Unexpected payload");
             return;
@@ -465,6 +478,12 @@ struct Worker::Impl
         if (stop && frame.type != Type::Stop)
         {
             Reply(Type::Nack, "Run is stopping");
+            return;
+        }
+        if (frame.type == Type::Observe)
+        {
+            // Neither pauses nor resumes the run: the learner reads the choice at its next step.
+            ReadObserved(frame.payload);
             return;
         }
         if (frame.type == Type::SetRewards)
@@ -503,6 +522,32 @@ struct Worker::Impl
         }
         Reply(Type::Ack, "received");
         wake.notify_all();
+    }
+    /** @brief Applies an Observe command: the payload is the environment, in decimal. */
+    void ReadObserved(std::string const &payload)
+    {
+        std::uint32_t environment = 0;
+        auto const parsed = std::from_chars(payload.data(), payload.data() + payload.size(), environment);
+        if (payload.empty() || parsed.ec != std::errc{} || parsed.ptr != payload.data() + payload.size())
+        {
+            Reply(Type::Nack, "Invalid environment");
+            return;
+        }
+        if (!canSetRewards)
+        {
+            Reply(Type::Nack, "Choosing the watched environment requires training");
+            return;
+        }
+        // The supervisor can ask as soon as it is connected, while the run still loads: the
+        // choice is then kept, and the training reads it once its environments exist.
+        std::uint32_t const environments = observable.load();
+        if (environments != 0 && environment >= environments)
+        {
+            Reply(Type::Nack, "The run steps " + std::to_string(environments) + " environment(s)");
+            return;
+        }
+        observed = environment;
+        Reply(Type::Ack, "Applied");
     }
     void Loop()
     {
@@ -578,6 +623,14 @@ bool Worker::Stopping() const noexcept
 void Worker::Saving() noexcept
 {
     impl_->state = State::Saving;
+}
+void Worker::SetObservableEnvironments(std::uint32_t environments) noexcept
+{
+    impl_->observable = environments;
+}
+std::uint32_t Worker::ObservedEnvironment() const noexcept
+{
+    return impl_->observed.load();
 }
 std::optional<runtime::WeightRequest> Worker::TakeWeights()
 {

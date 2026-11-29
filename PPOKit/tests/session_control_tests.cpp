@@ -124,6 +124,35 @@ void CheckRetries()
 }
 
 
+/**
+ * @brief The watched environment: a choice made while the training still loads is kept (its
+ *        environments are not counted yet), one beyond them is then refused, and a run that
+ *        does not train refuses every choice.
+ */
+void CheckWatchedEnvironment()
+{
+    ipc::Supervisor host, player;
+    ipc::Worker worker(host.Endpoint(), true);
+    ipc::Worker playing(player.Endpoint(), false);
+    Await(host, [&] { return host.Connected(); });
+    Await(player, [&] { return player.Connected(); });
+    Check(host.Observe(5), "first choice was refused");
+    Await(host, [&] { return CommandIs(host, ipc::Command::Observe, ipc::CommandState::Applied); });
+    Check(worker.ObservedEnvironment() == 5, "a choice made while the run loads was lost");
+    worker.SetObservableEnvironments(4);
+    Check(host.Observe(7), "second choice was refused");
+    Await(host, [&] { return CommandIs(host, ipc::Command::Observe, ipc::CommandState::Rejected); });
+    Check(worker.ObservedEnvironment() == 5, "an environment the run does not have was watched");
+    Check(host.Observe(2), "third choice was refused");
+    Await(host, [&] { return CommandIs(host, ipc::Command::Observe, ipc::CommandState::Applied); });
+    Check(worker.ObservedEnvironment() == 2, "an environment the run has was not watched");
+    Check(player.Observe(1), "a choice for a run that does not train was not sent");
+    Await(player, [&] { return CommandIs(player, ipc::Command::Observe, ipc::CommandState::Rejected); });
+    Check(playing.ObservedEnvironment() == 0, "a run that does not train watched a chosen environment");
+    worker.Finish();
+    playing.Finish();
+}
+
 /** @brief A received command has a bounded indeterminate result, then accepts a correlated late answer. */
 void CheckIndeterminateAndLateAnswer()
 {
@@ -187,6 +216,7 @@ int main()
         CheckWire();
         CheckRetries();
         CheckIndeterminateAndLateAnswer();
+        CheckWatchedEnvironment();
         CheckReconnectDuringStates();
         CheckTerminalError();
     }

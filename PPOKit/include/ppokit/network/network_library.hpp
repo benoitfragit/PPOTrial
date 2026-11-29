@@ -36,6 +36,7 @@ struct NetworkFunctions final
     decltype(&ppokit_policy_close) policyClose = nullptr;
     decltype(&ppokit_learner_create) learnerCreate = nullptr;
     PpokitGraphLearnerCreate graphLearnerCreate = nullptr;
+    decltype(&ppokit_learner_environments) learnerEnvironments = nullptr;
     decltype(&ppokit_learner_decide) learnerDecide = nullptr;
     decltype(&ppokit_learner_value) learnerValue = nullptr;
     decltype(&ppokit_learner_append) learnerAppend = nullptr;
@@ -53,6 +54,7 @@ struct NetworkFunctions final
     decltype(&ppokit_team_policy_close) teamPolicyClose = nullptr;
     decltype(&ppokit_team_learner_create) teamLearnerCreate = nullptr;
     PpokitGraphTeamLearnerCreate graphTeamLearnerCreate = nullptr;
+    decltype(&ppokit_team_learner_environments) teamLearnerEnvironments = nullptr;
     decltype(&ppokit_team_learner_act) teamLearnerAct = nullptr;
     decltype(&ppokit_team_learner_observe) teamLearnerObserve = nullptr;
     decltype(&ppokit_team_learner_restart_episode) teamLearnerRestartEpisode = nullptr;
@@ -129,7 +131,12 @@ private:
     PpokitPolicy* policy_ = nullptr;
 };
 
-/** @brief A learner: decide, append, update, save, resume. Every call throws the DLL's reason. */
+/**
+ * @brief A learner: decide, append, update, save, resume. Every call throws the DLL's reason.
+ * @details `environment` names the environment a state or a step comes from, for a learner
+ * that collects from several (Environments(); see network_abi.h): they decide, then append,
+ * in turn at each step, environment 0 first.
+ */
 class Learner final
 {
 public:
@@ -138,10 +145,13 @@ public:
     Learner(Learner const&) = delete;
     Learner& operator=(Learner const&) = delete;
 
+    /** @brief Environments the learner collects from at each step (1 for a single one). */
+    std::size_t Environments() const;
     /** @brief Samples an action; writes its log-probability and the critic value. */
-    void Decide(float const* observation, float* action, double& logProbability, double& value);
-    double Value(float const* observation);
-    void Append(PpokitTransition const& transition);
+    void Decide(float const* observation, float* action, double& logProbability, double& value,
+        std::uint32_t environment = 0);
+    double Value(float const* observation, std::uint32_t environment = 0);
+    void Append(PpokitTransition const& transition, std::uint32_t environment = 0);
     bool Full() const;
     PpokitUpdateStatistics Update();
     /** @brief Empty paths skip a file. */
@@ -177,7 +187,11 @@ private:
     PpokitTeamPolicy* policy_ = nullptr;
 };
 
-/** @brief A team learner: act, observe (updates by itself), save, resume. Every call throws the DLL's reason. */
+/**
+ * @brief A team learner: act, observe (updates by itself), save, resume. Every call throws the DLL's reason.
+ * @details A learner that collects from several environments (Environments(); see
+ * network_abi.h) takes one buffer per environment, in environment order.
+ */
 class TeamLearner final
 {
 public:
@@ -187,14 +201,22 @@ public:
     TeamLearner(TeamLearner const&) = delete;
     TeamLearner& operator=(TeamLearner const&) = delete;
 
+    /** @brief Environments the learner collects from at each step (1 for a single one). */
+    std::size_t Environments() const;
     /** @brief Sampled actions (recorded) or, when `deterministic`, the means (nothing recorded). */
     void Act(float const* observations, std::uint8_t const* available, float* actions, bool deterministic);
+    /** @brief Act with one buffer per environment. */
+    void Act(float const* const* observations, std::uint8_t const* const* available, float* const* actions,
+        bool deterministic);
     /** @return True when the step completed the rollout and an update was made. */
     bool Observe(float const* observations, std::uint8_t const* available, double const* rewards,
         std::uint32_t end);
+    /** @brief Observe with one buffer and one end per environment. */
+    bool Observe(float const* const* observations, std::uint8_t const* const* available,
+        double const* const* rewards, std::uint32_t const* ends);
     /**
-     * @brief Tells the learner that the episode in progress was abandoned (the environment was
-     *        reset between two rollouts): the next Act opens a new episode.
+     * @brief Tells the learner that the episodes in progress were abandoned (the environments
+     *        were reset between two rollouts): the next Act opens new episodes.
      */
     void RestartEpisode();
     PpokitUpdateStatistics Statistics() const;
@@ -209,6 +231,8 @@ public:
 
 private:
     void Require(int code, char const* call) const;
+    /** @brief The single-buffer Act and Observe are for a learner of one environment. */
+    void RequireSingleEnvironment() const;
 
     std::shared_ptr<NetworkLibrary const> library_;
     PpokitTeamLearner* learner_ = nullptr;

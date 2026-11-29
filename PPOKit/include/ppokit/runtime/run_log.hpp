@@ -147,9 +147,12 @@ public:
      * @details When the file holds a journal of the same task and channels, its history up
      * to that update is kept (events after it described a future the checkpoint never
      * reached) and a `weights` event is added if the weights differ; otherwise a new
-     * journal starts. When events are dropped, the kept history is rewritten atomically
-     * before appending. The training time of the kept history is added to the elapsed time
-     * of every new update, so the journal holds the total training time of the run.
+     * journal starts. The kept header then says how many environments the resumed run
+     * steps (setting "environments", absent for one); its other settings stay those of the
+     * run that started the journal. When events are dropped or that number changes, the
+     * kept history is rewritten atomically before appending. The training time of the kept
+     * history is added to the elapsed time of every new update, so the journal holds the
+     * total training time of the run.
      * @param ledger Optional newly started ledger. Its cumulative channels continue from
      * the exact saved update, or are unknown if that update's journal entry is unavailable.
      */

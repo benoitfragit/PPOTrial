@@ -327,6 +327,293 @@ void RestartedEpisodeTakesANewTeam(std::shared_ptr<network::NetworkLibrary const
         "team restart: the new team's members train the critic, its living member the actor");
 }
 
+/**
+ * @brief The second environment of the several-environments tests: another team (agents 1
+ *        and 2, then all three from its second episode), other observations, shorter episodes.
+ */
+constexpr int OtherEpisodeSteps = 4;
+
+TeamStep OtherStepOf(int episodeStep, int episode)
+{
+    TeamStep step;
+    for (std::size_t agent = 0; agent < Capacity; ++agent)
+    {
+        step.observations[agent * ObservationSize] =
+            std::cos(0.2F * static_cast<float>(episodeStep + 5 * episode) - static_cast<float>(agent));
+        step.observations[agent * ObservationSize + 1] = 0.25F * static_cast<float>(episodeStep);
+    }
+    // Agent 2 is destroyed from the third step of each episode; agent 0 joins from the second episode.
+    step.available = {static_cast<std::uint8_t>(episode >= 1 ? 1 : 0), 1,
+        static_cast<std::uint8_t>(episodeStep < 2 ? 1 : 0)};
+    return step;
+}
+
+/** @brief One scripted step of an environment: what it shows now, what it shows next, its rewards and end. */
+struct ScriptedStep final
+{
+    TeamStep now;
+    TeamStep next;
+    std::array<double, Capacity> rewards{};
+    runtime::StepEnd end = runtime::StepEnd::Running;
+};
+
+/** @brief Step `clock` of environment 0 (StepOf, six-step episodes) or 1 (OtherStepOf, four-step ones). */
+ScriptedStep Scripted(std::size_t environment, int clock)
+{
+    int const length = environment == 0 ? EpisodeSteps : OtherEpisodeSteps;
+    int const episode = clock / length;
+    int const episodeStep = clock % length;
+    bool const last = episodeStep + 1 == length;
+    ScriptedStep step;
+    step.now = environment == 0 ? StepOf(episodeStep, episode) : OtherStepOf(episodeStep, episode);
+    // The step after an episode's last is observed before the reset: still the same episode.
+    step.next = environment == 0 ? StepOf(episodeStep + 1, episode) : OtherStepOf(episodeStep + 1, episode);
+    if (last && environment == 1)
+    {
+        step.next.available = step.now.available;
+    }
+    for (std::size_t agent = 0; agent < Capacity; ++agent)
+    {
+        step.rewards[agent] = 0.1 * static_cast<double>(clock) - 0.3 * static_cast<double>(agent)
+            + static_cast<double>(environment);
+    }
+    if (last)
+    {
+        step.end = environment == 0 ? runtime::StepEnd::Truncated : runtime::StepEnd::Terminated;
+    }
+    return step;
+}
+
+/** @brief Whether two rollout rows record the same step, apart from the sampled action and its likelihood. */
+bool SameRecordedStep(runtime::TeamTransition<float> const& left, runtime::TeamTransition<float> const& right)
+{
+    if (left.member != right.member || left.learnable != right.learnable || left.end != right.end
+        || left.reward != right.reward)
+    {
+        return false;
+    }
+    // A row that holds no agent of the episode keeps what an earlier step left in its buffers.
+    return !left.member
+        || (left.observation == right.observation && left.critic == right.critic
+            && left.nextCritic == right.nextCritic);
+}
+
+/**
+ * @brief A learner of two environments records, for each of them, exactly what a learner of
+ *        that environment alone records: its own team, its own episodes, its own critic
+ *        inputs. Only the sampled actions differ (one generator draws for both).
+ */
+void SeveralEnvironmentsKeepTheirOwnTeams()
+{
+    auto const task = schema::LoadTaskSchema(Fixture / "task.json");
+    auto const graphs = schema::LoadBlockGraph(Fixture / "network.json", task);
+    core::PpoSettings settings;
+    settings.seed = 5;
+    settings.minibatch = 8;
+    settings.epochs = 1;
+    constexpr std::size_t Environments = 2;
+    constexpr std::size_t StepsEach = 10;
+    graph::TeamGraphLearner together(task, graphs, settings, Environments * StepsEach, Environments);
+    graph::TeamGraphLearner first(task, graphs, settings, StepsEach);
+    graph::TeamGraphLearner second(task, graphs, settings, StepsEach);
+    graph::TeamGraphLearner* const alone[Environments] = {&first, &second};
+    Check(together.Environments() == Environments && first.Environments() == 1
+            && together.Rollout().Agents() == Environments * Capacity && together.Rollout().TeamSteps() == StepsEach,
+        "several environments: one trajectory per environment and agent, the team steps shared equally");
+
+    // The means of each environment are those of a learner of that environment alone.
+    ScriptedStep const opening[Environments] = {Scripted(0, 0), Scripted(1, 0)};
+    std::array<float, Capacity> meansTogether[Environments]{};
+    std::array<float, Capacity> meansAlone[Environments]{};
+    float const* openingObservations[Environments] = {opening[0].now.observations.data(),
+        opening[1].now.observations.data()};
+    std::uint8_t const* openingAvailable[Environments] = {opening[0].now.available.data(),
+        opening[1].now.available.data()};
+    float* meanRows[Environments] = {meansTogether[0].data(), meansTogether[1].data()};
+    together.Act(openingObservations, openingAvailable, meanRows, true);
+    for (std::size_t environment = 0; environment < Environments; ++environment)
+    {
+        alone[environment]->Act(opening[environment].now.observations.data(),
+            opening[environment].now.available.data(), meansAlone[environment].data(), true);
+    }
+    Check(meansTogether[0] == meansAlone[0] && meansTogether[1] == meansAlone[1] && meansTogether[1][0] == 0.F,
+        "several environments: each one's deterministic actions are those of a learner of its own");
+
+    // All the steps of the rollout but the last: nothing is updated, the rows can be compared.
+    bool sameRows = true;
+    for (std::size_t step = 0; step + 1 < StepsEach; ++step)
+    {
+        ScriptedStep scripted[Environments] = {Scripted(0, static_cast<int>(step)),
+            Scripted(1, static_cast<int>(step))};
+        std::array<float, Capacity> actions[Environments]{};
+        float const* observations[Environments] = {scripted[0].now.observations.data(),
+            scripted[1].now.observations.data()};
+        std::uint8_t const* available[Environments] = {scripted[0].now.available.data(),
+            scripted[1].now.available.data()};
+        float* actionRows[Environments] = {actions[0].data(), actions[1].data()};
+        together.Act(observations, available, actionRows, false);
+        float const* nextObservations[Environments] = {scripted[0].next.observations.data(),
+            scripted[1].next.observations.data()};
+        std::uint8_t const* nextAvailable[Environments] = {scripted[0].next.available.data(),
+            scripted[1].next.available.data()};
+        double const* rewards[Environments] = {scripted[0].rewards.data(), scripted[1].rewards.data()};
+        runtime::StepEnd const ends[Environments] = {scripted[0].end, scripted[1].end};
+        sameRows = !together.Observe(nextObservations, nextAvailable, rewards, ends) && sameRows;
+        for (std::size_t environment = 0; environment < Environments; ++environment)
+        {
+            std::array<float, Capacity> ownActions{};
+            alone[environment]->Act(scripted[environment].now.observations.data(),
+                scripted[environment].now.available.data(), ownActions.data(), false);
+            alone[environment]->Observe(scripted[environment].next.observations.data(),
+                scripted[environment].next.available.data(), scripted[environment].rewards.data(),
+                scripted[environment].end);
+            for (std::size_t agent = 0; agent < Capacity; ++agent)
+            {
+                auto const& shared =
+                    together.Rollout()[step * Environments * Capacity + environment * Capacity + agent];
+                auto const& own = alone[environment]->Rollout()[step * Capacity + agent];
+                sameRows = sameRows && SameRecordedStep(shared, own);
+                // A row without an agent of the episode receives a zero action, in its own environment's buffer.
+                sameRows = sameRows && (shared.member || actions[environment][agent] == 0.F);
+            }
+        }
+    }
+    Check(sameRows, "several environments: each one's rows are those of a learner of that environment alone "
+                    "(team, destroyed agents, critic inputs, rewards, episode ends)");
+
+    // The last step completes the rollout: the update trains on the members of both environments.
+    ScriptedStep last[Environments] = {Scripted(0, StepsEach - 1), Scripted(1, StepsEach - 1)};
+    std::array<float, Capacity> actions[Environments]{};
+    float const* observations[Environments] = {last[0].now.observations.data(), last[1].now.observations.data()};
+    std::uint8_t const* available[Environments] = {last[0].now.available.data(), last[1].now.available.data()};
+    float* actionRows[Environments] = {actions[0].data(), actions[1].data()};
+    together.Act(observations, available, actionRows, false);
+    float const* nextObservations[Environments] = {last[0].next.observations.data(), last[1].next.observations.data()};
+    std::uint8_t const* nextAvailable[Environments] = {last[0].next.available.data(), last[1].next.available.data()};
+    double const* rewards[Environments] = {last[0].rewards.data(), last[1].rewards.data()};
+    runtime::StepEnd const ends[Environments] = {last[0].end, last[1].end};
+    bool const updated = together.Observe(nextObservations, nextAvailable, rewards, ends);
+    // Environment 0: 2 members for 10 steps. Environment 1: 2 members for its first 4-step
+    // episode, 3 for the 6 steps after it.
+    Check(updated && together.Updates() == 1 && together.LastUpdate().criticRows == 20 + 8 + 18,
+        "several environments: one update trains on the rows of every environment");
+
+    bool singleRefused = false;
+    try
+    {
+        std::array<float, Capacity> chosen{};
+        together.Act(opening[0].now.observations.data(), opening[0].now.available.data(), chosen.data(), false);
+    }
+    catch (std::logic_error const& error)
+    {
+        singleRefused = Contains(error.what(), "one buffer per environment");
+    }
+    Check(singleRefused, "several environments: a single buffer is refused");
+
+    bool unevenRefused = false;
+    try
+    {
+        graph::TeamGraphLearner uneven(task, graphs, settings, 16, 3);
+    }
+    catch (std::invalid_argument const& error)
+    {
+        unevenRefused = Contains(error.what(), "do not split equally between 3 environments");
+    }
+    Check(unevenRefused, "several environments: the team steps of a rollout are shared equally");
+}
+
+/** @brief The team ABI of the shared backend with training.json "environments": one buffer per environment. */
+void SharedBackendCollectsFromSeveralEnvironments(std::filesystem::path const& folder,
+    std::shared_ptr<network::NetworkLibrary const> const& library)
+{
+    std::filesystem::create_directories(folder);
+    for (char const* name : {"task.json", "network.json"})
+        std::filesystem::copy_file(Fixture / name, folder / name);
+    auto training = nlohmann::ordered_json::parse(TextOf(Fixture / "training.json"));
+    training["ppo"]["environments"] = 2;
+    std::ofstream(folder / "training.json") << training.dump(2);
+    network::TeamLearner learner(library, folder, 0);
+    network::TeamLearner single(library, Fixture, 0);
+    Check(learner.Environments() == 2 && single.Environments() == 1,
+        "team ABI: the learner says how many environments it collects from");
+    // 16 team steps per update, 8 from each environment.
+    std::uint64_t updates = 0;
+    for (int clock = 0; clock < 8; ++clock)
+    {
+        ScriptedStep scripted[2] = {Scripted(0, clock), Scripted(1, clock)};
+        std::array<float, Capacity> actions[2]{};
+        float const* observations[2] = {scripted[0].now.observations.data(), scripted[1].now.observations.data()};
+        std::uint8_t const* available[2] = {scripted[0].now.available.data(), scripted[1].now.available.data()};
+        float* actionRows[2] = {actions[0].data(), actions[1].data()};
+        learner.Act(observations, available, actionRows, false);
+        float const* nextObservations[2] = {scripted[0].next.observations.data(), scripted[1].next.observations.data()};
+        std::uint8_t const* nextAvailable[2] = {scripted[0].next.available.data(), scripted[1].next.available.data()};
+        double const* rewards[2] = {scripted[0].rewards.data(), scripted[1].rewards.data()};
+        std::uint32_t const ends[2] = {static_cast<std::uint32_t>(scripted[0].end),
+            static_cast<std::uint32_t>(scripted[1].end)};
+        updates += learner.Observe(nextObservations, nextAvailable, rewards, ends) ? 1 : 0;
+    }
+    PpokitUpdateStatistics const statistics = learner.Statistics();
+    // Environment 0: 2 members x 8 steps. Environment 1: 2 members x 4 steps, then 3 x 4.
+    Check(updates == 1 && learner.Updates() == 1 && statistics.criticRows == 16 + 8 + 12
+            && std::isfinite(statistics.policyLoss),
+        "team ABI: 8 steps of 2 environments complete a rollout of 16 team steps");
+
+    // An agent that joins a running episode is refused, and the message names its environment.
+    ScriptedStep opening[2] = {Scripted(0, 8), Scripted(1, 8)};
+    std::array<float, Capacity> actions[2]{};
+    float const* observations[2] = {opening[0].now.observations.data(), opening[1].now.observations.data()};
+    std::uint8_t const* available[2] = {opening[0].now.available.data(), opening[1].now.available.data()};
+    float* actionRows[2] = {actions[0].data(), actions[1].data()};
+    learner.Act(observations, available, actionRows, false);
+    // Environment 0's team is agents 0 and 1: its agent 2 appears.
+    TeamStep joined = opening[0].next;
+    joined.available[2] = 1;
+    float const* nextObservations[2] = {joined.observations.data(), opening[1].next.observations.data()};
+    std::uint8_t const* nextAvailable[2] = {joined.available.data(), opening[1].next.available.data()};
+    double const* rewards[2] = {opening[0].rewards.data(), opening[1].rewards.data()};
+    std::uint32_t const ends[2] = {PPOKIT_STEP_RUNNING, PPOKIT_STEP_RUNNING};
+    std::string message;
+    try
+    {
+        learner.Observe(nextObservations, nextAvailable, rewards, ends);
+    }
+    catch (std::exception const& error)
+    {
+        message = error.what();
+    }
+    Check(Contains(message, "agent 2 of environment 0 appeared during an episode"),
+        "team ABI: an agent that joins a running episode is refused, its environment named: " + message);
+
+    bool singleBufferRefused = false;
+    try
+    {
+        std::array<float, Capacity> chosen{};
+        learner.Act(opening[0].now.observations.data(), opening[0].now.available.data(), chosen.data(), true);
+    }
+    catch (std::exception const& error)
+    {
+        singleBufferRefused = Contains(error.what(), "one buffer per environment");
+    }
+    Check(singleBufferRefused, "team ABI: a learner of several environments refuses a single buffer");
+
+    // Team steps that the environments cannot share equally are refused when the learner is created.
+    training["ppo"]["environments"] = 3;
+    std::ofstream(folder / "training.json") << training.dump(2);
+    std::string unevenMessage;
+    try
+    {
+        network::TeamLearner uneven(library, folder, 0);
+    }
+    catch (std::exception const& error)
+    {
+        unevenMessage = error.what();
+    }
+    Check(Contains(unevenMessage, "3 environments cannot share 16 rollout steps equally")
+            && Contains(unevenMessage, "rollout_steps 15 or 18"),
+        "team ABI: a rollout the environments cannot share equally is refused with the nearest ones: " + unevenMessage);
+}
+
 void SharedBackendTrainsATeam()
 {
     auto const task = schema::LoadTaskSchema(Fixture / "task.json");
@@ -406,6 +693,7 @@ void SharedBackendTrainsATeam()
     Check(joinRefused, "team learner: an agent cannot join a running episode");
 
     RestartedEpisodeTakesANewTeam(library);
+    SharedBackendCollectsFromSeveralEnvironments(folder / "environments", library);
 
     // A team project whose network.json has no team_critic says what is missing.
     std::filesystem::path const bare = folder / "bare";
@@ -437,6 +725,7 @@ int main()
         CriticInputOfEachMember();
         TeamCriticSchemaErrors();
         PaddedTeamCritic();
+        SeveralEnvironmentsKeepTheirOwnTeams();
         SharedBackendTrainsATeam();
     }
     catch (std::exception const& error)

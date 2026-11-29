@@ -52,8 +52,9 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
         PPOKIT_REACH_PROGRAM="$<TARGET_FILE:ppokit-run>"
         PPOKIT_REACH_ENVIRONMENT="$<TARGET_FILE:reach_environment>"
         PPOKIT_REACH_NETWORK="$<TARGET_FILE:reach_network>"
-        PPOKIT_RUN_PROGRAM="$<TARGET_FILE:ppokit-run>")
-    add_dependencies(PPOKitStudioProjectTests ppokit-run reach_environment reach_network)
+        PPOKIT_RUN_PROGRAM="$<TARGET_FILE:ppokit-run>"
+        PPOKIT_TEST_COMPONENTS="$<TARGET_FILE:ppokit_test_components>")
+    add_dependencies(PPOKitStudioProjectTests ppokit-run reach_environment reach_network ppokit_test_components)
     if (TARGET flight_environment)
         target_compile_definitions(PPOKitStudioProjectTests PRIVATE PPOKIT_FLIGHT_ENVIRONMENT="$<TARGET_FILE:flight_environment>")
         add_dependencies(PPOKitStudioProjectTests flight_environment)

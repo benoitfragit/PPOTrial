@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace ppokit::runtime {
@@ -184,8 +185,12 @@ private:
 /**
  * @brief Fixed-capacity buffer of one rollout.
  * @details Transitions are stored in collection order: ComputeAdvantages walks them
- * backwards, so one buffer must hold consecutive steps of a single trajectory stream
- * (one agent, or one environment). Episodes may start and end anywhere inside it.
+ * backwards, so one buffer holds consecutive steps of each of its trajectory streams (one
+ * agent, or one environment). Episodes may start and end anywhere inside it.
+ *
+ * Several streams (environments stepped together) append one transition each per step, in
+ * stream order: the rows are then step-major (index = step * streams + stream), the layout
+ * ComputeTrajectoryAdvantages reads, and no advantage trace crosses two streams.
  */
 template<typename RowType>
 class RolloutStorage
@@ -194,25 +199,44 @@ public:
     using Row = RowType;
     using Scalar = typename Row::ScalarType;
 
-    /** @brief Preallocate all rows, including any runtime-sized observation and action storage. */
-    explicit RolloutStorage(std::size_t capacity, Row const& initial = {})
-        : rows_(1, capacity, initial) {}
+    /**
+     * @brief Preallocate all rows, including any runtime-sized observation and action storage.
+     * @param capacity Rows of the rollout, all streams together.
+     * @param streams Trajectory streams collected together (1: a single environment).
+     * @throws std::invalid_argument when `capacity` is not a multiple of `streams`: every
+     *         stream holds the same number of steps.
+     */
+    explicit RolloutStorage(std::size_t capacity, Row const& initial = {}, std::size_t streams = 1)
+        : rows_(1, capacity, initial), streams_(CheckedStreams(capacity, streams)) {}
 
     std::size_t Capacity() const noexcept { return rows_.Capacity(); }
     std::size_t Size() const noexcept { return rows_.Collected(); }
     bool Full() const noexcept { return rows_.Full(); }
-    void Clear() noexcept { rows_.Clear(); }
+    /** @brief Trajectory streams collected together. */
+    std::size_t Streams() const noexcept { return streams_; }
+    void Clear() noexcept
+    {
+        rows_.Clear();
+        nextStream_ = 0;
+    }
 
     Row const& operator[](std::size_t index) const noexcept { return rows_[index]; }
 
     /**
-     * @brief Stores one transition.
-     * @throws std::logic_error when the buffer is full.
+     * @brief Stores one transition of `stream`.
+     * @param stream Trajectory stream of the transition; the streams append in turn, 0 first.
+     * @throws std::logic_error when the buffer is full, or when `stream` is not the one whose
+     *         turn it is (a step of another stream would then be read as its continuation).
      * @throws std::invalid_argument when a reward, value or log-probability is not finite:
      *         a NaN would silently corrupt every advantage of the rollout.
      */
-    void Append(Row const& row)
+    void Append(Row const& row, std::size_t stream = 0)
     {
+        if (stream != nextStream_)
+        {
+            throw std::logic_error("PPOKit rollout: stream " + std::to_string(stream) + " appended out of turn (stream "
+                + std::to_string(nextStream_) + " is expected)");
+        }
         Row& destination = rows_.Current(0);
         if (!std::isfinite(row.reward) || !std::isfinite(row.value) || !std::isfinite(row.nextValue)
             || !std::isfinite(row.logProbability))
@@ -235,6 +259,7 @@ public:
         }
         destination = row;
         rows_.Commit();
+        nextStream_ = nextStream_ + 1 == streams_ ? 0 : nextStream_ + 1;
     }
 
     /**
@@ -246,7 +271,11 @@ public:
      */
     std::size_t ComputeAdvantages(Scalar gamma, Scalar lambda)
     {
-        return ComputeTrajectoryAdvantages(rows_.Data(), Size(), 1, gamma, lambda);
+        if (nextStream_ != 0)
+        {
+            throw std::logic_error("PPOKit rollout: advantages need complete steps of every stream");
+        }
+        return ComputeTrajectoryAdvantages(rows_.Data(), Size() / streams_, streams_, gamma, lambda);
     }
 
     /**
@@ -263,7 +292,20 @@ public:
     Scalar ExplainedVariance() const noexcept { return ExplainedVarianceOf(rows_.Data(), Size()); }
 
 private:
+    static std::size_t CheckedStreams(std::size_t capacity, std::size_t streams)
+    {
+        if (streams == 0 || capacity % streams != 0)
+        {
+            throw std::invalid_argument("PPOKit rollout: " + std::to_string(capacity) + " rows do not split into "
+                + std::to_string(streams) + " streams of equal steps");
+        }
+        return streams;
+    }
+
     detail::RolloutRows<Row> rows_;
+    std::size_t streams_;
+    /** @brief Stream whose transition the next Append stores. */
+    std::size_t nextStream_ = 0;
 };
 
 /** @brief Fixed-dimension adapter for existing collectors. */
@@ -296,8 +338,10 @@ class DynamicRolloutBuffer final : public RolloutStorage<DynamicTransition>
 {
     using Storage = RolloutStorage<DynamicTransition>;
 public:
-    DynamicRolloutBuffer(std::size_t capacity, std::size_t observationSize, std::size_t actionSize)
-        : Storage(capacity, MakeRow(observationSize, actionSize)) {}
+    /** @param streams Environments collected together; `capacity` rows are shared equally between them. */
+    DynamicRolloutBuffer(std::size_t capacity, std::size_t observationSize, std::size_t actionSize,
+        std::size_t streams = 1)
+        : Storage(capacity, MakeRow(observationSize, actionSize), streams) {}
 
 private:
     static DynamicTransition MakeRow(std::size_t observationSize, std::size_t actionSize)

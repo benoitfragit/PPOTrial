@@ -36,6 +36,17 @@
  * the caller starts a new episode (reset or reset_evaluation) before its next step, and the
  * episode that was in progress, if any, is abandoned. An environment may therefore rebuild
  * its world for the stage (another team, another scenario).
+ *
+ * Several environments: a training run may create several environments of the project, each
+ * with its own seed, and step them together (training.json "environments"). One environment
+ * is never called by two threads at once, but may be called by different threads at
+ * different times (its resets and steps on a collection thread, the rest on the main one).
+ * Different environments are called from different threads at the same time only when the
+ * DLL declares parallelInstances: its environments then share no state that a reset, a
+ * begin_step or a step changes (no global, no mutable static, no library that is not
+ * thread-safe). Without it, ppokit-run calls the environments
+ * one after the other. Environments are always created and destroyed one at a time, while no
+ * other environment is being called.
  */
 #ifndef PPOKIT_ENVIRONMENT_ABI_H
 #define PPOKIT_ENVIRONMENT_ABI_H
@@ -49,8 +60,11 @@
 extern "C" {
 #endif
 
-/** @brief ABI version; ppokit-run refuses a DLL of another one. */
-#define PPOKIT_ENVIRONMENT_ABI 7u
+/**
+ * @brief ABI version; ppokit-run refuses a DLL of another one.
+ * @details Version 8: PpokitEnvironmentInfo says whether environments may run in parallel.
+ */
+#define PPOKIT_ENVIRONMENT_ABI 8u
 
 #if defined(_WIN32)
 #define PPOKIT_ENVIRONMENT_EXPORT __declspec(dllexport)
@@ -72,6 +86,11 @@ typedef struct PpokitEnvironmentInfo
     uint32_t worldSize;
     /** @brief Number of task.json "metrics" (0 when the task has none). */
     uint32_t metricCount;
+    /**
+     * @brief 1 when different environments of this DLL may be reset and stepped from different
+     *        threads at the same time (see the file comment); 0 when they must take turns.
+     */
+    uint32_t parallelInstances;
     /** @brief Task name of task.json. */
     const char* task;
 } PpokitEnvironmentInfo;

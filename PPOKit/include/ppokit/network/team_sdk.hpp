@@ -35,6 +35,10 @@
  * };
  * PPOKIT_TEAM_NETWORK(TeamLearner, TeamPolicy, "blue_patrol", 9, ObservationSize, ActionSize, "rltools")
  * @endcode
+ *
+ * Such a learner follows a single environment: the DLL says so
+ * (ppokit_team_learner_environments is 1), and ppokit-run refuses to give it several
+ * (training.json "environments").
  */
 #pragma once
 
@@ -186,18 +190,25 @@ inline std::filesystem::path OptionalPath(char const* path)
         return ppokit::network::team_sdk::Create<PpokitTeamLearner, Learner>(                                       \
             error, errorSize, std::filesystem::path(project), seed);                                                \
     }                                                                                                               \
-    extern "C" PPOKIT_NETWORK_EXPORT int ppokit_team_learner_act(PpokitTeamLearner* learner,                       \
-        float const* observations, std::uint8_t const* available, float* actions, int deterministic)               \
+    extern "C" PPOKIT_NETWORK_EXPORT std::uint32_t ppokit_team_learner_environments(PpokitTeamLearner const*)      \
     {                                                                                                               \
-        return ppokit::network::team_sdk::Guarded<Learner>(learner,                                                 \
-            [&](Learner& self) { self.Act(observations, available, actions, deterministic != 0); });               \
+        return 1;                                                                                                   \
     }                                                                                                               \
-    extern "C" PPOKIT_NETWORK_EXPORT int ppokit_team_learner_observe(PpokitTeamLearner* learner,                   \
-        float const* observations, std::uint8_t const* available, double const* rewards, std::uint32_t end,        \
-        int* updated)                                                                                               \
+    extern "C" PPOKIT_NETWORK_EXPORT int ppokit_team_learner_act(PpokitTeamLearner* learner,                       \
+        float const* const* observations, std::uint8_t const* const* available, float* const* actions,             \
+        int deterministic)                                                                                          \
     {                                                                                                               \
         return ppokit::network::team_sdk::Guarded<Learner>(learner, [&](Learner& self) {                           \
-            *updated = self.Observe(observations, available, rewards, ppokit::network::team_sdk::ToStepEnd(end))   \
+            self.Act(observations[0], available[0], actions[0], deterministic != 0);                                \
+        });                                                                                                         \
+    }                                                                                                               \
+    extern "C" PPOKIT_NETWORK_EXPORT int ppokit_team_learner_observe(PpokitTeamLearner* learner,                   \
+        float const* const* observations, std::uint8_t const* const* available, double const* const* rewards,      \
+        std::uint32_t const* ends, int* updated)                                                                    \
+    {                                                                                                               \
+        return ppokit::network::team_sdk::Guarded<Learner>(learner, [&](Learner& self) {                           \
+            *updated = self.Observe(observations[0], available[0], rewards[0],                                      \
+                           ppokit::network::team_sdk::ToStepEnd(ends[0]))                                           \
                 ? 1                                                                                                 \
                 : 0;                                                                                                \
         });                                                                                                         \

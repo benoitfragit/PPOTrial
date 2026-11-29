@@ -1081,6 +1081,75 @@ void KeptValueFollowsTheCritic()
 }
 
 /**
+ * @brief Environments collected together each keep the value of their last state: decisions
+ *        and next values that take turns still run the critic once per state, and give the
+ *        values a learner of one environment computes.
+ */
+void EnvironmentsKeepTheirOwnValue()
+{
+    auto const task = ppokit::schema::LoadTaskSchema(PPOKIT_CORRIDOR_TASK);
+    auto const graphs = ppokit::schema::LoadBlockGraph(PPOKIT_CORRIDOR_BLOCKS, task);
+    auto const makeLearner = [&] {
+        return ppokit::graph::GraphLearnerCore(ppokit::schema::BuildGraph(graphs.actor),
+            ppokit::schema::BuildGraph(graphs.critic), ppokit::schema::MakePolicyLayout(graphs, task),
+            CorridorSettings(), task.observation.size, task.actionSize);
+    };
+    constexpr std::size_t Environments = 3;
+    constexpr std::uint64_t Steps = 12;
+    ppokit::graph::GraphLearnerCore together = makeLearner();
+    ppokit::graph::GraphLearnerCore single = makeLearner();
+    Check(together.Environments() == 1, "environments: a learner follows one environment unless told otherwise");
+    together.ReserveEnvironments(Environments);
+    std::vector<std::vector<float>> states(Environments, std::vector<float>(task.observation.size, 0.F));
+    for (std::size_t environment = 0; environment < Environments; ++environment)
+    {
+        states[environment][0] = 0.1F * static_cast<float>(environment + 1);
+    }
+    std::vector<float> action(task.actionSize, 0.F);
+    bool sameValues = true;
+    for (std::uint64_t step = 0; step < Steps; ++step)
+    {
+        // Every environment decides, then every environment values its next state, as a collection does.
+        for (std::size_t environment = 0; environment < Environments; ++environment)
+        {
+            double logProbability = 0.0;
+            double value = 0.0;
+            together.Decide(states[environment].data(), action.data(), logProbability, value, environment);
+            // A learner that never sees a state twice in a row always evaluates its critic.
+            sameValues = sameValues && value == single.Value(states[environment].data());
+        }
+        for (std::size_t environment = 0; environment < Environments; ++environment)
+        {
+            states[environment][0] += 0.01F * static_cast<float>(environment + 1);
+            together.Value(states[environment].data(), environment);
+        }
+    }
+    Check(sameValues, "environments: the kept value of each environment is the critic's own, bit for bit");
+    Check(together.CriticEvaluations() == Environments * (Steps + 1),
+        "environments: a collection of several environments evaluates the critic once per state");
+    bool refused = false;
+    try
+    {
+        together.Value(states[0].data(), Environments);
+    }
+    catch (std::out_of_range const&)
+    {
+        refused = true;
+    }
+    Check(refused, "environments: an environment beyond those reserved is refused");
+    refused = false;
+    try
+    {
+        together.ReserveEnvironments(0);
+    }
+    catch (std::invalid_argument const&)
+    {
+        refused = true;
+    }
+    Check(refused, "environments: at least one");
+}
+
+/**
  * @brief A critic reference kept by the caller may change a parameter at any time: no value
  *        is kept once the graph has been handed out, so none can be out of date.
  */
@@ -1177,6 +1246,7 @@ int main()
         ActivityErrors();
         NonLearnableRowsDoNotDiluteTheActor();
         KeptValueFollowsTheCritic();
+        EnvironmentsKeepTheirOwnValue();
         HandedOutCriticKeepsNoValue();
         SharedBlocksFollowLoads();
     }
