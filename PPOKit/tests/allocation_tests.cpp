@@ -49,8 +49,10 @@ namespace {
 
 using ppokit::graph::Activation;
 using ppokit::graph::Conv1dNode;
+using ppokit::graph::Conv2dNode;
 using ppokit::graph::ConvPadding;
 using ppokit::graph::Graph;
+using ppokit::graph::GridPadding;
 using ppokit::graph::HeadKind;
 using ppokit::graph::HeadNode;
 using ppokit::graph::MlpNode;
@@ -157,17 +159,23 @@ void SingleAgentPathsDoNotAllocate()
 }
 
 /**
- * @brief The observation read as a ring by two stacked convolutions (the second with a
- *        stride), then the given head.
+ * @brief The observation read as a grid of 2 rows x 3 columns by a grid convolution, then
+ *        as a ring by two stacked line convolutions (the second with a stride), then the
+ *        given head.
  */
 Graph ConvolutionNetwork(HeadKind head, std::size_t outputs)
 {
     constexpr std::size_t Filters = 4;
     Graph network;
     auto const input = network.AddInput("state", Shape::Vector(ObservationSize));
-    auto const scan = network.AddNode("scan",
-        std::make_unique<Conv1dNode>(ObservationSize, 1, Filters, 3, 1, ConvPadding::Circular, Activation::Tanh),
+    auto const grid = network.AddNode("grid",
+        std::make_unique<Conv2dNode>(ObservationSize, 1, 2, 3, Filters, 2, 1, GridPadding::CircularWidth,
+            Activation::Tanh),
         {input});
+    std::size_t const gridded = network.At(grid).OutputShape().width;
+    auto const scan = network.AddNode("scan",
+        std::make_unique<Conv1dNode>(gridded, Filters, Filters, 3, 1, ConvPadding::Circular, Activation::Tanh),
+        {grid});
     std::size_t const scanned = network.At(scan).OutputShape().width;
     auto const deeper = network.AddNode("deeper",
         std::make_unique<Conv1dNode>(scanned, Filters, Filters, 2, 2, ConvPadding::Zero, Activation::Relu), {scan});

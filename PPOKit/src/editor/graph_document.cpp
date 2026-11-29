@@ -89,6 +89,15 @@ std::vector<BlockInfo> MakeCatalog()
             "azimuth).",
             Json{{"channels", 1}, {"filters", 8}, {"kernel", 3}, {"stride", 1}, {"padding", "zero"},
                 {"activation", "tanh"}}},
+        {BlockType::Conv2d, "Conv 2D",
+            "Convolution over a grid: every filter slides a small square kernel over rows and columns and detects "
+            "one local pattern wherever it is (e.g. the ranges of a lidar by elevation layer and azimuth, or a "
+            "local map). The input vector holds its channels one after the other, each one row after row: set "
+            "Height and Width to that grid. The output holds its filters the same way, so a second Conv 2D takes "
+            "as many channels as this one has filters. circular_width joins the first and last columns (a lidar "
+            "in azimuth).",
+            Json{{"channels", 1}, {"height", 3}, {"width", 3}, {"filters", 8}, {"kernel", 3}, {"stride", 1},
+                {"padding", "zero"}, {"activation", "tanh"}}},
         {BlockType::GaussianHead, "Gaussian head",
             "Means of the Gaussian actions of task.json; the log-std is a learned parameter, or a clamped "
             "dense layer of the same input (state).",
@@ -231,17 +240,27 @@ std::map<std::string, graph::Shape> Shapes(schema::BlockNetworkSpec const& netwo
     return shapes;
 }
 
-/** @brief The outputs that have a layout, in words: "8 filters x 36 positions" for a conv1d block. */
+/**
+ * @brief The outputs that have a layout, in words: "8 filters x 36 positions" for a conv1d
+ *        block, "8 filters x 4 rows x 36 columns" for a conv2d block.
+ */
 std::map<std::string, std::string> Layouts(schema::BlockNetworkSpec const& network)
 {
     std::map<std::string, std::string> layouts;
     for (schema::BlockSpec const& block : network.blocks)
     {
+        schema::ConvolutionSpec const& convolution = block.convolution;
         if (block.type == schema::BlockType::Conv1d)
         {
-            std::size_t const filters = block.convolution.filters;
-            layouts[block.name] = std::to_string(filters) + " filters x "
-                + std::to_string(block.output.width / filters) + " positions";
+            layouts[block.name] = std::to_string(convolution.filters) + " filters x "
+                + std::to_string(block.output.width / convolution.filters) + " positions";
+        }
+        if (block.type == schema::BlockType::Conv2d)
+        {
+            std::size_t const rows = graph::ConvOutputLength(convolution.height, convolution.kernel,
+                convolution.stride, graph::VerticalPadding(convolution.gridPadding));
+            layouts[block.name] = std::to_string(convolution.filters) + " filters x " + std::to_string(rows)
+                + " rows x " + std::to_string(block.output.width / convolution.filters / rows) + " columns";
         }
     }
     return layouts;

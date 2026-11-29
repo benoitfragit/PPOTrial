@@ -1,7 +1,7 @@
 /**
  * @file PPOKit/include/ppokit/graph/blocks.hpp
  * @brief Differentiable blocks of PPOKit graphs: dense, entity encoder, masked attention,
- *        masked pooling, concatenation and convolution.
+ *        masked pooling, concatenation and convolution (along a line, over a grid).
  * @details Each block owns its parameters and the buffers of one forward pass, allocated
  * in its constructor and by Reserve: Forward and Backward never allocate. Backward computes
  * the exact gradient of the outputs it receives, accumulates parameter gradients and
@@ -1187,6 +1187,287 @@ private:
     std::vector<float> output_;
     std::vector<float> inputGradient_;
     /** @brief Scratch of BackwardRow: d pre-activation and d padded row, of one row. */
+    std::vector<float> delta_;
+    std::vector<float> paddedGradient_;
+};
+
+/** @brief What a convolution over a grid reads beyond its four sides. */
+enum class GridPadding : std::uint8_t
+{
+    /** @brief Nothing: the kernel stays inside, the output loses `kernel - 1` rows and columns. */
+    None,
+    /** @brief Zeros on the four sides: a stride of 1 keeps the height and the width. */
+    Zero,
+    /**
+     * @brief The columns form a ring (e.g. the azimuth of a lidar) and the rows are padded
+     *        with zeros (its elevation layers); a stride of 1 keeps the height and the width.
+     */
+    CircularWidth,
+};
+
+/** @brief Padding of a grid along its height, above and below its rows. */
+inline ConvPadding VerticalPadding(GridPadding padding) noexcept
+{
+    return padding == GridPadding::None ? ConvPadding::None : ConvPadding::Zero;
+}
+
+/** @brief Padding of a grid along its width, before and after its columns. */
+inline ConvPadding HorizontalPadding(GridPadding padding) noexcept
+{
+    switch (padding)
+    {
+    case GridPadding::Zero:
+        return ConvPadding::Zero;
+    case GridPadding::CircularWidth:
+        return ConvPadding::Circular;
+    case GridPadding::None:
+        break;
+    }
+    return ConvPadding::None;
+}
+
+/**
+ * @brief Convolution over a grid:
+ *        y[f][i][j] = activation(b[f] + sum_c sum_u sum_v W[f][c][u][v] x[c][i * stride + u][j * stride + v]).
+ * @details The input holds its channels one after the other, each one row after row,
+ * `[channels x height x width]`, e.g. the ranges of a lidar by elevation layer (rows) and
+ * azimuth (columns); the output holds its filters the same way, `[filters x output height
+ * x output width]`, so that a convolution reads the output of another with `channels`
+ * equal to its `filters`. The kernel is square; x is the input between its padding
+ * (GridPadding).
+ *
+ * As for Conv1d, the borders are handled once per row of the batch, by copying it between
+ * its padding, and every sum adds its terms channel after channel, kernel row after kernel
+ * row, kernel column after kernel column.
+ */
+class Conv2d final
+{
+public:
+    Conv2d(std::size_t channels, std::size_t height, std::size_t width, std::size_t filters, std::size_t kernel,
+        std::size_t stride, GridPadding padding, Activation activation)
+        : channels_(channels), height_(height), width_(width), filters_(filters), kernel_(kernel), stride_(stride),
+          horizontal_(HorizontalPadding(padding)), activation_(activation)
+    {
+        if (channels == 0 || height == 0 || width == 0 || filters == 0 || kernel == 0 || stride == 0)
+        {
+            throw std::invalid_argument("PPOKit conv2d: sizes must be positive");
+        }
+        if (kernel > height || kernel > width)
+        {
+            throw std::invalid_argument("PPOKit conv2d: a kernel of " + std::to_string(kernel) + " x "
+                + std::to_string(kernel) + " is larger than the grid of " + std::to_string(height) + " row(s) x "
+                + std::to_string(width) + " column(s) of each channel");
+        }
+        ConvPadding const vertical = VerticalPadding(padding);
+        top_ = ConvPaddingBefore(kernel, vertical);
+        left_ = ConvPaddingBefore(kernel, horizontal_);
+        right_ = ConvPaddingAfter(kernel, horizontal_);
+        paddedHeight_ = height + top_ + ConvPaddingAfter(kernel, vertical);
+        paddedWidth_ = width + left_ + right_;
+        outputHeight_ = ConvOutputLength(height, kernel, stride, vertical);
+        outputWidth_ = ConvOutputLength(width, kernel, stride, horizontal_);
+        inputs_ = detail::CheckedProduct(detail::CheckedProduct(channels, height), width);
+        paddedSize_ = detail::CheckedProduct(detail::CheckedProduct(channels, paddedHeight_), paddedWidth_);
+        outputs_ = detail::CheckedProduct(detail::CheckedProduct(filters, outputHeight_), outputWidth_);
+        weights_ = Parameter(
+            detail::CheckedProduct(detail::CheckedProduct(filters, channels), detail::CheckedProduct(kernel, kernel)));
+        biases_ = Parameter(filters);
+        paddedGradient_.assign(paddedSize_, 0.F);
+        delta_.assign(outputs_, 0.F);
+        Reserve(1);
+    }
+
+    /** @brief Weights and biases uniform in +/- 1 / sqrt(channels x kernel x kernel), the fan-in rule of Dense. */
+    template<typename Engine>
+    void Initialize(Engine& rng)
+    {
+        float const bound = 1.F / std::sqrt(static_cast<float>(channels_ * kernel_ * kernel_));
+        std::uniform_real_distribution<float> uniform(-bound, bound);
+        for (float& weight : weights_.value)
+        {
+            weight = uniform(rng);
+        }
+        for (float& bias : biases_.value)
+        {
+            bias = uniform(rng);
+        }
+    }
+
+    /** @brief Values of one input row: channels x height x width. */
+    std::size_t Inputs() const noexcept { return inputs_; }
+    /** @brief Values of one output row: filters x output height x output width. */
+    std::size_t Outputs() const noexcept { return outputs_; }
+
+    /** @brief Storage for passes of up to `rows` rows (one after construction); forgets the last pass. */
+    void Reserve(std::size_t rows)
+    {
+        reservedRows_ = detail::RequireRows(rows);
+        rows_ = 0;
+        // The rows above and below the grids stay zero: only the grids are written afterwards.
+        padded_.assign(rows * paddedSize_, 0.F);
+        preActivation_.assign(rows * outputs_, 0.F);
+        output_.assign(rows * outputs_, 0.F);
+        inputGradient_.assign(rows * inputs_, 0.F);
+    }
+
+    /**
+     * @brief Forward pass on `rows` input rows `[channels x height x width]`, one after the other.
+     * @return [reserved rows x filters x output height x output width]; the first `rows` rows are those of this pass.
+     */
+    std::vector<float> const& Forward(float const* input, std::size_t rows = 1)
+    {
+        detail::RequireReservedRows(rows, reservedRows_);
+        rows_ = rows;
+        for (std::size_t row = 0; row < rows; ++row)
+        {
+            ForwardRow(input + row * inputs_, &padded_[row * paddedSize_], &preActivation_[row * outputs_],
+                &output_[row * outputs_]);
+        }
+        return output_;
+    }
+
+    /**
+     * @brief Backward pass of the last Forward: accumulates parameter gradients row after row.
+     * @param outputGradient One gradient row per row of the last Forward.
+     * @return d input, [reserved rows x channels x height x width].
+     */
+    std::vector<float> const& Backward(float const* outputGradient)
+    {
+        for (std::size_t row = 0; row < rows_; ++row)
+        {
+            BackwardRow(&padded_[row * paddedSize_], &preActivation_[row * outputs_], &output_[row * outputs_],
+                outputGradient + row * outputs_, &inputGradient_[row * inputs_]);
+        }
+        return inputGradient_;
+    }
+
+    Parameter& Weights() noexcept { return weights_; }
+    Parameter& Biases() noexcept { return biases_; }
+
+private:
+    /** @brief Pads the grids of one row, then convolves them: every filter starts from its bias and adds one weight at a time. */
+    void ForwardRow(float const* input, float* padded, float* preActivation, float* output) const noexcept
+    {
+        for (std::size_t channel = 0; channel < channels_; ++channel)
+        {
+            for (std::size_t line = 0; line < height_; ++line)
+            {
+                detail::PadLine(input + (channel * height_ + line) * width_, width_, left_, right_, horizontal_,
+                    padded + (channel * paddedHeight_ + top_ + line) * paddedWidth_);
+            }
+        }
+        std::size_t const outputArea = outputHeight_ * outputWidth_;
+        for (std::size_t filter = 0; filter < filters_; ++filter)
+        {
+            float* const sums = preActivation + filter * outputArea;
+            std::fill(sums, sums + outputArea, biases_.value[filter]);
+            for (std::size_t channel = 0; channel < channels_; ++channel)
+            {
+                float const* const grid = padded + channel * paddedHeight_ * paddedWidth_;
+                float const* const weights = &weights_.value[(filter * channels_ + channel) * kernel_ * kernel_];
+                for (std::size_t tap = 0; tap < kernel_ * kernel_; ++tap)
+                {
+                    float const* const first = grid + (tap / kernel_) * paddedWidth_ + tap % kernel_;
+                    for (std::size_t line = 0; line < outputHeight_; ++line)
+                    {
+                        detail::AddStrided(sums + line * outputWidth_, first + line * stride_ * paddedWidth_,
+                            weights[tap], outputWidth_, stride_);
+                    }
+                }
+            }
+        }
+        for (std::size_t index = 0; index < outputs_; ++index)
+        {
+            output[index] = Activate(activation_, preActivation[index]);
+        }
+    }
+
+    /**
+     * @brief Gradient of one row: accumulates dW and db, writes d input (overwritten).
+     * @param padded The grids of the row between their padding, as ForwardRow left them.
+     */
+    void BackwardRow(float const* padded, float const* preActivation, float const* output,
+        float const* outputGradient, float* inputGradient) noexcept
+    {
+        for (std::size_t index = 0; index < outputs_; ++index)
+        {
+            delta_[index] = outputGradient[index] * ActivationSlope(activation_, preActivation[index], output[index]);
+        }
+        std::fill(paddedGradient_.begin(), paddedGradient_.end(), 0.F);
+        std::size_t const outputArea = outputHeight_ * outputWidth_;
+        for (std::size_t filter = 0; filter < filters_; ++filter)
+        {
+            float const* const delta = &delta_[filter * outputArea];
+            float biasGradient = 0.F;
+            for (std::size_t position = 0; position < outputArea; ++position)
+            {
+                biasGradient += delta[position];
+            }
+            biases_.gradient[filter] += biasGradient;
+            for (std::size_t channel = 0; channel < channels_; ++channel)
+            {
+                std::size_t const gridOffset = channel * paddedHeight_ * paddedWidth_;
+                std::size_t const firstWeight = (filter * channels_ + channel) * kernel_ * kernel_;
+                for (std::size_t tap = 0; tap < kernel_ * kernel_; ++tap)
+                {
+                    std::size_t const first = gridOffset + (tap / kernel_) * paddedWidth_ + tap % kernel_;
+                    float const weight = weights_.value[firstWeight + tap];
+                    float weightGradient = 0.F;
+                    for (std::size_t line = 0; line < outputHeight_; ++line)
+                    {
+                        std::size_t const read = first + line * stride_ * paddedWidth_;
+                        float const* const lineDelta = delta + line * outputWidth_;
+                        weightGradient += detail::DotStrided(lineDelta, padded + read, outputWidth_, stride_);
+                        detail::ScatterStrided(&paddedGradient_[read], lineDelta, weight, outputWidth_, stride_);
+                    }
+                    weights_.gradient[firstWeight + tap] += weightGradient;
+                }
+            }
+        }
+        // The gradient of the zero rows above and below a grid is dropped; circular columns add theirs.
+        for (std::size_t channel = 0; channel < channels_; ++channel)
+        {
+            for (std::size_t line = 0; line < height_; ++line)
+            {
+                detail::UnpadLine(&paddedGradient_[(channel * paddedHeight_ + top_ + line) * paddedWidth_], width_,
+                    left_, right_, horizontal_, inputGradient + (channel * height_ + line) * width_);
+            }
+        }
+    }
+
+    std::size_t channels_;
+    std::size_t height_;
+    std::size_t width_;
+    std::size_t filters_;
+    std::size_t kernel_;
+    std::size_t stride_;
+    /** @brief Padding along the width; the padding along the height is zeros or nothing (`top_`). */
+    ConvPadding horizontal_;
+    Activation activation_;
+    /** @brief Rows above a grid, columns before and after it, and its padded size. */
+    std::size_t top_ = 0;
+    std::size_t left_ = 0;
+    std::size_t right_ = 0;
+    std::size_t paddedHeight_ = 0;
+    std::size_t paddedWidth_ = 0;
+    std::size_t outputHeight_ = 0;
+    std::size_t outputWidth_ = 0;
+    /** @brief Values of one row: its input, its padded grids and its output. */
+    std::size_t inputs_ = 0;
+    std::size_t paddedSize_ = 0;
+    std::size_t outputs_ = 0;
+    /** @brief [filters x channels x kernel x kernel] and [filters]. */
+    Parameter weights_;
+    Parameter biases_;
+    std::size_t reservedRows_ = 1;
+    /** @brief Rows of the last Forward. */
+    std::size_t rows_ = 0;
+    /** @brief The grids of the last Forward between their padding, [rows x channels x padded height x padded width]. */
+    std::vector<float> padded_;
+    std::vector<float> preActivation_;
+    std::vector<float> output_;
+    std::vector<float> inputGradient_;
+    /** @brief Scratch of BackwardRow: d pre-activation and d padded grids, of one row. */
     std::vector<float> delta_;
     std::vector<float> paddedGradient_;
 };

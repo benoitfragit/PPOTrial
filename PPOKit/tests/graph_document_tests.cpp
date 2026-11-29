@@ -240,7 +240,7 @@ void Catalog()
     {
         documented = documented && std::string(info.help).size() > 20 && std::string(info.title).size() > 2;
     }
-    Check(editor::BlockCatalog().size() == 14 && documented, "every block type has a title and a tooltip");
+    Check(editor::BlockCatalog().size() == 15 && documented, "every block type has a title and a tooltip");
 }
 
 /**
@@ -316,6 +316,78 @@ void Convolution(schema::TaskSchema const& task)
     Check(saved.find("\"type\": \"conv1d\"") != std::string::npos && reopened.GraphJson() == saved
             && reopened.Validate(task).valid,
         "a graph with convolutions is saved and reopens identical and valid");
+}
+
+/**
+ * @brief A user puts a Conv 2D after a layer of 24 values: the node says which grid it
+ *        expects until Height and Width are set, then shows how to read its output.
+ */
+void GridConvolution(schema::TaskSchema const& task)
+{
+    GraphDocument document;
+    std::string const own = document.AddNode(Network::Actor, BlockType::Input, {0, 0});
+    document.SetParameter(Network::Actor, own, "from", "observation.own");
+    std::string const lifted = document.AddNode(Network::Actor, BlockType::Dense, {240, 0});
+    document.SetParameter(Network::Actor, lifted, "width", 24);
+    std::string const grid = document.AddNode(Network::Actor, BlockType::Conv2d, {480, 0});
+    std::string const policy = document.AddNode(Network::Actor, BlockType::GaussianHead, {720, 0});
+    document.Connect(Network::Actor, own, lifted, "");
+    document.Connect(Network::Actor, lifted, grid, "");
+    document.Connect(Network::Actor, grid, policy, "");
+    std::string const criticOwn = document.AddNode(Network::Critic, BlockType::Input, {0, 0});
+    document.SetParameter(Network::Critic, criticOwn, "from", "observation.own");
+    std::string const value = document.AddNode(Network::Critic, BlockType::Value, {240, 0});
+    document.Connect(Network::Critic, criticOwn, value, "");
+
+    nlohmann::ordered_json const& parameters = document.At(Network::Actor).nodes[2].parameters;
+    Check(grid == "conv2d_1" && parameters["channels"] == 1 && parameters["height"] == 3 && parameters["width"] == 3
+            && parameters["filters"] == 8 && parameters["kernel"] == 3 && parameters["stride"] == 1
+            && parameters["padding"] == "zero" && parameters["activation"] == "tanh",
+        "a new Conv 2D shows every setting with its default");
+    editor::Validation validation = document.Validate(task);
+    Check(!validation.valid && validation.node == grid
+            && validation.detail.find("input vector[24] is not channels 1 x height 3 x width 3") != std::string::npos
+            && validation.detail.find("set \"height\" and \"width\" to the grid of the input") != std::string::npos,
+        "a Conv 2D whose grid is not its input says what to set, got: " + validation.message);
+
+    document.SetParameters(Network::Actor, grid, nlohmann::ordered_json{{"height", 4}, {"width", 6}});
+    validation = document.Validate(task);
+    Check(validation.valid && validation.actorShapes[grid] == graph::Shape::Vector(8 * 4 * 6)
+            && validation.actorLayouts[grid] == "8 filters x 4 rows x 6 columns",
+        "the output of a Conv 2D is described as filters x rows x columns, got: " + validation.message);
+    document.SetParameter(Network::Actor, grid, "padding", "none");
+    validation = document.Validate(task);
+    Check(validation.valid && validation.actorLayouts[grid] == "8 filters x 2 rows x 4 columns",
+        "without padding the output loses kernel - 1 rows and columns, got: " + validation.message);
+    document.SetParameters(Network::Actor, grid, nlohmann::ordered_json{{"padding", "circular_width"}, {"stride", 2}});
+    validation = document.Validate(task);
+    Check(validation.valid && validation.actorLayouts[grid] == "8 filters x 2 rows x 3 columns",
+        "a stride of 2 halves rows and columns, got: " + validation.message);
+
+    document.SetParameter(Network::Actor, grid, "kernel", 5);
+    validation = document.Validate(task);
+    Check(!validation.valid && validation.node == grid
+            && validation.detail.find("a kernel of 5 x 5 is larger than the grid of 4 row(s) x 6 column(s)")
+                != std::string::npos,
+        "a kernel larger than the grid is reported on the node, got: " + validation.message);
+    document.Undo();
+
+    // A second convolution reads the filters of the first as its channels, on the grid the first one outputs.
+    std::string const deeper = document.AddNode(Network::Actor, BlockType::Conv2d, {600, 120});
+    document.SetParameters(Network::Actor, deeper,
+        nlohmann::ordered_json{{"channels", 8}, {"height", 2}, {"width", 3}, {"kernel", 2}, {"filters", 4}});
+    document.Connect(Network::Actor, grid, deeper, "");
+    document.Connect(Network::Actor, deeper, policy, "");
+    validation = document.Validate(task);
+    Check(validation.valid && validation.actorLayouts[deeper] == "4 filters x 2 rows x 3 columns"
+            && validation.actorLayouts.size() == 2,
+        "a Conv 2D reads the grid another one outputs, got: " + validation.message);
+
+    std::string const saved = document.GraphJson();
+    auto const reopened = GraphDocument::Open(saved);
+    Check(saved.find("\"type\": \"conv2d\"") != std::string::npos && reopened.GraphJson() == saved
+            && reopened.Validate(task).valid,
+        "a graph with grid convolutions is saved and reopens identical and valid");
 }
 
 } // namespace
@@ -532,6 +604,7 @@ int main()
         BrokenFilesOpen(corridor);
         Catalog();
         Convolution(blue);
+        GridConvolution(blue);
         ExtendedParameters();
         Components(corridor);
         Observers(schema::LoadTaskSchema(PPOKIT_OBSERVER_TASK));

@@ -690,6 +690,67 @@ private:
     Conv1d conv_;
 };
 
+/**
+ * @brief Convolution over a grid, on a vector that holds its channels one after the other,
+ *        each one row after row.
+ * @details The output vector holds the filters the same way: `filters x output height x
+ * output width`.
+ */
+class Conv2dNode final : public Node
+{
+public:
+    /**
+     * @param inputs Width of the input vector: `channels` grids of `height` rows of `width` values.
+     * @throws std::invalid_argument when the vector is not `channels x height x width` values,
+     *         or the kernel is larger than a grid.
+     */
+    Conv2dNode(std::size_t inputs, std::size_t channels, std::size_t height, std::size_t width, std::size_t filters,
+        std::size_t kernel, std::size_t stride, GridPadding padding, Activation activation)
+        : conv_(RequireGrid(inputs, channels, height, width), height, width, filters, kernel, stride, padding,
+              activation)
+    {
+    }
+
+    char const* Type() const noexcept override { return "conv2d"; }
+    std::vector<std::string> InputPorts() const override { return {"in"}; }
+    std::vector<Shape> InputShapes() const override { return {Shape::Vector(conv_.Inputs())}; }
+    Shape OutputShape() const override { return Shape::Vector(conv_.Outputs()); }
+
+    void Reserve(std::size_t rows) override { conv_.Reserve(rows); }
+    Signal Forward(Signal const* inputs, std::size_t rows) override
+    {
+        return {conv_.Forward(inputs[0].values, rows).data(), nullptr};
+    }
+    void Backward(float const* outputGradient, float* const* inputGradients, std::size_t rows) override
+    {
+        detail::Accumulate(inputGradients[0], conv_.Backward(outputGradient), rows * conv_.Inputs());
+    }
+    void Initialize(std::mt19937& rng) override { conv_.Initialize(rng); }
+    void CollectParameters(std::vector<Parameter*>& parameters) override
+    {
+        parameters.push_back(&conv_.Weights());
+        parameters.push_back(&conv_.Biases());
+    }
+
+private:
+    /** @brief The channels, once an input of `inputs` values is known to hold `channels` grids. */
+    static std::size_t RequireGrid(std::size_t inputs, std::size_t channels, std::size_t height, std::size_t width)
+    {
+        bool const fits = channels != 0 && height != 0 && width != 0 && inputs % channels == 0
+            && (inputs / channels) % height == 0 && inputs / channels / height == width;
+        if (!fits)
+        {
+            throw std::invalid_argument("PPOKit conv2d: input vector[" + std::to_string(inputs) + "] is not channels "
+                + std::to_string(channels) + " x height " + std::to_string(height) + " x width "
+                + std::to_string(width) + " (the input holds its channels one after the other, each one row "
+                  "after row: set \"height\" and \"width\" to the grid of the input)");
+        }
+        return channels;
+    }
+
+    Conv2d conv_;
+};
+
 /** @brief Kind of distribution produced by a head node. */
 enum class HeadKind : std::uint8_t
 {

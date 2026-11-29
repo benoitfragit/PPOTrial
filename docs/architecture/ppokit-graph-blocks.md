@@ -82,6 +82,7 @@ bit ; ce serait une option, jamais le comportement par défaut.
 | `masked_attention` | `query: vector[d]`, `set: set[c, d]` (+ `keys: set[c, d]`) | `vector[d]` | `keys` (booléen, défaut faux) ; score `q·k/√d` (`k` = `keys` s'il existe, sinon l'entité), softmax sur les entités présentes, sortie = moyenne pondérée de `set`, zéro si l'ensemble est vide ; `mask_fill` (nombre fini) : le score d'une entité absente reçoit cette valeur en plus, et le softmax porte sur toutes les entités |
 | `masked_pool` | `set[c, n]` | `vector[n]` | `mode` : `mean` ou `max` ; zéro si l'ensemble est vide ; en cas d'égalité au max, le gradient est partagé ; `mask_fill` (`max` seulement) : une entité absente compte pour cette valeur (l'ensemble vide donne la valeur) |
 | `conv1d` | `vector[canaux × longueur]` | `vector[filters × longueur de sortie]` | `filters`, `kernel` ; `channels` (défaut 1), `stride` (défaut 1), `padding` (`none` par défaut, `zero`, `circular`), `activation` ; voir « Convolution » |
+| `conv2d` | `vector[canaux × hauteur × largeur]` | `vector[filters × hauteur de sortie × largeur de sortie]` | `height`, `width`, `filters`, `kernel` (carré) ; `channels` (défaut 1), `stride` (défaut 1), `padding` (`none` par défaut, `zero`, `circular_width`), `activation` ; voir « Convolution » |
 
 `encode_absent` et `mask_fill` reproduisent les réseaux LibTorch qui masquaient par
 `masked_fill` (les agents rouges RLMission : −1e9) : sans aucune entité présente, la
@@ -133,7 +134,7 @@ Les attributs `keys`, `log_std: state` et `share` n'entrent dans l'identité
 du réseau (texte canonique) que lorsqu'ils sont utilisés : les réseaux et
 checkpoints existants gardent leur identité.
 
-## Convolution (`conv1d`)
+## Convolution (`conv1d`, `conv2d`)
 
 Un `conv1d` cherche le même motif local à toutes les positions d'une ligne :
 les distances d'un lidar, un profil, une courte histoire. Il n'y a pas de
@@ -170,6 +171,38 @@ nouveau type de signal : le bloc lit un `vector` et dit comment le découper.
 Avec 61 distances : `scan` donne `vector[488]` (8 filtres × 61 positions),
 `deeper` `vector[248]` (8 × 31). Le studio affiche ce découpage sous le nœud
 et dans l'inspecteur (« 8 filters x 61 positions »).
+
+Un `conv2d` fait la même chose sur une grille : les distances d'un lidar par
+couche de site (lignes) et par azimut (colonnes), une carte locale.
+
+- **Entrée** : `channels` grilles de `height` lignes de `width` valeurs,
+  l'une après l'autre, chacune **ligne après ligne**. `channels × height ×
+  width` doit être la largeur de l'entrée : le message d'erreur le rappelle
+  tant que `height` et `width` ne sont pas ceux de l'entrée.
+- **Sortie** : les `filters` grilles de sortie, rangées de la même façon.
+- **`kernel`** : côté du noyau carré (au plus la hauteur et la largeur d'un
+  canal). **`stride`** : pas, sur les deux axes.
+- **`padding`** : `none` (la sortie perd `kernel - 1` lignes et colonnes),
+  `zero` (des zéros sur les quatre côtés) ou `circular_width` : les colonnes
+  forment un anneau (l'azimut d'un lidar) et des zéros entourent les lignes
+  du haut et du bas. Avec `zero` et `circular_width`, un pas de 1 garde la
+  grille.
+- Poids `[filters × channels × kernel × kernel]`, rangés ligne après ligne,
+  et biais `[filters]`, initialisés uniformément ± 1/√(channels × kernel²).
+- `height`, `width`, `filters` et `kernel` sont obligatoires ; comme pour
+  `conv1d`, `padding` absent vaut `none` et la palette propose `zero`. Une
+  grille ne se devine pas : la palette part de 3 × 3, à régler sur l'entrée.
+
+```json
+"lidar": { "type": "input", "from": "observation.lidar" },
+"scan":  { "type": "conv2d", "height": 4, "width": 36, "filters": 8, "kernel": 3, "padding": "circular_width" },
+"trunk": { "type": "mlp", "layers": 2, "width": 64 }
+```
+
+Avec 4 couches de 36 rayons (144 valeurs, couche après couche) : `scan`
+donne `vector[1152]`, affiché « 8 filters x 4 rows x 36 columns ». Avec
+moins de lignes que `kernel`, un `conv1d` dont les `channels` sont les
+lignes fait l'affaire.
 
 Les bords sont traités une fois par ligne, en la recopiant entre ses marges :
 les boucles de calcul parcourent ensuite des positions contiguës, sans test.
@@ -221,7 +254,8 @@ Chaque erreur nomme le nœud et le port, comme pour les autres fichiers :
 - dimensions incompatibles (`masked_attention` : requête et entités de
   même largeur ; tête de la bonne taille pour les actions de `task.json` ;
   `conv1d` : entrée multiple de `channels`, `kernel` au plus long comme un
-  canal) ;
+  canal ; `conv2d` : entrée égale à `channels × height × width`, `kernel` au
+  plus grand comme la grille) ;
 - cycle ;
 - nœud dont la sortie n'est utilisée par personne.
 

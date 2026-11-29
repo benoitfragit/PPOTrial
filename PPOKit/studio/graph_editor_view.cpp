@@ -119,6 +119,7 @@ constexpr ImVec4 ErrorText{1.F, 0.45F, 0.4F, 1.F};
 char const* const Activations[] = {"tanh", "relu", "identity"};
 char const* const PoolModes[] = {"mean", "max"};
 char const* const ConvPaddings[] = {"none", "zero", "circular"};
+char const* const GridPaddings[] = {"none", "zero", "circular_width"};
 char const* const LogStdModes[] = {"parameter", "state"};
 
 /** @brief A boolean parameter such as "keys"; false when absent or not a boolean. */
@@ -984,7 +985,8 @@ void GraphEditorView::DrawNodeEditing(editor::EditorNode const& node)
     {
         ImGui::Text("Layout: %s", layout.c_str());
         HelpMark("How to read the output vector: the filters one after the other, each with one value per "
-                 "position. A Conv 1D wired after this block takes as many channels as there are filters here.");
+                 "position (row after row for a Conv 2D). A convolution wired after this block takes as many "
+                 "channels as there are filters here.");
     }
     ImGui::Spacing();
     DrawParameters(node);
@@ -1051,9 +1053,9 @@ void GraphEditorView::DrawParameters(editor::EditorNode const& node)
         HelpMark("Number of outputs of each layer (per entity for an encoder).");
         DrawActivation(node);
     }
-    if (info->type == schema::BlockType::Conv1d)
+    if (info->type == schema::BlockType::Conv1d || info->type == schema::BlockType::Conv2d)
     {
-        DrawConvolution(node);
+        DrawConvolution(node, info->type == schema::BlockType::Conv2d);
         DrawActivation(node);
     }
     DrawMaskParameters(node, info->type);
@@ -1187,25 +1189,40 @@ void GraphEditorView::CommitPendingCount()
     Apply([&]() { document_.SetParameter(pending.network, pending.node, pending.key, pending.value); });
 }
 
-void GraphEditorView::DrawConvolution(editor::EditorNode const& node)
+void GraphEditorView::DrawConvolution(editor::EditorNode const& node, bool grid)
 {
     DrawCount(node, "Channels", "channels", 1,
-        "Channels of the input vector, laid one after the other and all of the same length: 1 for the ranges of "
-        "a lidar, or the number of filters of the Conv 1D wired before. The input width must be a multiple of it. "
-        "Default 1.");
+        "Channels of the input vector, laid one after the other and all of the same size: 1 for the ranges of a "
+        "lidar, or the number of filters of the convolution wired before. The input width must be a multiple of "
+        "it. Default 1.");
+    if (grid)
+    {
+        DrawCount(node, "Height", "height", 0,
+            "Rows of each channel of the input, e.g. the elevation layers of a lidar. Required: Channels x Height "
+            "x Width must be the width of the input vector.");
+        DrawCount(node, "Width", "width", 0,
+            "Columns of each channel of the input, e.g. the azimuth rays of a lidar. Required. Each channel is "
+            "laid row after row.");
+    }
     DrawCount(node, "Filters", "filters", 0,
-        "Number of local patterns the block detects; each filter gives one line of the output. Required; 8 is a "
-        "usual start.");
+        "Number of local patterns the block detects; each filter gives one line (one grid for a Conv 2D) of the "
+        "output. Required; 8 is a usual start.");
     DrawCount(node, "Kernel", "kernel", 0,
-        "Positions a filter reads at once. Required; 3 or 5 are usual. At most the length of a channel.");
+        grid ? "Rows and columns a filter reads at once (a square). Required; 3 is usual. At most the height and "
+               "the width of a channel."
+             : "Positions a filter reads at once. Required; 3 or 5 are usual. At most the length of a channel.");
     DrawCount(node, "Stride", "stride", 1,
-        "Positions between two outputs: 1 gives one output per position, 2 halves the output. Default 1.");
+        "Positions between two outputs: 1 gives one output per position, 2 halves the output (on both axes for a "
+        "Conv 2D). Default 1.");
     std::string const name = node.name;
     std::string const padding = TextParameter(node, "padding", "none");
+    char const* const* const choices = grid ? GridPaddings : ConvPaddings;
+    std::size_t const choiceCount = grid ? std::size(GridPaddings) : std::size(ConvPaddings);
     if (ImGui::BeginCombo("Padding", padding.c_str()))
     {
-        for (char const* choice : ConvPaddings)
+        for (std::size_t index = 0; index < choiceCount; ++index)
         {
+            char const* const choice = choices[index];
             if (ImGui::Selectable(choice, padding == choice))
             {
                 Apply([&]() { document_.SetParameter(network_, name, "padding", choice); });
@@ -1213,10 +1230,15 @@ void GraphEditorView::DrawConvolution(editor::EditorNode const& node)
         }
         ImGui::EndCombo();
     }
-    HelpMark("What a filter reads beyond the two ends. none: nothing, the output is kernel - 1 positions shorter. "
-             "zero: zeros, the length is kept at stride 1. circular: the other end, for a ring such as a lidar "
-             "covering 360 degrees; the length is kept at stride 1. A block added from the palette starts with "
-             "zero; a graph.json that does not write padding means none.");
+    HelpMark(grid ? "What a filter reads beyond the four sides. none: nothing, the output loses kernel - 1 rows and "
+                    "columns. zero: zeros, the size is kept at stride 1. circular_width: the first and last "
+                    "columns are joined (a lidar covering 360 degrees) and zeros stand above and below; the size "
+                    "is kept at stride 1. A block added from the palette starts with zero; a graph.json that does "
+                    "not write padding means none."
+                  : "What a filter reads beyond the two ends. none: nothing, the output is kernel - 1 positions "
+                    "shorter. zero: zeros, the length is kept at stride 1. circular: the other end, for a ring "
+                    "such as a lidar covering 360 degrees; the length is kept at stride 1. A block added from the "
+                    "palette starts with zero; a graph.json that does not write padding means none.");
 }
 
 void GraphEditorView::DrawMaskParameters(editor::EditorNode const& node, schema::BlockType type)

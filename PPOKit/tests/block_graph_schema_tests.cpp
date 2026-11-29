@@ -446,6 +446,109 @@ void Convolution(schema::TaskSchema const& blue)
         "actor.nodes.scan.in: expects a vector, node 'lidar' gives set[10 x 13]");
 }
 
+/**
+ * @brief conv2d on a vector laid out as a grid of 4 rows x 6 columns: parameters and
+ *        defaults read, shapes inferred, part of the identity, built and run, and every
+ *        mistake named.
+ */
+void GridConvolution(schema::TaskSchema const& blue)
+{
+    std::string const text = R"({
+      "schema": "ppokit.graph/2",
+      "actor": {
+        "nodes": {
+          "own": { "type": "input", "from": "observation.own" },
+          "lifted": { "type": "dense", "width": 24 },
+          "grid": { "type": "conv2d", "height": 4, "width": 6, "filters": 3, "kernel": 3,
+                    "padding": "circular_width", "activation": "relu" },
+          "deeper": { "type": "conv2d", "channels": 3, "height": 4, "width": 6, "filters": 2, "kernel": 2,
+                      "stride": 2, "padding": "zero" },
+          "policy": { "type": "gaussian_head" }
+        },
+        "edges": [ ["own", "lifted"], ["lifted", "grid"], ["grid", "deeper"], ["deeper", "policy"] ]
+      },
+      "critic": {
+        "nodes": { "own": { "type": "input", "from": "observation.own" },
+                   "lifted": { "type": "dense", "width": 12 },
+                   "grid": { "type": "conv2d", "height": 3, "width": 4, "filters": 2, "kernel": 2 },
+                   "value": { "type": "value" } },
+        "edges": [ ["own", "lifted"], ["lifted", "grid"], ["grid", "value"] ]
+      }
+    })";
+    BlockGraphSchema const graphs = schema::ParseBlockGraph(text, "graph.json", blue);
+    schema::BlockSpec const* grid = FindBlock(graphs.actor, "grid");
+    schema::BlockSpec const* deeper = FindBlock(graphs.actor, "deeper");
+    schema::BlockSpec const* plain = FindBlock(graphs.critic, "grid");
+    Check(grid != nullptr && grid->type == schema::BlockType::Conv2d && grid->convolution.channels == 1
+            && grid->convolution.height == 4 && grid->convolution.width == 6 && grid->convolution.filters == 3
+            && grid->convolution.kernel == 3 && grid->convolution.stride == 1
+            && grid->convolution.gridPadding == graph::GridPadding::CircularWidth
+            && grid->activation == graph::Activation::Relu,
+        "conv2d: parameters read, one channel and a stride of 1 by default");
+    Check(grid != nullptr && grid->output == graph::Shape::Vector(3 * 4 * 6),
+        "conv2d: a ring of columns keeps the grid: 3 filters of 4 rows x 6 columns");
+    Check(deeper != nullptr && deeper->output == graph::Shape::Vector(2 * 2 * 3),
+        "conv2d: 3 channels, a stride of 2 gives 2 filters of 2 rows x 3 columns");
+    Check(plain != nullptr && plain->convolution.gridPadding == graph::GridPadding::None
+            && plain->activation == graph::Activation::Tanh && plain->output == graph::Shape::Vector(2 * 2 * 3),
+        "conv2d: no padding and tanh by default, the output loses kernel - 1 rows and columns");
+    Check(schema::BlockTypeFromName("conv2d") == schema::BlockType::Conv2d
+            && std::string(schema::BlockTypeName(schema::BlockType::Conv2d)) == "conv2d"
+            && (schema::BlockInputPorts(schema::BlockType::Conv2d, 0) == std::vector<std::string>{"in"}),
+        "conv2d: a block type with one input port");
+
+    // Everything that changes what the weights mean changes the identity, the grid included
+    // (6 rows x 4 columns hold the same 24 values and give an output of the same size).
+    std::uint64_t const identity = schema::ArtifactIdentityOf(blue, graphs).graphHash;
+    for (auto const& [from, to] : {std::pair<char const*, char const*>{R"("height": 4, "width": 6, "filters": 3)",
+                                       R"("height": 6, "width": 4, "filters": 3)"},
+             {R"("padding": "circular_width")", R"("padding": "zero")"}, {R"("stride": 2)", R"("stride": 1)"},
+             {R"("filters": 3, "kernel": 3)", R"("filters": 3, "kernel": 2)"},
+             {R"("activation": "relu")", R"("activation": "tanh")"}})
+    {
+        std::string changedText = Replace(text, from, to);
+        if (std::string(from).find("\"height\": 4") != std::string::npos)
+        {
+            changedText = Replace(changedText, R"("channels": 3, "height": 4, "width": 6)",
+                R"("channels": 3, "height": 6, "width": 4)");
+        }
+        BlockGraphSchema const changed = schema::ParseBlockGraph(changedText, "graph.json", blue);
+        Check(schema::ArtifactIdentityOf(blue, changed).graphHash != identity,
+            std::string("conv2d: part of the network identity: ") + from);
+    }
+
+    graph::Graph actor = schema::BuildGraph(graphs.actor);
+    std::mt19937 rng(23);
+    actor.Initialize(rng);
+    std::uniform_real_distribution<float> uniform(-1.F, 1.F);
+    std::vector<float> own(7);
+    for (float& value : own)
+    {
+        value = uniform(rng);
+    }
+    graph::Signal const output = actor.Forward({{own.data(), nullptr}});
+    Check(actor.OutputCount() == 1 && std::isfinite(output.values[0]) && std::isfinite(output.values[1]),
+        "conv2d: the built actor runs");
+
+    ExpectError(Replace(text, R"("height": 4, "width": 6, "filters": 3)", R"("height": 5, "width": 6, "filters": 3)"),
+        blue, "a grid that is not the input",
+        "actor.nodes.grid: PPOKit conv2d: input vector[24] is not channels 1 x height 5 x width 6");
+    ExpectError(Replace(text, R"("filters": 3, "kernel": 3)", R"("filters": 3, "kernel": 5)"), blue,
+        "kernel larger than the grid",
+        "actor.nodes.grid: PPOKit conv2d: a kernel of 5 x 5 is larger than the grid of 4 row(s) x 6 column(s)");
+    ExpectError(Replace(text, R"("padding": "circular_width")", R"("padding": "circular")"), blue, "padding name",
+        "actor.nodes.grid.padding: expected \"none\", \"zero\" or \"circular_width\"");
+    ExpectError(Replace(text, R"("height": 4, "width": 6, "filters": 3)", R"("width": 6, "filters": 3)"), blue,
+        "missing height", "actor.nodes.grid.height: missing (a positive integer)");
+    ExpectError(Replace(text, R"("height": 4, "width": 6, "filters": 3)", R"("height": 4, "filters": 3)"), blue,
+        "missing width", "actor.nodes.grid.width: missing (a positive integer)");
+    ExpectError(Replace(text, R"("height": 3, "width": 4, "filters": 2, "kernel": 2)",
+                    R"("height": 3, "width": 4, "kernel": 2)"),
+        blue, "missing filters", "critic.nodes.grid.filters: missing (a positive integer)");
+    ExpectError(Replace(text, R"("type": "conv2d", "height": 3, "width": 4)", R"("type": "conv1d", "height": 3, "width": 4)"),
+        blue, "a grid on a conv1d", "critic.nodes.grid");
+}
+
 /** @brief Each mistake is refused with the network, node, port or edge named. */
 void Errors(schema::TaskSchema const& task, std::string const& text)
 {
@@ -543,6 +646,7 @@ int main()
         ExtendedBlocks(blue, blueGraph, flight);
         MaskFill(blue, blueGraph);
         Convolution(blue);
+        GridConvolution(blue);
     }
     catch (std::exception const& error)
     {

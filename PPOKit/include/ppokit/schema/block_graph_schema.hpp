@@ -20,8 +20,9 @@
  *       "attend": { "type": "masked_attention" },
  *       "pooled": { "type": "masked_pool", "mode": "max" },
  *       "joined": { "type": "concat" },
- *       (also "select" with "indices": [0, 3] to pick features, "concat_sets" to stack sets, and
- *        "conv1d" with "filters", "kernel" and "padding" to convolve a vector laid out as a line)
+ *       (also "select" with "indices": [0, 3] to pick features, "concat_sets" to stack sets,
+ *        "conv1d" with "filters", "kernel" and "padding" to convolve a vector laid out as a line,
+ *        and "conv2d" with "height" and "width" for a vector laid out as a grid)
  *       "trunk":  { "type": "mlp", "layers": 2, "width": 128, "activation": "tanh" },
  *       "policy": { "type": "gaussian_head" }
  *     },
@@ -95,6 +96,7 @@ enum class BlockType : std::uint8_t
     MaskedAttention,
     MaskedPool,
     Conv1d,
+    Conv2d,
     GaussianHead,
     BernoulliHead,
     CategoricalHead,
@@ -132,19 +134,24 @@ struct InputSource final
     std::size_t group = 0;
 };
 
-/** @brief Parameters of a convolution block (conv1d). */
+/** @brief Parameters of a convolution block (conv1d, conv2d). */
 struct ConvolutionSpec final
 {
     /** @brief Channels of the input vector, which holds them one after the other ("channels", 1 by default). */
     std::size_t channels = 1;
+    /** @brief conv2d: rows and columns of each channel, held row after row ("height", "width"). */
+    std::size_t height = 0;
+    std::size_t width = 0;
     /** @brief Filters: the output vector holds their outputs one after the other ("filters"). */
     std::size_t filters = 0;
     /** @brief Positions each filter reads at once ("kernel"). */
     std::size_t kernel = 0;
     /** @brief Positions between two outputs ("stride", 1 by default). */
     std::size_t stride = 1;
-    /** @brief What the kernel reads beyond the borders ("padding": "none", "zero" or "circular"). */
+    /** @brief conv1d: what the kernel reads beyond the borders ("padding": "none", "zero" or "circular"). */
     graph::ConvPadding padding = graph::ConvPadding::None;
+    /** @brief conv2d: the same over a grid ("padding": "none", "zero" or "circular_width"). */
+    graph::GridPadding gridPadding = graph::GridPadding::None;
 };
 
 /** @brief One validated block with its wiring and inferred output shape. */

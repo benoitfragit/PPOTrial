@@ -740,6 +740,107 @@ void ConvolutionInGraph()
         "conv1d: a kernel longer than a channel is refused");
 }
 
+constexpr std::size_t LidarLayers = 3;
+constexpr std::size_t LidarColumns = 6;
+
+/**
+ * @brief A lidar of three elevation layers through two grid convolutions and a value head:
+ *        the columns form a ring, the second convolution has a stride.
+ */
+Graph BuildLayeredLidarCritic()
+{
+    constexpr std::size_t Filters = 2;
+    Graph graph;
+    NodeId const lidar = graph.AddInput("lidar", Shape::Vector(LidarLayers * LidarColumns));
+    NodeId const scan = graph.AddNode("scan",
+        std::make_unique<Conv2dNode>(LidarLayers * LidarColumns, 1, LidarLayers, LidarColumns, Filters, 3, 1,
+            GridPadding::CircularWidth, Activation::Tanh),
+        {lidar});
+    std::size_t const scanned = graph.At(scan).OutputShape().width;
+    NodeId const deeper = graph.AddNode("deeper",
+        std::make_unique<Conv2dNode>(scanned, Filters, LidarLayers, LidarColumns, Filters, 2, 2, GridPadding::Zero,
+            Activation::Tanh),
+        {scan});
+    std::size_t const features = graph.At(deeper).OutputShape().width;
+    graph.AddOutput(graph.AddNode("value", std::make_unique<HeadNode>(HeadKind::Value, features, 1), {deeper}));
+    return graph;
+}
+
+/** @brief Grid convolutions in a graph: shapes, gradients against finite differences, batches as rows one by one. */
+void GridConvolutionInGraph()
+{
+    constexpr std::size_t Inputs = LidarLayers * LidarColumns;
+    std::mt19937 rng(89);
+    Graph graph = BuildLayeredLidarCritic();
+    Check(graph.At(graph.Find("scan")).OutputShape() == Shape::Vector(2 * LidarLayers * LidarColumns)
+            && graph.At(graph.Find("deeper")).OutputShape() == Shape::Vector(2 * 2 * 3),
+        "conv2d: a ring of columns keeps the grid, a stride of 2 halves it, filters follow one another");
+    graph.Initialize(rng);
+    auto lidar = RandomVector(Inputs, rng);
+    std::vector<Signal> const inputs{{lidar.data(), nullptr}};
+    std::vector<float> const weight{1.F};
+    auto const loss = [&]() { return WeightedOutput(graph, inputs, weight); };
+    loss();
+    graph.ZeroGradients();
+    graph.Backward(weight.data());
+    auto const lidarGradient = graph.OutputGradient(graph.Find("lidar"));
+    bool ok = graph.Parameters().size() == 6;
+    for (Parameter* parameter : graph.Parameters())
+    {
+        auto const analytic = parameter->gradient;
+        for (std::size_t index = 0; index < analytic.size(); ++index)
+        {
+            ok = ok && MatchesFiniteDifference(parameter->value[index], analytic[index], loss);
+        }
+    }
+    for (std::size_t index = 0; index < lidar.size(); ++index)
+    {
+        ok = ok && MatchesFiniteDifference(lidar[index], lidarGradient[index], loss);
+    }
+    Check(ok, "conv2d: parameter and input gradients of two stacked convolutions match finite differences");
+
+    constexpr std::size_t Rows = 5;
+    Graph batched = BuildLayeredLidarCritic();
+    Graph single = BuildLayeredLidarCritic();
+    std::mt19937 batchedSeed(97);
+    std::mt19937 singleSeed(97);
+    batched.Initialize(batchedSeed);
+    single.Initialize(singleSeed);
+    batched.Reserve(Rows);
+    auto const rows = RandomVector(Rows * Inputs, rng);
+    auto const gradients = RandomVector(Rows, rng);
+    batched.ZeroGradients();
+    single.ZeroGradients();
+    float const* const values = batched.Forward({{rows.data(), nullptr}}, Rows).values;
+    batched.Backward(gradients.data());
+    bool same = true;
+    for (std::size_t row = 0; row < Rows; ++row)
+    {
+        same = same && SameBits(single.Forward({{rows.data() + row * Inputs, nullptr}}).values, values + row, 1);
+        single.Backward(gradients.data() + row);
+        same = same && SameBits(single.OutputGradient(single.Find("lidar")).data(),
+            batched.OutputGradient(batched.Find("lidar")).data() + row * Inputs, Inputs);
+    }
+    auto const batchedParameters = batched.Parameters();
+    auto const singleParameters = single.Parameters();
+    for (std::size_t tensor = 0; tensor < batchedParameters.size(); ++tensor)
+    {
+        std::vector<float> const& gradient = batchedParameters[tensor]->gradient;
+        same = same && SameBits(gradient.data(), singleParameters[tensor]->gradient.data(), gradient.size());
+    }
+    Check(same, "conv2d: a batch through the graph gives what its rows give one by one, bit for bit");
+
+    Check(Throws([]() { Conv2dNode node(18, 1, 4, 6, 2, 3, 1, GridPadding::Zero, Activation::Tanh); },
+              "input vector[18] is not channels 1 x height 4 x width 6"),
+        "conv2d: an input that is not the declared grid is refused");
+    Check(Throws([]() { Conv2dNode node(18, 2, 3, 6, 2, 3, 1, GridPadding::Zero, Activation::Tanh); },
+              "input vector[18] is not channels 2 x height 3 x width 6"),
+        "conv2d: an input with fewer channels than declared is refused");
+    Check(Throws([]() { Conv2dNode node(18, 1, 3, 6, 2, 4, 1, GridPadding::Zero, Activation::Tanh); },
+              "a kernel of 4 x 4 is larger than the grid of 3 row(s) x 6 column(s)"),
+        "conv2d: a kernel larger than the grid is refused");
+}
+
 /** @brief Adam drives a dense layer to a target output. */
 void AdamFitsTarget()
 {
@@ -829,6 +930,7 @@ int main()
     SelectAndConcatSets();
     BatchesAreRowsOneByOne();
     ConvolutionInGraph();
+    GridConvolutionInGraph();
     AdamFitsTarget();
     AdamRejectsNonFiniteSteps();
     AdamClipsGradientNorm();
