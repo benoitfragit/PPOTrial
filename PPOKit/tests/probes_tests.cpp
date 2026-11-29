@@ -1,8 +1,8 @@
 /**
  * @file PPOKit/tests/probes_tests.cpp
  * @brief Network probes: they never change training, they measure every block (present
- *        entities only for sets), the journal keeps them, and the studio reads them in
- *        plain words.
+ *        entities only for sets, every filter of a convolution), the journal keeps them,
+ *        and the studio reads them in plain words.
  */
 #include "ppokit/editor/probe_series.hpp"
 #include "ppokit/graph/graph_learner.hpp"
@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <random>
 #include <string>
 
 namespace {
@@ -120,6 +121,34 @@ void SetsCountPresentEntities()
     Check(encoderProbes.Summary()[0].samples == 4, "a set output: one present entity x 4 features");
 }
 
+/** @brief A convolution is probed like any layer: every value of its filters, and the size of its gradients. */
+void ConvolutionsAreProbed()
+{
+    constexpr std::size_t Rays = 6;
+    constexpr std::size_t Filters = 2;
+    graph::Graph network;
+    auto const lidar = network.AddInput("lidar", graph::Shape::Vector(Rays));
+    network.AddOutput(network.AddNode("scan",
+        std::make_unique<graph::Conv1dNode>(Rays, 1, Filters, 3, 1, graph::ConvPadding::Circular,
+            graph::Activation::Tanh),
+        {lidar}));
+    std::mt19937 rng(5);
+    network.Initialize(rng);
+    graph::GraphProbes probes(network);
+    float const ranges[Rays] = {0.2F, 0.4F, 0.9F, 0.1F, 0.5F, 0.7F};
+    network.Forward({graph::Signal{ranges, nullptr}});
+    probes.ObserveForward();
+    float const ones[Filters * Rays] = {1.F, 1.F, 1.F, 1.F, 1.F, 1.F, 1.F, 1.F, 1.F, 1.F, 1.F, 1.F};
+    network.ZeroGradients();
+    network.Backward(ones);
+    probes.ObserveGradients();
+    auto const summary = probes.Summary();
+    Check(summary.size() == 1 && summary[0].block == "scan" && summary[0].type == "conv1d"
+            && summary[0].samples == Filters * Rays && std::abs(summary[0].maximum) < 1.0,
+        "a convolution is probed on every position of every filter");
+    Check(summary[0].hasGradient && summary[0].gradientNorm > 0.0, "a convolution has parameters: its gradient is measured");
+}
+
 void JournalAndDiagnostics()
 {
     std::filesystem::path const path = std::filesystem::temp_directory_path() / "ppokit_probes_tests.jsonl";
@@ -217,6 +246,7 @@ int main()
     {
         ProbesNeverChangeTraining();
         SetsCountPresentEntities();
+        ConvolutionsAreProbed();
         JournalAndDiagnostics();
         Schedule();
     }

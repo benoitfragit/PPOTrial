@@ -96,6 +96,12 @@ struct Validation final
     /** @brief Inferred output shape of every node, when the graph is valid. */
     std::map<std::string, graph::Shape> actorShapes;
     std::map<std::string, graph::Shape> criticShapes;
+    /**
+     * @brief How to read the output vector of the nodes that lay it out, when the graph is
+     *        valid: "8 filters x 36 positions" for a conv1d block.
+     */
+    std::map<std::string, std::string> actorLayouts;
+    std::map<std::string, std::string> criticLayouts;
 };
 
 /** @brief Palette entry of the editor: a block type, its default parameters and its help. */

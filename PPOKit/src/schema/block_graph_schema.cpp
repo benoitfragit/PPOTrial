@@ -60,6 +60,7 @@ constexpr BlockTypeEntry BlockTypes[] = {
     {"entity_encoder", BlockType::EntityEncoder},
     {"masked_attention", BlockType::MaskedAttention},
     {"masked_pool", BlockType::MaskedPool},
+    {"conv1d", BlockType::Conv1d},
     {"gaussian_head", BlockType::GaussianHead},
     {"bernoulli_head", BlockType::BernoulliHead},
     {"categorical_head", BlockType::CategoricalHead},
@@ -200,6 +201,10 @@ std::unique_ptr<graph::Node> ConstructNode(BlockSpec const& block, std::vector<g
             inputs[1].capacity, inputs[1].width, block.keys, block.maskFill);
     case BlockType::MaskedPool:
         return std::make_unique<graph::MaskedPoolNode>(inputs[0].capacity, inputs[0].width, block.pool, block.maskFill);
+    case BlockType::Conv1d:
+        return std::make_unique<graph::Conv1dNode>(inputs[0].width, block.convolution.channels,
+            block.convolution.filters, block.convolution.kernel, block.convolution.stride, block.convolution.padding,
+            block.activation);
     case BlockType::GaussianHead:
         return std::make_unique<graph::HeadNode>(
             graph::HeadKind::Gaussian, inputs[0].width, block.width, 0.F, block.logStd);
@@ -343,6 +348,52 @@ std::size_t RequireKey(Json const& node, char const* key, std::string const& pat
         errors.Fail(ChildPath(path, key), "missing (a positive integer)");
     }
     return RequirePositiveInteger(node.at(key), ChildPath(path, key), errors);
+}
+
+/** @brief An optional positive integer parameter, `fallback` when absent. */
+std::size_t ReadCount(Json const& node, char const* key, std::size_t fallback, std::string const& path,
+    ErrorReporter const& errors)
+{
+    if (!node.contains(key))
+    {
+        return fallback;
+    }
+    return RequirePositiveInteger(node.at(key), ChildPath(path, key), errors);
+}
+
+/** @brief "padding" of a conv1d block: "none" (default), "zero" or "circular". */
+graph::ConvPadding ReadConvPadding(Json const& node, std::string const& path, ErrorReporter const& errors)
+{
+    if (!node.contains("padding"))
+    {
+        return graph::ConvPadding::None;
+    }
+    Json const& padding = node.at("padding");
+    if (padding == "none")
+    {
+        return graph::ConvPadding::None;
+    }
+    if (padding == "zero")
+    {
+        return graph::ConvPadding::Zero;
+    }
+    if (padding == "circular")
+    {
+        return graph::ConvPadding::Circular;
+    }
+    errors.Fail(ChildPath(path, "padding"), "expected \"none\", \"zero\" or \"circular\"");
+}
+
+/** @brief The sizes of a conv1d block: "filters" and "kernel" are required. */
+ConvolutionSpec ReadConvolution(Json const& node, std::string const& path, ErrorReporter const& errors)
+{
+    ConvolutionSpec convolution;
+    convolution.channels = ReadCount(node, "channels", 1, path, errors);
+    convolution.filters = RequireKey(node, "filters", path, errors);
+    convolution.kernel = RequireKey(node, "kernel", path, errors);
+    convolution.stride = ReadCount(node, "stride", 1, path, errors);
+    convolution.padding = ReadConvPadding(node, path, errors);
+    return convolution;
 }
 
 /** @brief Resolves "observation.<group>" or "critic.<group>" against the task. */
@@ -565,6 +616,12 @@ BlockSpec ReadBlock(std::string const& name, Json const& node, std::string const
         }
         break;
     }
+    case BlockType::Conv1d:
+        RequireKnownKeys(node, {"type", "channels", "filters", "kernel", "stride", "padding", "activation"}, path,
+            errors);
+        block.convolution = ReadConvolution(node, path, errors);
+        block.activation = ReadActivation(node, path, errors);
+        break;
     case BlockType::GaussianHead:
         // The initial log-std of a learned one is a training setting (PpoSettings), not part of the network.
         RequireKnownKeys(node, {"type", "log_std", "log_std_min", "log_std_max", "share"}, path, errors);
@@ -812,6 +869,7 @@ bool IsTrainable(BlockSpec const& block) noexcept
     case BlockType::Dense:
     case BlockType::Mlp:
     case BlockType::EntityEncoder:
+    case BlockType::Conv1d:
     case BlockType::GaussianHead:
     case BlockType::BernoulliHead:
     case BlockType::CategoricalHead:
@@ -1606,6 +1664,13 @@ std::string Canonical(BlockSpec const& block)
     if (block.encodeAbsent)
     {
         text += "|encode_absent";
+    }
+    if (block.type == BlockType::Conv1d)
+    {
+        ConvolutionSpec const& convolution = block.convolution;
+        text += "|conv1d:" + std::to_string(convolution.channels) + ":" + std::to_string(convolution.filters) + ":"
+            + std::to_string(convolution.kernel) + ":" + std::to_string(convolution.stride) + ":"
+            + std::to_string(static_cast<int>(convolution.padding));
     }
     return text + "\n";
 }

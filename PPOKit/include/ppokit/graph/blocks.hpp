@@ -1,7 +1,7 @@
 /**
  * @file PPOKit/include/ppokit/graph/blocks.hpp
  * @brief Differentiable blocks of PPOKit graphs: dense, entity encoder, masked attention,
- *        masked pooling and concatenation.
+ *        masked pooling, concatenation and convolution.
  * @details Each block owns its parameters and the buffers of one forward pass, allocated
  * in its constructor and by Reserve: Forward and Backward never allocate. Backward computes
  * the exact gradient of the outputs it receives, accumulates parameter gradients and
@@ -850,6 +850,345 @@ private:
     std::vector<float> inputGradient_;
     float const* lastSet_ = nullptr;
     std::uint8_t const* lastMask_ = nullptr;
+};
+
+/** @brief What a convolution reads beyond the borders of its input. */
+enum class ConvPadding : std::uint8_t
+{
+    /** @brief Nothing: the kernel stays inside, the output is `kernel - 1` positions shorter. */
+    None,
+    /** @brief Zeros: `kernel - 1` positions in all, so that a stride of 1 keeps the length. */
+    Zero,
+    /** @brief The other end of the input (a ring, e.g. a lidar in azimuth); a stride of 1 keeps the length. */
+    Circular,
+};
+
+/** @brief Positions a padding adds before the first position of the input; `kernel` is at least 1. */
+inline std::size_t ConvPaddingBefore(std::size_t kernel, ConvPadding padding) noexcept
+{
+    return padding == ConvPadding::None ? 0 : (kernel - 1) / 2;
+}
+
+/** @brief Positions a padding adds after the last position of the input; `kernel` is at least 1. */
+inline std::size_t ConvPaddingAfter(std::size_t kernel, ConvPadding padding) noexcept
+{
+    return padding == ConvPadding::None ? 0 : kernel - 1 - ConvPaddingBefore(kernel, padding);
+}
+
+/**
+ * @brief Output positions of a convolution along one axis of `length` positions.
+ * @details `kernel` and `stride` are positive and `kernel <= length`.
+ */
+inline std::size_t ConvOutputLength(std::size_t length, std::size_t kernel, std::size_t stride,
+    ConvPadding padding) noexcept
+{
+    std::size_t const padded = length + ConvPaddingBefore(kernel, padding) + ConvPaddingAfter(kernel, padding);
+    return (padded - kernel) / stride + 1;
+}
+
+namespace detail {
+
+/** @brief `left * right`, refused when it does not fit: the sizes of a block are read from a file. */
+inline std::size_t CheckedProduct(std::size_t left, std::size_t right)
+{
+    if (left != 0 && right > std::numeric_limits<std::size_t>::max() / left)
+    {
+        throw std::invalid_argument("PPOKit graph: the sizes of a block overflow");
+    }
+    return left * right;
+}
+
+/** @brief `target[p] += scale * source[p * stride]`: one kernel weight applied to every output position. */
+inline void AddStrided(float* target, float const* source, float scale, std::size_t count, std::size_t stride) noexcept
+{
+    if (stride == 1)
+    {
+        // Contiguous and independent: the loop a compiler vectorizes.
+        for (std::size_t position = 0; position < count; ++position)
+        {
+            target[position] += scale * source[position];
+        }
+        return;
+    }
+    for (std::size_t position = 0; position < count; ++position)
+    {
+        target[position] += scale * source[position * stride];
+    }
+}
+
+/** @brief `target[p * stride] += scale * source[p]`: the gradient of AddStrided in its source. */
+inline void ScatterStrided(float* target, float const* source, float scale, std::size_t count,
+    std::size_t stride) noexcept
+{
+    if (stride == 1)
+    {
+        for (std::size_t position = 0; position < count; ++position)
+        {
+            target[position] += scale * source[position];
+        }
+        return;
+    }
+    for (std::size_t position = 0; position < count; ++position)
+    {
+        target[position * stride] += scale * source[position];
+    }
+}
+
+/** @brief Sum of `left[p] * right[p * stride]`, its terms added in position order. */
+inline float DotStrided(float const* left, float const* right, std::size_t count, std::size_t stride) noexcept
+{
+    float sum = 0.F;
+    for (std::size_t position = 0; position < count; ++position)
+    {
+        sum += left[position] * right[position * stride];
+    }
+    return sum;
+}
+
+/**
+ * @brief Copies a line of `length` values between its padding: `before` values, the line, `after` values.
+ * @details The borders are zeros, or the other end of the line for a circular padding
+ * (`before` and `after` are then at most `length`).
+ */
+inline void PadLine(float const* line, std::size_t length, std::size_t before, std::size_t after, ConvPadding padding,
+    float* padded) noexcept
+{
+    std::copy(line, line + length, padded + before);
+    if (padding == ConvPadding::Circular)
+    {
+        std::copy(line + length - before, line + length, padded);
+        std::copy(line, line + after, padded + before + length);
+        return;
+    }
+    std::fill(padded, padded + before, 0.F);
+    std::fill(padded + before + length, padded + before + length + after, 0.F);
+}
+
+/**
+ * @brief Gradient of PadLine: writes the gradient of the line from that of its padded copy.
+ * @details A circular border is a second reading of a value of the line: its gradient is added.
+ */
+inline void UnpadLine(float const* paddedGradient, std::size_t length, std::size_t before, std::size_t after,
+    ConvPadding padding, float* lineGradient) noexcept
+{
+    std::copy(paddedGradient + before, paddedGradient + before + length, lineGradient);
+    if (padding != ConvPadding::Circular)
+    {
+        return;
+    }
+    for (std::size_t index = 0; index < before; ++index)
+    {
+        lineGradient[length - before + index] += paddedGradient[index];
+    }
+    for (std::size_t index = 0; index < after; ++index)
+    {
+        lineGradient[index] += paddedGradient[before + length + index];
+    }
+}
+
+} // namespace detail
+
+/**
+ * @brief Convolution along a line: y[f][p] = activation(b[f] + sum_c sum_k W[f][c][k] x[c][p * stride + k]).
+ * @details The input holds its channels one after the other, `[channels x length]`, e.g. the
+ * ranges of a lidar, then their kinds; the output holds its filters one after the other,
+ * `[filters x output length]`, so that a convolution reads the output of another with
+ * `channels` equal to its `filters`. x is the input between its padding (ConvPadding).
+ *
+ * The borders are handled once per row, by copying it between its padding: the loops of
+ * the sums then run over contiguous positions without a test. Every sum adds its terms
+ * channel after channel, then kernel position after kernel position.
+ */
+class Conv1d final
+{
+public:
+    Conv1d(std::size_t channels, std::size_t length, std::size_t filters, std::size_t kernel, std::size_t stride,
+        ConvPadding padding, Activation activation)
+        : channels_(channels), length_(length), filters_(filters), kernel_(kernel), stride_(stride), padding_(padding),
+          activation_(activation)
+    {
+        if (channels == 0 || length == 0 || filters == 0 || kernel == 0 || stride == 0)
+        {
+            throw std::invalid_argument("PPOKit conv1d: sizes must be positive");
+        }
+        if (kernel > length)
+        {
+            throw std::invalid_argument("PPOKit conv1d: a kernel of " + std::to_string(kernel)
+                + " is longer than the " + std::to_string(length) + " position(s) of each channel");
+        }
+        before_ = ConvPaddingBefore(kernel, padding);
+        paddedLength_ = length + before_ + ConvPaddingAfter(kernel, padding);
+        outputLength_ = ConvOutputLength(length, kernel, stride, padding);
+        weights_ = Parameter(detail::CheckedProduct(detail::CheckedProduct(filters, channels), kernel));
+        biases_ = Parameter(filters);
+        paddedGradient_.assign(detail::CheckedProduct(channels, paddedLength_), 0.F);
+        delta_.assign(detail::CheckedProduct(filters, outputLength_), 0.F);
+        Reserve(1);
+    }
+
+    /** @brief Weights and biases uniform in +/- 1 / sqrt(channels x kernel), the fan-in rule of Dense. */
+    template<typename Engine>
+    void Initialize(Engine& rng)
+    {
+        float const bound = 1.F / std::sqrt(static_cast<float>(channels_ * kernel_));
+        std::uniform_real_distribution<float> uniform(-bound, bound);
+        for (float& weight : weights_.value)
+        {
+            weight = uniform(rng);
+        }
+        for (float& bias : biases_.value)
+        {
+            bias = uniform(rng);
+        }
+    }
+
+    /** @brief Values of one input row: channels x length. */
+    std::size_t Inputs() const noexcept { return channels_ * length_; }
+    /** @brief Values of one output row: filters x output length. */
+    std::size_t Outputs() const noexcept { return filters_ * outputLength_; }
+
+    /** @brief Storage for passes of up to `rows` rows (one after construction); forgets the last pass. */
+    void Reserve(std::size_t rows)
+    {
+        reservedRows_ = detail::RequireRows(rows);
+        rows_ = 0;
+        padded_.assign(rows * channels_ * paddedLength_, 0.F);
+        preActivation_.assign(rows * Outputs(), 0.F);
+        output_.assign(rows * Outputs(), 0.F);
+        inputGradient_.assign(rows * Inputs(), 0.F);
+    }
+
+    /**
+     * @brief Forward pass on `rows` input rows `[channels x length]`, one after the other.
+     * @return [reserved rows x filters x output length]; the first `rows` rows are those of this pass.
+     */
+    std::vector<float> const& Forward(float const* input, std::size_t rows = 1)
+    {
+        detail::RequireReservedRows(rows, reservedRows_);
+        rows_ = rows;
+        for (std::size_t row = 0; row < rows; ++row)
+        {
+            ForwardRow(input + row * Inputs(), &padded_[row * channels_ * paddedLength_],
+                &preActivation_[row * Outputs()], &output_[row * Outputs()]);
+        }
+        return output_;
+    }
+
+    /**
+     * @brief Backward pass of the last Forward: accumulates parameter gradients row after row.
+     * @param outputGradient One gradient row per row of the last Forward.
+     * @return d input, [reserved rows x channels x length].
+     */
+    std::vector<float> const& Backward(float const* outputGradient)
+    {
+        for (std::size_t row = 0; row < rows_; ++row)
+        {
+            BackwardRow(&padded_[row * channels_ * paddedLength_], &preActivation_[row * Outputs()],
+                &output_[row * Outputs()], outputGradient + row * Outputs(), &inputGradient_[row * Inputs()]);
+        }
+        return inputGradient_;
+    }
+
+    Parameter& Weights() noexcept { return weights_; }
+    Parameter& Biases() noexcept { return biases_; }
+
+private:
+    /** @brief Pads one row, then convolves it: every filter starts from its bias and adds one weight at a time. */
+    void ForwardRow(float const* input, float* padded, float* preActivation, float* output) const noexcept
+    {
+        std::size_t const after = paddedLength_ - before_ - length_;
+        for (std::size_t channel = 0; channel < channels_; ++channel)
+        {
+            detail::PadLine(input + channel * length_, length_, before_, after, padding_,
+                padded + channel * paddedLength_);
+        }
+        for (std::size_t filter = 0; filter < filters_; ++filter)
+        {
+            float* const sums = preActivation + filter * outputLength_;
+            std::fill(sums, sums + outputLength_, biases_.value[filter]);
+            for (std::size_t channel = 0; channel < channels_; ++channel)
+            {
+                float const* const line = padded + channel * paddedLength_;
+                float const* const weights = &weights_.value[(filter * channels_ + channel) * kernel_];
+                for (std::size_t tap = 0; tap < kernel_; ++tap)
+                {
+                    detail::AddStrided(sums, line + tap, weights[tap], outputLength_, stride_);
+                }
+            }
+        }
+        for (std::size_t index = 0; index < Outputs(); ++index)
+        {
+            output[index] = Activate(activation_, preActivation[index]);
+        }
+    }
+
+    /**
+     * @brief Gradient of one row: accumulates dW and db, writes d input (overwritten).
+     * @param padded The row between its padding, as ForwardRow left it.
+     */
+    void BackwardRow(float const* padded, float const* preActivation, float const* output,
+        float const* outputGradient, float* inputGradient) noexcept
+    {
+        for (std::size_t index = 0; index < Outputs(); ++index)
+        {
+            delta_[index] = outputGradient[index] * ActivationSlope(activation_, preActivation[index], output[index]);
+        }
+        std::fill(paddedGradient_.begin(), paddedGradient_.end(), 0.F);
+        for (std::size_t filter = 0; filter < filters_; ++filter)
+        {
+            float const* const delta = &delta_[filter * outputLength_];
+            float biasGradient = 0.F;
+            for (std::size_t position = 0; position < outputLength_; ++position)
+            {
+                biasGradient += delta[position];
+            }
+            biases_.gradient[filter] += biasGradient;
+            for (std::size_t channel = 0; channel < channels_; ++channel)
+            {
+                float const* const line = padded + channel * paddedLength_;
+                float* const lineGradient = &paddedGradient_[channel * paddedLength_];
+                std::size_t const first = (filter * channels_ + channel) * kernel_;
+                for (std::size_t tap = 0; tap < kernel_; ++tap)
+                {
+                    weights_.gradient[first + tap] += detail::DotStrided(delta, line + tap, outputLength_, stride_);
+                    detail::ScatterStrided(lineGradient + tap, delta, weights_.value[first + tap], outputLength_,
+                        stride_);
+                }
+            }
+        }
+        std::size_t const after = paddedLength_ - before_ - length_;
+        for (std::size_t channel = 0; channel < channels_; ++channel)
+        {
+            detail::UnpadLine(&paddedGradient_[channel * paddedLength_], length_, before_, after, padding_,
+                inputGradient + channel * length_);
+        }
+    }
+
+    std::size_t channels_;
+    std::size_t length_;
+    std::size_t filters_;
+    std::size_t kernel_;
+    std::size_t stride_;
+    ConvPadding padding_;
+    Activation activation_;
+    /** @brief Padding before the first position, padded length and output length of one channel. */
+    std::size_t before_ = 0;
+    std::size_t paddedLength_ = 0;
+    std::size_t outputLength_ = 0;
+    /** @brief [filters x channels x kernel] and [filters]. */
+    Parameter weights_;
+    Parameter biases_;
+    std::size_t reservedRows_ = 1;
+    /** @brief Rows of the last Forward. */
+    std::size_t rows_ = 0;
+    /** @brief The rows of the last Forward between their padding, [rows x channels x padded length]. */
+    std::vector<float> padded_;
+    std::vector<float> preActivation_;
+    std::vector<float> output_;
+    std::vector<float> inputGradient_;
+    /** @brief Scratch of BackwardRow: d pre-activation and d padded row, of one row. */
+    std::vector<float> delta_;
+    std::vector<float> paddedGradient_;
 };
 
 } // namespace ppokit::graph

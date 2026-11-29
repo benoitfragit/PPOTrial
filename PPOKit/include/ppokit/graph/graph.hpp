@@ -635,6 +635,61 @@ private:
     MaskedPool pool_;
 };
 
+/**
+ * @brief Convolution along a line, on a vector that holds its channels one after the other.
+ * @details The output vector holds the filters one after the other: `filters x output length`.
+ */
+class Conv1dNode final : public Node
+{
+public:
+    /**
+     * @param inputs Width of the input vector: `channels` lines of the same length.
+     * @throws std::invalid_argument when the vector does not split into `channels` lines, or
+     *         the kernel is longer than a line.
+     */
+    Conv1dNode(std::size_t inputs, std::size_t channels, std::size_t filters, std::size_t kernel, std::size_t stride,
+        ConvPadding padding, Activation activation)
+        : conv_(channels, LineLength(inputs, channels), filters, kernel, stride, padding, activation)
+    {
+    }
+
+    char const* Type() const noexcept override { return "conv1d"; }
+    std::vector<std::string> InputPorts() const override { return {"in"}; }
+    std::vector<Shape> InputShapes() const override { return {Shape::Vector(conv_.Inputs())}; }
+    Shape OutputShape() const override { return Shape::Vector(conv_.Outputs()); }
+
+    void Reserve(std::size_t rows) override { conv_.Reserve(rows); }
+    Signal Forward(Signal const* inputs, std::size_t rows) override
+    {
+        return {conv_.Forward(inputs[0].values, rows).data(), nullptr};
+    }
+    void Backward(float const* outputGradient, float* const* inputGradients, std::size_t rows) override
+    {
+        detail::Accumulate(inputGradients[0], conv_.Backward(outputGradient), rows * conv_.Inputs());
+    }
+    void Initialize(std::mt19937& rng) override { conv_.Initialize(rng); }
+    void CollectParameters(std::vector<Parameter*>& parameters) override
+    {
+        parameters.push_back(&conv_.Weights());
+        parameters.push_back(&conv_.Biases());
+    }
+
+private:
+    /** @brief Positions of each channel of an input of `inputs` values. */
+    static std::size_t LineLength(std::size_t inputs, std::size_t channels)
+    {
+        if (channels == 0 || inputs == 0 || inputs % channels != 0)
+        {
+            throw std::invalid_argument("PPOKit conv1d: input vector[" + std::to_string(inputs)
+                + "] is not a multiple of channels " + std::to_string(channels)
+                + " (the input holds its channels one after the other, all of the same length)");
+        }
+        return inputs / channels;
+    }
+
+    Conv1d conv_;
+};
+
 /** @brief Kind of distribution produced by a head node. */
 enum class HeadKind : std::uint8_t
 {

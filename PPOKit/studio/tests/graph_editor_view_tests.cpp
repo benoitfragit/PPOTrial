@@ -2,11 +2,13 @@
  * @file PPOKit/studio/tests/graph_editor_view_tests.cpp
  * @brief The imnodes editor view, run headless: real ImGui and imnodes frames without a
  *        renderer. Draws the Blue graph (every block kind but Bernoulli), a broken graph,
- *        both networks, keyboard undo/redo and saving.
+ *        both networks, keyboard undo/redo and saving, and types in the count fields of a
+ *        convolution.
  */
 #include "graph_editor_view.hpp"
 
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <imnodes.h>
 
 #include <cmath>
@@ -99,6 +101,43 @@ public:
                 texture->SetTexID(ImTextureID_Invalid);
                 texture->SetStatus(ImTextureStatus_Destroyed);
             }
+        }
+    }
+
+    /** @brief One frame, returning the text it draws (the status bar included), as ImGui logs it. */
+    static std::string FrameText(studio::GraphEditorView& view)
+    {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.F, 0.F));
+        ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
+        ImGui::Begin("PPOKit studio", nullptr, ImGuiWindowFlags_NoDecoration);
+        ImGui::LogToBuffer(4);
+        view.Draw();
+        std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+        ImGui::End();
+        ImGui::Render();
+        AcceptTextures(*ImGui::GetDrawData());
+        return text;
+    }
+
+    /** @brief Presses `key` for one frame, then releases it. */
+    static void Press(studio::GraphEditorView& view, ImGuiKey key)
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddKeyEvent(key, true);
+        Frame(view);
+        io.AddKeyEvent(key, false);
+        Frame(view);
+    }
+
+    /** @brief Types `text`, one character per frame. */
+    static void Type(studio::GraphEditorView& view, char const* text)
+    {
+        for (char const* character = text; *character != '\0'; ++character)
+        {
+            ImGui::GetIO().AddInputCharacter(static_cast<unsigned int>(*character));
+            Frame(view);
         }
     }
 
@@ -196,6 +235,185 @@ void DrawsErrors(HeadlessImGui& imgui, schema::TaskSchema const& task)
         "a broken graph is drawn with its error");
 }
 
+/**
+ * @brief A Conv 1D on the lidar of Blue: drawn with its layout, its settings shown in the
+ *        inspector without modifying the graph, and a wrong setting drawn with its error.
+ */
+void DrawsConvolution(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    editor::GraphDocument document;
+    std::string const lidar = document.AddNode(Network::Actor, schema::BlockType::Input, {0, 0});
+    document.SetParameter(Network::Actor, lidar, "from", "observation.lidar");
+    std::string const scan = document.AddNode(Network::Actor, schema::BlockType::Conv1d, {240, 0});
+    std::string const policy = document.AddNode(Network::Actor, schema::BlockType::GaussianHead, {480, 0});
+    document.Connect(Network::Actor, lidar, scan, "");
+    document.Connect(Network::Actor, scan, policy, "");
+    std::string const own = document.AddNode(Network::Critic, schema::BlockType::Input, {0, 0});
+    document.SetParameter(Network::Critic, own, "from", "observation.own");
+    document.Connect(Network::Critic, own, document.AddNode(Network::Critic, schema::BlockType::Value, {240, 0}), "");
+    std::string const graph = document.GraphJson();
+
+    studio::GraphEditorView view(task, std::move(document), {});
+    view.SelectNode(scan);
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        imgui.Frame(view);
+    }
+    Check(view.LastValidation().valid, "a Conv 1D from the palette is drawn valid: " + view.LastValidation().message);
+    Check(view.LastValidation().actorLayouts.count(scan) == 1
+            && view.LastValidation().actorLayouts.at(scan) == "8 filters x 61 positions",
+        "the view knows how to read the output of the Conv 1D");
+    Check(view.Document().GraphJson() == graph, "drawing a Conv 1D and its settings does not modify the graph");
+
+    auto broken = editor::GraphDocument::Open(graph);
+    broken.SetParameter(Network::Actor, scan, "channels", 2);
+    studio::GraphEditorView brokenView(task, std::move(broken), {});
+    brokenView.SelectNode(scan);
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        imgui.Frame(brokenView);
+    }
+    Check(!brokenView.LastValidation().valid && brokenView.LastValidation().node == scan
+            && brokenView.LastValidation().detail.find("is not a multiple of channels 2") != std::string::npos,
+        "a Conv 1D whose channels do not divide its input is drawn with its error: "
+            + brokenView.LastValidation().message);
+}
+
+/**
+ * @brief Identifier of the count field `label` of a node of the actor shown in the
+ *        inspector (the text box of its InputInt), or 0: the view scopes it by network and node.
+ */
+ImGuiID CountFieldId(std::string const& node, char const* label)
+{
+    for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+    {
+        if (std::string(window->Name).find("inspector") != std::string::npos)
+        {
+            int const network = static_cast<int>(Network::Actor);
+            ImGuiID const networkScope = ImHashData(&network, sizeof(network), window->ID);
+            return ImHashStr(label, 0, ImHashStr(node.c_str(), 0, networkScope));
+        }
+    }
+    return 0;
+}
+
+/** @brief Puts the keyboard in the count field `label` of `node`, as a click in it would, its text selected. */
+bool EnterCountField(HeadlessImGui& imgui, studio::GraphEditorView& view, std::string const& node, char const* label)
+{
+    ImGuiID const field = CountFieldId(node, label);
+    ImGui::ActivateItemByID(field);
+    ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+    imgui.Frame(view);
+    imgui.Frame(view);
+    return field != 0 && ImGui::GetActiveID() == field;
+}
+
+/** @brief A count of a node of the actor, as graph.json holds it. */
+int CountOf(studio::GraphEditorView const& view, std::string const& node, char const* key)
+{
+    for (editor::EditorNode const& candidate : view.Document().At(Network::Actor).nodes)
+    {
+        if (candidate.name == node)
+        {
+            return candidate.parameters.value(key, 0);
+        }
+    }
+    return -1;
+}
+
+/**
+ * @brief Typing in the count fields of a Conv 1D: digits are held while the field is edited,
+ *        applied once when it is left (Enter, Tab, another node selected), given up on
+ *        Escape; a step button applies when it is released, without Enter; a value out of
+ *        range is refused with a message.
+ */
+void TypesConvolutionCounts(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    editor::GraphDocument document;
+    std::string const lidar = document.AddNode(Network::Actor, schema::BlockType::Input, {0, 0});
+    document.SetParameter(Network::Actor, lidar, "from", "observation.lidar");
+    std::string const scan = document.AddNode(Network::Actor, schema::BlockType::Conv1d, {240, 0});
+    std::string const deeper = document.AddNode(Network::Actor, schema::BlockType::Conv1d, {480, 0});
+    std::string const policy = document.AddNode(Network::Actor, schema::BlockType::GaussianHead, {720, 0});
+    document.Connect(Network::Actor, lidar, scan, "");
+    document.Connect(Network::Actor, scan, deeper, "");
+    document.Connect(Network::Actor, deeper, policy, "");
+    std::string const own = document.AddNode(Network::Critic, schema::BlockType::Input, {0, 0});
+    document.SetParameter(Network::Critic, own, "from", "observation.own");
+    document.Connect(Network::Critic, own, document.AddNode(Network::Critic, schema::BlockType::Value, {240, 0}), "");
+    std::string const graph = document.GraphJson();
+
+    studio::GraphEditorView view(task, std::move(document), {});
+    view.SelectNode(scan);
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        imgui.Frame(view);
+    }
+
+    // Enter applies what was typed, once.
+    Check(EnterCountField(imgui, view, scan, "Filters"), "the Filters field takes the keyboard");
+    imgui.Type(view, "16");
+    Check(CountOf(view, scan, "filters") == 8 && !view.Dirty(), "digits being typed are not applied");
+    imgui.Press(view, ImGuiKey_Enter);
+    Check(CountOf(view, scan, "filters") == 16 && view.Dirty()
+            && view.LastValidation().actorLayouts.at(scan) == "16 filters x 61 positions",
+        "Enter applies the count typed and the graph is validated again");
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(view.Document().GraphJson() == graph, "the count typed is one undo step, whatever its number of digits");
+
+    // Escape gives up.
+    Check(EnterCountField(imgui, view, scan, "Filters"), "the Filters field takes the keyboard again");
+    imgui.Type(view, "32");
+    imgui.Press(view, ImGuiKey_Escape);
+    imgui.Frame(view);
+    Check(view.Document().GraphJson() == graph, "Escape gives up the count typed");
+
+    // A value out of range is refused, with a message in the status bar.
+    Check(EnterCountField(imgui, view, scan, "Filters"), "the Filters field takes the keyboard a third time");
+    imgui.Type(view, "0");
+    imgui.Press(view, ImGuiKey_Enter);
+    Check(view.Document().GraphJson() == graph && imgui.FrameText(view).find("Filters: at least 1") != std::string::npos,
+        "a count of zero is refused with a message");
+    Check(EnterCountField(imgui, view, scan, "Filters"), "the Filters field takes the keyboard a fourth time");
+    imgui.Type(view, "5000");
+    imgui.Press(view, ImGuiKey_Enter);
+    Check(view.Document().GraphJson() == graph && imgui.FrameText(view).find("Filters: at most 4096") != std::string::npos,
+        "a count above the largest size is refused with a message");
+
+    // Tab leaves the field: the count is applied.
+    Check(EnterCountField(imgui, view, scan, "Kernel"), "the Kernel field takes the keyboard");
+    imgui.Type(view, "5");
+    Check(CountOf(view, scan, "kernel") == 3, "the kernel being typed is not applied");
+    imgui.Press(view, ImGuiKey_Tab);
+    imgui.Frame(view);
+    Check(CountOf(view, scan, "kernel") == 5, "leaving the field with Tab applies the count");
+
+    // A step button applies when it is released, without Enter.
+    ImGui::ClearActiveID();
+    imgui.Frame(view);
+    ImGui::ActivateItemByID(ImHashStr("+", 0, CountFieldId(scan, "Stride")));
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        imgui.Frame(view);
+    }
+    Check(CountOf(view, scan, "stride") == 2, "the + button applies the next count");
+
+    // Selecting another node leaves the field: the count is applied to the node it was typed for, and the same
+    // field of the node now shown does not take over the text.
+    Check(EnterCountField(imgui, view, scan, "Filters"), "the Filters field takes the keyboard a last time");
+    imgui.Type(view, "12");
+    view.SelectNode(deeper);
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        imgui.Frame(view);
+    }
+    Check(CountOf(view, scan, "filters") == 12 && view.LastValidation().valid,
+        "selecting another node applies the count being typed to its node");
+    imgui.Press(view, ImGuiKey_Enter);
+    Check(CountOf(view, deeper, "filters") == 8 && ImGui::GetActiveID() == 0,
+        "the node selected meanwhile keeps its own count: its field did not take over the text");
+}
+
 void KeyboardUndoRedo(HeadlessImGui& imgui, schema::TaskSchema const& task)
 {
     editor::GraphDocument document;
@@ -268,6 +486,8 @@ int main()
         ZoomsAndFits(imgui, blue);
         PlacesWithoutOverlap();
         DrawsErrors(imgui, blue);
+        DrawsConvolution(imgui, blue);
+        TypesConvolutionCounts(imgui, blue);
         KeyboardUndoRedo(imgui, blue);
         Saves(imgui, blue);
 #ifdef PPOKIT_TEST_COMPONENTS

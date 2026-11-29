@@ -131,6 +131,26 @@ private:
     void DrawNode(std::size_t index);
     void DrawInspector();
     void DrawParameters(editor::EditorNode const& node);
+    /** @brief Activation of a layer (dense, mlp, entity encoder, convolution). */
+    void DrawActivation(editor::EditorNode const& node);
+    /**
+     * @brief A whole-number setting from 1 to 4096 with its step buttons. What is typed is
+     *        held and applied when the field is left (Enter, Tab, a click elsewhere, another
+     *        node selected); a step button applies when it is released. Escape gives up.
+     * @param node Node shown in the inspector.
+     * @param label Name of the field, also used in messages.
+     * @param key Parameter of graph.json the field edits.
+     * @param fallback Value shown when the parameter is absent from the node.
+     * @param help Text of the help mark after the field.
+     */
+    void DrawCount(editor::EditorNode const& node, char const* label, char const* key, int fallback, char const* help);
+    /**
+     * @brief Applies the count held by DrawCount, if any, as one document change; a value
+     *        out of range is reported in the status bar and not applied.
+     */
+    void CommitPendingCount();
+    /** @brief Channels, filters, kernel, stride and padding of a convolution. */
+    void DrawConvolution(editor::EditorNode const& node);
     /** @brief Historical entity-mask semantics used by Airspace encoders, pools and attention. */
     void DrawMaskParameters(editor::EditorNode const& node, schema::BlockType type);
     /** @brief "Separate keys" of a masked attention: adds or removes its keys port. */
@@ -212,6 +232,19 @@ private:
     std::string selected_;
     std::array<char, 64> renameBuffer_{};
     std::array<char, 256> indicesBuffer_{};
+    /** @brief A count typed in the inspector and not applied yet: its field is still being edited. */
+    struct PendingCount final
+    {
+        editor::Network network = editor::Network::Actor;
+        std::string node;
+        /** @brief Parameter of graph.json, and the name of its field for messages. */
+        std::string key;
+        std::string label;
+        /** @brief Value the field showed before the edit, and the value typed. */
+        int shown = 0;
+        int value = 0;
+    };
+    std::optional<PendingCount> pendingCount_;
     std::string message_;
     /** @brief Why the network cannot be changed; empty when it can. */
     std::string readOnlyReason_;

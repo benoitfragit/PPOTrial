@@ -240,7 +240,82 @@ void Catalog()
     {
         documented = documented && std::string(info.help).size() > 20 && std::string(info.title).size() > 2;
     }
-    Check(editor::BlockCatalog().size() == 13 && documented, "every block type has a title and a tooltip");
+    Check(editor::BlockCatalog().size() == 14 && documented, "every block type has a title and a tooltip");
+}
+
+/**
+ * @brief A user puts a Conv 1D on the lidar of Blue from the palette: it validates with its
+ *        defaults, shows how to read its output, and reports a wrong setting on the node.
+ */
+void Convolution(schema::TaskSchema const& task)
+{
+    GraphDocument document;
+    std::string const lidar = document.AddNode(Network::Actor, BlockType::Input, {0, 0});
+    document.SetParameter(Network::Actor, lidar, "from", "observation.lidar");
+    std::string const scan = document.AddNode(Network::Actor, BlockType::Conv1d, {240, 0});
+    std::string const trunk = document.AddNode(Network::Actor, BlockType::Mlp, {480, 0});
+    std::string const policy = document.AddNode(Network::Actor, BlockType::GaussianHead, {720, 0});
+    document.Connect(Network::Actor, lidar, scan, "");
+    document.Connect(Network::Actor, scan, trunk, "");
+    document.Connect(Network::Actor, trunk, policy, "");
+    std::string const own = document.AddNode(Network::Critic, BlockType::Input, {0, 0});
+    document.SetParameter(Network::Critic, own, "from", "observation.own");
+    std::string const value = document.AddNode(Network::Critic, BlockType::Value, {240, 0});
+    document.Connect(Network::Critic, own, value, "");
+
+    nlohmann::ordered_json const& parameters = document.At(Network::Actor).nodes[1].parameters;
+    Check(scan == "conv1d_1" && parameters["channels"] == 1 && parameters["filters"] == 8 && parameters["kernel"] == 3
+            && parameters["stride"] == 1 && parameters["padding"] == "zero" && parameters["activation"] == "tanh",
+        "a new Conv 1D shows every setting with its default");
+    editor::Validation validation = document.Validate(task);
+    Check(validation.valid, "a Conv 1D with its defaults validates on a lidar, got: " + validation.message);
+    Check(validation.actorShapes[scan] == graph::Shape::Vector(8 * 61)
+            && validation.actorLayouts[scan] == "8 filters x 61 positions" && validation.actorLayouts.size() == 1
+            && validation.criticLayouts.empty(),
+        "the output of a Conv 1D is described as filters x positions");
+
+    document.SetParameters(Network::Actor, scan, nlohmann::ordered_json{{"padding", "circular"}, {"stride", 2}});
+    validation = document.Validate(task);
+    Check(validation.valid && validation.actorLayouts[scan] == "8 filters x 31 positions",
+        "a stride of 2 on a ring halves the positions, got: " + validation.message);
+    document.SetParameters(Network::Actor, scan,
+        nlohmann::ordered_json{{"padding", "none"}, {"stride", 1}, {"kernel", 5}, {"filters", 4}});
+    validation = document.Validate(task);
+    Check(validation.valid && validation.actorLayouts[scan] == "4 filters x 57 positions",
+        "without padding the output loses kernel - 1 positions, got: " + validation.message);
+
+    document.SetParameter(Network::Actor, scan, "channels", 2);
+    validation = document.Validate(task);
+    Check(!validation.valid && validation.network == Network::Actor && validation.node == scan
+            && validation.detail.find("input vector[61] is not a multiple of channels 2") != std::string::npos
+            && validation.actorLayouts.empty(),
+        "channels that do not divide the input are reported on the node, got: " + validation.message);
+    document.Undo();
+    Check(document.Validate(task).valid, "undo brings the valid setting back");
+    document.SetParameter(Network::Actor, scan, "kernel", 100);
+    validation = document.Validate(task);
+    Check(!validation.valid && validation.node == scan
+            && validation.detail.find("a kernel of 100 is longer than the 61 position(s)") != std::string::npos,
+        "a kernel longer than the input is reported on the node, got: " + validation.message);
+    document.SetParameter(Network::Actor, scan, "kernel", 5);
+
+    // A second convolution reads the filters of the first as its channels.
+    std::string const deeper = document.AddNode(Network::Actor, BlockType::Conv1d, {360, 120});
+    document.Connect(Network::Actor, scan, deeper, "");
+    document.Connect(Network::Actor, deeper, trunk, "");
+    validation = document.Validate(task);
+    Check(validation.valid && validation.actorLayouts[deeper] == "8 filters x 228 positions",
+        "one channel reads the filters end to end, got: " + validation.message);
+    document.SetParameter(Network::Actor, deeper, "channels", 4);
+    validation = document.Validate(task);
+    Check(validation.valid && validation.actorLayouts[deeper] == "8 filters x 57 positions",
+        "as many channels as filters before keeps the positions, got: " + validation.message);
+
+    std::string const saved = document.GraphJson();
+    auto const reopened = GraphDocument::Open(saved);
+    Check(saved.find("\"type\": \"conv1d\"") != std::string::npos && reopened.GraphJson() == saved
+            && reopened.Validate(task).valid,
+        "a graph with convolutions is saved and reopens identical and valid");
 }
 
 } // namespace
@@ -456,6 +531,7 @@ int main()
         BlueRoundTrip(blue);
         BrokenFilesOpen(corridor);
         Catalog();
+        Convolution(blue);
         ExtendedParameters();
         Components(corridor);
         Observers(schema::LoadTaskSchema(PPOKIT_OBSERVER_TASK));

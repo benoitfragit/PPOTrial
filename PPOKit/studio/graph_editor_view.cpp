@@ -106,6 +106,9 @@ void PopZoom()
 }
 /** @brief Longest index accepted in a select block (guards the integer conversion). */
 constexpr std::size_t MaximumIndexDigits = 6;
+/** @brief Sizes a count field applies: a typing mistake cannot ask for gigabytes of weights. */
+constexpr int MinimumCount = 1;
+constexpr int MaximumCount = 4096;
 
 constexpr ImU32 ErrorColor = IM_COL32(200, 60, 55, 255);
 constexpr ImU32 ErrorHoveredColor = IM_COL32(225, 80, 70, 255);
@@ -115,6 +118,7 @@ constexpr ImVec4 ErrorText{1.F, 0.45F, 0.4F, 1.F};
 
 char const* const Activations[] = {"tanh", "relu", "identity"};
 char const* const PoolModes[] = {"mean", "max"};
+char const* const ConvPaddings[] = {"none", "zero", "circular"};
 char const* const LogStdModes[] = {"parameter", "state"};
 
 /** @brief A boolean parameter such as "keys"; false when absent or not a boolean. */
@@ -129,6 +133,13 @@ float NumberParameter(editor::EditorNode const& node, char const* key, float fal
 {
     auto const found = node.parameters.find(key);
     return found != node.parameters.end() && found->is_number() ? found->get<float>() : fallback;
+}
+
+/** @brief A whole-number parameter such as "kernel"; `fallback` when absent or not an integer. */
+int CountParameter(editor::EditorNode const& node, char const* key, int fallback)
+{
+    auto const found = node.parameters.find(key);
+    return found != node.parameters.end() && found->is_number_integer() ? found->get<int>() : fallback;
 }
 
 /** @brief A text parameter such as "share"; `fallback` when absent or not a string. */
@@ -244,6 +255,18 @@ std::string ShapeText(editor::Validation const& validation, Network network, std
     auto const& shapes = network == Network::Actor ? validation.actorShapes : validation.criticShapes;
     auto const shape = shapes.find(node);
     return shape == shapes.end() ? std::string() : graph::Describe(shape->second);
+}
+
+/** @brief How to read the output of a node that lays it out ("8 filters x 36 positions"), or nothing. */
+std::string LayoutText(editor::Validation const& validation, Network network, std::string const& node)
+{
+    if (network == Network::Observers)
+    {
+        return {};
+    }
+    auto const& layouts = network == Network::Actor ? validation.actorLayouts : validation.criticLayouts;
+    auto const layout = layouts.find(node);
+    return layout == layouts.end() ? std::string() : layout->second;
 }
 
 /** @brief Parses "0, 1, 3" into indices; nullopt when a token is not a non-negative integer. */
@@ -753,6 +776,11 @@ void GraphEditorView::DrawNode(std::size_t index)
         std::string const from = node.parameters.value("from", "");
         ImGui::TextDisabled("%s", from.empty() ? "(choose a group)" : from.c_str());
     }
+    std::string const layout = LayoutText(validation_, network_, node.name);
+    if (!layout.empty())
+    {
+        ImGui::TextDisabled("%s", layout.c_str());
+    }
     if (HasOutputPin(network_, info))
     {
         std::string const shape = ShapeText(validation_, network_, node.name);
@@ -895,6 +923,11 @@ void GraphEditorView::HandleDeletion()
 
 void GraphEditorView::DrawInspector()
 {
+    // Showing another node leaves the count field being typed: its value is applied, as when the field is left.
+    if (pendingCount_ && (pendingCount_->network != network_ || pendingCount_->node != selected_))
+    {
+        CommitPendingCount();
+    }
     ImGui::SeparatorText("Inspector");
     editor::NetworkDocument const& network = document_.At(network_);
     auto const node = std::find_if(network.nodes.begin(), network.nodes.end(),
@@ -946,6 +979,13 @@ void GraphEditorView::DrawNodeEditing(editor::EditorNode const& node)
     HelpMark("Identifier used in graph.json and in error messages. Press Enter to rename.");
     std::string const shape = ShapeText(validation_, network_, node.name);
     ImGui::Text("Output: %s", shape.empty() ? "(graph not valid yet)" : shape.c_str());
+    std::string const layout = LayoutText(validation_, network_, node.name);
+    if (!layout.empty())
+    {
+        ImGui::Text("Layout: %s", layout.c_str());
+        HelpMark("How to read the output vector: the filters one after the other, each with one value per "
+                 "position. A Conv 1D wired after this block takes as many channels as there are filters here.");
+    }
     ImGui::Spacing();
     DrawParameters(node);
     ImGui::Spacing();
@@ -1009,19 +1049,12 @@ void GraphEditorView::DrawParameters(editor::EditorNode const& node)
             setParameter("width", width);
         }
         HelpMark("Number of outputs of each layer (per entity for an encoder).");
-        std::string const activation = node.parameters.value("activation", "tanh");
-        if (ImGui::BeginCombo("Activation", activation.c_str()))
-        {
-            for (char const* choice : Activations)
-            {
-                if (ImGui::Selectable(choice, activation == choice))
-                {
-                    setParameter("activation", choice);
-                }
-            }
-            ImGui::EndCombo();
-        }
-        HelpMark("tanh: bounded, smooth. relu: unbounded, sparse. identity: linear.");
+        DrawActivation(node);
+    }
+    if (info->type == schema::BlockType::Conv1d)
+    {
+        DrawConvolution(node);
+        DrawActivation(node);
     }
     DrawMaskParameters(node, info->type);
     if (info->type == schema::BlockType::MaskedPool)
@@ -1080,6 +1113,110 @@ void GraphEditorView::DrawParameters(editor::EditorNode const& node)
     {
         DrawShare(node);
     }
+}
+
+void GraphEditorView::DrawActivation(editor::EditorNode const& node)
+{
+    std::string const name = node.name;
+    std::string const activation = node.parameters.value("activation", "tanh");
+    if (ImGui::BeginCombo("Activation", activation.c_str()))
+    {
+        for (char const* choice : Activations)
+        {
+            if (ImGui::Selectable(choice, activation == choice))
+            {
+                Apply([&]() { document_.SetParameter(network_, name, "activation", choice); });
+            }
+        }
+        ImGui::EndCombo();
+    }
+    HelpMark("tanh: bounded, smooth. relu: unbounded, sparse. identity: linear.");
+}
+
+void GraphEditorView::DrawCount(editor::EditorNode const& node, char const* label, char const* key, int fallback,
+    char const* help)
+{
+    int const shown = CountParameter(node, key, fallback);
+    bool const held = pendingCount_ && pendingCount_->network == network_ && pendingCount_->node == node.name
+        && pendingCount_->key == key;
+    int count = held ? pendingCount_->value : shown;
+    // The field is this node's: the same field of another node, selected while this one is typed in, is another
+    // widget and does not take over the text being edited.
+    ImGui::PushID(NetworkIndex(network_));
+    ImGui::PushID(node.name.c_str());
+    // InputInt returns true when a digit is typed or a step button fires: the value is held, not applied yet.
+    if (ImGui::InputInt(label, &count, 1, 4))
+    {
+        pendingCount_ = PendingCount{network_, node.name, key, label, shown, count};
+    }
+    // The field was left (Enter, Tab, a click elsewhere) or a step button was released: one change, one undo step.
+    if (ImGui::IsItemDeactivatedAfterEdit())
+    {
+        CommitPendingCount();
+    }
+    ImGui::PopID();
+    ImGui::PopID();
+    HelpMark(help);
+}
+
+void GraphEditorView::CommitPendingCount()
+{
+    if (!pendingCount_)
+    {
+        return;
+    }
+    PendingCount const pending = *pendingCount_;
+    pendingCount_.reset();
+    editor::NetworkDocument const& network = document_.At(pending.network);
+    bool const exists = std::any_of(network.nodes.begin(), network.nodes.end(),
+        [&pending](editor::EditorNode const& candidate) { return candidate.name == pending.node; });
+    if (!exists || pending.value == pending.shown)
+    {
+        return; // The node was removed meanwhile, or the value typed is the one it had (e.g. after Escape).
+    }
+    if (pending.value < MinimumCount)
+    {
+        message_ = pending.label + ": at least " + std::to_string(MinimumCount);
+        return;
+    }
+    if (pending.value > MaximumCount)
+    {
+        message_ = pending.label + ": at most " + std::to_string(MaximumCount);
+        return;
+    }
+    Apply([&]() { document_.SetParameter(pending.network, pending.node, pending.key, pending.value); });
+}
+
+void GraphEditorView::DrawConvolution(editor::EditorNode const& node)
+{
+    DrawCount(node, "Channels", "channels", 1,
+        "Channels of the input vector, laid one after the other and all of the same length: 1 for the ranges of "
+        "a lidar, or the number of filters of the Conv 1D wired before. The input width must be a multiple of it. "
+        "Default 1.");
+    DrawCount(node, "Filters", "filters", 0,
+        "Number of local patterns the block detects; each filter gives one line of the output. Required; 8 is a "
+        "usual start.");
+    DrawCount(node, "Kernel", "kernel", 0,
+        "Positions a filter reads at once. Required; 3 or 5 are usual. At most the length of a channel.");
+    DrawCount(node, "Stride", "stride", 1,
+        "Positions between two outputs: 1 gives one output per position, 2 halves the output. Default 1.");
+    std::string const name = node.name;
+    std::string const padding = TextParameter(node, "padding", "none");
+    if (ImGui::BeginCombo("Padding", padding.c_str()))
+    {
+        for (char const* choice : ConvPaddings)
+        {
+            if (ImGui::Selectable(choice, padding == choice))
+            {
+                Apply([&]() { document_.SetParameter(network_, name, "padding", choice); });
+            }
+        }
+        ImGui::EndCombo();
+    }
+    HelpMark("What a filter reads beyond the two ends. none: nothing, the output is kernel - 1 positions shorter. "
+             "zero: zeros, the length is kept at stride 1. circular: the other end, for a ring such as a lidar "
+             "covering 360 degrees; the length is kept at stride 1. A block added from the palette starts with "
+             "zero; a graph.json that does not write padding means none.");
 }
 
 void GraphEditorView::DrawMaskParameters(editor::EditorNode const& node, schema::BlockType type)

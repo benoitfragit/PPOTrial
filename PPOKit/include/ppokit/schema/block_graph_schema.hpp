@@ -20,7 +20,8 @@
  *       "attend": { "type": "masked_attention" },
  *       "pooled": { "type": "masked_pool", "mode": "max" },
  *       "joined": { "type": "concat" },
- *       (also "select" with "indices": [0, 3] to pick features, and "concat_sets" to stack sets)
+ *       (also "select" with "indices": [0, 3] to pick features, "concat_sets" to stack sets, and
+ *        "conv1d" with "filters", "kernel" and "padding" to convolve a vector laid out as a line)
  *       "trunk":  { "type": "mlp", "layers": 2, "width": 128, "activation": "tanh" },
  *       "policy": { "type": "gaussian_head" }
  *     },
@@ -93,6 +94,7 @@ enum class BlockType : std::uint8_t
     EntityEncoder,
     MaskedAttention,
     MaskedPool,
+    Conv1d,
     GaussianHead,
     BernoulliHead,
     CategoricalHead,
@@ -130,6 +132,21 @@ struct InputSource final
     std::size_t group = 0;
 };
 
+/** @brief Parameters of a convolution block (conv1d). */
+struct ConvolutionSpec final
+{
+    /** @brief Channels of the input vector, which holds them one after the other ("channels", 1 by default). */
+    std::size_t channels = 1;
+    /** @brief Filters: the output vector holds their outputs one after the other ("filters"). */
+    std::size_t filters = 0;
+    /** @brief Positions each filter reads at once ("kernel"). */
+    std::size_t kernel = 0;
+    /** @brief Positions between two outputs ("stride", 1 by default). */
+    std::size_t stride = 1;
+    /** @brief What the kernel reads beyond the borders ("padding": "none", "zero" or "circular"). */
+    graph::ConvPadding padding = graph::ConvPadding::None;
+};
+
 /** @brief One validated block with its wiring and inferred output shape. */
 struct BlockSpec final
 {
@@ -145,6 +162,8 @@ struct BlockSpec final
     std::vector<std::size_t> indices;
     graph::Activation activation = graph::Activation::Tanh;
     graph::PoolMode pool = graph::PoolMode::Mean;
+    /** @brief Sizes of a convolution block; its activation is `activation`. */
+    ConvolutionSpec convolution;
     /** @brief Attention whose scores read a separate set of keys (port "keys"). */
     bool keys = false;
     /**

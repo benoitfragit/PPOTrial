@@ -1,7 +1,8 @@
 /**
  * @file PPOKit/tests/graph_learner_tests.cpp
  * @brief GraphLearner end to end: task.json + graph.json (ppokit.graph/2) -> built graphs
- *        -> Owned collection -> PPO updates, with Gaussian and Bernoulli heads.
+ *        -> Owned collection -> PPO updates, with Gaussian and Bernoulli heads, and with
+ *        convolutions.
  *
  * These are smoke tests of the training engine, not convergence claims: both toy tasks
  * are solved by any working PPO within a few updates. The frozen corridor policy is
@@ -21,6 +22,7 @@
 #include <iostream>
 #include <iterator>
 #include <random>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -358,6 +360,113 @@ void BatchRowsDoNotChangeTraining()
         }
         Check(same, item.description);
     }
+}
+
+/**
+ * @brief The switch networks with convolutions: the state lifted to two channels of six
+ *        positions, read as a ring, then with a stride; the critic has one convolution.
+ */
+std::filesystem::path WriteConvolutionGraph(std::filesystem::path const& folder)
+{
+    std::filesystem::create_directories(folder);
+    std::filesystem::path const path = folder / "graph.json";
+    std::ofstream(path) << R"({
+      "schema": "ppokit.graph/2",
+      "actor": {
+        "nodes": {
+          "state":  { "type": "input", "from": "observation.state" },
+          "lifted": { "type": "dense", "width": 12, "activation": "tanh" },
+          "scan":   { "type": "conv1d", "channels": 2, "filters": 3, "kernel": 3, "padding": "circular" },
+          "deeper": { "type": "conv1d", "channels": 3, "filters": 2, "kernel": 2, "stride": 2, "padding": "zero",
+                      "activation": "relu" },
+          "move":   { "type": "gaussian_head" },
+          "press":  { "type": "bernoulli_head" }
+        },
+        "edges": [ ["state", "lifted"], ["lifted", "scan"], ["scan", "deeper"], ["deeper", "move"],
+                   ["deeper", "press"] ]
+      },
+      "critic": {
+        "nodes": {
+          "state":  { "type": "input", "from": "observation.state" },
+          "lifted": { "type": "dense", "width": 8, "activation": "tanh" },
+          "scan":   { "type": "conv1d", "filters": 2, "kernel": 3 },
+          "value":  { "type": "value" }
+        },
+        "edges": [ ["state", "lifted"], ["lifted", "scan"], ["scan", "value"] ]
+      }
+    })";
+    return path;
+}
+
+/**
+ * @brief Networks with convolutions train like the others: any number of rows per batch
+ *        gives the same training bit for bit, and a training saved and resumed continues
+ *        bit for bit (weights of the convolutions, both Adam states, random state).
+ */
+void ConvolutionTrainingIsExact()
+{
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_convolution_training";
+    std::string const graphPath = WriteConvolutionGraph(folder).string();
+    TrainingTrace const oneByOne = TrainInBatches(graphPath.c_str(), SwitchSettings(), 1);
+    bool same = oneByOne.actor.size() == 11 && oneByOne.critic.size() == 6;
+    for (double const statistic : oneByOne.statistics)
+    {
+        same = same && std::isfinite(statistic);
+    }
+    for (std::size_t const batchRows : {std::size_t{5}, std::size_t{64}, std::size_t{1000}})
+    {
+        same = same && TrainInBatches(graphPath.c_str(), SwitchSettings(), batchRows) == oneByOne;
+    }
+    Check(same, "convolutions: any number of rows per batch trains the same, bit for bit");
+
+    std::filesystem::path const checkpoint = folder / "latest.ppokit";
+    auto const task = ppokit::schema::LoadTaskSchema(PPOKIT_SWITCH_TASK);
+    auto const graphs = ppokit::schema::LoadBlockGraph(graphPath, task);
+    auto const identity = ppokit::schema::ArtifactIdentityOf(task, graphs);
+    auto const run = [&](SwitchLearner& learner, SwitchTask& environment) {
+        SwitchLearner::Buffer buffer(256);
+        RolloutCollector<SwitchTask, SwitchLearner, SwitchLearner::Buffer> collector(environment, learner);
+        collector.Collect(buffer);
+        learner.Update(buffer);
+    };
+    SwitchTask straightTask(5);
+    auto straight = LoadLearner<SwitchLearner>(PPOKIT_SWITCH_TASK, graphPath.c_str(), SwitchSettings());
+    run(straight, straightTask);
+    straight.SaveTraining(checkpoint, identity);
+    SwitchTask resumedTask = straightTask;
+    run(straight, straightTask);
+    auto resumed = LoadLearner<SwitchLearner>(PPOKIT_SWITCH_TASK, graphPath.c_str(), SwitchSettings());
+    resumed.LoadTraining(checkpoint, identity);
+    Check(TensorsOf(resumed.Actor()) != TensorsOf(straight.Actor()), "convolutions: the second update moves the weights");
+    run(resumed, resumedTask);
+    Check(TensorsOf(resumed.Actor()) == TensorsOf(straight.Actor())
+            && TensorsOf(resumed.Critic()) == TensorsOf(straight.Critic()) && resumed.Updates() == 2,
+        "convolutions: a training saved and resumed continues bit for bit");
+
+    // A checkpoint of these networks is refused by networks whose convolution differs.
+    std::string text;
+    {
+        std::ifstream file(graphPath);
+        std::stringstream content;
+        content << file.rdbuf();
+        text = content.str();
+    }
+    std::string const from = R"("kernel": 3, "padding": "circular")";
+    text.replace(text.find(from), from.size(), R"("kernel": 3, "padding": "zero")");
+    auto const otherGraphs = ppokit::schema::ParseBlockGraph(text, "graph.json", task);
+    SwitchLearner other(ppokit::schema::BuildGraph(otherGraphs.actor), ppokit::schema::BuildGraph(otherGraphs.critic),
+        ppokit::schema::MakePolicyLayout(otherGraphs, task), SwitchSettings());
+    bool refused = false;
+    try
+    {
+        other.LoadTraining(checkpoint, ppokit::schema::ArtifactIdentityOf(task, otherGraphs));
+    }
+    catch (std::exception const&)
+    {
+        refused = true;
+    }
+    Check(refused, "convolutions: a checkpoint is refused by a network with another padding (same sizes)");
+    std::filesystem::remove_all(folder);
 }
 
 /** @brief Two learning rates cannot drive the one optimizer of a shared trunk. */
@@ -1046,6 +1155,7 @@ int main()
         SharedTrunkLearns();
         SharedResumeIsExact();
         BatchRowsDoNotChangeTraining();
+        ConvolutionTrainingIsExact();
         Check(ThrowsWith(&SharedWithTwoLearningRates, "set critic_learning_rate to actor_learning_rate"),
             "shared: one optimizer, one learning rate");
         ActivitiesMaskComponents();

@@ -1,7 +1,8 @@
 /**
  * @file PPOKit/tests/allocation_tests.cpp
  * @brief The hot paths of the common engine do not allocate: collection and update of a
- *        PPO policy with every head family, and of a hosted MAPPO team.
+ *        PPO policy with every head family, of a policy with convolutions, and of a hosted
+ *        MAPPO team.
  * @details AGENTS.md: no allocation in per-step actor, critic, observation and reward
  * loops. The global operator new of this program counts its calls; each path runs once to
  * let buffers reach their size, then must not allocate at all.
@@ -47,6 +48,8 @@ void operator delete(void* memory, std::size_t) noexcept
 namespace {
 
 using ppokit::graph::Activation;
+using ppokit::graph::Conv1dNode;
+using ppokit::graph::ConvPadding;
 using ppokit::graph::Graph;
 using ppokit::graph::HeadKind;
 using ppokit::graph::HeadNode;
@@ -153,6 +156,49 @@ void SingleAgentPathsDoNotAllocate()
     Check(allocations == before && action[2] >= 0.F, "deterministic inference does not allocate");
 }
 
+/**
+ * @brief The observation read as a ring by two stacked convolutions (the second with a
+ *        stride), then the given head.
+ */
+Graph ConvolutionNetwork(HeadKind head, std::size_t outputs)
+{
+    constexpr std::size_t Filters = 4;
+    Graph network;
+    auto const input = network.AddInput("state", Shape::Vector(ObservationSize));
+    auto const scan = network.AddNode("scan",
+        std::make_unique<Conv1dNode>(ObservationSize, 1, Filters, 3, 1, ConvPadding::Circular, Activation::Tanh),
+        {input});
+    std::size_t const scanned = network.At(scan).OutputShape().width;
+    auto const deeper = network.AddNode("deeper",
+        std::make_unique<Conv1dNode>(scanned, Filters, Filters, 2, 2, ConvPadding::Zero, Activation::Relu), {scan});
+    std::size_t const features = network.At(deeper).OutputShape().width;
+    network.AddOutput(network.AddNode("head", std::make_unique<HeadNode>(head, features, outputs), {deeper}));
+    return network;
+}
+
+void ConvolutionPathsDoNotAllocate()
+{
+    ppokit::graph::PolicyLayout layout;
+    layout.actorInputs = {{0, Shape::Vector(ObservationSize), std::nullopt}};
+    layout.criticInputs = {{0, Shape::Vector(ObservationSize), std::nullopt}};
+    layout.heads.gaussianAxes = {0, 1, 2, 3};
+    ppokit::core::PpoSettings settings;
+    settings.minibatch = 32;
+    settings.epochs = 2;
+    Learner learner(ConvolutionNetwork(HeadKind::Gaussian, ActionSize), ConvolutionNetwork(HeadKind::Value, 1),
+        std::move(layout), settings);
+    Learner::Buffer buffer(128);
+    Learner::Observation observation{0.1F, 0.2F, -0.3F, 0.4F, 1.F, 1.F};
+    Collect(learner, buffer, observation);
+    learner.Update(buffer);
+    long before = allocations;
+    Collect(learner, buffer, observation);
+    Check(allocations == before, "PPO collection through convolutions does not allocate");
+    before = allocations;
+    learner.Update(buffer);
+    Check(allocations == before, "a PPO update through convolutions (batches of rows) does not allocate");
+}
+
 void TeamPathsDoNotAllocate()
 {
     ppokit::core::PpoSettings settings;
@@ -201,6 +247,7 @@ void TeamPathsDoNotAllocate()
 int main()
 {
     SingleAgentPathsDoNotAllocate();
+    ConvolutionPathsDoNotAllocate();
     TeamPathsDoNotAllocate();
     if (failures != 0)
     {
