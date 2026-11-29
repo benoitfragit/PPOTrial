@@ -280,6 +280,55 @@ void DrawsConvolution(HeadlessImGui& imgui, schema::TaskSchema const& task)
 }
 
 /**
+ * @brief A Conv 2D after a layer of 24 values: drawn with its error until its grid is set,
+ *        then with its layout, its settings shown in the inspector without modifying the graph.
+ */
+void DrawsGridConvolution(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    editor::GraphDocument document;
+    std::string const own = document.AddNode(Network::Actor, schema::BlockType::Input, {0, 0});
+    document.SetParameter(Network::Actor, own, "from", "observation.own");
+    std::string const lifted = document.AddNode(Network::Actor, schema::BlockType::Dense, {240, 0});
+    document.SetParameter(Network::Actor, lifted, "width", 24);
+    std::string const grid = document.AddNode(Network::Actor, schema::BlockType::Conv2d, {480, 0});
+    std::string const policy = document.AddNode(Network::Actor, schema::BlockType::GaussianHead, {720, 0});
+    document.Connect(Network::Actor, own, lifted, "");
+    document.Connect(Network::Actor, lifted, grid, "");
+    document.Connect(Network::Actor, grid, policy, "");
+    std::string const criticOwn = document.AddNode(Network::Critic, schema::BlockType::Input, {0, 0});
+    document.SetParameter(Network::Critic, criticOwn, "from", "observation.own");
+    document.Connect(Network::Critic, criticOwn,
+        document.AddNode(Network::Critic, schema::BlockType::Value, {240, 0}), "");
+    std::string const fromPalette = document.GraphJson();
+
+    studio::GraphEditorView fresh(task, editor::GraphDocument::Open(fromPalette), {});
+    fresh.SelectNode(grid);
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        imgui.Frame(fresh);
+    }
+    Check(!fresh.LastValidation().valid && fresh.LastValidation().node == grid
+            && fresh.LastValidation().detail.find("is not channels 1 x height 3 x width 3") != std::string::npos,
+        "a Conv 2D from the palette asks for its grid: " + fresh.LastValidation().message);
+    Check(fresh.Document().GraphJson() == fromPalette, "drawing the error of a Conv 2D does not modify the graph");
+
+    document.SetParameters(Network::Actor, grid, nlohmann::ordered_json{{"height", 4}, {"width", 6},
+        {"padding", "circular_width"}});
+    std::string const graph = document.GraphJson();
+    studio::GraphEditorView view(task, std::move(document), {});
+    view.SelectNode(grid);
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        imgui.Frame(view);
+    }
+    Check(view.LastValidation().valid, "a Conv 2D with its grid is drawn valid: " + view.LastValidation().message);
+    Check(view.LastValidation().actorLayouts.count(grid) == 1
+            && view.LastValidation().actorLayouts.at(grid) == "8 filters x 4 rows x 6 columns",
+        "the view knows how to read the output of the Conv 2D");
+    Check(view.Document().GraphJson() == graph, "drawing a Conv 2D and its settings does not modify the graph");
+}
+
+/**
  * @brief Identifier of the count field `label` of a node of the actor shown in the
  *        inspector (the text box of its InputInt), or 0: the view scopes it by network and node.
  */
@@ -414,6 +463,45 @@ void TypesConvolutionCounts(HeadlessImGui& imgui, schema::TaskSchema const& task
         "the node selected meanwhile keeps its own count: its field did not take over the text");
 }
 
+/** @brief A Conv 2D from the palette, after a layer of 24 values: typing its grid makes the graph valid. */
+void TypesTheGridOfAConvolution(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    editor::GraphDocument document;
+    std::string const own = document.AddNode(Network::Actor, schema::BlockType::Input, {0, 0});
+    document.SetParameter(Network::Actor, own, "from", "observation.own");
+    std::string const lifted = document.AddNode(Network::Actor, schema::BlockType::Dense, {240, 0});
+    document.SetParameter(Network::Actor, lifted, "width", 24);
+    std::string const grid = document.AddNode(Network::Actor, schema::BlockType::Conv2d, {480, 0});
+    std::string const policy = document.AddNode(Network::Actor, schema::BlockType::GaussianHead, {720, 0});
+    document.Connect(Network::Actor, own, lifted, "");
+    document.Connect(Network::Actor, lifted, grid, "");
+    document.Connect(Network::Actor, grid, policy, "");
+    std::string const criticOwn = document.AddNode(Network::Critic, schema::BlockType::Input, {0, 0});
+    document.SetParameter(Network::Critic, criticOwn, "from", "observation.own");
+    document.Connect(Network::Critic, criticOwn,
+        document.AddNode(Network::Critic, schema::BlockType::Value, {240, 0}), "");
+
+    studio::GraphEditorView view(task, std::move(document), {});
+    view.SelectNode(grid);
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        imgui.Frame(view);
+    }
+    Check(!view.LastValidation().valid, "a Conv 2D from the palette asks for its grid");
+    Check(EnterCountField(imgui, view, grid, "Height"), "the Height field takes the keyboard");
+    imgui.Type(view, "4");
+    imgui.Press(view, ImGuiKey_Enter);
+    Check(CountOf(view, grid, "height") == 4 && !view.LastValidation().valid
+            && view.LastValidation().detail.find("is not channels 1 x height 4 x width 3") != std::string::npos,
+        "the height typed is applied and the message follows: " + view.LastValidation().message);
+    Check(EnterCountField(imgui, view, grid, "Width"), "the Width field takes the keyboard");
+    imgui.Type(view, "6");
+    imgui.Press(view, ImGuiKey_Enter);
+    Check(CountOf(view, grid, "width") == 6 && view.LastValidation().valid
+            && view.LastValidation().actorLayouts.at(grid) == "8 filters x 4 rows x 6 columns",
+        "typing the grid of the input makes the Conv 2D valid: " + view.LastValidation().message);
+}
+
 void KeyboardUndoRedo(HeadlessImGui& imgui, schema::TaskSchema const& task)
 {
     editor::GraphDocument document;
@@ -487,7 +575,9 @@ int main()
         PlacesWithoutOverlap();
         DrawsErrors(imgui, blue);
         DrawsConvolution(imgui, blue);
+        DrawsGridConvolution(imgui, blue);
         TypesConvolutionCounts(imgui, blue);
+        TypesTheGridOfAConvolution(imgui, blue);
         KeyboardUndoRedo(imgui, blue);
         Saves(imgui, blue);
 #ifdef PPOKIT_TEST_COMPONENTS

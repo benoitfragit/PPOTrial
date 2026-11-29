@@ -98,7 +98,8 @@ struct Validation final
     std::map<std::string, graph::Shape> criticShapes;
     /**
      * @brief How to read the output vector of the nodes that lay it out, when the graph is
-     *        valid: "8 filters x 36 positions" for a conv1d block.
+     *        valid: "8 filters x 36 positions" for a conv1d block, "8 filters x 4 rows x 36
+     *        columns" for a conv2d block.
      */
     std::map<std::string, std::string> actorLayouts;
     std::map<std::string, std::string> criticLayouts;

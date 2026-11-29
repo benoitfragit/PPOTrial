@@ -149,8 +149,11 @@ private:
      *        out of range is reported in the status bar and not applied.
      */
     void CommitPendingCount();
-    /** @brief Channels, filters, kernel, stride and padding of a convolution. */
-    void DrawConvolution(editor::EditorNode const& node);
+    /**
+     * @brief Channels, filters, kernel, stride and padding of a convolution.
+     * @param grid True for a Conv 2D: also the height and width of its input grid.
+     */
+    void DrawConvolution(editor::EditorNode const& node, bool grid);
     /** @brief Historical entity-mask semantics used by Airspace encoders, pools and attention. */
     void DrawMaskParameters(editor::EditorNode const& node, schema::BlockType type);
     /** @brief "Separate keys" of a masked attention: adds or removes its keys port. */

@@ -61,6 +61,7 @@ constexpr BlockTypeEntry BlockTypes[] = {
     {"masked_attention", BlockType::MaskedAttention},
     {"masked_pool", BlockType::MaskedPool},
     {"conv1d", BlockType::Conv1d},
+    {"conv2d", BlockType::Conv2d},
     {"gaussian_head", BlockType::GaussianHead},
     {"bernoulli_head", BlockType::BernoulliHead},
     {"categorical_head", BlockType::CategoricalHead},
@@ -205,6 +206,10 @@ std::unique_ptr<graph::Node> ConstructNode(BlockSpec const& block, std::vector<g
         return std::make_unique<graph::Conv1dNode>(inputs[0].width, block.convolution.channels,
             block.convolution.filters, block.convolution.kernel, block.convolution.stride, block.convolution.padding,
             block.activation);
+    case BlockType::Conv2d:
+        return std::make_unique<graph::Conv2dNode>(inputs[0].width, block.convolution.channels,
+            block.convolution.height, block.convolution.width, block.convolution.filters, block.convolution.kernel,
+            block.convolution.stride, block.convolution.gridPadding, block.activation);
     case BlockType::GaussianHead:
         return std::make_unique<graph::HeadNode>(
             graph::HeadKind::Gaussian, inputs[0].width, block.width, 0.F, block.logStd);
@@ -384,15 +389,51 @@ graph::ConvPadding ReadConvPadding(Json const& node, std::string const& path, Er
     errors.Fail(ChildPath(path, "padding"), "expected \"none\", \"zero\" or \"circular\"");
 }
 
-/** @brief The sizes of a conv1d block: "filters" and "kernel" are required. */
-ConvolutionSpec ReadConvolution(Json const& node, std::string const& path, ErrorReporter const& errors)
+/** @brief "padding" of a conv2d block: "none" (default), "zero" or "circular_width". */
+graph::GridPadding ReadGridPadding(Json const& node, std::string const& path, ErrorReporter const& errors)
+{
+    if (!node.contains("padding"))
+    {
+        return graph::GridPadding::None;
+    }
+    Json const& padding = node.at("padding");
+    if (padding == "none")
+    {
+        return graph::GridPadding::None;
+    }
+    if (padding == "zero")
+    {
+        return graph::GridPadding::Zero;
+    }
+    if (padding == "circular_width")
+    {
+        return graph::GridPadding::CircularWidth;
+    }
+    errors.Fail(ChildPath(path, "padding"), "expected \"none\", \"zero\" or \"circular_width\"");
+}
+
+/**
+ * @brief The sizes of a convolution block: "filters" and "kernel" are required, and the
+ *        "height" and "width" of the input grid of a conv2d block.
+ * @param grid True for a conv2d block (grid sizes and grid padding), false for a conv1d block.
+ */
+ConvolutionSpec ReadConvolution(Json const& node, bool grid, std::string const& path, ErrorReporter const& errors)
 {
     ConvolutionSpec convolution;
     convolution.channels = ReadCount(node, "channels", 1, path, errors);
     convolution.filters = RequireKey(node, "filters", path, errors);
     convolution.kernel = RequireKey(node, "kernel", path, errors);
     convolution.stride = ReadCount(node, "stride", 1, path, errors);
-    convolution.padding = ReadConvPadding(node, path, errors);
+    if (grid)
+    {
+        convolution.height = RequireKey(node, "height", path, errors);
+        convolution.width = RequireKey(node, "width", path, errors);
+        convolution.gridPadding = ReadGridPadding(node, path, errors);
+    }
+    else
+    {
+        convolution.padding = ReadConvPadding(node, path, errors);
+    }
     return convolution;
 }
 
@@ -619,7 +660,14 @@ BlockSpec ReadBlock(std::string const& name, Json const& node, std::string const
     case BlockType::Conv1d:
         RequireKnownKeys(node, {"type", "channels", "filters", "kernel", "stride", "padding", "activation"}, path,
             errors);
-        block.convolution = ReadConvolution(node, path, errors);
+        block.convolution = ReadConvolution(node, false, path, errors);
+        block.activation = ReadActivation(node, path, errors);
+        break;
+    case BlockType::Conv2d:
+        RequireKnownKeys(node,
+            {"type", "channels", "height", "width", "filters", "kernel", "stride", "padding", "activation"}, path,
+            errors);
+        block.convolution = ReadConvolution(node, true, path, errors);
         block.activation = ReadActivation(node, path, errors);
         break;
     case BlockType::GaussianHead:
@@ -870,6 +918,7 @@ bool IsTrainable(BlockSpec const& block) noexcept
     case BlockType::Mlp:
     case BlockType::EntityEncoder:
     case BlockType::Conv1d:
+    case BlockType::Conv2d:
     case BlockType::GaussianHead:
     case BlockType::BernoulliHead:
     case BlockType::CategoricalHead:
@@ -1671,6 +1720,14 @@ std::string Canonical(BlockSpec const& block)
         text += "|conv1d:" + std::to_string(convolution.channels) + ":" + std::to_string(convolution.filters) + ":"
             + std::to_string(convolution.kernel) + ":" + std::to_string(convolution.stride) + ":"
             + std::to_string(static_cast<int>(convolution.padding));
+    }
+    if (block.type == BlockType::Conv2d)
+    {
+        ConvolutionSpec const& convolution = block.convolution;
+        text += "|conv2d:" + std::to_string(convolution.channels) + ":" + std::to_string(convolution.height) + ":"
+            + std::to_string(convolution.width) + ":" + std::to_string(convolution.filters) + ":"
+            + std::to_string(convolution.kernel) + ":" + std::to_string(convolution.stride) + ":"
+            + std::to_string(static_cast<int>(convolution.gridPadding));
     }
     return text + "\n";
 }

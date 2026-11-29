@@ -363,8 +363,9 @@ void BatchRowsDoNotChangeTraining()
 }
 
 /**
- * @brief The switch networks with convolutions: the state lifted to two channels of six
- *        positions, read as a ring, then with a stride; the critic has one convolution.
+ * @brief The switch networks with convolutions: the state lifted to a grid of 3 rows x 4
+ *        columns, read by a grid convolution, then as two channels on a ring, then with a
+ *        stride; the critic has one line convolution.
  */
 std::filesystem::path WriteConvolutionGraph(std::filesystem::path const& folder)
 {
@@ -376,14 +377,16 @@ std::filesystem::path WriteConvolutionGraph(std::filesystem::path const& folder)
         "nodes": {
           "state":  { "type": "input", "from": "observation.state" },
           "lifted": { "type": "dense", "width": 12, "activation": "tanh" },
+          "grid":   { "type": "conv2d", "height": 3, "width": 4, "filters": 2, "kernel": 2,
+                      "padding": "circular_width" },
           "scan":   { "type": "conv1d", "channels": 2, "filters": 3, "kernel": 3, "padding": "circular" },
           "deeper": { "type": "conv1d", "channels": 3, "filters": 2, "kernel": 2, "stride": 2, "padding": "zero",
                       "activation": "relu" },
           "move":   { "type": "gaussian_head" },
           "press":  { "type": "bernoulli_head" }
         },
-        "edges": [ ["state", "lifted"], ["lifted", "scan"], ["scan", "deeper"], ["deeper", "move"],
-                   ["deeper", "press"] ]
+        "edges": [ ["state", "lifted"], ["lifted", "grid"], ["grid", "scan"], ["scan", "deeper"],
+                   ["deeper", "move"], ["deeper", "press"] ]
       },
       "critic": {
         "nodes": {
@@ -408,7 +411,7 @@ void ConvolutionTrainingIsExact()
     std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_convolution_training";
     std::string const graphPath = WriteConvolutionGraph(folder).string();
     TrainingTrace const oneByOne = TrainInBatches(graphPath.c_str(), SwitchSettings(), 1);
-    bool same = oneByOne.actor.size() == 11 && oneByOne.critic.size() == 6;
+    bool same = oneByOne.actor.size() == 13 && oneByOne.critic.size() == 6;
     for (double const statistic : oneByOne.statistics)
     {
         same = same && std::isfinite(statistic);
@@ -466,6 +469,14 @@ void ConvolutionTrainingIsExact()
         refused = true;
     }
     Check(refused, "convolutions: a checkpoint is refused by a network with another padding (same sizes)");
+
+    // The same for the grid of a conv2d: 4 rows x 3 columns hold the same 12 values.
+    std::string const grid = R"("height": 3, "width": 4)";
+    text.replace(text.find(grid), grid.size(), R"("height": 4, "width": 3)");
+    auto const turnedGraphs = ppokit::schema::ParseBlockGraph(text, "graph.json", task);
+    Check(ppokit::schema::ArtifactIdentityOf(task, turnedGraphs).graphHash
+            != ppokit::schema::ArtifactIdentityOf(task, otherGraphs).graphHash,
+        "convolutions: the grid of a conv2d is part of the identity of the networks");
     std::filesystem::remove_all(folder);
 }
 

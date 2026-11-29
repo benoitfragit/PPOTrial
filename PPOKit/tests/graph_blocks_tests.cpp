@@ -8,7 +8,8 @@
  * Batches: a pass of several rows gives the outputs, the input gradients and the
  * accumulated parameter gradients of the same rows passed one by one, bit for bit.
  *
- * Convolution: outputs and gradients computed by hand on small lines, for every padding.
+ * Convolution: outputs and gradients computed by hand on small lines and grids, for every
+ * padding.
  */
 #include "ppokit/graph/blocks.hpp"
 
@@ -769,6 +770,215 @@ void Conv1dBatches()
     Check(refused, "conv1d: a pass of more rows than reserved is refused");
 }
 
+/** @brief A square kernel of ones without bias nor activation over one grid: every output sums its window. */
+Conv2d SummingKernel(std::size_t height, std::size_t width, std::size_t kernel, std::size_t stride, GridPadding padding)
+{
+    Conv2d conv(1, height, width, 1, kernel, stride, padding, Activation::Identity);
+    std::fill(conv.Weights().value.begin(), conv.Weights().value.end(), 1.F);
+    return conv;
+}
+
+/** @brief Outputs and gradients of small grid convolutions, computed by hand: paddings, stride, channels, filters. */
+void Conv2dByHand()
+{
+    // 1 2 3
+    // 4 5 6
+    // 7 8 9
+    std::vector<float> const grid{1.F, 2.F, 3.F, 4.F, 5.F, 6.F, 7.F, 8.F, 9.F};
+    std::vector<float> const ones(9, 1.F);
+
+    Conv2d inside = SummingKernel(3, 3, 2, 1, GridPadding::None);
+    Check(inside.Outputs() == 4 && StartsWith(inside.Forward(grid.data()), {12.F, 16.F, 24.F, 28.F}),
+        "conv2d: without padding the kernel stays inside the grid");
+    Check(StartsWith(inside.Backward(ones.data()), {1.F, 2.F, 1.F, 2.F, 4.F, 2.F, 1.F, 2.F, 1.F}),
+        "conv2d: every value receives one gradient per window that reads it");
+    Check(StartsWith(inside.Weights().gradient, {12.F, 16.F, 24.F, 28.F}) && inside.Biases().gradient[0] == 4.F,
+        "conv2d: weight and bias gradients of a grid");
+
+    // An even kernel pads after the last column and below the last row.
+    Conv2d zero = SummingKernel(3, 3, 2, 1, GridPadding::Zero);
+    Check(zero.Outputs() == 9 && StartsWith(zero.Forward(grid.data()), {12.F, 16.F, 9.F, 24.F, 28.F, 15.F, 15.F, 17.F, 9.F}),
+        "conv2d: zero padding keeps the size and reads zeros beyond the four sides");
+
+    // The first column follows the last one; zeros stand below the last row.
+    Conv2d ring = SummingKernel(3, 3, 2, 1, GridPadding::CircularWidth);
+    Check(ring.Outputs() == 9
+            && StartsWith(ring.Forward(grid.data()), {12.F, 16.F, 14.F, 24.F, 28.F, 26.F, 15.F, 17.F, 16.F}),
+        "conv2d: circular_width wraps the columns and pads the rows with zeros");
+    Check(StartsWith(ring.Backward(ones.data()), {2.F, 2.F, 2.F, 4.F, 4.F, 4.F, 4.F, 4.F, 4.F}),
+        "conv2d: on a ring of columns every value of a row is read as often");
+
+    // One weight of a 3 x 3 kernel, at its first row and last column: the output is the grid moved down and left.
+    for (GridPadding const padding : {GridPadding::Zero, GridPadding::CircularWidth})
+    {
+        Conv2d moved(1, 3, 3, 1, 3, 1, padding, Activation::Identity);
+        moved.Weights().value[2] = 1.F;
+        bool const wraps = padding == GridPadding::CircularWidth;
+        Check(StartsWith(moved.Forward(grid.data()),
+                  {0.F, 0.F, 0.F, 2.F, 3.F, wraps ? 1.F : 0.F, 5.F, 6.F, wraps ? 4.F : 0.F}),
+            "conv2d: kernel weights are laid row after row, grids too");
+    }
+
+    std::vector<float> sixteen(16);
+    for (std::size_t index = 0; index < sixteen.size(); ++index)
+    {
+        sixteen[index] = static_cast<float>(index + 1);
+    }
+    Conv2d strided = SummingKernel(4, 4, 2, 2, GridPadding::None);
+    Check(strided.Outputs() == 4 && StartsWith(strided.Forward(sixteen.data()), {14.F, 22.F, 46.F, 54.F}),
+        "conv2d: a stride of 2 keeps one row and one column out of two");
+
+    // Two channels of 2 x 2; the first filter copies the first channel, the second the second plus one.
+    Conv2d channels(2, 2, 2, 2, 1, 1, GridPadding::None, Activation::Identity);
+    channels.Weights().value = {1.F, 0.F, 0.F, 1.F};
+    channels.Biases().value = {0.F, 1.F};
+    std::vector<float> const twoGrids{1.F, 2.F, 3.F, 4.F, 10.F, 20.F, 30.F, 40.F};
+    Check(channels.Inputs() == 8
+            && StartsWith(channels.Forward(twoGrids.data()), {1.F, 2.F, 3.F, 4.F, 11.F, 21.F, 31.F, 41.F}),
+        "conv2d: channels are read one after the other, filters written one after the other");
+
+    Check(Refuses([]() { Conv2d conv(1, 2, 5, 1, 3, 1, GridPadding::Zero, Activation::Tanh); },
+              "a kernel of 3 x 3 is larger than the grid of 2 row(s) x 5 column(s) of each channel"),
+        "conv2d: a kernel larger than the grid is refused");
+    Check(Refuses([]() { Conv2d conv(1, 0, 5, 1, 1, 1, GridPadding::Zero, Activation::Tanh); }, "sizes must be positive")
+            && Refuses([]() { Conv2d conv(1, 4, 5, 0, 1, 1, GridPadding::Zero, Activation::Tanh); },
+                "sizes must be positive"),
+        "conv2d: an empty grid or no filter is refused");
+    Check(Refuses([]() {
+              Conv2d conv(std::numeric_limits<std::size_t>::max() / 3, 2, 2, 4, 1, 1, GridPadding::None,
+                  Activation::Tanh);
+          },
+              "overflow"),
+        "conv2d: sizes that overflow are refused");
+}
+
+/** @brief Input, weight and bias gradients of a grid convolution against finite differences. */
+void Conv2dGradients()
+{
+    constexpr std::size_t Channels = 2;
+    constexpr std::size_t Height = 4;
+    constexpr std::size_t Width = 5;
+    constexpr std::size_t Filters = 3;
+    std::mt19937 rng(79);
+    struct Variant final
+    {
+        std::size_t kernel;
+        std::size_t stride;
+        GridPadding padding;
+        Activation activation;
+    };
+    for (Variant const& variant : {Variant{2, 1, GridPadding::None, Activation::Tanh},
+             Variant{3, 1, GridPadding::Zero, Activation::Tanh},
+             Variant{3, 1, GridPadding::CircularWidth, Activation::Tanh},
+             Variant{2, 2, GridPadding::CircularWidth, Activation::Identity},
+             Variant{3, 2, GridPadding::Zero, Activation::Relu},
+             Variant{4, 1, GridPadding::CircularWidth, Activation::Tanh}})
+    {
+        Conv2d conv(Channels, Height, Width, Filters, variant.kernel, variant.stride, variant.padding,
+            variant.activation);
+        conv.Initialize(rng);
+        auto input = RandomVector(conv.Inputs(), rng);
+        auto const weights = RandomVector(conv.Outputs(), rng);
+        auto const loss = [&]() { return Weighted(conv.Forward(input.data()), weights); };
+        loss();
+        conv.Weights().ZeroGradient();
+        conv.Biases().ZeroGradient();
+        auto const inputGradient = conv.Backward(weights.data());
+        bool ok = true;
+        for (std::size_t index = 0; index < input.size(); ++index)
+        {
+            ok = ok && MatchesFiniteDifference(input[index], inputGradient[index], loss);
+        }
+        auto const weightGradient = conv.Weights().gradient;
+        for (std::size_t index = 0; index < weightGradient.size(); ++index)
+        {
+            ok = ok && MatchesFiniteDifference(conv.Weights().value[index], weightGradient[index], loss);
+        }
+        auto const biasGradient = conv.Biases().gradient;
+        for (std::size_t index = 0; index < biasGradient.size(); ++index)
+        {
+            ok = ok && MatchesFiniteDifference(conv.Biases().value[index], biasGradient[index], loss);
+        }
+        bool finite = true;
+        for (float const value : conv.Forward(input.data()))
+        {
+            finite = finite && std::isfinite(value);
+        }
+        Check(ok && finite, "conv2d: input, weight and bias gradients, for every padding and stride");
+    }
+}
+
+/** @brief A grid convolution of several rows is its rows one by one, for every padding and stride. */
+void Conv2dBatches()
+{
+    constexpr std::size_t Channels = 2;
+    constexpr std::size_t Height = 4;
+    constexpr std::size_t Width = 6;
+    constexpr std::size_t Filters = 3;
+    std::mt19937 rng(83);
+    bool same = true;
+    for (GridPadding const padding : {GridPadding::None, GridPadding::Zero, GridPadding::CircularWidth})
+    {
+        for (std::size_t const stride : {std::size_t{1}, std::size_t{2}})
+        {
+            for (std::size_t const rows : {std::size_t{1}, std::size_t{3}, std::size_t{8}})
+            {
+                Conv2d batched(Channels, Height, Width, Filters, 3, stride, padding, Activation::Tanh);
+                Conv2d single(Channels, Height, Width, Filters, 3, stride, padding, Activation::Tanh);
+                std::mt19937 batchedSeed(17);
+                std::mt19937 singleSeed(17);
+                batched.Initialize(batchedSeed);
+                single.Initialize(singleSeed);
+                batched.Reserve(rows);
+                std::size_t const inputs = batched.Inputs();
+                std::size_t const outputs = batched.Outputs();
+                auto const input = RandomVector(rows * inputs, rng);
+                auto const gradient = RandomVector(rows * outputs, rng);
+                std::vector<float> const output = batched.Forward(input.data(), rows);
+                std::vector<float> const inputGradient = batched.Backward(gradient.data());
+                for (std::size_t row = 0; row < rows; ++row)
+                {
+                    same = same && SameBits(single.Forward(input.data() + row * inputs).data(), &output[row * outputs],
+                        outputs);
+                    same = same && SameBits(single.Backward(gradient.data() + row * outputs).data(),
+                        &inputGradient[row * inputs], inputs);
+                }
+                same = same && SameBits(batched.Weights().gradient, single.Weights().gradient)
+                    && SameBits(batched.Biases().gradient, single.Biases().gradient);
+            }
+        }
+    }
+    Check(same, "conv2d: a batch gives the outputs and gradients of its rows one by one, bit for bit");
+
+    // A pass of fewer rows after a larger one reads the zeros above and below its grids, not older rows.
+    Conv2d reused(1, 3, 3, 1, 3, 1, GridPadding::Zero, Activation::Identity);
+    Conv2d fresh(1, 3, 3, 1, 3, 1, GridPadding::Zero, Activation::Identity);
+    std::mt19937 reusedSeed(19);
+    std::mt19937 freshSeed(19);
+    reused.Initialize(reusedSeed);
+    fresh.Initialize(freshSeed);
+    reused.Reserve(4);
+    auto const many = RandomVector(4 * 9, rng);
+    reused.Forward(many.data(), 4);
+    auto const one = RandomVector(9, rng);
+    Check(SameBits(reused.Forward(one.data(), 1).data(), fresh.Forward(one.data()).data(), 9),
+        "conv2d: the padding of a row does not keep values of earlier passes");
+
+    Conv2d reserved(Channels, Height, Width, Filters, 3, 1, GridPadding::Zero, Activation::Tanh);
+    reserved.Reserve(2);
+    auto const input = RandomVector(3 * reserved.Inputs(), rng);
+    bool refused = false;
+    try
+    {
+        reserved.Forward(input.data(), 3);
+    }
+    catch (std::length_error const&)
+    {
+        refused = true;
+    }
+    Check(refused, "conv2d: a pass of more rows than reserved is refused");
+}
+
 } // namespace
 
 int main()
@@ -786,6 +996,9 @@ int main()
     Conv1dByHand();
     Conv1dGradients();
     Conv1dBatches();
+    Conv2dByHand();
+    Conv2dGradients();
+    Conv2dBatches();
     if (failures != 0)
     {
         std::cerr << failures << " graph block check(s) failed\n";
