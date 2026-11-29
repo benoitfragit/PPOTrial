@@ -1,0 +1,192 @@
+{
+  "schema": "ppokit.best/2",
+  "suite": "validation",
+  "update": 5250,
+  "policy": "policy.ppokit",
+  "sha256": "ba73abb4e6c8b455c1770108bf3188dbadc43a94932a9bebd9a04e17655cce2c",
+  "training": "training.ppokit",
+  "training_sha256": "7a74bf0b5234901daa1cfc9b4be2c79978fbda104ce3988bb6f4ae3e29af4363",
+  "environment_state": "",
+  "reward_weights": [
+    1.0,
+    4.0,
+    2.0,
+    1.0,
+    1.5,
+    2.0,
+    2.0,
+    2.0,
+    1.5,
+    1.5,
+    1.0,
+    1.0,
+    0.009999999776482582,
+    5.0,
+    24.0
+  ],
+  "report": {
+    "suite": "validation",
+    "passed": true,
+    "gates": [],
+    "goal": [],
+    "goal_reached": true,
+    "aggregates": {
+      "blue_survival.mean": 0.75,
+      "formation_quality.mean": 0.15042596807082495,
+      "leader_patrol_quality.mean": 0.25129229575395584,
+      "mission_success.rate": 0.875,
+      "objective_survived.rate": 1.0,
+      "red_neutralization.mean": 0.96875,
+      "score.mean": 73.5548941170176,
+      "timeout.rate": 0.0
+    },
+    "metrics": {
+      "mean_length": 689.375,
+      "mean_return": 904.3233357362164,
+      "success_rate": 1.0,
+      "truncation_rate": 0.0
+    },
+    "episodes": [
+      {
+        "length": 830,
+        "metrics": [
+          1.0,
+          1.0,
+          0.0,
+          0.75,
+          1.0,
+          0.2985856533050537,
+          0.1860992113749186,
+          77.589776913325
+        ],
+        "return": 1033.1542570574682,
+        "seed": 4242,
+        "terminated": true
+      },
+      {
+        "length": 1009,
+        "metrics": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.75,
+          0.0,
+          0.0,
+          36.25
+        ],
+        "return": 1118.7865850751402,
+        "seed": 4243,
+        "terminated": true
+      },
+      {
+        "length": 691,
+        "metrics": [
+          1.0,
+          1.0,
+          0.0,
+          1.0,
+          1.0,
+          0.17049574851989746,
+          0.24511341253916422,
+          80.00857035319011
+        ],
+        "return": 951.9764552676352,
+        "seed": 4244,
+        "terminated": true
+      },
+      {
+        "length": 917,
+        "metrics": [
+          1.0,
+          1.0,
+          0.0,
+          1.0,
+          1.0,
+          0.23532932996749878,
+          0.2774895429611206,
+          81.30483537912369
+        ],
+        "return": 1453.5278124201577,
+        "seed": 4245,
+        "terminated": true
+      },
+      {
+        "length": 398,
+        "metrics": [
+          1.0,
+          1.0,
+          0.0,
+          0.75,
+          1.0,
+          0.4009838104248047,
+          0.16324440638224283,
+          78.8972012201945
+        ],
+        "return": 435.71727710962296,
+        "seed": 4246,
+        "terminated": true
+      },
+      {
+        "length": 343,
+        "metrics": [
+          1.0,
+          1.0,
+          0.0,
+          0.75,
+          1.0,
+          0.1422886848449707,
+          0.097567617893219,
+          74.36000645160675
+        ],
+        "return": 555.5907722258322,
+        "seed": 4247,
+        "terminated": true
+      },
+      {
+        "length": 1012,
+        "metrics": [
+          1.0,
+          1.0,
+          0.0,
+          0.75,
+          1.0,
+          0.573718786239624,
+          0.10061913728713989,
+          80.86197316646576
+        ],
+        "return": 1167.9813348023072,
+        "seed": 4248,
+        "terminated": true
+      },
+      {
+        "length": 315,
+        "metrics": [
+          1.0,
+          1.0,
+          0.0,
+          1.0,
+          1.0,
+          0.18893635272979736,
+          0.13327441612879434,
+          79.16678945223491
+        ],
+        "return": 517.8521919315681,
+        "seed": 4249,
+        "terminated": true
+      }
+    ],
+    "seeds": [
+      4242,
+      4243,
+      4244,
+      4245,
+      4246,
+      4247,
+      4248,
+      4249
+    ],
+    "episodes_per_seed": 1,
+    "policy_sha256": "ba73abb4e6c8b455c1770108bf3188dbadc43a94932a9bebd9a04e17655cce2c"
+  }
+}
