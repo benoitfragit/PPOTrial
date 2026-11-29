@@ -21,6 +21,11 @@ on:
         required: false
         type: string
         default: ""
+      from_scratch:
+        description: "Start from nothing: ignore the repository's checkpoint (not with resume_run_id)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -55,7 +60,14 @@ jobs:
 
       # The run works on a copy of the project, from the repository's checkpoint.
       - name: Prepare the project
+        env:
+          FROM_SCRATCH: ${{ inputs.from_scratch || false }}
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
         run: |
+          if [ "$FROM_SCRATCH" = "true" ] && [ -n "$RESUME_RUN_ID" ]; then
+            echo "::error::from_scratch starts from nothing: it cannot be combined with resume_run_id"
+            exit 1
+          fi
           mkdir -p build/flight-training
           cp -r "Examples/FlightControl3D/projects/$FLIGHT_PROJECT" "build/flight-training/$FLIGHT_PROJECT"
 
@@ -78,20 +90,27 @@ jobs:
       # Every ADDITIONAL_UPDATES updates (and at the end of the budget) the validation suite
       # (eval/validation.json) plays 20 independent episodes; the run ends at the first one
       # that passes its gates and reaches its goal (full task). Exit code 3: not validated.
+      # from_scratch: --fresh archives the repository's LATEST and BEST (checkpoints/archive/)
+      # and the run starts at update 0, curriculum level 0; the first validation that passes
+      # its gates then becomes the BEST of this run.
       - name: Train FlightControl3D until validated or bounded
         shell: bash
         env:
           ADDITIONAL_UPDATES: ${{ inputs.additional_updates || '10' }}
           MAX_ADDITIONAL_UPDATES: ${{ inputs.max_additional_updates || '1000' }}
+          FROM_SCRATCH: ${{ inputs.from_scratch || false }}
         run: |
           set -o pipefail
           status=0
+          start=()
+          if [ "$FROM_SCRATCH" = "true" ]; then start=(--fresh); fi
           build/release/PPOKit/ppokit-run train --project "build/flight-training/$FLIGHT_PROJECT" \
             --updates "$MAX_ADDITIONAL_UPDATES" --until-passed validation \
-            --evaluate-every "$ADDITIONAL_UPDATES" --max-seconds 16800 \
+            --evaluate-every "$ADDITIONAL_UPDATES" --max-seconds 16800 "${start[@]}" \
             | tee build/flight-training/training.log || status=$?
           {
             echo "### FlightControl3D $FLIGHT_PROJECT training"
+            if [ "$FROM_SCRATCH" = "true" ]; then echo "Started from scratch (update 0)."; fi
             grep -E "^Resuming|^evaluation 'validation'|^Suite 'validation'|^Time budget" build/flight-training/training.log || true
             if [ "$status" -eq 0 ]; then
               echo "Landing policy validated by an independent evaluation."
@@ -108,6 +127,7 @@ jobs:
           name: flight-control-training-T6
           path: |
             build/flight-training/T6/checkpoints/**
+            !build/flight-training/T6/checkpoints/archive/**
             build/flight-training/training.log
           if-no-files-found: warn
           retention-days: 30
