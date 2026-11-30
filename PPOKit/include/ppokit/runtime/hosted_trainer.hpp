@@ -43,6 +43,20 @@
  * actor row holds OutputSize() values: the Gaussian means, then the Bernoulli logits, then
  * the categorical logits.
  *
+ * Actors with a memory (a recurrent block): Models that also provide
+ *
+ * @code
+ * // Rows in time order: a row with a state starts from it, a row with a null state
+ * // continues the row before it; padding (null observations) comes last.
+ * void ActorForwardSequences(float const* const* observations, float const* const* states,
+ *     std::size_t rows, float* outputs);
+ * @endcode
+ *
+ * may be trained on sequences (UseActorSequences): an update then cuts the steps of each agent
+ * into sequences of consecutive steps, shuffles the sequences and makes each minibatch of whole
+ * sequences, so that the gradient of the actor goes back in time inside a sequence. Without
+ * that call nothing changes: rows are shuffled one by one.
+ *
  * Random must provide `void Shuffle(std::vector<std::size_t>&)` and
  * `float Normal(float mean, float deviation)`, so that a client keeps its own generator
  * (and its saved state); Bernoulli and categorical heads also need `float Uniform()`
@@ -94,6 +108,23 @@ struct HasUpdateRollback : std::false_type
 template<typename Models>
 struct HasUpdateRollback<Models,
     std::void_t<decltype(std::declval<Models&>().BeginUpdate()), decltype(std::declval<Models&>().RollbackUpdate())>>
+    : std::true_type
+{
+};
+
+/**
+ * @brief Whether the client's actor can run sequences from given states:
+ *        `ActorForwardSequences(observations, states, rows, outputs)` (see the file comment).
+ */
+template<typename Models, typename = void>
+struct HasSequenceActor : std::false_type
+{
+};
+
+template<typename Models>
+struct HasSequenceActor<Models,
+    std::void_t<decltype(std::declval<Models&>().ActorForwardSequences(std::declval<float const* const*>(),
+        std::declval<float const* const*>(), std::size_t{}, std::declval<float*>()))>>
     : std::true_type
 {
 };
@@ -238,6 +269,44 @@ public:
     void SetHooks(HostedUpdateHooks hooks) { hooks_ = std::move(hooks); }
 
     /**
+     * @brief Actors with a memory: the following updates train on sequences of `length`
+     *        consecutive steps of each agent instead of rows shuffled one by one.
+     * @details A minibatch then holds whole sequences (`minibatch / length` of them, about
+     * `minibatch` rows) in time order. The first member row of a sequence, and the first row
+     * of an episode inside it, start from the state recorded for them; the others continue
+     * the row before them. The critic trains on the same rows.
+     * @param length Steps of a sequence, from 1 to the minibatch.
+     * @param states The actor state each row of the rollout started from, `stateSize` values
+     *        per row in rollout order (team step x Agents() + agent); the client fills the rows
+     *        of a step before its ChooseActions and keeps the storage alive.
+     * @throws std::logic_error when the models have no ActorForwardSequences.
+     * @throws std::invalid_argument for a length of zero or above the minibatch, or no states.
+     */
+    void UseActorSequences(std::size_t length, float const* states, std::size_t stateSize)
+    {
+        if (!HasSequenceActor<Models>::value)
+        {
+            throw std::logic_error("PPOKit hosted trainer: these models cannot run sequences of an actor with memory");
+        }
+        if (length == 0 || length > settings_.minibatch)
+        {
+            throw std::invalid_argument("PPOKit hosted trainer: a sequence of " + std::to_string(length)
+                + " steps does not fit a minibatch of " + std::to_string(settings_.minibatch)
+                + " rows (sequence_length must be from 1 to minibatch)");
+        }
+        if (states == nullptr || stateSize == 0)
+        {
+            throw std::invalid_argument("PPOKit hosted trainer: sequences need the recorded actor states");
+        }
+        sequenceLength_ = length;
+        actorStates_ = states;
+        actorStateSize_ = stateSize;
+        batchStates_.assign(settings_.minibatch, nullptr);
+        sequences_.clear();
+        sequences_.reserve(Agents() * ((TeamSteps() + length - 1) / length));
+    }
+
+    /**
      * @brief Samples one action per agent from actor outputs the client already computed.
      * @param observations One row per agent (stored for training); may be null for an absent row.
      * @param means Actor outputs of those observations, `Agents() * OutputSize()` values (one
@@ -307,6 +376,15 @@ public:
     void ChooseDeterministicActions(float const* const* observations, float* actions)
     {
         models_.ActorMeans(observations, Agents(), teamOutputs_.data());
+        ChooseDeterministicActionsFromMeans(observations, teamOutputs_.data(), actions);
+    }
+
+    /**
+     * @brief Same as ChooseDeterministicActions, from actor outputs the client already
+     *        computed (`Agents() * OutputSize()` values), e.g. those of an actor with memory.
+     */
+    void ChooseDeterministicActionsFromMeans(float const* const* observations, float const* means, float* actions)
+    {
         ReadLogStd();
         for (std::size_t agent = 0; agent < Agents(); ++agent)
         {
@@ -316,7 +394,7 @@ public:
                 std::fill_n(agentActions, actionSize_, 0.F);
                 continue;
             }
-            float const* const outputs = teamOutputs_.data() + agent * outputSize_;
+            float const* const outputs = means + agent * outputSize_;
             distribution_.Bind(distribution_.RowOutputs(outputs, logStd_.data()), observations[agent]);
             distribution_.Mode(agentActions);
         }
@@ -429,11 +507,13 @@ private:
                 statistics_.criticRows = rollout_.MemberCount();
             });
         Notify(hooks_.advantagesDone);
-        PpoSampleCounts const counts = updateEngine_.RunEpochs(settings_.epochs, settings_.minibatch,
-            [this](auto& order) { random_.Shuffle(order); },
-            [](std::size_t) {},
-            [this](std::size_t start, std::size_t end) { return TrainMinibatch(start, end); },
-            [this](std::size_t epoch) { Notify(hooks_.epochDone, epoch); });
+        PpoSampleCounts const counts = sequenceLength_ != 0
+            ? RunSequenceEpochs()
+            : updateEngine_.RunEpochs(settings_.epochs, settings_.minibatch,
+                  [this](auto& order) { random_.Shuffle(order); },
+                  [](std::size_t) {},
+                  [this](std::size_t start, std::size_t end) { return TrainMinibatch(start, end); },
+                  [this](std::size_t epoch) { Notify(hooks_.epochDone, epoch); });
         PpoUpdateEngine::Finalize(statistics_, counts);
         ReportApproximateKl(counts.actor);
         MeasureActionStd();
@@ -519,6 +599,124 @@ private:
         return learnable;
     }
 
+    /**
+     * @brief The epochs of an actor with memory: shuffled sequences instead of shuffled rows,
+     *        minibatches of whole sequences (UseActorSequences).
+     */
+    PpoSampleCounts RunSequenceEpochs()
+    {
+        ListSequences();
+        updateEngine_.ResetOrder(sequences_.size());
+        sequenceRowsTrained_ = 0;
+        PpoSampleCounts counts = updateEngine_.RunEpochs(settings_.epochs, settings_.minibatch / sequenceLength_,
+            [this](auto& order) { random_.Shuffle(order); },
+            [](std::size_t) {},
+            [this](std::size_t start, std::size_t end) { return TrainSequenceMinibatch(start, end); },
+            [this](std::size_t epoch) { Notify(hooks_.epochDone, epoch); });
+        // The engine counted sequences: the value loss is a mean over rows.
+        counts.critic = sequenceRowsTrained_;
+        return counts;
+    }
+
+    /**
+     * @brief Lists the sequences of the full rollout that hold a member row: sequence
+     *        `chunk * Agents() + agent` is the steps `chunk * length ..` of that agent.
+     */
+    void ListSequences()
+    {
+        sequences_.clear();
+        std::size_t const chunks = (TeamSteps() + sequenceLength_ - 1) / sequenceLength_;
+        for (std::size_t sequence = 0; sequence < chunks * Agents(); ++sequence)
+        {
+            std::size_t const agent = sequence % Agents();
+            std::size_t const first = (sequence / Agents()) * sequenceLength_;
+            std::size_t const last = std::min(first + sequenceLength_, TeamSteps());
+            bool member = false;
+            for (std::size_t step = first; step < last && !member; ++step)
+            {
+                member = rollout_[step * Agents() + agent].member;
+            }
+            if (member)
+            {
+                sequences_.push_back(sequence);
+            }
+        }
+    }
+
+    /**
+     * @brief One actor step and one critic step on the sequences at positions `start .. end`
+     *        of the shuffled order; returns the number of actor samples.
+     */
+    std::size_t TrainSequenceMinibatch(std::size_t start, std::size_t end)
+    {
+        std::size_t const rows = SelectSequences(start, end);
+        std::size_t const learnable = CountLearnable();
+        if (learnable != 0)
+        {
+            TrainActorSequences(learnable);
+        }
+        TrainCritic(rows);
+        sequenceRowsTrained_ += rows;
+        return learnable;
+    }
+
+    /**
+     * @brief Gathers the member rows of the sequences at positions `start .. end`, one
+     *        sequence after the other, each in time order, with the state each row starts from
+     *        (null: it continues the row before it); pads the minibatch with null rows.
+     * @return The rows gathered, at least one per sequence and at most the minibatch.
+     */
+    std::size_t SelectSequences(std::size_t start, std::size_t end)
+    {
+        std::size_t rows = 0;
+        for (std::size_t position = start; position < end; ++position)
+        {
+            std::size_t const sequence = sequences_[updateEngine_.IndexAt(position)];
+            std::size_t const agent = sequence % Agents();
+            std::size_t const first = (sequence / Agents()) * sequenceLength_;
+            std::size_t const last = std::min(first + sequenceLength_, TeamSteps());
+            bool continues = false;
+            for (std::size_t step = first; step < last; ++step)
+            {
+                std::size_t const index = step * Agents() + agent;
+                auto* const transition = &rollout_[index];
+                if (!transition->member)
+                {
+                    // The agent is not of this episode: the memory of the next one starts afresh.
+                    continues = false;
+                    continue;
+                }
+                // `continues` holds only after an earlier step of the sequence: `index - Agents()` exists.
+                bool const starts = !continues || EndsEpisode(rollout_[index - Agents()].end);
+                batchRows_[rows] = transition;
+                batchInputs_[rows] = transition->observation.data();
+                batchCritics_[rows] = transition->critic.data();
+                batchStates_[rows] = starts ? actorStates_ + index * actorStateSize_ : nullptr;
+                continues = true;
+                ++rows;
+            }
+        }
+        for (std::size_t row = rows; row < settings_.minibatch; ++row)
+        {
+            batchRows_[row] = nullptr;
+            batchInputs_[row] = nullptr;
+            batchCritics_[row] = nullptr;
+            batchStates_[row] = nullptr;
+        }
+        return rows;
+    }
+
+    /** @brief TrainActor on the sequences gathered by SelectSequences: the actor runs them in time order. */
+    void TrainActorSequences(std::size_t batchLearnable)
+    {
+        if constexpr (HasSequenceActor<Models>::value)
+        {
+            models_.ActorForwardSequences(batchInputs_.data(), batchStates_.data(), settings_.minibatch,
+                batchOutputs_.data());
+        }
+        StepActor(batchLearnable);
+    }
+
     /** @brief V(critic) and V(nextCritic) of every member row, with this update's critic. */
     void EvaluateBaselines()
     {
@@ -576,6 +774,15 @@ private:
     void TrainActor(std::size_t batchLearnable)
     {
         models_.ActorForward(batchInputs_.data(), settings_.minibatch, batchOutputs_.data());
+        StepActor(batchLearnable);
+    }
+
+    /**
+     * @brief The clipped surrogate of the learnable rows of the batch whose actor outputs were
+     *        just computed (batchOutputs_), mean over them, then one actor step.
+     */
+    void StepActor(std::size_t batchLearnable)
+    {
         std::fill(outputGradients_.begin(), outputGradients_.end(), 0.F);
         std::fill(logStdGradients_.begin(), logStdGradients_.end(), 0.F);
         ReadLogStd();
@@ -746,6 +953,17 @@ private:
     HostedUpdateHooks hooks_;
     std::uint64_t updates_ = 0;
     bool pending_ = false;
+    /** @brief Steps of a sequence of an actor with memory; 0: rows are shuffled one by one. */
+    std::size_t sequenceLength_ = 0;
+    /** @brief The client's recorded actor states, `actorStateSize_` values per row of the rollout. */
+    float const* actorStates_ = nullptr;
+    std::size_t actorStateSize_ = 0;
+    /** @brief Per row of the minibatch: the state it starts from, or null when it continues the row before. */
+    std::vector<float const*> batchStates_;
+    /** @brief The sequences of the rollout that hold a member row (ListSequences). */
+    std::vector<std::size_t> sequences_;
+    /** @brief Rows of the sequence minibatches trained by the update in progress. */
+    std::size_t sequenceRowsTrained_ = 0;
 };
 
 } // namespace ppokit::runtime

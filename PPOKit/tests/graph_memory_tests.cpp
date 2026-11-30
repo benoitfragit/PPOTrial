@@ -8,6 +8,10 @@
  * environment steps, values its next observation, appends its transition and reports the
  * step (RecordStep).
  *
+ * A team (MAPPO): the shared actor keeps one memory per agent of each environment; the team
+ * learner is driven by scripted teams whose members change from an episode to the next and
+ * whose agents may be destroyed.
+ *
  * Exact replay: an update whose only minibatch holds the whole rollout recomputes, with the
  * weights of the collection, the log-probability of every action and the value of every
  * state from the recorded states. Its sampled KL and clip fraction are then exactly zero,
@@ -658,23 +662,6 @@ void Refusals()
                 "environment")
             && Throws<std::invalid_argument>([&]() { learner.SetSequenceLength(0); }, "at least one step"),
         "a step beyond the rollout, an unknown environment and an empty sequence are refused");
-
-    // A team: memory is not supported yet, and says so.
-    std::string const teamFolder = PPOKIT_TEAM_LINE_GRAPH_PROJECT;
-    std::ifstream file(teamFolder + "/network.json");
-    std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    std::string const dense = R"("embed": { "type": "dense", "width": 4, "activation": "tanh" })";
-    std::size_t const at = text.find(dense);
-    Check(at != std::string::npos, "the team fixture has the dense layer this test replaces");
-    if (at != std::string::npos)
-    {
-        text.replace(at, dense.size(), R"("embed": { "type": "gru", "width": 4 })");
-        schema::TaskSchema const task = schema::LoadTaskSchema(teamFolder + "/task.json");
-        schema::BlockGraphSchema const graphs = schema::ParseBlockGraph(text, "network.json", task);
-        Check(Throws<std::invalid_argument>([&]() { graph::TeamGraphLearner team(task, graphs, Settings(), 8); },
-                  "not supported for a team yet"),
-            "a team learner refuses a gru block with its reason");
-    }
 }
 
 /** @brief Share of right answers of the deterministic policy over `episodes` recall episodes. */
@@ -743,6 +730,305 @@ void MemoryIsLearned()
 
 } // namespace
 
+/** @brief Sizes of the team_line fixture: three agents at most, two observed values, one action each. */
+constexpr std::size_t TeamCapacity = 3;
+constexpr std::size_t TeamObservationSize = 2;
+
+/**
+ * @brief The team_line fixture whose actor block "embed", the one the centralized critic is
+ *        built from, is a memory; with `criticMemory`, the trunk of the critic is one too.
+ */
+struct TeamNetworks final
+{
+    explicit TeamNetworks(bool criticMemory = false)
+        : task(schema::LoadTaskSchema(std::string(PPOKIT_TEAM_LINE_GRAPH_PROJECT) + "/task.json")),
+          graphs(schema::ParseBlockGraph(Text(criticMemory), "network.json", task))
+    {
+    }
+
+    static void Replace(std::string& text, std::string const& from, std::string const& to)
+    {
+        std::size_t const at = text.find(from);
+        if (at == std::string::npos)
+        {
+            throw std::runtime_error("the team fixture no longer has: " + from);
+        }
+        text.replace(at, from.size(), to);
+    }
+
+    static std::string Text(bool criticMemory)
+    {
+        std::ifstream file(std::string(PPOKIT_TEAM_LINE_GRAPH_PROJECT) + "/network.json");
+        std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        Replace(text, R"("embed": { "type": "dense", "width": 4, "activation": "tanh" })",
+            R"("embed": { "type": "gru", "width": 4 })");
+        if (criticMemory)
+        {
+            Replace(text, R"("trunk": { "type": "mlp", "layers": 1, "width": 16, "activation": "relu" })",
+                R"("trunk": { "type": "gru", "width": 16 })");
+        }
+        return text;
+    }
+
+    schema::TaskSchema task;
+    schema::BlockGraphSchema graphs;
+};
+
+/**
+ * @brief One environment's scripted team. Episode k lasts 3 to 9 steps and ends by an end
+ *        (k even) or a time limit (k odd); agent a is a member unless (k + a) is a multiple
+ *        of 4, so the team changes between episodes; every third episode the first member is
+ *        destroyed after two steps. Observations are drawn from the seed.
+ */
+class TeamScript final
+{
+public:
+    explicit TeamScript(std::uint32_t seed) : random_(seed) { StartEpisode(); }
+
+    std::array<float, TeamCapacity * TeamObservationSize> observations{};
+    std::array<std::uint8_t, TeamCapacity> available{};
+    std::array<double, TeamCapacity> rewards{};
+    StepEnd end = StepEnd::Running;
+
+    /** @brief The step that follows the actions: next observations, agents present, rewards and episode end. */
+    void Step(float const* actions)
+    {
+        ++step_;
+        std::size_t const length = 3 + (episode_ * 5) % 7;
+        bool const ended = step_ == length;
+        end = !ended ? StepEnd::Running : (episode_ % 2 == 0 ? StepEnd::Terminated : StepEnd::Truncated);
+        bool destroyed = false;
+        for (std::size_t agent = 0; agent < TeamCapacity; ++agent)
+        {
+            rewards[agent] = 0.1 * static_cast<double>(actions[agent]) + 0.05 * static_cast<double>(step_);
+            bool const member = (episode_ + agent) % 4 != 0;
+            // The first member of every third episode is destroyed after two steps.
+            bool const dies = member && !destroyed && episode_ % 3 == 1 && step_ >= 2;
+            destroyed = destroyed || (member && episode_ % 3 == 1);
+            available[agent] = member && !dies ? 1 : 0;
+        }
+        Observe();
+    }
+
+    /** @brief After an episode end: the first observations of the next episode and its members. */
+    void StartEpisode()
+    {
+        episode_ = started_ ? episode_ + 1 : 0;
+        started_ = true;
+        step_ = 0;
+        end = StepEnd::Running;
+        for (std::size_t agent = 0; agent < TeamCapacity; ++agent)
+        {
+            available[agent] = (episode_ + agent) % 4 != 0 ? 1 : 0;
+        }
+        Observe();
+    }
+
+private:
+    void Observe()
+    {
+        std::uniform_real_distribution<float> uniform(-1.F, 1.F);
+        for (float& value : observations)
+        {
+            value = uniform(random_);
+        }
+    }
+
+    std::mt19937 random_;
+    std::size_t episode_ = 0;
+    std::size_t step_ = 0;
+    bool started_ = false;
+};
+
+/** @brief Drives a team learner on its scripted environments until an update; returns its statistics. */
+ppokit::runtime::TeamUpdateStatistics CollectTeamRollout(graph::TeamGraphLearner& learner,
+    std::vector<TeamScript>& scripts)
+{
+    std::size_t const environments = scripts.size();
+    std::vector<float const*> observations(environments);
+    std::vector<std::uint8_t const*> available(environments);
+    std::vector<double const*> rewards(environments);
+    std::vector<std::array<float, TeamCapacity>> chosen(environments);
+    std::vector<float*> actions(environments);
+    std::vector<StepEnd> ends(environments);
+    for (std::size_t environment = 0; environment < environments; ++environment)
+    {
+        observations[environment] = scripts[environment].observations.data();
+        available[environment] = scripts[environment].available.data();
+        rewards[environment] = scripts[environment].rewards.data();
+        actions[environment] = chosen[environment].data();
+    }
+    bool updated = false;
+    while (!updated)
+    {
+        learner.Act(observations.data(), available.data(), actions.data(), false);
+        for (std::size_t environment = 0; environment < environments; ++environment)
+        {
+            scripts[environment].Step(chosen[environment].data());
+            ends[environment] = scripts[environment].end;
+        }
+        updated = learner.Observe(observations.data(), available.data(), rewards.data(), ends.data());
+        for (TeamScript& script : scripts)
+        {
+            if (script.end != StepEnd::Running)
+            {
+                script.StartEpisode();
+            }
+        }
+    }
+    return learner.LastUpdate();
+}
+
+/** @brief Every weight of the actor of a team learner, tensor after tensor. */
+std::vector<std::vector<float>> ActorWeights(graph::TeamGraphLearner& learner)
+{
+    std::vector<std::vector<float>> weights;
+    for (graph::Parameter const* const parameter : learner.Models().Actor().Parameters())
+    {
+        weights.push_back(parameter->value);
+    }
+    return weights;
+}
+
+/**
+ * @brief A team whose actor remembers: the update replays the collection exactly, rollout
+ *        after rollout, over two environments, teams that change between episodes, destroyed
+ *        agents, ends and time limits, sequences cut by the episodes, the rollouts and the
+ *        batches of the models; the memory learns (its state weights move).
+ */
+void TeamReplayIsExact()
+{
+    TeamNetworks const networks;
+    PpoSettings settings = Settings();
+    settings.minibatch = 256;
+    settings.epochs = 1;
+    constexpr std::size_t TeamSteps = 80;
+    constexpr std::size_t Environments = 2;
+    constexpr std::size_t SequenceLength = 8;
+    graph::TeamGraphLearner learner(networks.task, networks.graphs, settings, TeamSteps, Environments, SequenceLength);
+    std::vector<TeamScript> scripts{TeamScript(5), TeamScript(6)};
+    Check(learner.Recurrent(), "a team whose actor has a gru block has a memory");
+    bool exact = true;
+    bool learned = true;
+    for (int update = 0; update < 3; ++update)
+    {
+        auto const before = ActorWeights(learner);
+        auto const statistics = CollectTeamRollout(learner, scripts);
+        exact = exact && statistics.approximateKl == 0.F && statistics.clipFraction == 0.F
+            && statistics.learnableRows > 64 && std::isfinite(statistics.policyLoss)
+            && std::isfinite(statistics.valueLoss);
+        auto const after = ActorWeights(learner);
+        // Tensor 1 of the actor: the state weights of the memory, which only a gradient through its state moves.
+        learned = learned && after.at(1) != before.at(1) && after.at(0) != before.at(0);
+    }
+    Check(exact, "a team with memory: the first pass recomputes the collected log-probabilities exactly");
+    Check(learned, "a team with memory: the update moves the weights of the memory");
+
+    // Several minibatches of whole sequences, two epochs: the same collection trains, twice the same.
+    settings.minibatch = 32;
+    settings.epochs = 2;
+    std::vector<ppokit::runtime::TeamUpdateStatistics> runs;
+    for (int run = 0; run < 2; ++run)
+    {
+        graph::TeamGraphLearner other(networks.task, networks.graphs, settings, TeamSteps, Environments,
+            SequenceLength);
+        std::vector<TeamScript> again{TeamScript(5), TeamScript(6)};
+        CollectTeamRollout(other, again);
+        runs.push_back(CollectTeamRollout(other, again));
+    }
+    Check(std::isfinite(runs[0].policyLoss) && runs[0].criticRows > 0 && runs[0].policyLoss == runs[1].policyLoss
+            && runs[0].valueLoss == runs[1].valueLoss && runs[0].approximateKl == runs[1].approximateKl,
+        "a team with memory trains on minibatches of whole sequences, the same from the same seed");
+}
+
+/** @brief Deterministic actions of `learner` over a short scripted episode whose third agent arrives late. */
+std::vector<float> PlayTeam(graph::TeamGraphLearner& learner)
+{
+    constexpr std::size_t Steps = 6;
+    constexpr std::size_t ArrivalStep = 3;
+    std::vector<float> played;
+    std::array<float, TeamCapacity * TeamObservationSize> observations{};
+    std::array<float, TeamCapacity> actions{};
+    for (std::size_t step = 0; step < Steps; ++step)
+    {
+        for (std::size_t value = 0; value < observations.size(); ++value)
+        {
+            observations[value] = 0.2F * static_cast<float>(step) - 0.1F * static_cast<float>(value);
+        }
+        std::uint8_t const arrived = step >= ArrivalStep ? 1 : 0;
+        std::array<std::uint8_t, TeamCapacity> const available{1, 1, arrived};
+        learner.Act(observations.data(), available.data(), actions.data(), true);
+        played.insert(played.end(), actions.begin(), actions.end());
+    }
+    return played;
+}
+
+/**
+ * @brief A saved team policy with memory plays as the learner that saved it; StartEpisodes
+ *        clears its memory, and an agent that arrives starts from a cleared one.
+ */
+void TeamPolicyRemembersAndForgets()
+{
+    TeamNetworks const networks;
+    PpoSettings settings = Settings();
+    settings.minibatch = 64;
+    constexpr std::size_t SequenceLength = 4;
+    graph::TeamGraphLearner learner(networks.task, networks.graphs, settings, 40, 1, SequenceLength);
+    std::vector<TeamScript> scripts{TeamScript(9)};
+    CollectTeamRollout(learner, scripts);
+    auto const identity = schema::ArtifactIdentityOf(networks.task, networks.graphs);
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_team_memory_policy";
+    std::filesystem::create_directories(folder);
+    std::filesystem::path const file = folder / "policy.ppokit";
+    learner.SavePolicy(file, identity);
+    graph::TeamGraphLearner policy(networks.task, networks.graphs, settings, 1, 1, SequenceLength);
+    policy.LoadPolicy(file, identity);
+    std::filesystem::remove_all(folder);
+
+    learner.StartEpisodes();
+    std::vector<float> const expected = PlayTeam(learner);
+    std::vector<float> const episode = PlayTeam(policy);
+    std::vector<float> const continued = PlayTeam(policy);
+    policy.StartEpisodes();
+    std::vector<float> const restarted = PlayTeam(policy);
+    Check(episode == expected, "a loaded team policy with memory plays the actions of the learner that saved it");
+    Check(continued != episode && restarted == episode,
+        "a team policy remembers from a step to the next until StartEpisodes clears its memory");
+    PlayTeam(policy);
+    policy.RestartEpisode();
+    Check(PlayTeam(policy) == episode,
+        "restarting the episodes of a team learner also clears the memory of its deterministic actions");
+
+    // The agent that arrives at step 3 decides as on the first step of an episode: same observation, cleared memory.
+    constexpr std::size_t ArrivalStep = 3;
+    std::array<float, TeamCapacity * TeamObservationSize> observations{};
+    for (std::size_t value = 0; value < observations.size(); ++value)
+    {
+        observations[value] = 0.2F * static_cast<float>(ArrivalStep) - 0.1F * static_cast<float>(value);
+    }
+    std::array<std::uint8_t, TeamCapacity> const alone{0, 0, 1};
+    std::array<float, TeamCapacity> actions{};
+    policy.StartEpisodes();
+    policy.Act(observations.data(), alone.data(), actions.data(), true);
+    Check(actions[2] == episode[ArrivalStep * TeamCapacity + 2] && actions[0] == 0.F,
+        "an agent that arrives during an episode starts from a cleared memory");
+}
+
+/** @brief What a team cannot do with a memory is refused with its reason. */
+void TeamRefusals()
+{
+    Check(Throws<schema::SchemaError>([]() { TeamNetworks const criticMemory(true); },
+              "critic.nodes.trunk: the critic of a team keeps no memory"),
+        "network.json of a team refuses a gru block in its critic, names it and says where to put the memory");
+    TeamNetworks const networks;
+    PpoSettings settings = Settings();
+    settings.minibatch = 8;
+    Check(Throws<std::invalid_argument>([&]() { graph::TeamGraphLearner team(networks.task, networks.graphs, settings,
+                  32, 1, 9); }, "sequence_length must be from 1 to minibatch"),
+        "a team learner refuses sequences longer than a minibatch");
+}
+
+
 int main()
 {
     try
@@ -755,6 +1041,9 @@ int main()
         PolicyRemembersAndForgets();
         Refusals();
         MemoryIsLearned();
+        TeamReplayIsExact();
+        TeamPolicyRemembersAndForgets();
+        TeamRefusals();
     }
     catch (std::exception const& error)
     {

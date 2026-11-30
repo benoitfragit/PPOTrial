@@ -28,6 +28,18 @@
  * buffer per environment, in environment order. Sampling draws in that order, and no
  * advantage trace crosses two environments.
  *
+ * Memory (a gru block in the actor, Recurrent()): the learner holds the state of the actor
+ * for every agent of every environment. An episode starts from cleared states; each sampled
+ * step starts from the states the previous one left, which are recorded with it; the critic
+ * input of the next observations is computed from the states after the step without moving
+ * them. An update then trains the actor on sequences of `sequenceLength` consecutive steps of
+ * each agent (HostedTrainer::UseActorSequences): with unchanged weights it recomputes the
+ * log-probabilities of the collection bit for bit. The deterministic actions (a policy) keep
+ * their own states: StartEpisodes clears them, and an agent that appears starts from a cleared
+ * one. The states are not saved: the host opens new episodes after a load. The centralized
+ * critic keeps no memory of its own (a gru block there is refused): it reads the actor block
+ * named by "team_critic", which may follow the memory of the actor.
+ *
  * Every buffer is allocated at construction: a team step never allocates. Not thread-safe.
  */
 #pragma once
@@ -171,11 +183,15 @@ public:
      * @param settings Learner settings (train.json); its seed seeds the weights and sampling.
      * @param teamSteps Team steps collected per update, all environments together.
      * @param environments Environments stepped together (1: a single environment).
+     * @param sequenceLength Consecutive steps an actor with memory learns through (training.json
+     *        "sequence_length"), from 1 to the minibatch; unused without a gru block.
      * @throws std::invalid_argument for a task that is not a team task, graphs without
-     *         a "team_critic" section, or team steps that the environments do not share equally.
+     *         a "team_critic" section, team steps that the environments do not share equally,
+     *         a gru block in the critic, or a sequence longer than the minibatch.
      */
     TeamGraphLearner(schema::TaskSchema const& task, schema::BlockGraphSchema const& graphs,
-        core::PpoSettings const& settings, std::size_t teamSteps, std::size_t environments = 1)
+        core::PpoSettings const& settings, std::size_t teamSteps, std::size_t environments = 1,
+        std::size_t sequenceLength = DefaultSequenceLength)
         : capacity_(RequireTeam(task, graphs)), environments_(RequireEnvironments(teamSteps, environments)),
           rows_(capacity_ * environments_), observationSize_(task.observation.size),
           criticSize_(task.critic->size), actionSize_(task.actionSize), seed_(settings.seed),
@@ -191,13 +207,34 @@ public:
           means_(rows_ * models_.OutputSize()),
           features_(rows_ * featureWidth_), criticValues_(rows_ * criticSize_),
           rewards_(rows_), ends_(rows_), actions_(environments_ == 1 ? 0 : rows_ * actionSize_),
-          episodeStarts_(environments_, true)
+          episodeStarts_(environments_, true), stateSize_(models_.ActorStateSize())
     {
-        if (models_.Actor().StateSize() != 0 || models_.Critic().StateSize() != 0)
+        if (models_.Critic().StateSize() != 0)
         {
-            throw std::invalid_argument("PPOKit team graph learner: a gru block (memory) is not supported for a "
-                                        "team yet: remove it from the actor and the critic");
+            throw std::invalid_argument("PPOKit team graph learner: the critic of a team keeps no memory: remove "
+                                        "its gru block. Put the memory in the actor; the critic reads the actor "
+                                        "block named by \"team_critic\", which may follow it");
         }
+        if (stateSize_ != 0)
+        {
+            ReserveMemory(teamSteps / environments_, sequenceLength);
+        }
+    }
+
+    /** @brief Steps of a sequence unless the caller says otherwise: enough to learn a short memory. */
+    static constexpr std::size_t DefaultSequenceLength = 16;
+
+    /** @brief True when the actor has a memory (a gru block): see the file comment. */
+    bool Recurrent() const noexcept { return stateSize_ != 0; }
+
+    /**
+     * @brief The deterministic actions start an episode: the memory they carry is cleared for
+     *        every agent. Nothing to do for an actor without memory.
+     */
+    void StartEpisodes() noexcept
+    {
+        std::fill(playState_.begin(), playState_.end(), 0.F);
+        std::fill(playing_.begin(), playing_.end(), std::uint8_t{0});
     }
 
     /** @brief The trainer refers to the models and the generator: the learner stays in place. */
@@ -256,6 +293,10 @@ public:
             ReadTeam(environment, observations[environment], available[environment]);
         }
         BuildCritics();
+        if (stateSize_ != 0)
+        {
+            AdvanceMemory();
+        }
         for (std::size_t row = 0; row < rows_; ++row)
         {
             presence_[row] = PresenceOf(row);
@@ -311,6 +352,7 @@ public:
      * @brief Forgets the episodes in progress: the host reset its simulations between two
      *        rollouts (a curriculum stage). The agents present at the next Act are the members
      *        of new episodes, which may be other teams.
+     *        The deterministic actions start new episodes too (StartEpisodes).
      * @throws std::logic_error during a rollout: the steps already collected would then join
      *         two episodes without an end between them.
      */
@@ -318,6 +360,7 @@ public:
     {
         RequireBoundary("restart an episode");
         std::fill(episodeStarts_.begin(), episodeStarts_.end(), true);
+        StartEpisodes();
     }
 
     /** @brief Writes the training state (resumable): networks, both Adams, generator, updates. */
@@ -342,12 +385,14 @@ public:
     {
         RequireBoundary("load a training state");
         Read(path, expected, true);
+        ClearMemory();
     }
 
     /** @brief Loads the actor of a policy or training checkpoint. */
     void LoadPolicy(std::filesystem::path const& path, artifacts::ArtifactIdentity const& expected)
     {
         Read(path, expected, false);
+        ClearMemory();
     }
 
 private:
@@ -405,6 +450,8 @@ private:
                 "PPOKit team learner: an episode" + EnvironmentName(environment) + " starts without any agent");
         }
         episodeStarts_[environment] = false;
+        // A new episode starts from a cleared memory (nothing to clear without one).
+        std::fill_n(actorState_.data() + first * stateSize_, capacity_ * stateSize_, 0.F);
     }
 
     /** @brief Row pointers and the living members of one environment; an agent cannot join a running episode. */
@@ -430,8 +477,18 @@ private:
     /** @brief Actor outputs of every row read by ReadTeam, then the critic input of each environment's team. */
     void BuildCritics()
     {
-        models_.ActorMeansAndFeatures(observationRows_.data(), rows_, means_.data(), featureNode_, featureWidth_,
-            features_.data());
+        if (stateSize_ != 0)
+        {
+            // From the state of each agent, which stays where it is: Act moves it (AdvanceMemory),
+            // Observe only looks at what the next observations give from it.
+            models_.ActorMeansAndFeaturesFromStates(observationRows_.data(), stateRows_.data(), rows_, means_.data(),
+                nextState_.data(), featureNode_, featureWidth_, features_.data());
+        }
+        else
+        {
+            models_.ActorMeansAndFeatures(observationRows_.data(), rows_, means_.data(), featureNode_, featureWidth_,
+                features_.data());
+        }
         for (std::size_t environment = 0; environment < environments_; ++environment)
         {
             std::size_t const first = environment * capacity_;
@@ -506,8 +563,86 @@ private:
                     : nullptr;
             }
         }
-        trainer_.ChooseDeterministicActions(observationRows_.data(), ActionStorage(actions));
+        if (stateSize_ != 0)
+        {
+            PlayWithMemory(ActionStorage(actions));
+        }
+        else
+        {
+            trainer_.ChooseDeterministicActions(observationRows_.data(), ActionStorage(actions));
+        }
         DeliverActions(actions);
+    }
+
+    /** @brief Storage of an actor with memory: the states of every row, those of the rollout, the sequences. */
+    void ReserveMemory(std::size_t stepsPerEnvironment, std::size_t sequenceLength)
+    {
+        actorState_.assign(rows_ * stateSize_, 0.F);
+        nextState_.assign(rows_ * stateSize_, 0.F);
+        playState_.assign(rows_ * stateSize_, 0.F);
+        playing_.assign(rows_, 0);
+        rolloutStates_.assign(stepsPerEnvironment * rows_ * stateSize_, 0.F);
+        stateRows_.assign(rows_, nullptr);
+        playRows_.assign(rows_, nullptr);
+        for (std::size_t row = 0; row < rows_; ++row)
+        {
+            stateRows_[row] = actorState_.data() + row * stateSize_;
+            playRows_[row] = playState_.data() + row * stateSize_;
+        }
+        models_.ReserveSequences(sequenceLength);
+        trainer_.UseActorSequences(sequenceLength, rolloutStates_.data(), stateSize_);
+    }
+
+    /**
+     * @brief After the actor pass of a sampled step (BuildCritics): records the states the
+     *        step started from, in the rows of the rollout being filled, then moves the state
+     *        of every member to the one after the step.
+     */
+    void AdvanceMemory() noexcept
+    {
+        std::size_t const stepRows = rows_ * stateSize_;
+        std::copy_n(actorState_.data(), stepRows, rolloutStates_.data() + trainer_.CollectedTeamSteps() * stepRows);
+        for (std::size_t row = 0; row < rows_; ++row)
+        {
+            if (observationRows_[row] != nullptr)
+            {
+                std::copy_n(nextState_.data() + row * stateSize_, stateSize_, actorState_.data() + row * stateSize_);
+            }
+        }
+    }
+
+    /**
+     * @brief Deterministic actions of an actor with memory, from the states of the policy:
+     *        an agent that was not there at the previous step starts from a cleared state.
+     */
+    void PlayWithMemory(float* actions)
+    {
+        for (std::size_t row = 0; row < rows_; ++row)
+        {
+            bool const present = observationRows_[row] != nullptr;
+            if (present && playing_[row] == 0)
+            {
+                std::fill_n(playState_.data() + row * stateSize_, stateSize_, 0.F);
+            }
+            playing_[row] = present ? 1 : 0;
+        }
+        models_.ActorMeansFromStates(observationRows_.data(), playRows_.data(), rows_, means_.data(),
+            nextState_.data());
+        for (std::size_t row = 0; row < rows_; ++row)
+        {
+            if (observationRows_[row] != nullptr)
+            {
+                std::copy_n(nextState_.data() + row * stateSize_, stateSize_, playState_.data() + row * stateSize_);
+            }
+        }
+        trainer_.ChooseDeterministicActionsFromMeans(observationRows_.data(), means_.data(), actions);
+    }
+
+    /** @brief Clears every memory, after a load: the host opens new episodes. */
+    void ClearMemory() noexcept
+    {
+        std::fill(actorState_.begin(), actorState_.end(), 0.F);
+        StartEpisodes();
     }
 
     void RequireBoundary(char const* operation) const
@@ -614,6 +749,19 @@ private:
     std::vector<float> actions_;
     /** @brief Per environment: its next Act opens an episode. */
     std::vector<bool> episodeStarts_;
+    /** @brief Values of the state of the actor (0: no memory; the buffers below are then empty). */
+    std::size_t stateSize_ = 0;
+    /** @brief Per row: the state its next sampled step starts from, and the one the last actor pass gave. */
+    std::vector<float> actorState_;
+    std::vector<float> nextState_;
+    /** @brief Per row: the state of the deterministic actions (a policy), and whether the agent acted last. */
+    std::vector<float> playState_;
+    std::vector<std::uint8_t> playing_;
+    /** @brief Per row of the rollout (team step x rows + row): the state its step started from. */
+    std::vector<float> rolloutStates_;
+    /** @brief Per row: where its state is in actorState_ and in playState_. */
+    std::vector<float const*> stateRows_;
+    std::vector<float const*> playRows_;
     std::uint64_t updates_ = 0;
 };
 

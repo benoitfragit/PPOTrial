@@ -1122,6 +1122,23 @@ std::vector<graph::Shape> SourceShapes(BlockNetworkSpec const& network, BlockSpe
 }
 
 /**
+ * @brief The centralized critic of a team keeps no memory of its own: a gru block there is
+ *        refused, and the message says where the memory goes.
+ */
+void CheckTeamCriticMemory(BlockGraphSchema const& graphs, ErrorReporter const& errors)
+{
+    for (BlockSpec const& block : graphs.critic.blocks)
+    {
+        if (block.type == BlockType::Gru)
+        {
+            errors.Fail(ChildPath("critic.nodes", block.name),
+                "the critic of a team keeps no memory: remove this gru block. Put the memory in the actor; the "
+                "critic reads the actor block named by \"team_critic\", which may follow it");
+        }
+    }
+}
+
+/**
  * @brief A critic block that shares an actor block must be the same layer: type,
  *        parameters and input shapes; the actor never shares (it owns the parameters).
  */
@@ -1856,6 +1873,7 @@ BlockGraphSchema ParseBlockGraph(std::string_view text, std::string_view sourceN
     if (root.contains("team_critic"))
     {
         schema.teamCritic = ReadTeamCritic(root.at("team_critic"), task, schema.actor, errors);
+        CheckTeamCriticMemory(schema, errors);
     }
     if (root.contains("observers"))
     {

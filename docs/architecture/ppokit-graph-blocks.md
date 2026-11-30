@@ -273,8 +273,20 @@ son dernier pas à son premier. Les autres blocs ne changent pas, et un réseau
 sans `gru` ne prend aucun de ces chemins : même calcul, même coût, même
 identité qu'avant.
 
-Limites : un `gru` lit un `vector` ; les réseaux d'une équipe (MAPPO) ne
-l'acceptent pas encore, et le disent à la création du learner.
+**En équipe (MAPPO).** La mémoire vit dans l'acteur partagé : le learner
+d'équipe tient un état par agent de chaque environnement, remis à zéro au
+début de l'épisode de l'équipe, et l'enregistre à chaque pas. La mise à jour
+entraîne l'acteur sur les séquences de chaque agent (les lignes d'un agent
+absent de l'épisode n'en font pas partie ; un agent détruit garde sa
+mémoire, sans entraîner l'acteur) ; le critique s'entraîne sur les mêmes
+lignes. Le critique centralisé n'a pas de mémoire propre : un `gru` y est
+refusé à la lecture de `network.json`, avec la marche à suivre. Il lit le
+bloc de l'acteur nommé par `team_critic`, qui peut être le `gru` lui-même ou
+un bloc en aval : il voit alors la mémoire de chaque agent. Pour une équipe,
+`sequence_length` va de 1 à `minibatch`. Quand la politique joue, un agent
+qui arrive en cours d'épisode part d'une mémoire nulle.
+
+Limite : un `gru` lit un `vector`.
 
 ## Critique qui partage des couches de l'acteur
 

@@ -314,6 +314,76 @@ void TeamPathsDoNotAllocate()
         "a MAPPO rollout and its update (absent and destroyed agents) do not allocate");
 }
 
+/**
+ * @brief A team whose actor remembers, driven as the team learner drives it: the actor runs
+ *        from the state of each agent, the states a step started from are recorded, and the
+ *        update trains on sequences of 4 steps cut by episodes of 6.
+ */
+void TeamMemoryPathsDoNotAllocate()
+{
+    constexpr std::size_t Agents = 3;
+    constexpr std::size_t TeamSteps = 16;
+    constexpr std::size_t SequenceLength = 4;
+    ppokit::core::PpoSettings settings;
+    settings.minibatch = 16;
+    settings.epochs = 2;
+    ppokit::graph::TeamGraphModels models(MemoryNetwork(HeadKind::Gaussian, 2), Critic(5),
+        {{0, Shape::Vector(ObservationSize), std::nullopt}}, {{0, Shape::Vector(5), std::nullopt}}, settings,
+        ObservationSize, 5, 2);
+    models.ReserveSequences(SequenceLength);
+    ppokit::graph::StandardTeamRandom random(11);
+    ppokit::runtime::TeamPpoSettings teamSettings;
+    teamSettings.minibatch = 16;
+    teamSettings.epochs = 2;
+    ppokit::runtime::HostedTrainer<ppokit::graph::TeamGraphModels, ppokit::graph::StandardTeamRandom> trainer(
+        models, random, Agents, TeamSteps, teamSettings);
+    std::size_t const stateSize = models.ActorStateSize();
+    std::vector<float> states(Agents * stateSize, 0.F);
+    std::vector<float> nextStates(Agents * stateSize, 0.F);
+    std::vector<float> recorded(TeamSteps * Agents * stateSize, 0.F);
+    trainer.UseActorSequences(SequenceLength, recorded.data(), stateSize);
+    std::array<float const*, Agents> const stateRows{states.data(), states.data() + stateSize,
+        states.data() + 2 * stateSize};
+    std::array<float, 18> observations{};
+    std::array<float, 15> critics{};
+    std::array<float, 6> means{};
+    std::array<float const*, Agents> const observationRows{observations.data(), observations.data() + 6, nullptr};
+    std::array<float const*, Agents> const criticRows{critics.data(), critics.data() + 5, nullptr};
+    std::array<ppokit::runtime::AgentPresence, Agents> const presence{ppokit::runtime::AgentPresence::Active,
+        ppokit::runtime::AgentPresence::Destroyed, ppokit::runtime::AgentPresence::Absent};
+    std::array<ppokit::runtime::StepEnd, Agents> ends{};
+    std::array<float, 6> actions{};
+    std::array<float, Agents> rewards{};
+    auto const runUntilUpdate = [&] {
+        bool updated = false;
+        for (std::size_t step = 0; !updated; ++step)
+        {
+            observations[0] = 0.01F * static_cast<float>(step);
+            critics[0] = observations[0];
+            models.ActorMeansFromStates(observationRows.data(), stateRows.data(), Agents, means.data(),
+                nextStates.data());
+            std::copy(states.begin(), states.end(),
+                recorded.begin() + static_cast<std::ptrdiff_t>(trainer.CollectedTeamSteps() * Agents * stateSize));
+            std::copy_n(nextStates.begin(), 2 * stateSize, states.begin());
+            trainer.ChooseActionsFromMeans(observationRows.data(), means.data(), criticRows.data(), presence.data(),
+                actions.data());
+            rewards[0] = actions[0];
+            bool const ended = step % 6 == 5;
+            ends.fill(ended ? ppokit::runtime::StepEnd::Truncated : ppokit::runtime::StepEnd::Running);
+            updated = trainer.Observe(criticRows.data(), rewards.data(), ends.data());
+            if (ended)
+            {
+                std::fill(states.begin(), states.end(), 0.F);
+            }
+        }
+    };
+    runUntilUpdate();
+    long const before = allocations;
+    runUntilUpdate();
+    Check(allocations == before && trainer.CompletedUpdates() == 2,
+        "a MAPPO rollout and its update through the sequences of an actor with memory do not allocate");
+}
+
 } // namespace
 
 int main()
@@ -322,6 +392,7 @@ int main()
     ConvolutionPathsDoNotAllocate();
     MemoryPathsDoNotAllocate();
     TeamPathsDoNotAllocate();
+    TeamMemoryPathsDoNotAllocate();
     if (failures != 0)
     {
         std::cerr << failures << " allocation check(s) failed\n";
