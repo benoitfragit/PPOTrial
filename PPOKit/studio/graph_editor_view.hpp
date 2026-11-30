@@ -133,10 +133,28 @@ private:
     void DrawParameters(editor::EditorNode const& node);
     /** @brief Activation of a layer (dense, mlp, entity encoder, convolution). */
     void DrawActivation(editor::EditorNode const& node);
+    /** @brief Step buttons of a whole-number field (click, Ctrl + click) and the largest value it applies. */
+    struct CountRange final
+    {
+        int step;
+        int fastStep;
+        int maximum;
+    };
     /**
-     * @brief A whole-number setting from 1 to 4096 with its step buttons. What is typed is
-     *        held and applied when the field is left (Enter, Tab, a click elsewhere, another
-     *        node selected); a step button applies when it is released. Escape gives up.
+     * @brief A whole-number setting, at least 1, with its step buttons. What is typed is held
+     *        and applied when the field is left (Enter, Tab, a click elsewhere, another node
+     *        selected); a step button applies when it is released. Escape gives up.
+     * @param node Node shown in the inspector.
+     * @param label Name of the field, also used in messages.
+     * @param key Parameter of graph.json the field edits.
+     * @param fallback Value shown when the parameter is absent from the node.
+     * @param range Steps of the buttons and largest value applied.
+     * @param help Text of the help mark after the field.
+     */
+    void DrawWholeNumber(editor::EditorNode const& node, char const* label, char const* key, int fallback,
+        CountRange const& range, char const* help);
+    /**
+     * @brief A size of a convolution: a whole-number setting from 1 to 4096 (DrawWholeNumber).
      * @param node Node shown in the inspector.
      * @param label Name of the field, also used in messages.
      * @param key Parameter of graph.json the field edits.
@@ -145,10 +163,41 @@ private:
      */
     void DrawCount(editor::EditorNode const& node, char const* label, char const* key, int fallback, char const* help);
     /**
-     * @brief Applies the count held by DrawCount, if any, as one document change; a value
-     *        out of range is reported in the status bar and not applied.
+     * @brief A bound of the state log-std of a Gaussian head, held and applied as the other
+     *        number fields (Enter, Tab, a click elsewhere, another node selected; Escape gives up).
+     * @param node Gaussian head shown in the inspector.
+     * @param label Name of the field.
+     * @param key Parameter of graph.json the field edits.
+     * @param fallback Bound shown when the parameter is absent from the node.
      */
-    void CommitPendingCount();
+    void DrawLogStdBound(editor::EditorNode const& node, char const* label, char const* key, float fallback);
+    /**
+     * @brief The value being typed in the number field `key` of `node`.
+     * @return Null when that field is not being edited: it then shows the value of the node.
+     */
+    nlohmann::ordered_json const* HeldNumber(editor::EditorNode const& node, char const* key) const;
+    /**
+     * @brief Opens the identifier scope of a number field of `node`: the same field of another
+     *        node, selected while this one is typed in, is another widget and does not take
+     *        over the text being edited. Closed by EndNumberField.
+     */
+    void BeginNumberField(editor::EditorNode const& node);
+    /**
+     * @brief Holds a value just typed, or stepped, in the number field `key` of `node`: it is
+     *        applied when the field is left, not before.
+     * @param shown Value of the node, as graph.json holds it.
+     * @param value Value typed, as graph.json would hold it.
+     * @param refusal Why the value cannot be applied (shown in the status bar); empty when it can.
+     */
+    void HoldNumber(editor::EditorNode const& node, char const* key, nlohmann::ordered_json shown,
+        nlohmann::ordered_json value, std::string refusal);
+    /** @brief Applies the held number when the field just drawn was left, and closes its identifier scope. */
+    void EndNumberField();
+    /**
+     * @brief Applies the number held by a number field, if any, as one document change; a
+     *        value that cannot be applied is reported in the status bar instead.
+     */
+    void CommitPendingNumber();
     /**
      * @brief Channels, filters, kernel, stride and padding of a convolution.
      * @param grid True for a Conv 2D: also the height and width of its input grid.
@@ -235,19 +284,20 @@ private:
     std::string selected_;
     std::array<char, 64> renameBuffer_{};
     std::array<char, 256> indicesBuffer_{};
-    /** @brief A count typed in the inspector and not applied yet: its field is still being edited. */
-    struct PendingCount final
+    /** @brief A number typed in the inspector and not applied yet: its field is still being edited. */
+    struct PendingNumber final
     {
         editor::Network network = editor::Network::Actor;
         std::string node;
-        /** @brief Parameter of graph.json, and the name of its field for messages. */
+        /** @brief Parameter of graph.json the field edits. */
         std::string key;
-        std::string label;
-        /** @brief Value the field showed before the edit, and the value typed. */
-        int shown = 0;
-        int value = 0;
+        /** @brief Value the field showed before the edit, and the value typed, as graph.json holds them. */
+        nlohmann::ordered_json shown;
+        nlohmann::ordered_json value;
+        /** @brief Why the value typed cannot be applied; empty when it can. */
+        std::string refusal;
     };
-    std::optional<PendingCount> pendingCount_;
+    std::optional<PendingNumber> pendingNumber_;
     std::string message_;
     /** @brief Why the network cannot be changed; empty when it can. */
     std::string readOnlyReason_;

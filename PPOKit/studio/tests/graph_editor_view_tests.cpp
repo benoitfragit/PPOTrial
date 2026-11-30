@@ -2,8 +2,8 @@
  * @file PPOKit/studio/tests/graph_editor_view_tests.cpp
  * @brief The imnodes editor view, run headless: real ImGui and imnodes frames without a
  *        renderer. Draws the Blue graph (every block kind but Bernoulli), a broken graph,
- *        both networks, keyboard undo/redo and saving, and types in the count fields of a
- *        convolution.
+ *        both networks, keyboard undo/redo and saving, and types in the number fields of
+ *        the inspector (convolution counts, layers and width, mask fill, log-std bounds).
  */
 #include "graph_editor_view.hpp"
 
@@ -329,10 +329,10 @@ void DrawsGridConvolution(HeadlessImGui& imgui, schema::TaskSchema const& task)
 }
 
 /**
- * @brief Identifier of the count field `label` of a node of the actor shown in the
- *        inspector (the text box of its InputInt), or 0: the view scopes it by network and node.
+ * @brief Identifier of the number field `label` of a node of the actor shown in the
+ *        inspector (its text box), or 0: the view scopes it by network and node.
  */
-ImGuiID CountFieldId(std::string const& node, char const* label)
+ImGuiID NumberFieldId(std::string const& node, char const* label)
 {
     for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
     {
@@ -346,10 +346,10 @@ ImGuiID CountFieldId(std::string const& node, char const* label)
     return 0;
 }
 
-/** @brief Puts the keyboard in the count field `label` of `node`, as a click in it would, its text selected. */
-bool EnterCountField(HeadlessImGui& imgui, studio::GraphEditorView& view, std::string const& node, char const* label)
+/** @brief Puts the keyboard in the number field `label` of `node`, as a click in it would, its text selected. */
+bool EnterNumberField(HeadlessImGui& imgui, studio::GraphEditorView& view, std::string const& node, char const* label)
 {
-    ImGuiID const field = CountFieldId(node, label);
+    ImGuiID const field = NumberFieldId(node, label);
     ImGui::ActivateItemByID(field);
     ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
     imgui.Frame(view);
@@ -368,6 +368,19 @@ int CountOf(studio::GraphEditorView const& view, std::string const& node, char c
         }
     }
     return -1;
+}
+
+/** @brief A real setting of a node of the actor, as graph.json holds it; NaN when the node does not have it. */
+double RealOf(studio::GraphEditorView const& view, std::string const& node, char const* key)
+{
+    for (editor::EditorNode const& candidate : view.Document().At(Network::Actor).nodes)
+    {
+        if (candidate.name == node)
+        {
+            return candidate.parameters.value(key, std::nan(""));
+        }
+    }
+    return std::nan("");
 }
 
 /**
@@ -400,7 +413,7 @@ void TypesConvolutionCounts(HeadlessImGui& imgui, schema::TaskSchema const& task
     }
 
     // Enter applies what was typed, once.
-    Check(EnterCountField(imgui, view, scan, "Filters"), "the Filters field takes the keyboard");
+    Check(EnterNumberField(imgui, view, scan, "Filters"), "the Filters field takes the keyboard");
     imgui.Type(view, "16");
     Check(CountOf(view, scan, "filters") == 8 && !view.Dirty(), "digits being typed are not applied");
     imgui.Press(view, ImGuiKey_Enter);
@@ -411,26 +424,26 @@ void TypesConvolutionCounts(HeadlessImGui& imgui, schema::TaskSchema const& task
     Check(view.Document().GraphJson() == graph, "the count typed is one undo step, whatever its number of digits");
 
     // Escape gives up.
-    Check(EnterCountField(imgui, view, scan, "Filters"), "the Filters field takes the keyboard again");
+    Check(EnterNumberField(imgui, view, scan, "Filters"), "the Filters field takes the keyboard again");
     imgui.Type(view, "32");
     imgui.Press(view, ImGuiKey_Escape);
     imgui.Frame(view);
     Check(view.Document().GraphJson() == graph, "Escape gives up the count typed");
 
     // A value out of range is refused, with a message in the status bar.
-    Check(EnterCountField(imgui, view, scan, "Filters"), "the Filters field takes the keyboard a third time");
+    Check(EnterNumberField(imgui, view, scan, "Filters"), "the Filters field takes the keyboard a third time");
     imgui.Type(view, "0");
     imgui.Press(view, ImGuiKey_Enter);
     Check(view.Document().GraphJson() == graph && imgui.FrameText(view).find("Filters: at least 1") != std::string::npos,
         "a count of zero is refused with a message");
-    Check(EnterCountField(imgui, view, scan, "Filters"), "the Filters field takes the keyboard a fourth time");
+    Check(EnterNumberField(imgui, view, scan, "Filters"), "the Filters field takes the keyboard a fourth time");
     imgui.Type(view, "5000");
     imgui.Press(view, ImGuiKey_Enter);
     Check(view.Document().GraphJson() == graph && imgui.FrameText(view).find("Filters: at most 4096") != std::string::npos,
         "a count above the largest size is refused with a message");
 
     // Tab leaves the field: the count is applied.
-    Check(EnterCountField(imgui, view, scan, "Kernel"), "the Kernel field takes the keyboard");
+    Check(EnterNumberField(imgui, view, scan, "Kernel"), "the Kernel field takes the keyboard");
     imgui.Type(view, "5");
     Check(CountOf(view, scan, "kernel") == 3, "the kernel being typed is not applied");
     imgui.Press(view, ImGuiKey_Tab);
@@ -440,7 +453,7 @@ void TypesConvolutionCounts(HeadlessImGui& imgui, schema::TaskSchema const& task
     // A step button applies when it is released, without Enter.
     ImGui::ClearActiveID();
     imgui.Frame(view);
-    ImGui::ActivateItemByID(ImHashStr("+", 0, CountFieldId(scan, "Stride")));
+    ImGui::ActivateItemByID(ImHashStr("+", 0, NumberFieldId(scan, "Stride")));
     for (int frame = 0; frame < 3; ++frame)
     {
         imgui.Frame(view);
@@ -449,7 +462,7 @@ void TypesConvolutionCounts(HeadlessImGui& imgui, schema::TaskSchema const& task
 
     // Selecting another node leaves the field: the count is applied to the node it was typed for, and the same
     // field of the node now shown does not take over the text.
-    Check(EnterCountField(imgui, view, scan, "Filters"), "the Filters field takes the keyboard a last time");
+    Check(EnterNumberField(imgui, view, scan, "Filters"), "the Filters field takes the keyboard a last time");
     imgui.Type(view, "12");
     view.SelectNode(deeper);
     for (int frame = 0; frame < 3; ++frame)
@@ -488,18 +501,277 @@ void TypesTheGridOfAConvolution(HeadlessImGui& imgui, schema::TaskSchema const& 
         imgui.Frame(view);
     }
     Check(!view.LastValidation().valid, "a Conv 2D from the palette asks for its grid");
-    Check(EnterCountField(imgui, view, grid, "Height"), "the Height field takes the keyboard");
+    Check(EnterNumberField(imgui, view, grid, "Height"), "the Height field takes the keyboard");
     imgui.Type(view, "4");
     imgui.Press(view, ImGuiKey_Enter);
     Check(CountOf(view, grid, "height") == 4 && !view.LastValidation().valid
             && view.LastValidation().detail.find("is not channels 1 x height 4 x width 3") != std::string::npos,
         "the height typed is applied and the message follows: " + view.LastValidation().message);
-    Check(EnterCountField(imgui, view, grid, "Width"), "the Width field takes the keyboard");
+    Check(EnterNumberField(imgui, view, grid, "Width"), "the Width field takes the keyboard");
     imgui.Type(view, "6");
     imgui.Press(view, ImGuiKey_Enter);
     Check(CountOf(view, grid, "width") == 6 && view.LastValidation().valid
             && view.LastValidation().actorLayouts.at(grid) == "8 filters x 4 rows x 6 columns",
         "typing the grid of the input makes the Conv 2D valid: " + view.LastValidation().message);
+}
+
+/**
+ * @brief An actor with every block whose inspector has a number field that is not a
+ *        convolution count: two MLPs (Layers, Width), a max pool with a custom mask fill
+ *        and a Gaussian head whose log-std follows the state (Log-std min and max).
+ */
+editor::GraphDocument NumberSettingsDocument()
+{
+    editor::GraphDocument document;
+    std::string const own = document.AddNode(Network::Actor, schema::BlockType::Input, {0, 0});
+    document.SetParameter(Network::Actor, own, "from", "observation.own");
+    std::string const red = document.AddNode(Network::Actor, schema::BlockType::Input, {0, 200});
+    document.SetParameter(Network::Actor, red, "from", "observation.red_tracks");
+    std::string const best = document.AddNode(Network::Actor, schema::BlockType::MaskedPool, {240, 200});
+    document.SetParameter(Network::Actor, best, "mode", "max");
+    document.SetParameter(Network::Actor, best, "mask_fill", -1.0e9);
+    std::string const features = document.AddNode(Network::Actor, schema::BlockType::Concat, {480, 0});
+    std::string const trunk = document.AddNode(Network::Actor, schema::BlockType::Mlp, {720, 0});
+    std::string const deeper = document.AddNode(Network::Actor, schema::BlockType::Mlp, {960, 0});
+    std::string const policy = document.AddNode(Network::Actor, schema::BlockType::GaussianHead, {1200, 0});
+    nlohmann::ordered_json logStd;
+    logStd["log_std"] = "state";
+    logStd["log_std_min"] = -20.F;
+    logStd["log_std_max"] = 2.F;
+    document.SetParameters(Network::Actor, policy, logStd);
+    document.Connect(Network::Actor, red, best, "");
+    document.Connect(Network::Actor, own, features, "in1");
+    document.Connect(Network::Actor, best, features, "in2");
+    document.Connect(Network::Actor, features, trunk, "");
+    document.Connect(Network::Actor, trunk, deeper, "");
+    document.Connect(Network::Actor, deeper, policy, "");
+    std::string const criticOwn = document.AddNode(Network::Critic, schema::BlockType::Input, {0, 0});
+    document.SetParameter(Network::Critic, criticOwn, "from", "observation.own");
+    document.Connect(Network::Critic, criticOwn,
+        document.AddNode(Network::Critic, schema::BlockType::Value, {240, 0}), "");
+    return document;
+}
+
+/** @brief Name of the node of `type` of rank `rank` (0 for the first) in the actor of `document`, or nothing. */
+std::string NodeOfType(editor::GraphDocument const& document, char const* type, std::size_t rank = 0)
+{
+    for (editor::EditorNode const& node : document.At(Network::Actor).nodes)
+    {
+        if (node.type != type)
+        {
+            continue;
+        }
+        if (rank == 0)
+        {
+            return node.name;
+        }
+        --rank;
+    }
+    return {};
+}
+
+/**
+ * @brief The inspector of an MLP, of a max pool with a mask fill and of a Gaussian head with a
+ *        state log-std is drawn with the assertions of Dear ImGui on (its number fields must
+ *        not ask InputInt, InputFloat or InputDouble for "Enter returns true"), without
+ *        modifying the graph.
+ */
+void DrawsNumberSettings(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    editor::GraphDocument document = NumberSettingsDocument();
+    std::string const graph = document.GraphJson();
+    std::string const trunk = NodeOfType(document, "mlp");
+    std::string const best = NodeOfType(document, "masked_pool");
+    std::string const policy = NodeOfType(document, "gaussian_head");
+    studio::GraphEditorView view(task, std::move(document), {});
+    for (std::string const& node : {trunk, best, policy})
+    {
+        view.SelectNode(node);
+        for (int frame = 0; frame < 3; ++frame)
+        {
+            imgui.Frame(view);
+        }
+        Check(view.LastValidation().valid, "the number settings of " + node + " are drawn on a valid graph: "
+            + view.LastValidation().message);
+    }
+    Check(view.Document().GraphJson() == graph, "drawing the number settings does not modify the graph");
+}
+
+/**
+ * @brief Typing Layers and Width of an MLP: held while the field is edited, applied once when
+ *        it is left (Enter, Tab, another node selected), given up on Escape; a step button
+ *        applies when it is released; a count below one is refused with a message.
+ */
+void TypesLayerCounts(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    editor::GraphDocument document = NumberSettingsDocument();
+    std::string const graph = document.GraphJson();
+    std::string const trunk = NodeOfType(document, "mlp");
+    std::string const deeper = NodeOfType(document, "mlp", 1);
+    studio::GraphEditorView view(task, std::move(document), {});
+    view.SelectNode(trunk);
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        imgui.Frame(view);
+    }
+    Check(!deeper.empty() && deeper != trunk, "the document has a second MLP");
+
+    // Enter applies what was typed, once.
+    Check(EnterNumberField(imgui, view, trunk, "Layers"), "the Layers field takes the keyboard");
+    imgui.Type(view, "3");
+    Check(CountOf(view, trunk, "layers") == 2 && !view.Dirty(), "the layers being typed are not applied");
+    imgui.Press(view, ImGuiKey_Enter);
+    Check(CountOf(view, trunk, "layers") == 3 && view.Dirty() && view.LastValidation().valid,
+        "Enter applies the layers typed");
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(view.Document().GraphJson() == graph, "the layers typed are one undo step");
+
+    // Escape gives up.
+    Check(EnterNumberField(imgui, view, trunk, "Width"), "the Width field takes the keyboard");
+    imgui.Type(view, "128");
+    imgui.Press(view, ImGuiKey_Escape);
+    imgui.Frame(view);
+    Check(view.Document().GraphJson() == graph, "Escape gives up the width typed");
+
+    // A count below one is refused, with a message in the status bar.
+    Check(EnterNumberField(imgui, view, trunk, "Layers"), "the Layers field takes the keyboard again");
+    imgui.Type(view, "0");
+    imgui.Press(view, ImGuiKey_Enter);
+    Check(view.Document().GraphJson() == graph && imgui.FrameText(view).find("Layers: at least 1") != std::string::npos,
+        "zero layers are refused with a message");
+    Check(EnterNumberField(imgui, view, trunk, "Width"), "the Width field takes the keyboard again");
+    imgui.Type(view, "-8");
+    imgui.Press(view, ImGuiKey_Enter);
+    Check(view.Document().GraphJson() == graph && imgui.FrameText(view).find("Width: at least 1") != std::string::npos,
+        "a negative width is refused with a message");
+
+    // Tab leaves the field: the width is applied, in one undo step whatever its number of digits.
+    Check(EnterNumberField(imgui, view, trunk, "Width"), "the Width field takes the keyboard a third time");
+    imgui.Type(view, "128");
+    Check(CountOf(view, trunk, "width") == 64, "the width being typed is not applied");
+    imgui.Press(view, ImGuiKey_Tab);
+    imgui.Frame(view);
+    Check(CountOf(view, trunk, "width") == 128, "leaving the field with Tab applies the width");
+    ImGui::ClearActiveID();
+    imgui.Frame(view);
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(view.Document().GraphJson() == graph, "the width typed is one undo step");
+
+    // A step button applies when it is released, without Enter, with the step of its field.
+    ImGui::ActivateItemByID(ImHashStr("+", 0, NumberFieldId(trunk, "Width")));
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        imgui.Frame(view);
+    }
+    Check(CountOf(view, trunk, "width") == 72, "the + button of Width adds 8");
+
+    // Selecting another node leaves the field: the width goes to the node it was typed for.
+    Check(EnterNumberField(imgui, view, trunk, "Width"), "the Width field takes the keyboard a last time");
+    imgui.Type(view, "32");
+    view.SelectNode(deeper);
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        imgui.Frame(view);
+    }
+    Check(CountOf(view, trunk, "width") == 32 && view.LastValidation().valid,
+        "selecting another node applies the width being typed to its node");
+    imgui.Press(view, ImGuiKey_Enter);
+    Check(CountOf(view, deeper, "width") == 64 && ImGui::GetActiveID() == 0,
+        "the MLP selected meanwhile keeps its own width: its field did not take over the text");
+}
+
+/**
+ * @brief Typing the mask fill of a max pool and the log-std bounds of a Gaussian head: applied
+ *        once when the field is left, given up on Escape (also when the value shown is
+ *        rounded), a fill that is not finite refused with its message, and bounds in the
+ *        wrong order reported by the validation as before.
+ */
+void TypesRealSettings(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    editor::GraphDocument document = NumberSettingsDocument();
+    std::string const best = NodeOfType(document, "masked_pool");
+    std::string const policy = NodeOfType(document, "gaussian_head");
+    std::string const trunk = NodeOfType(document, "mlp");
+    // A bound with more digits than its field shows ("-4.123").
+    document.SetParameter(Network::Actor, policy, "log_std_min", -4.12345F);
+    std::string const graph = document.GraphJson();
+    studio::GraphEditorView view(task, std::move(document), {});
+    view.SelectNode(best);
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        imgui.Frame(view);
+    }
+
+    // Mask fill: Enter applies once, Escape gives up, a value that is not finite is refused.
+    Check(EnterNumberField(imgui, view, best, "Mask fill"), "the Mask fill field takes the keyboard");
+    imgui.Type(view, "-5.5");
+    Check(RealOf(view, best, "mask_fill") == -1.0e9 && !view.Dirty(), "the fill being typed is not applied");
+    imgui.Press(view, ImGuiKey_Enter);
+    Check(RealOf(view, best, "mask_fill") == -5.5 && view.LastValidation().valid, "Enter applies the fill typed");
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(view.Document().GraphJson() == graph, "the fill typed is one undo step");
+    Check(EnterNumberField(imgui, view, best, "Mask fill"), "the Mask fill field takes the keyboard again");
+    imgui.Type(view, "7");
+    imgui.Press(view, ImGuiKey_Escape);
+    imgui.Frame(view);
+    Check(view.Document().GraphJson() == graph, "Escape gives up the fill typed");
+    Check(EnterNumberField(imgui, view, best, "Mask fill"), "the Mask fill field takes the keyboard a third time");
+    imgui.Type(view, "1e999");
+    imgui.Press(view, ImGuiKey_Enter);
+    Check(view.Document().GraphJson() == graph
+            && imgui.FrameText(view).find("Mask fill must be finite.") != std::string::npos,
+        "a fill that is not finite is refused with its message");
+
+    // Selecting another node leaves the field: the fill goes to the pool, not to the node now shown.
+    Check(EnterNumberField(imgui, view, best, "Mask fill"), "the Mask fill field takes the keyboard a last time");
+    imgui.Type(view, "-3");
+    view.SelectNode(trunk);
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        imgui.Frame(view);
+    }
+    Check(RealOf(view, best, "mask_fill") == -3.0 && std::isnan(RealOf(view, trunk, "mask_fill")),
+        "selecting another node applies the fill being typed to its pool");
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(view.Document().GraphJson() == graph, "that fill is one undo step");
+
+    // Log-std bounds: Escape leaves a bound as it is, even one the field shows rounded.
+    view.SelectNode(policy);
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        imgui.Frame(view);
+    }
+    Check(EnterNumberField(imgui, view, policy, "Log-std min"), "the Log-std min field takes the keyboard");
+    imgui.Type(view, "-9");
+    imgui.Press(view, ImGuiKey_Escape);
+    imgui.Frame(view);
+    Check(view.Document().GraphJson() == graph, "Escape gives up the bound typed and keeps every digit of the old one");
+
+    // Enter applies a bound, once; Tab too.
+    Check(EnterNumberField(imgui, view, policy, "Log-std min"), "the Log-std min field takes the keyboard again");
+    imgui.Type(view, "-6.5");
+    Check(RealOf(view, policy, "log_std_min") == static_cast<double>(-4.12345F),
+        "the bound being typed is not applied");
+    imgui.Press(view, ImGuiKey_Enter);
+    Check(RealOf(view, policy, "log_std_min") == -6.5 && view.LastValidation().valid, "Enter applies the bound typed");
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(view.Document().GraphJson() == graph, "the bound typed is one undo step");
+    Check(EnterNumberField(imgui, view, policy, "Log-std max"), "the Log-std max field takes the keyboard");
+    imgui.Type(view, "1.5");
+    imgui.Press(view, ImGuiKey_Tab);
+    imgui.Frame(view);
+    Check(RealOf(view, policy, "log_std_max") == 1.5 && view.LastValidation().valid,
+        "leaving the field with Tab applies the bound");
+
+    // Bounds in the wrong order are applied and reported by the validation, as before.
+    ImGui::ClearActiveID();
+    imgui.Frame(view);
+    Check(EnterNumberField(imgui, view, policy, "Log-std min"), "the Log-std min field takes the keyboard a last time");
+    imgui.Type(view, "3");
+    imgui.Press(view, ImGuiKey_Enter);
+    Check(RealOf(view, policy, "log_std_min") == 3.0 && !view.LastValidation().valid
+            && view.LastValidation().node == policy,
+        "a minimum above the maximum is shown with its error on the head: " + view.LastValidation().message);
 }
 
 void KeyboardUndoRedo(HeadlessImGui& imgui, schema::TaskSchema const& task)
@@ -578,6 +850,9 @@ int main()
         DrawsGridConvolution(imgui, blue);
         TypesConvolutionCounts(imgui, blue);
         TypesTheGridOfAConvolution(imgui, blue);
+        DrawsNumberSettings(imgui, blue);
+        TypesLayerCounts(imgui, blue);
+        TypesRealSettings(imgui, blue);
         KeyboardUndoRedo(imgui, blue);
         Saves(imgui, blue);
 #ifdef PPOKIT_TEST_COMPONENTS
