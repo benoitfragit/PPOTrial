@@ -159,6 +159,14 @@ struct GateResult final
     bool passed = false;
 };
 
+/** @brief The stage of a common curriculum a campaign was played at. */
+struct CurriculumStage final
+{
+    /** @brief Position of the stage in the plan, from 0. */
+    std::size_t index = 0;
+    std::string name;
+};
+
 /** @brief All episodes of a suite, their aggregate metrics and the gate verdicts. */
 struct EvaluationReport final
 {
@@ -177,6 +185,12 @@ struct EvaluationReport final
     /** @brief SHA-256 of the actor opened for this campaign. Required for a BEST promotion. */
     std::string policySha256;
 
+    /**
+     * @brief The curriculum stage the campaign was played at; nothing when no common
+     *        curriculum ran (and in reports written before the stage was recorded).
+     */
+    std::optional<CurriculumStage> curriculum;
+
     /** @brief True when every gate passed (and vacuously true without gates). */
     bool Passed() const noexcept;
     /** @brief Passed, and every condition of the goal holds. */
@@ -193,6 +207,13 @@ void Summarize(EvaluationSuite const& suite, EvaluationReport& report);
 /**
  * @brief Whether `candidate` ranks above `incumbent` by the suite's "best" criteria: the
  *        first criterion whose values differ decides; a NaN value loses to any number.
+ * @details Under a common curriculum the stage comes before every criterion: each promotion
+ * changes what a campaign plays (a harder stage scores lower), so the metrics of two stages
+ * do not compare. A campaign played at a later stage ranks above one played at an earlier
+ * stage, never the reverse, and the criteria only decide within a stage. A candidate played
+ * at a stage also ranks above an incumbent that records none (a BEST from before the
+ * curriculum ran): the curriculum takes it over. A candidate that records no stage (no
+ * curriculum runs) is ranked by the criteria alone.
  * @return False when every criterion is equal, or when the suite has no ranking.
  */
 bool RanksAbove(EvaluationReport const& candidate, EvaluationReport const& incumbent,

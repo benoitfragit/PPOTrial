@@ -254,6 +254,32 @@ void EpisodeMetrics()
     Check(ppokit::eval::RanksAbove(good, none, suite.best) && !ppokit::eval::RanksAbove(none, good, suite.best),
         "a NaN value loses");
 
+    // Under a common curriculum the stage comes before the criteria.
+    auto const stage = [&suite](std::size_t index, std::size_t stopped, double stop) {
+        auto report = Campaign(suite, stopped, stop);
+        report.curriculum = ppokit::eval::CurriculumStage{index, "stage-" + std::to_string(index)};
+        return report;
+    };
+    Check(ppokit::eval::RanksAbove(stage(2, 3, 500.0), stage(1, 4, 100.0), suite.best)
+            && !ppokit::eval::RanksAbove(stage(1, 4, 100.0), stage(2, 3, 500.0), suite.best),
+        "a later curriculum stage ranks above an earlier one whatever the metrics, never the reverse");
+    Check(ppokit::eval::RanksAbove(stage(1, 4, 500.0), stage(1, 3, 400.0), suite.best)
+            && !ppokit::eval::RanksAbove(stage(1, 3, 400.0), stage(1, 3, 400.0), suite.best),
+        "within a stage the criteria decide");
+    Check(ppokit::eval::RanksAbove(stage(0, 3, 500.0), Campaign(suite, 4, 100.0), suite.best),
+        "a campaign of the curriculum takes over a BEST that records no stage");
+    Check(!ppokit::eval::RanksAbove(good, stage(1, 4, 100.0), suite.best)
+            && ppokit::eval::RanksAbove(Campaign(suite, 4, 50.0), stage(1, 4, 100.0), suite.best),
+        "a campaign played outside the curriculum is ranked by the criteria alone");
+    Check(!ppokit::eval::RanksAbove(stage(2, 4, 100.0), stage(1, 3, 500.0), {}),
+        "a suite without ranking keeps no BEST, with or without a curriculum");
+    auto const staged = ppokit::eval::ReportFromJson(stage(4, 3, 400.0).ToJson(), "best.json");
+    Check(staged.curriculum && staged.curriculum->index == 4 && staged.curriculum->name == "stage-4",
+        "a report keeps the curriculum stage it was played at");
+    Check(!ppokit::eval::ReportFromJson(good.ToJson(), "best.json").curriculum
+            && good.ToJson().find("curriculum") == std::string::npos,
+        "a report played outside a curriculum records none");
+
     auto const restored = ppokit::eval::ReportFromJson(good.ToJson(), "best.json");
     Check(restored.Metric("stopped.rate") == 0.75 && restored.Metric("stop_m.mean") == 400.0 && restored.Passed()
             && restored.GoalReached() && restored.goal.size() == 1,

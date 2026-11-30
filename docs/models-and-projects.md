@@ -35,6 +35,20 @@ Règles communes, appliquées par `ppokit-run` pour le Studio, la CLI et la CI :
   ensemble, sous les mêmes noms de fichiers (`eval/best_store.hpp`).
 - L'**inférence** joue le BEST s'il existe, sinon le LATEST.
 - Un projet garde **un seul BEST** : une seule suite de `eval/` déclare `"best"`.
+- Avec un **curriculum commun** (BlueAgent : gates 1v0 … 4v4), le BEST **suit la gate** en
+  cours d'apprentissage. Chaque promotion du curriculum change ce que joue une campagne
+  (une gate plus difficile donne un score plus bas) : les métriques de deux gates ne se
+  comparent pas. Une campagne jouée à une gate ultérieure remplace donc le BEST d'une gate
+  antérieure, jamais l'inverse, et les critères `"best"` de la suite ne départagent qu'à
+  l'intérieur d'une gate. Le rapport du manifeste nomme la gate (`"curriculum"`).
+- Le BEST de **chaque gate franchie** est conservé entier (politique, checkpoint
+  d'entraînement, manifeste) dans `best/stages/<gate>/`, comme les champions par gate de
+  l'ancien master. `best/` reste, sous ses noms fixes, le BEST de la gate la plus avancée :
+  c'est lui que jouent l'inférence et les agents des autres projets. Un départ de zéro
+  (`--fresh`) archive `best/stages/` avec le reste du run.
+- Un BEST sans gate enregistrée (antérieur au curriculum) est repris par la première
+  campagne du curriculum, et n'est pas conservé dans `best/stages/`. Une campagne jouée
+  sans curriculum est classée par les seuls critères de la suite.
 - Pour revenir au BEST, recopier `best/training.ppokit` et `best/policy.ppokit` sur le
   LATEST (ou `git checkout` du dossier `latest/`).
 - Un entraînement publie aussi, à côté du LATEST, `generation.json` et `environment_state/`

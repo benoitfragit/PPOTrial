@@ -2,6 +2,33 @@
 
 Mise à jour : 29 novembre 2026, branche `design/ppokit-framework`, PR #105.
 
+## Le BEST suit la gate du curriculum, un BEST conservé par gate (30 novembre)
+
+Constat sur le run CI BlueAgent `46305806907` (1v0 → 4v4 depuis zéro, 4 h, 1878 updates,
+gates 1v0, 2v0, 1v1 et 2v1 franchies) : le dernier « new BEST » datait de l'update 130. La
+suite classe par `score.mean`, le score de 1v0 (97,66) n'est plus jamais atteint aux gates
+suivantes : le BEST restait une politique 1v0 alors que le LATEST apprenait 2v2. Sur
+l'ancien master, il y avait un champion par gate (`champion_checkpoints.py`).
+
+- `eval::EvaluationReport::curriculum` : la gate (position dans le plan, nom) où la
+  campagne a été jouée, écrite dans le rapport (`"curriculum"`) donc dans le manifeste du
+  BEST. Absente sans curriculum : les rapports existants sont inchangés à l'octet.
+- `eval::RanksAbove` : la gate passe avant les critères `"best"`. Gate ultérieure : au-dessus ;
+  gate antérieure : jamais ; même gate : les critères. Un candidat du curriculum reprend un
+  BEST sans gate ; un candidat sans gate est classé par les critères seuls.
+- `eval::OfferBest` : quand le BEST change de gate, le BEST de la gate quittée est d'abord
+  copié entier et vérifié dans `best/stages/<gate>/` (`StageBestDirectory`, `ReadStageBest`).
+  Si la copie échoue, le BEST n'est pas remplacé. `BestRunFiles` rend ce dossier : `--fresh`
+  l'archive.
+- Tests : `PPOKitEvaluationTests` (règles de classement), `PPOKitBestStoreTests`
+  (`BestOfEachStage`), `PPOKitRunTests` (`BestFollowsTheCurriculumStage` : entraînement réel
+  sur deux gates, BEST imbattable de la première gate remplacé à la seconde, conservé dans
+  `best/stages/first`, archivé par `--fresh`).
+- Non fait : pas d'option `ppokit-run play --stage` ; un BEST de gate se joue par
+  `--policy checkpoints/.../best/stages/<gate>/policy.ppokit`. L'artefact du run
+  `46305806907` contient encore le BEST 1v0 sans gate : à la reprise, la première campagne
+  du curriculum le remplace.
+
 ## LATEST et BEST versionnés, comme sur master (29 novembre, HEAD initial `d62eaa8`)
 
 Demande : revenir au rangement de master, étendu aux cinq projets. Un projet versionne deux

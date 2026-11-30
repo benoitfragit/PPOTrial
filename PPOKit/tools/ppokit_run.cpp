@@ -1173,6 +1173,8 @@ CampaignOutcome RunDueCampaigns(RunSetup const& setup, Options const& options, s
         auto report = RunCampaign(setup, suite, *actor, observers, generation->state,
             *generation->rewardWeights, control, nullptr, evaluationContext ? &*evaluationContext : nullptr);
         report.policySha256 = generation->policyDigest;
+        // The campaign was played at the stage being learned: the BEST ranks by stage first.
+        if (curriculum) report.curriculum = eval::CurriculumStage{curriculum->Stage(), curriculum->StageName()};
         // The BEST keeps the training checkpoint published with the policy: networks and optimizers.
         eval::BestCandidate const candidate{file, setup.project.LatestCheckpoint(), generation->trainingDigest};
         bool const promoted = !suite.best.empty()
