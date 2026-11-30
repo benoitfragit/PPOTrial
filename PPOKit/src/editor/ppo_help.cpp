@@ -86,7 +86,7 @@ std::vector<HelpEntry> const& PpoParameterHelp()
             "8 to 32 (default 16): about the number of steps the policy must remember.",
             "Longer sequences learn longer memories, but there are fewer of them per minibatch (minibatch / "
             "sequence_length, at least one), so each step is noisier; 1 trains the memory one step at a time, "
-            "without looking back."},
+            "without looking back. For a team it cannot exceed the minibatch."},
         {"seed", "Seed",
             "Fixes weights, sampling and shuffling: two runs with the same seed and settings are identical.",
             "Any integer.",

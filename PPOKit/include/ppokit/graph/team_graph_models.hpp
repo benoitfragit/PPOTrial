@@ -21,6 +21,13 @@
  * (ppokit/graph/graph.hpp), so the batches change the speed and nothing else. The graphs
  * keep the state of one batch: a training backward runs each batch forward again before
  * differentiating it. Not thread-safe.
+ *
+ * An actor with a memory (a gru block, ActorStateSize() above zero) is run from states the
+ * caller holds, one per row: ActorMeansFromStates and ActorMeansAndFeaturesFromStates for the
+ * steps of a collection or of a policy (every row starts from its state and the states after
+ * the step are returned), ActorForwardSequences for training (the rows of a sequence continue
+ * one another and the gradient goes back in time inside it; a batch then holds whole
+ * sequences, see ReserveSequences). An actor without memory takes none of these paths.
  */
 #pragma once
 
@@ -163,6 +170,83 @@ public:
     {
         Remember(actorRows_, observations, rows);
         ActorMeans(observations, rows, means);
+    }
+
+    /** @brief Values of the state an actor with memory carries from a step to the next (0: no memory). */
+    std::size_t ActorStateSize() const noexcept { return actor_.StateSize(); }
+
+    /**
+     * @brief Actors with memory: storage for training batches of whole sequences of up to
+     *        `length` rows (ActorForwardSequences). Call it once, before the first pass.
+     * @throws std::invalid_argument for an empty sequence.
+     */
+    void ReserveSequences(std::size_t length)
+    {
+        if (length == 0)
+        {
+            throw std::invalid_argument("PPOKit team models: a sequence holds at least one step");
+        }
+        sequenceRows_ = std::max(BatchRows, length);
+        actor_.Reserve(sequenceRows_);
+        actorInputs_.Reserve(sequenceRows_);
+        batchRows_.assign(sequenceRows_, nullptr);
+        batchSlots_.assign(sequenceRows_, 0);
+        batchStates_.assign(sequenceRows_, nullptr);
+        for (std::size_t head = 0; head < headWidths_.size(); ++head)
+        {
+            batchHeadGradients_[head].assign(sequenceRows_ * headWidths_[head], 0.F);
+            headGradients_[head] = batchHeadGradients_[head].data();
+        }
+    }
+
+    /**
+     * @brief ActorMeans of an actor with memory: each non-null row starts from its state.
+     * @param states One pointer per row: the ActorStateSize() values the row starts from
+     *        (ignored for a null row).
+     * @param nextStates Receives the state after the step of each non-null row, row after row
+     *        (`rows * ActorStateSize()` values; the rows of null observations are left as they are).
+     */
+    void ActorMeansFromStates(float const* const* observations, float const* const* states, std::size_t rows,
+        float* means, float* nextStates)
+    {
+        RunActorFromStates(observations, states, rows, means, nextStates, nullptr, 0, nullptr);
+    }
+
+    /**
+     * @brief ActorMeansFromStates, also copying the output of actor node `node` (a vector of
+     *        `width` values) of each row into `features`, row after row; a null row gives zeros.
+     */
+    void ActorMeansAndFeaturesFromStates(float const* const* observations, float const* const* states,
+        std::size_t rows, float* means, float* nextStates, NodeId node, std::size_t width, float* features)
+    {
+        RunActorFromStates(observations, states, rows, means, nextStates, &node, width, features);
+        ZeroNullRows(observations, rows, features, width);
+    }
+
+    /**
+     * @brief Training forward of an actor with memory on sequences: the rows in time order,
+     *        one sequence after the other, then the padding (null observations).
+     * @param states One pointer per row: a row with a state starts a sequence from it (taken
+     *        as a constant), a row with a null state continues the row before it.
+     * @throws std::invalid_argument when the first row has no state, a sequence is longer
+     *         than ReserveSequences allowed, or a row follows the padding.
+     */
+    void ActorForwardSequences(float const* const* observations, float const* const* states, std::size_t rows,
+        float* means)
+    {
+        RequireSequences(observations, states, rows);
+        Remember(actorRows_, observations, rows);
+        Remember(actorStates_, states, rows);
+        std::size_t next = 0;
+        while (next < rows)
+        {
+            std::size_t const batch = ForwardSequenceBatch(next);
+            for (std::size_t row = 0; row < batch; ++row)
+            {
+                CopyActorOutputs(row, means + batchSlots_[row] * outputSize_);
+            }
+        }
+        ZeroNullRows(observations, rows, means, outputSize_);
     }
 
     /**
@@ -319,6 +403,7 @@ private:
         criticInputs_.Reserve(BatchRows);
         batchRows_.assign(BatchRows, nullptr);
         batchSlots_.assign(BatchRows, 0);
+        batchStates_.assign(BatchRows, nullptr);
         batchValueGradients_.assign(BatchRows, 0.F);
         batchHeadGradients_.resize(headWidths_.size());
         headGradients_.assign(headWidths_.size(), nullptr);
@@ -381,10 +466,14 @@ private:
     /** @brief Runs each batch of the remembered actor rows again, then backward with the gradients of its heads. */
     void BackpropagateActor(float const* gradients)
     {
+        // The rows remembered by ActorForwardSequences run again as whole sequences.
+        bool const sequences = !actorStates_.empty();
         std::size_t next = 0;
         while (next < actorRows_.size())
         {
-            std::size_t const batch = ForwardBatch(actor_, actorInputs_, actorRows_.data(), actorRows_.size(), next);
+            std::size_t const batch = sequences
+                ? ForwardSequenceBatch(next)
+                : ForwardBatch(actor_, actorInputs_, actorRows_.data(), actorRows_.size(), next);
             if (batch == 0)
             {
                 continue;
@@ -405,6 +494,116 @@ private:
             }
             actor_.Backward(headGradients_.data(), headGradients_.size());
         }
+    }
+
+    /**
+     * @brief The steps of an actor with memory: batches of non-null rows, each row from its
+     *        state; means, states after the step and, with `node`, the output of that node.
+     */
+    void RunActorFromStates(float const* const* observations, float const* const* states, std::size_t rows,
+        float* means, float* nextStates, NodeId const* node, std::size_t width, float* features)
+    {
+        std::size_t const stateSize = actor_.StateSize();
+        std::size_t next = 0;
+        while (next < rows)
+        {
+            std::size_t batch = 0;
+            for (; next < rows && batch < BatchRows; ++next)
+            {
+                if (observations[next] != nullptr)
+                {
+                    batchRows_[batch] = observations[next];
+                    batchStates_[batch] = states[next];
+                    batchSlots_[batch] = next;
+                    ++batch;
+                }
+            }
+            if (batch == 0)
+            {
+                continue;
+            }
+            actor_.BindStates(batchStates_.data());
+            actor_.Forward(actorInputs_.BindRows(batchRows_.data(), batch), batch);
+            float const* const captured = node == nullptr ? nullptr : actor_.OutputOf(*node).values;
+            for (std::size_t row = 0; row < batch; ++row)
+            {
+                std::size_t const slot = batchSlots_[row];
+                CopyActorOutputs(row, means + slot * outputSize_);
+                actor_.ReadStates(row, nextStates + slot * stateSize);
+                if (captured != nullptr)
+                {
+                    std::copy(captured + row * width, captured + (row + 1) * width, features + slot * width);
+                }
+            }
+        }
+        ZeroNullRows(observations, rows, means, outputSize_);
+    }
+
+    /** @brief Checks the rows of ActorForwardSequences: sequences that fit a batch, then only padding. */
+    void RequireSequences(float const* const* observations, float const* const* states, std::size_t rows) const
+    {
+        if (sequenceRows_ == 0)
+        {
+            throw std::invalid_argument("PPOKit team models: sequences need ReserveSequences first");
+        }
+        std::size_t length = 0;
+        bool padding = false;
+        for (std::size_t row = 0; row < rows; ++row)
+        {
+            if (observations[row] == nullptr)
+            {
+                padding = true;
+                continue;
+            }
+            length = states[row] != nullptr ? 1 : length + 1;
+            if (padding || (row == 0 && states[row] == nullptr) || length > sequenceRows_)
+            {
+                throw std::invalid_argument("PPOKit team models: the rows of an actor with memory are whole "
+                                            "sequences of at most " + std::to_string(sequenceRows_)
+                    + " steps, each starting from a state, followed by the padding");
+            }
+        }
+    }
+
+    /**
+     * @brief Forward pass of the next batch of the remembered sequences: whole sequences from
+     *        row `next` on, as many as fit; the padding ends the rows.
+     * @param next First row to read; moved past the rows of this batch (past the padding when
+     *        no sequence is left).
+     * @return The rows of the batch; batchSlots_ tells which remembered row each one is.
+     */
+    std::size_t ForwardSequenceBatch(std::size_t& next)
+    {
+        std::size_t const count = actorRows_.size();
+        std::size_t batch = 0;
+        while (next < count && actorRows_[next] != nullptr)
+        {
+            std::size_t last = next + 1;
+            while (last < count && actorRows_[last] != nullptr && actorStates_[last] == nullptr)
+            {
+                ++last;
+            }
+            if (batch + (last - next) > sequenceRows_)
+            {
+                break;
+            }
+            for (; next < last; ++next)
+            {
+                batchRows_[batch] = actorRows_[next];
+                batchStates_[batch] = actorStates_[next];
+                batchSlots_[batch] = next;
+                ++batch;
+            }
+        }
+        if (batch == 0)
+        {
+            // Only the padding is left (RequireSequences checked that every sequence fits).
+            next = count;
+            return 0;
+        }
+        actor_.BindStates(batchStates_.data());
+        actor_.Forward(actorInputs_.BindRows(batchRows_.data(), batch), batch);
+        return batch;
     }
 
     /** @brief Runs each batch of the remembered critic rows again, then backward with its value gradients. */
@@ -465,6 +664,12 @@ private:
     Adam::UpdateBackup criticBackup_;
     std::vector<float const*> actorRows_;
     std::vector<float const*> criticRows_;
+    /** @brief Actor with memory: the state each remembered row starts from (null: it continues the row before). */
+    std::vector<float const*> actorStates_;
+    /** @brief Actor with memory: the state of each row of the batch in the graph. */
+    std::vector<float const*> batchStates_;
+    /** @brief Rows of a batch of sequences (ReserveSequences); 0 without sequences. */
+    std::size_t sequenceRows_ = 0;
     GraphProbes* actorProbes_ = nullptr;
     GraphProbes* criticProbes_ = nullptr;
 };

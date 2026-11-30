@@ -199,7 +199,8 @@ struct PpokitLearner final
 struct PpokitTeamPolicy final
 {
     explicit PpokitTeamPolicy(ProjectNetworks networks)
-        : project(std::move(networks)), learner(project.task, project.graphs, project.settings, 1)
+        : project(std::move(networks)),
+          learner(project.task, project.graphs, project.settings, 1, 1, project.sequenceLength)
     {
     }
 
@@ -212,7 +213,8 @@ struct PpokitTeamLearner final
 {
     explicit PpokitTeamLearner(ProjectNetworks networks)
         : project(std::move(networks)),
-          learner(project.task, project.graphs, project.settings, project.rolloutSteps, project.environments),
+          learner(project.task, project.graphs, project.settings, project.rolloutSteps, project.environments,
+              project.sequenceLength),
           ends(project.environments)
     {
         if (project.probeEvery != 0)
@@ -518,10 +520,9 @@ PPOKIT_NETWORK_EXPORT int ppokit_team_policy_act(PpokitTeamPolicy* policy, float
     return Guarded(policy->error, [&] { policy->learner.Act(observations, available, actions, true); });
 }
 
-PPOKIT_NETWORK_EXPORT int ppokit_team_policy_reset(PpokitTeamPolicy*)
+PPOKIT_NETWORK_EXPORT int ppokit_team_policy_reset(PpokitTeamPolicy* policy)
 {
-    // The networks of a team keep no memory (a gru block is refused for a team): nothing to forget.
-    return 0;
+    return Guarded(policy->error, [&] { policy->learner.StartEpisodes(); });
 }
 
 PPOKIT_NETWORK_EXPORT char const* ppokit_team_policy_error(PpokitTeamPolicy const* policy)

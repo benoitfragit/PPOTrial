@@ -133,7 +133,7 @@ Le convertisseur typé de **Serialization/training_settings.cpp** reconstruit le
 
 Sous `ppokit-run`, la section `ppo` de `training.json` du projet accepte aussi `environments` (1 par défaut) : le nombre de copies de l'environnement qui collectent ensemble un rollout. `rollout_steps` reste le nombre de pas d'une mise à jour et doit se partager également entre elles. Le nombre de threads qui les font avancer est un réglage de lancement (`ppokit-run train --threads auto|N`, « Collection threads » dans le Studio) qui ne change pas le résultat. Les projets du dépôt gardent `environments` à 1. Voir `PPOKit/README.md`, « Régler PPO ».
 
-`sequence_length` (16 par défaut) ne sert qu'aux réseaux qui ont une mémoire (un bloc `gru` dans `network.json`) : c'est le nombre de pas consécutifs d'un épisode à travers lesquels la mémoire apprend. Le rollout est coupé en séquences de cette longueur et un minibatch est fait de séquences entières (`minibatch / sequence_length`, une au moins). Un réseau sans mémoire l'ignore. Voir `docs/architecture/ppokit-graph-blocks.md`, « Mémoire ».
+`sequence_length` (16 par défaut) ne sert qu'aux réseaux qui ont une mémoire (un bloc `gru` dans `network.json`) : c'est le nombre de pas consécutifs d'un épisode à travers lesquels la mémoire apprend. Le rollout est coupé en séquences de cette longueur et un minibatch est fait de séquences entières (`minibatch / sequence_length`, une au moins). Un réseau sans mémoire l'ignore. En équipe (MAPPO), la mémoire se met dans l'acteur (un état par agent) et `sequence_length` ne dépasse pas `minibatch`. Voir `docs/architecture/ppokit-graph-blocks.md`, « Mémoire ».
 
 ### Patrouille bleue MAPPO/RLTools
 

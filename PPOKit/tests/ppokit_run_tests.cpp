@@ -1781,6 +1781,70 @@ void TeamOnSeveralEnvironments(fs::path const& root)
 }
 
 /**
+ * @brief The team_line project whose actor block "embed", the one the centralized critic is
+ *        built from, is a memory (gru block), trained through sequences of 4 steps.
+ */
+fs::path MakeTeamMemoryProject(fs::path const& folder, std::size_t environments)
+{
+    fs::path const project = MakeTeamGraphProject(folder, environments);
+    Json network = ReadJson(project / "network.json");
+    network["actor"]["nodes"]["embed"] = Json{{"type", "gru"}, {"width", 4}};
+    WriteJson(project / "network.json", network);
+    Json training = ReadJson(project / "training.json");
+    training["ppo"]["sequence_length"] = 4;
+    WriteJson(project / "training.json", training);
+    return project;
+}
+
+/**
+ * @brief A team whose actor remembers, through ppokit-run: every agent of every environment
+ *        keeps its memory and the threads change nothing; the training resumes; the saved
+ *        policy plays, its memory cleared at each episode; stages that change the team start
+ *        from cleared memories; a memory in the critic is refused with its reason.
+ */
+void TeamMemoryOnSeveralEnvironments(fs::path const& root)
+{
+    fs::path const oneThread = MakeTeamMemoryProject(root / "team-memory-1-thread", 2);
+    fs::path const threads = MakeTeamMemoryProject(root / "team-memory-2-threads", 2);
+    Outcome const first = Run("train --updates 4 --fresh --threads 1 --project \"" + oneThread.string() + "\"");
+    Outcome const second = Run("train --updates 4 --fresh --threads 2 --project \"" + threads.string() + "\"");
+    Check(first.code == 0 && second.code == 0 && Contains(first.output, "update 4/4"),
+        "a team with memory trains on two environments: " + first.output + second.output);
+    if (first.code != 0 || second.code != 0) return;
+    Check(SameRun(oneThread, threads), "a team with memory: the number of threads changes no weight, state or journal value");
+
+    Outcome const resumed = Run("train --resume --updates 2 --threads 1 --project \"" + oneThread.string() + "\"");
+    Outcome const alsoResumed = Run("train --resume --updates 2 --threads 2 --project \"" + threads.string() + "\"");
+    Check(resumed.code == 0 && Contains(resumed.output, "update 6/6") && alsoResumed.code == 0
+            && SameRun(oneThread, threads),
+        "a team training with memory resumes, the same on one thread and on two: " + resumed.output);
+    std::string const at = " --project \"" + oneThread.string() + "\"";
+    Outcome const played = Run("play --episodes 3" + at);
+    Outcome const again = Run("play --episodes 3" + at);
+    Check(played.code == 0 && Contains(played.output, "episode 3:") && played.output == again.output,
+        "a team policy with memory plays its episodes, the same each time: " + played.output);
+
+    // Two agents, then one, then three: every stage opens its episodes from cleared memories.
+    fs::path const budgeted = MakeTeamMemoryProject(root / "team-memory-curriculum", 2);
+    Json const budget{{"source", "updates"}, {"updates", 2}};
+    WriteCurriculum(budgeted, Json::array({TeamStage("pair", 2, budget), TeamStage("solo", 1, budget),
+        TeamStage("trio", 3, budget)}));
+    Outcome const byBudget = Run("train --until-curriculum --fresh --threads 2 --project \"" + budgeted.string() + "\"");
+    Check(byBudget.code == 0 && Contains(byBudget.output, "Active stage 'trio'")
+            && Contains(byBudget.output, "curriculum ended the training at update 6"),
+        "a team with memory trains across stages of other team sizes: " + byBudget.output);
+
+    fs::path const critic = MakeTeamMemoryProject(root / "team-memory-critic", 1);
+    Json network = ReadJson(critic / "network.json");
+    network["critic"]["nodes"]["trunk"] = Json{{"type", "gru"}, {"width", 16}};
+    WriteJson(critic / "network.json", network);
+    Outcome const refused = Run("train --updates 1 --fresh --project \"" + critic.string() + "\"");
+    Check(refused.code != 0 && Contains(refused.output, "the critic of a team keeps no memory")
+            && !fs::exists(critic / "checkpoints" / "latest.ppokit"),
+        "a memory in the critic of a team is refused with its reason: " + refused.output);
+}
+
+/**
  * @brief The reach project with a memory (gru block) after the trunk of the actor and of the
  *        critic, trained through sequences of 8 steps on `environments` environments.
  */
@@ -1993,6 +2057,7 @@ int main()
         SeveralEnvironmentsStop(root);
         TeamOnSeveralEnvironments(root);
         MemoryOnSeveralEnvironments(root);
+        TeamMemoryOnSeveralEnvironments(root);
         SeparateManifestRuns(root);
 
         fs::remove(project / "project.json");
