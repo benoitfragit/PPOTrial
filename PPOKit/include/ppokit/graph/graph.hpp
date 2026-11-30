@@ -113,6 +113,17 @@ public:
     /** @brief Backward of the last Forward, which ran the same `rows`. */
     virtual void Backward(float const* outputGradient, float* const* inputGradients, std::size_t rows) = 0;
 
+    /**
+     * @brief Values of the state a recurrent node carries from a step to the next (its
+     *        memory); 0 for the other nodes, which compute a row from that row alone.
+     */
+    virtual std::size_t StateSize() const noexcept { return 0; }
+    /**
+     * @brief Recurrent nodes: the states the rows of the following passes start from (see
+     *        Graph::BindStates); `offset` is the place of this node's state in them.
+     */
+    virtual void BindStates(float const* const* /*states*/, std::size_t /*offset*/) noexcept {}
+
     /** @brief Random initial parameters; nodes without parameters do nothing. */
     virtual void Initialize(std::mt19937& /*rng*/) {}
     /** @brief Appends the parameter tensors of this node, in a stable order. */
@@ -751,6 +762,53 @@ private:
     Conv2d conv_;
 };
 
+/**
+ * @brief Recurrent memory (GRU): its output is its state, which the next step starts from.
+ * @details The state belongs to whoever runs the graph (a learner, a policy): it binds the
+ * state each row starts from (Graph::BindStates) and reads the next one (Graph::ReadStates).
+ * Without bound states every row starts from the zero state.
+ */
+class GruNode final : public Node
+{
+public:
+    GruNode(std::size_t inputs, std::size_t width) : gru_(inputs, width) {}
+
+    char const* Type() const noexcept override { return "gru"; }
+    std::vector<std::string> InputPorts() const override { return {"in"}; }
+    std::vector<Shape> InputShapes() const override { return {Shape::Vector(gru_.Inputs())}; }
+    Shape OutputShape() const override { return Shape::Vector(gru_.Width()); }
+    std::size_t StateSize() const noexcept override { return gru_.Width(); }
+    void BindStates(float const* const* states, std::size_t offset) noexcept override
+    {
+        states_ = states;
+        stateOffset_ = offset;
+    }
+
+    void Reserve(std::size_t rows) override { gru_.Reserve(rows); }
+    Signal Forward(Signal const* inputs, std::size_t rows) override
+    {
+        return {gru_.Forward(inputs[0].values, states_, stateOffset_, rows).data(), nullptr};
+    }
+    void Backward(float const* outputGradient, float* const* inputGradients, std::size_t rows) override
+    {
+        detail::Accumulate(inputGradients[0], gru_.Backward(outputGradient), rows * gru_.Inputs());
+    }
+    void Initialize(std::mt19937& rng) override { gru_.Initialize(rng); }
+    void CollectParameters(std::vector<Parameter*>& parameters) override
+    {
+        parameters.push_back(&gru_.InputWeights());
+        parameters.push_back(&gru_.StateWeights());
+        parameters.push_back(&gru_.InputBiases());
+        parameters.push_back(&gru_.StateBiases());
+    }
+
+private:
+    Gru gru_;
+    /** @brief States bound by Graph::BindStates (null: zero states) and the place of this node's in them. */
+    float const* const* states_ = nullptr;
+    std::size_t stateOffset_ = 0;
+};
+
 /** @brief Kind of distribution produced by a head node. */
 enum class HeadKind : std::uint8_t
 {
@@ -1047,6 +1105,43 @@ public:
         }
     }
 
+    /**
+     * @brief Values of the states of the recurrent nodes, one after the other in node order;
+     *        0 for a graph without memory, which computes each row from that row alone.
+     */
+    std::size_t StateSize() const noexcept { return stateSize_; }
+
+    /**
+     * @brief The states the rows of the following passes start from (graphs with memory).
+     * @param states One pointer per row of a pass, valid until the Backward of that pass: a
+     *        row with a pointer starts from the StateSize() values it leads to, taken as
+     *        constants; a row with a null pointer continues the row before it (the next
+     *        step of the same sequence), and Backward then goes back through that row too.
+     *        Null: every row starts from the zero states.
+     */
+    void BindStates(float const* const* states) noexcept
+    {
+        std::size_t offset = 0;
+        for (NodeId const node : recurrent_)
+        {
+            nodes_[node].node->BindStates(states, offset);
+            offset += nodes_[node].node->StateSize();
+        }
+    }
+
+    /**
+     * @brief The states after row `row` of the last Forward: StateSize() values, the states a
+     *        following step of that row starts from.
+     */
+    void ReadStates(std::size_t row, float* states) const noexcept
+    {
+        for (NodeId const node : recurrent_)
+        {
+            std::size_t const size = nodes_[node].outputSize;
+            states = std::copy_n(nodes_[node].output.values + row * size, size, states);
+        }
+    }
+
     /** @brief Largest number of rows of a pass (Reserve). */
     std::size_t ReservedRows() const noexcept { return reservedRows_; }
     /** @brief Rows of the last Forward. */
@@ -1241,6 +1336,11 @@ private:
         {
             added.inputGradients.push_back(nodes_[source].outputGradient.data());
         }
+        if (added.node->StateSize() != 0)
+        {
+            recurrent_.push_back(nodes_.size() - 1);
+            stateSize_ += added.node->StateSize();
+        }
         return nodes_.size() - 1;
     }
 
@@ -1271,6 +1371,9 @@ private:
     std::vector<Parameter*> zeroedParameters_;
     std::vector<InputNode*> inputs_;
     std::vector<NodeId> outputs_;
+    /** @brief The nodes with a state, in node order, and the size of their states together. */
+    std::vector<NodeId> recurrent_;
+    std::size_t stateSize_ = 0;
 };
 
 } // namespace ppokit::graph

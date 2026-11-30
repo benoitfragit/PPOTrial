@@ -98,6 +98,13 @@ std::vector<BlockInfo> MakeCatalog()
             "in azimuth).",
             Json{{"channels", 1}, {"height", 3}, {"width", 3}, {"filters", 8}, {"kernel", 3}, {"stride", 1},
                 {"padding", "zero"}, {"activation", "tanh"}}},
+        {BlockType::Gru, "GRU (memory)",
+            "Recurrent memory: its output depends on the earlier steps of the episode, not only on the current "
+            "input. Use it when one observation does not tell the whole state (a target that leaves the sensors, "
+            "a speed to infer from positions); with complete observations a Dense is cheaper and learns faster. "
+            "Width is the size of the memory. The memory is cleared at the start of every episode; the training "
+            "setting sequence_length is how many consecutive steps it learns through.",
+            Json{{"width", 32}}},
         {BlockType::GaussianHead, "Gaussian head",
             "Means of the Gaussian actions of task.json; the log-std is a learned parameter, or a clamped "
             "dense layer of the same input (state).",
@@ -242,7 +249,8 @@ std::map<std::string, graph::Shape> Shapes(schema::BlockNetworkSpec const& netwo
 
 /**
  * @brief The outputs that have a layout, in words: "8 filters x 36 positions" for a conv1d
- *        block, "8 filters x 4 rows x 36 columns" for a conv2d block.
+ *        block, "8 filters x 4 rows x 36 columns" for a conv2d block, "memory of 32 values,
+ *        cleared at each episode" for a gru block.
  */
 std::map<std::string, std::string> Layouts(schema::BlockNetworkSpec const& network)
 {
@@ -261,6 +269,10 @@ std::map<std::string, std::string> Layouts(schema::BlockNetworkSpec const& netwo
                 convolution.stride, graph::VerticalPadding(convolution.gridPadding));
             layouts[block.name] = std::to_string(convolution.filters) + " filters x " + std::to_string(rows)
                 + " rows x " + std::to_string(block.output.width / convolution.filters / rows) + " columns";
+        }
+        if (block.type == schema::BlockType::Gru)
+        {
+            layouts[block.name] = "memory of " + std::to_string(block.width) + " values, cleared at each episode";
         }
     }
     return layouts;

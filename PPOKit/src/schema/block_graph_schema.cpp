@@ -62,6 +62,7 @@ constexpr BlockTypeEntry BlockTypes[] = {
     {"masked_pool", BlockType::MaskedPool},
     {"conv1d", BlockType::Conv1d},
     {"conv2d", BlockType::Conv2d},
+    {"gru", BlockType::Gru},
     {"gaussian_head", BlockType::GaussianHead},
     {"bernoulli_head", BlockType::BernoulliHead},
     {"categorical_head", BlockType::CategoricalHead},
@@ -210,6 +211,8 @@ std::unique_ptr<graph::Node> ConstructNode(BlockSpec const& block, std::vector<g
         return std::make_unique<graph::Conv2dNode>(inputs[0].width, block.convolution.channels,
             block.convolution.height, block.convolution.width, block.convolution.filters, block.convolution.kernel,
             block.convolution.stride, block.convolution.gridPadding, block.activation);
+    case BlockType::Gru:
+        return std::make_unique<graph::GruNode>(inputs[0].width, block.width);
     case BlockType::GaussianHead:
         return std::make_unique<graph::HeadNode>(
             graph::HeadKind::Gaussian, inputs[0].width, block.width, 0.F, block.logStd);
@@ -670,6 +673,11 @@ BlockSpec ReadBlock(std::string const& name, Json const& node, std::string const
         block.convolution = ReadConvolution(node, true, path, errors);
         block.activation = ReadActivation(node, path, errors);
         break;
+    case BlockType::Gru:
+        // The state is not a parameter of the block: the learner and the policy hold it, per episode.
+        RequireKnownKeys(node, {"type", "width"}, path, errors);
+        block.width = RequireKey(node, "width", path, errors);
+        break;
     case BlockType::GaussianHead:
         // The initial log-std of a learned one is a training setting (PpoSettings), not part of the network.
         RequireKnownKeys(node, {"type", "log_std", "log_std_min", "log_std_max", "share"}, path, errors);
@@ -919,6 +927,7 @@ bool IsTrainable(BlockSpec const& block) noexcept
     case BlockType::EntityEncoder:
     case BlockType::Conv1d:
     case BlockType::Conv2d:
+    case BlockType::Gru:
     case BlockType::GaussianHead:
     case BlockType::BernoulliHead:
     case BlockType::CategoricalHead:

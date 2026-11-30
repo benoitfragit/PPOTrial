@@ -41,6 +41,19 @@
  * actor and the critic's own parameters at the actor's learning rate; the shared blocks
  * receive the gradients of both networks. A minibatch over the KL bound steps nothing.
  *
+ * Memory (a gru block in the actor or the critic, Recurrent()): the learner holds the state
+ * of each network for every environment. A decision starts from the state the previous one
+ * left; StartEpisode clears it. The caller reports every collected step with RecordStep (the
+ * rollout index of its transition and how it ended): the learner keeps the states the step
+ * started from. An update then cuts each environment's steps into sequences of
+ * SetSequenceLength() consecutive steps, shuffles the sequences, makes each minibatch of whole
+ * sequences (about `minibatch` steps) and sends them through the graphs in time order: a
+ * sequence starts from its recorded states, taken as constants, starts again from the
+ * recorded (zero) states where an episode starts inside it, and the gradient goes back in
+ * time inside the sequence. With unchanged weights this recomputes the log-probabilities and
+ * values of the collection bit for bit. The states are not saved: a load clears them, and the
+ * host starts new episodes after it. A graph without memory takes none of these paths.
+ *
  * Checkpoints are versioned artifacts (ppokit/artifacts/artifact.hpp): SaveTraining keeps
  * everything a resume needs (the next update gives the same weights, bit for bit, as if
  * training had not stopped); SavePolicy keeps the actor. Loading refuses a checkpoint of
@@ -127,6 +140,9 @@ public:
           actorInputs_(std::move(layout.actorInputs), observationSize_),
           criticInputs_(std::move(layout.criticInputs), observationSize_), rng_(settings.seed)
     {
+        actorStateSize_ = actor_.StateSize();
+        criticStateSize_ = critic_.StateSize();
+        recurrent_ = actorStateSize_ != 0 || criticStateSize_ != 0;
         ReserveEnvironments(1);
         CheckLayout();
         TieSharedBlocks(layout.sharedBlocks);
@@ -157,6 +173,11 @@ public:
         valuedObservation_.assign(environments * observationSize_, 0.F);
         knownValue_.assign(environments, 0.0);
         valueKnown_.assign(environments, 0);
+        actorState_.assign(environments * actorStateSize_, 0.F);
+        decisionActorState_.assign(environments * actorStateSize_, 0.F);
+        criticState_.assign(environments * criticStateSize_, 0.F);
+        decisionCriticState_.assign(environments * criticStateSize_, 0.F);
+        keptCriticState_.assign(environments * criticStateSize_, 0.F);
     }
 
     /** @brief Environments whose states the learner follows (ReserveEnvironments). */
@@ -171,6 +192,11 @@ public:
     {
         // Before anything is drawn: a refused call leaves the sampling stream where it was.
         RequireEnvironment(environment);
+        if (recurrent_)
+        {
+            DecideWithMemory(observation, action, logProbability, value, environment);
+            return;
+        }
         RunActor(observation);
         LearnerRandom random(rng_);
         logProbability = distribution_.Sample(random, action);
@@ -180,10 +206,19 @@ public:
     /**
      * @brief Deterministic action: Gaussian means, 1 where a Bernoulli logit is positive, the
      *        most likely category; 0 for the inactive components.
+     * @param environment Environment the observation comes from: an actor with memory
+     *        continues from the state of that environment's previous step (StartEpisode).
      */
-    void Mean(float const* observation, float* action)
+    void Mean(float const* observation, float* action, std::size_t environment = 0)
     {
-        RunActor(observation);
+        if (actorStateSize_ != 0)
+        {
+            RunActorWithMemory(observation, environment);
+        }
+        else
+        {
+            RunActor(observation);
+        }
         distribution_.Mode(action);
     }
 
@@ -202,6 +237,10 @@ public:
     double Value(float const* observation, std::size_t environment = 0)
     {
         RequireEnvironment(environment);
+        if (criticStateSize_ != 0)
+        {
+            return PeekValue(observation, environment);
+        }
         return KeptValue(observation, environment);
     }
 
@@ -245,7 +284,7 @@ public:
         ResetProbes();
         try
         {
-            counts = TrainEpochs(buffer, statistics);
+            counts = recurrent_ ? TrainSequenceEpochs(buffer, statistics) : TrainEpochs(buffer, statistics);
         }
         catch (...)
         {
@@ -260,8 +299,98 @@ public:
         probing_ = false;
         runtime::PpoUpdateEngine::Finalize(statistics, counts);
         buffer.Clear();
+        recordedSteps_ = 0;
         statistics.updates = ++updates_;
         return statistics;
+    }
+
+    /** @brief True when the actor or the critic has a memory (a gru block): see RecordStep. */
+    bool Recurrent() const noexcept { return recurrent_; }
+
+    /** @brief Steps of a sequence after construction: enough to learn a short memory. */
+    static constexpr std::size_t DefaultSequenceLength = 16;
+
+    /**
+     * @brief Consecutive steps an update of networks with memory learns through (training.json
+     *        "sequence_length"); networks without memory do not use it.
+     * @throws std::invalid_argument for zero steps.
+     */
+    void SetSequenceLength(std::size_t steps)
+    {
+        if (steps == 0)
+        {
+            throw std::invalid_argument("PPOKit graph learner: a sequence holds at least one step");
+        }
+        sequenceLength_ = steps;
+        if (recurrent_)
+        {
+            ReserveBatch(batchRows_);
+        }
+    }
+
+    /**
+     * @brief Networks with memory: storage for the states of the `rows` steps of a rollout
+     *        (the capacity of the buffer given to Update).
+     */
+    void ReserveRollout(std::size_t rows)
+    {
+        rolloutActorStates_.assign(rows * actorStateSize_, 0.F);
+        rolloutCriticStates_.assign(rows * criticStateSize_, 0.F);
+        rolloutRows_ = rows;
+        recordedSteps_ = 0;
+    }
+
+    /**
+     * @brief Networks with memory: reports the step that followed the last Decide of
+     *        `environment`, once per collected step.
+     * @param row Index in the rollout of the transition of that step.
+     * @param end How the step ended: after the end of an episode the next decision of the
+     *        environment starts from cleared states.
+     * @throws std::out_of_range for a row beyond ReserveRollout or an unknown environment.
+     */
+    void RecordStep(std::size_t row, std::size_t environment, runtime::StepEnd end)
+    {
+        RequireEnvironment(environment);
+        if (row >= rolloutRows_)
+        {
+            throw std::out_of_range("PPOKit graph learner: step " + std::to_string(row) + " of a rollout of "
+                + std::to_string(rolloutRows_) + " (ReserveRollout)");
+        }
+        std::copy_n(decisionActorState_.data() + environment * actorStateSize_, actorStateSize_,
+            rolloutActorStates_.data() + row * actorStateSize_);
+        std::copy_n(decisionCriticState_.data() + environment * criticStateSize_, criticStateSize_,
+            rolloutCriticStates_.data() + row * criticStateSize_);
+        ++recordedSteps_;
+        if (runtime::EndsEpisode(end))
+        {
+            StartEpisode(environment);
+        }
+    }
+
+    /**
+     * @brief The next decision of `environment` starts an episode: the memory of its networks
+     *        is cleared (zero states). Nothing to do for networks without memory.
+     * @throws std::out_of_range for an unknown environment.
+     */
+    void StartEpisode(std::size_t environment)
+    {
+        RequireEnvironment(environment);
+        std::fill_n(actorState_.data() + environment * actorStateSize_, actorStateSize_, 0.F);
+        std::fill_n(criticState_.data() + environment * criticStateSize_, criticStateSize_, 0.F);
+        if (criticStateSize_ != 0)
+        {
+            // The value kept for this environment was computed from the state just cleared.
+            valueKnown_[environment] = 0;
+        }
+    }
+
+    /** @brief Every environment starts an episode (StartEpisode): after a load, or when the host resets them all. */
+    void StartEpisodes()
+    {
+        for (std::size_t environment = 0; environment < Environments(); ++environment)
+        {
+            StartEpisode(environment);
+        }
     }
 
     /**
@@ -292,6 +421,11 @@ public:
      */
     void ReserveBatch(std::size_t rows)
     {
+        if (recurrent_)
+        {
+            // A pass holds whole sequences: at least one must fit.
+            rows = std::max(rows, sequenceLength_);
+        }
         ForgetKeptValues();
         actor_.Reserve(rows);
         critic_.Reserve(rows);
@@ -304,6 +438,8 @@ public:
         bernoulliGradient_.assign(rows * distribution_.BernoulliSize(), 0.F);
         categoricalGradient_.assign(rows * distribution_.CategoricalLogits(), 0.F);
         valueGradient_.assign(rows, 0.F);
+        actorStateRows_.assign(rows, nullptr);
+        criticStateRows_.assign(rows, nullptr);
         PointOutputGradients();
     }
 
@@ -343,6 +479,7 @@ public:
     {
         ForgetKeptValues();
         Read(path, expected, true);
+        StartEpisodes();
     }
 
     /**
@@ -353,6 +490,7 @@ public:
     {
         ForgetKeptValues();
         Read(path, expected, false);
+        StartEpisodes();
     }
 
     /** @brief Updates made, including those of a loaded training state. */
@@ -565,6 +703,92 @@ private:
         BindDistribution(0, observation);
     }
 
+    /**
+     * @brief Decide of networks with memory: each network starts from the state of
+     *        `environment`, which then becomes the state after this step. The states the
+     *        decision started from are kept for RecordStep.
+     */
+    void DecideWithMemory(float const* observation, float* action, double& logProbability, double& value,
+        std::size_t environment)
+    {
+        std::copy_n(actorState_.data() + environment * actorStateSize_, actorStateSize_,
+            decisionActorState_.data() + environment * actorStateSize_);
+        std::copy_n(criticState_.data() + environment * criticStateSize_, criticStateSize_,
+            decisionCriticState_.data() + environment * criticStateSize_);
+        RunActorWithMemory(observation, environment);
+        LearnerRandom random(rng_);
+        logProbability = distribution_.Sample(random, action);
+        value = criticStateSize_ != 0 ? AdvanceCritic(observation, environment) : KeptValue(observation, environment);
+    }
+
+    /** @brief RunActor from the actor state of `environment`, which takes the state after the step. */
+    void RunActorWithMemory(float const* observation, std::size_t environment)
+    {
+        RequireEnvironment(environment);
+        float* const state = actorState_.data() + environment * actorStateSize_;
+        actorStateRows_[0] = state;
+        actor_.BindStates(actorStateRows_.data());
+        RunActor(observation);
+        actor_.ReadStates(0, state);
+    }
+
+    /**
+     * @brief Value of a critic with memory for an observation of `environment`, without
+     *        moving its state: the value a step is bootstrapped on.
+     * @details The value and the state the critic would move to are kept, as Value keeps
+     * the value of a critic without memory: the decision that follows on the same
+     * observation takes both (AdvanceCritic) instead of evaluating the critic again.
+     */
+    double PeekValue(float const* observation, std::size_t environment)
+    {
+        RequireEnvironment(environment);
+        float* const valued = &valuedObservation_[environment * observationSize_];
+        if (valueKnown_[environment] != 0
+            && std::memcmp(observation, valued, observationSize_ * sizeof(float)) == 0)
+        {
+            return knownValue_[environment];
+        }
+        criticStateRows_[0] = criticState_.data() + environment * criticStateSize_;
+        critic_.BindStates(criticStateRows_.data());
+        double const value = EvaluateCritic(observation);
+        if (keepsValue_)
+        {
+            knownValue_[environment] = value;
+            std::copy_n(observation, observationSize_, valued);
+            critic_.ReadStates(0, keptCriticState_.data() + environment * criticStateSize_);
+            valueKnown_[environment] = 1;
+        }
+        return value;
+    }
+
+    /**
+     * @brief Value of a critic with memory for the observation a decision is made on: the
+     *        critic state of `environment` moves to the state after this step.
+     */
+    double AdvanceCritic(float const* observation, std::size_t environment)
+    {
+        float* const state = criticState_.data() + environment * criticStateSize_;
+        float const* const valued = &valuedObservation_[environment * observationSize_];
+        double value = 0.0;
+        if (valueKnown_[environment] != 0
+            && std::memcmp(observation, valued, observationSize_ * sizeof(float)) == 0)
+        {
+            // PeekValue already ran this step from this state: its value and its next state.
+            value = knownValue_[environment];
+            std::copy_n(keptCriticState_.data() + environment * criticStateSize_, criticStateSize_, state);
+        }
+        else
+        {
+            criticStateRows_[0] = state;
+            critic_.BindStates(criticStateRows_.data());
+            value = EvaluateCritic(observation);
+            critic_.ReadStates(0, state);
+        }
+        // The state moved: what was kept for the state before no longer holds.
+        valueKnown_[environment] = 0;
+        return value;
+    }
+
     /** @brief Checks the head outputs of every row of the last actor forward pass. */
     void RequireFiniteActorOutputs() const
     {
@@ -645,6 +869,16 @@ private:
             AccumulateActorBatch(buffer, batchStart, batchEnd, actorSize, statistics);
             AccumulateCriticBatch(buffer, batchStart, batchEnd, size, statistics);
         }
+        return StepMinibatch(actorSamples, statistics);
+    }
+
+    /**
+     * @brief The optimizer steps of a minibatch whose gradients are accumulated.
+     * @param actorSamples Rows of the minibatch that train the actor.
+     * @return `actorSamples`.
+     */
+    std::size_t StepMinibatch(std::size_t actorSamples, core::UpdateStatistics& statistics)
+    {
         if (probing_)
         {
             ObserveProbeGradients();
@@ -760,26 +994,37 @@ private:
         }
         for (std::size_t row = 0; row < rows; ++row)
         {
-            auto const& transition = buffer[batchIndices_[row]];
-            BindDistribution(row, transition.observation.data());
-            double const logProbability = distribution_.LogProbability(transition.action.data());
-            auto const surrogate = core::EvaluateClippedSurrogate(logProbability, transition.logProbability,
-                transition.advantage, settings_.clip);
-            if (!std::isfinite(surrogate.objective))
-            {
-                throw std::runtime_error("PPOKit graph learner: non-finite PPO objective");
-            }
-            double entropy = 0;
-            distribution_.Differentiate(transition.action.data(), surrogate.logProbabilityGradient,
-                settings_.entropyCoefficient, actorSamples, entropy);
-            SendHeadGradients(row);
-            statistics.policyLoss += -surrogate.objective - settings_.entropyCoefficient * entropy;
-            statistics.entropy += entropy;
-            statistics.approximateKl += core::ApproximateKl(surrogate.logRatio);
-            minibatchSampledKl_ += core::SampledKl(surrogate.logRatio) / actorSamples;
-            statistics.clipFraction += surrogate.outsideClipRange ? 1.0 : 0.0;
+            AccumulateActorRow(buffer[batchIndices_[row]], row, actorSamples, statistics);
         }
         actor_.Backward(outputGradients_.data(), outputGradients_.size());
+    }
+
+    /**
+     * @brief The clipped surrogate of one learnable transition, computed at row `row` of the
+     *        last actor forward pass: its head gradients and its share of the statistics.
+     * @param actorSamples Learnable rows of the minibatch: the actor loss is their mean.
+     */
+    template<typename Transition>
+    void AccumulateActorRow(Transition const& transition, std::size_t row, double actorSamples,
+        core::UpdateStatistics& statistics)
+    {
+        BindDistribution(row, transition.observation.data());
+        double const logProbability = distribution_.LogProbability(transition.action.data());
+        auto const surrogate = core::EvaluateClippedSurrogate(logProbability, transition.logProbability,
+            transition.advantage, settings_.clip);
+        if (!std::isfinite(surrogate.objective))
+        {
+            throw std::runtime_error("PPOKit graph learner: non-finite PPO objective");
+        }
+        double entropy = 0;
+        distribution_.Differentiate(transition.action.data(), surrogate.logProbabilityGradient,
+            settings_.entropyCoefficient, actorSamples, entropy);
+        SendHeadGradients(row);
+        statistics.policyLoss += -surrogate.objective - settings_.entropyCoefficient * entropy;
+        statistics.entropy += entropy;
+        statistics.approximateKl += core::ApproximateKl(surrogate.logRatio);
+        minibatchSampledKl_ += core::SampledKl(surrogate.logRatio) / actorSamples;
+        statistics.clipFraction += surrogate.outsideClipRange ? 1.0 : 0.0;
     }
 
     /**
@@ -830,6 +1075,18 @@ private:
         {
             criticProbes_->ObserveForward();
         }
+        AccumulateValueErrors(buffer, values, rows, minibatchSize, statistics);
+        critic_.Backward(valueGradient_.data());
+    }
+
+    /**
+     * @brief Gradient of the squared error of the `rows` values of the last critic forward
+     *        pass to the value targets of the batch rows, averaged over the minibatch.
+     */
+    template<typename Buffer>
+    void AccumulateValueErrors(Buffer const& buffer, float const* values, std::size_t rows, double minibatchSize,
+        core::UpdateStatistics& statistics)
+    {
         // With shared blocks the value loss is weighted in the one loss; alone it has its own optimizer.
         double const weight = Joint() ? settings_.valueCoefficient : 1.0;
         for (std::size_t row = 0; row < rows; ++row)
@@ -842,6 +1099,190 @@ private:
             valueGradient_[row] = static_cast<float>(weight * 2.0 * error / minibatchSize);
             statistics.valueLoss += error * error;
         }
+    }
+
+    /** @brief Steps of the rollout `sequence` holds: the index of its first row and their number. */
+    struct SequenceRows final
+    {
+        std::size_t first = 0;
+        std::size_t steps = 0;
+    };
+
+    /**
+     * @brief Rows of sequence `sequence` of a rollout: the sequences of each stream cut its
+     *        steps every SetSequenceLength() steps (the last one may be shorter); sequence
+     *        numbers go stream after stream, then to the next stretch of time.
+     */
+    template<typename Buffer>
+    SequenceRows RowsOf(Buffer const& buffer, std::size_t sequence) const noexcept
+    {
+        std::size_t const streams = buffer.Streams();
+        std::size_t const steps = buffer.Size() / streams;
+        std::size_t const firstStep = (sequence / streams) * sequenceLength_;
+        return {firstStep * streams + sequence % streams, std::min(sequenceLength_, steps - firstStep)};
+    }
+
+    /**
+     * @brief The epochs of networks with memory: shuffled sequences instead of shuffled rows,
+     *        minibatches of whole sequences (about `minibatch` rows).
+     * @throws std::logic_error when the steps of the rollout were not all reported (RecordStep).
+     */
+    template<typename Buffer>
+    runtime::PpoSampleCounts TrainSequenceEpochs(Buffer const& buffer, core::UpdateStatistics& statistics)
+    {
+        if (recordedSteps_ != buffer.Size() || buffer.Size() > rolloutRows_)
+        {
+            throw std::logic_error("PPOKit graph learner: networks with memory need RecordStep after every step of "
+                                   "the rollout (" + std::to_string(recordedSteps_) + " recorded for "
+                + std::to_string(buffer.Size()) + " rows)");
+        }
+        std::size_t const streams = buffer.Streams();
+        std::size_t const steps = buffer.Size() / streams;
+        updateEngine_.ResetOrder(streams * ((steps + sequenceLength_ - 1) / sequenceLength_));
+        std::size_t const sequencesPerMinibatch = std::max<std::size_t>(1, settings_.minibatch / sequenceLength_);
+        sequenceRowsTrained_ = 0;
+        runtime::PpoSampleCounts counts = updateEngine_.RunEpochs(settings_.epochs, sequencesPerMinibatch,
+            [this](auto& order) { std::shuffle(order.begin(), order.end(), rng_); },
+            [this](std::size_t epoch) {
+                probing_ = epoch + 1 == settings_.epochs && (actorProbes_ != nullptr || criticProbes_ != nullptr);
+            },
+            [this, &buffer, &statistics](std::size_t start, std::size_t end) {
+                return TrainSequenceMinibatch(buffer, start, end, statistics);
+            },
+            [](std::size_t) {});
+        // The engine counted sequences: the value loss is a mean over rows.
+        counts.critic = sequenceRowsTrained_;
+        // The state pointers of the last pass must not outlive it.
+        actor_.BindStates(nullptr);
+        critic_.BindStates(nullptr);
+        return counts;
+    }
+
+    /**
+     * @brief One optimizer step of each network on the sequences at positions `start .. end`
+     *        of the shuffled order; returns the number of actor samples.
+     */
+    template<typename Buffer>
+    std::size_t TrainSequenceMinibatch(Buffer const& buffer, std::size_t start, std::size_t end,
+        core::UpdateStatistics& statistics)
+    {
+        actor_.ZeroGradients();
+        critic_.ZeroGradients();
+        std::size_t rows = 0;
+        std::size_t actorSamples = 0;
+        for (std::size_t position = start; position < end; ++position)
+        {
+            SequenceRows const sequence = RowsOf(buffer, updateEngine_.IndexAt(position));
+            rows += sequence.steps;
+            for (std::size_t step = 0; step < sequence.steps; ++step)
+            {
+                actorSamples += buffer[sequence.first + step * buffer.Streams()].learnable ? 1 : 0;
+            }
+        }
+        minibatchSampledKl_ = 0.0;
+        // Pass after pass, each of whole sequences in the order of the minibatch: every
+        // gradient accumulates as sequence by sequence.
+        for (std::size_t position = start; position < end;)
+        {
+            std::size_t const passRows = SelectSequences(buffer, position, end);
+            AccumulateActorSequences(buffer, passRows, static_cast<double>(actorSamples), statistics);
+            AccumulateCriticSequences(buffer, passRows, static_cast<double>(rows), statistics);
+        }
+        sequenceRowsTrained_ += rows;
+        return StepMinibatch(actorSamples, statistics);
+    }
+
+    /**
+     * @brief Gathers as one pass the sequences from `position` on that fit in a batch, one
+     *        after the other, each in time order, with the states their rows start from.
+     * @param position Position of the first sequence in the shuffled order; moved past the
+     *        sequences gathered.
+     * @return The number of rows of the pass, their observations checked.
+     */
+    template<typename Buffer>
+    std::size_t SelectSequences(Buffer const& buffer, std::size_t& position, std::size_t end)
+    {
+        std::size_t const streams = buffer.Streams();
+        std::size_t rows = 0;
+        for (; position < end; ++position)
+        {
+            SequenceRows const sequence = RowsOf(buffer, updateEngine_.IndexAt(position));
+            if (rows + sequence.steps > batchRows_)
+            {
+                break;
+            }
+            for (std::size_t step = 0; step < sequence.steps; ++step)
+            {
+                std::size_t const index = sequence.first + step * streams;
+                auto const& transition = buffer[index];
+                RequireFinite(transition.observation.data());
+                batchIndices_[rows] = index;
+                batchObservations_[rows] = transition.observation.data();
+                // A row continues the row before it, except the first of a sequence and the
+                // first of an episode, which start from the states recorded at collection.
+                bool const starts = step == 0 || runtime::EndsEpisode(buffer[index - streams].end);
+                actorStateRows_[rows] = starts ? rolloutActorStates_.data() + index * actorStateSize_ : nullptr;
+                criticStateRows_[rows] = starts ? rolloutCriticStates_.data() + index * criticStateSize_ : nullptr;
+                ++rows;
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * @brief Actor pass of the sequences gathered by SelectSequences: every row goes through
+     *        the actor (the memory of a row needs the rows before it); the learnable rows
+     *        send their clipped surrogate back, the others no gradient.
+     */
+    template<typename Buffer>
+    void AccumulateActorSequences(Buffer const& buffer, std::size_t rows, double actorSamples,
+        core::UpdateStatistics& statistics)
+    {
+        actor_.BindStates(actorStateRows_.data());
+        actor_.Forward(actorInputs_.BindRows(batchObservations_.data(), rows), rows);
+        RequireFiniteActorOutputs();
+        if (probing_ && actorProbes_ != nullptr)
+        {
+            actorProbes_->ObserveForward();
+        }
+        for (std::size_t row = 0; row < rows; ++row)
+        {
+            auto const& transition = buffer[batchIndices_[row]];
+            if (transition.learnable)
+            {
+                AccumulateActorRow(transition, row, actorSamples, statistics);
+            }
+            else
+            {
+                ClearHeadGradients(row);
+            }
+        }
+        actor_.Backward(outputGradients_.data(), outputGradients_.size());
+    }
+
+    /** @brief No gradient for row `row` of the heads: a row that does not train the actor. */
+    void ClearHeadGradients(std::size_t row) noexcept
+    {
+        std::size_t const gaussian = distribution_.GaussianSize();
+        std::size_t const bernoulli = distribution_.BernoulliSize();
+        std::size_t const categorical = distribution_.CategoricalLogits();
+        std::fill_n(gaussianGradient_.data() + row * gaussian, gaussian, 0.F);
+        std::fill_n(bernoulliGradient_.data() + row * bernoulli, bernoulli, 0.F);
+        std::fill_n(categoricalGradient_.data() + row * categorical, categorical, 0.F);
+    }
+
+    /** @brief Critic pass of the sequences gathered by SelectSequences: every row trains the critic. */
+    template<typename Buffer>
+    void AccumulateCriticSequences(Buffer const& buffer, std::size_t rows, double minibatchSize,
+        core::UpdateStatistics& statistics)
+    {
+        critic_.BindStates(criticStateRows_.data());
+        float const* const values = critic_.Forward(criticInputs_.BindRows(batchObservations_.data(), rows), rows).values;
+        if (probing_ && criticProbes_ != nullptr)
+        {
+            criticProbes_->ObserveForward();
+        }
+        AccumulateValueErrors(buffer, values, rows, minibatchSize, statistics);
         critic_.Backward(valueGradient_.data());
     }
 
@@ -1086,6 +1527,30 @@ private:
     bool probing_ = false;
     /** @brief Sampled KL of the minibatch being accumulated, for the KL guard. */
     double minibatchSampledKl_ = 0.0;
+    /** @brief Values of the states of the actor and of the critic (0: no memory), and whether either has some. */
+    std::size_t actorStateSize_ = 0;
+    std::size_t criticStateSize_ = 0;
+    bool recurrent_ = false;
+    /** @brief Steps of a sequence of an update of networks with memory. */
+    std::size_t sequenceLength_ = DefaultSequenceLength;
+    /** @brief Per environment: the states the next decision starts from, and those the last one started from. */
+    std::vector<float> actorState_;
+    std::vector<float> criticState_;
+    std::vector<float> decisionActorState_;
+    std::vector<float> decisionCriticState_;
+    /** @brief Per environment: the state the critic moves to for the observation kept by PeekValue. */
+    std::vector<float> keptCriticState_;
+    /** @brief Per row of the rollout: the states its step started from (RecordStep). */
+    std::vector<float> rolloutActorStates_;
+    std::vector<float> rolloutCriticStates_;
+    std::size_t rolloutRows_ = 0;
+    /** @brief Steps reported by RecordStep since the last update. */
+    std::size_t recordedSteps_ = 0;
+    /** @brief Per row of a pass: the states it starts from, or null when it continues the row before it. */
+    std::vector<float const*> actorStateRows_;
+    std::vector<float const*> criticStateRows_;
+    /** @brief Rows of the sequence minibatches trained by the update in progress. */
+    std::size_t sequenceRowsTrained_ = 0;
 };
 
 /**
@@ -1100,8 +1565,19 @@ public:
     using Action = std::array<float, ActionSize>;
     using Buffer = runtime::RolloutBuffer<double, ObservationSize, ActionSize>;
 
+    /**
+     * @throws std::invalid_argument for networks with memory (a gru block): this adapter
+     *         serves collectors that do not report their steps (GraphLearnerCore::RecordStep).
+     */
     GraphLearner(Graph actor, Graph critic, PolicyLayout layout, core::PpoSettings const& settings)
-        : GraphLearnerCore(std::move(actor), std::move(critic), std::move(layout), settings, ObservationSize, ActionSize) {}
+        : GraphLearnerCore(std::move(actor), std::move(critic), std::move(layout), settings, ObservationSize, ActionSize)
+    {
+        if (Recurrent())
+        {
+            throw std::invalid_argument("PPOKit graph learner: networks with memory (gru) are trained by the "
+                                        "runtime-sized learner (ppokit-run), which records the states of each step");
+        }
+    }
 
     runtime::PolicyDecision<double, ActionSize> Decide(Observation const& observation)
     {

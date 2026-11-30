@@ -63,6 +63,11 @@ public:
     std::size_t RolloutSteps() const noexcept { return Whole(PpoParameter::RolloutSteps); }
     /** @brief Environments stepped together during collection; they share the rollout equally. */
     std::size_t Environments() const noexcept { return Whole(PpoParameter::Environments); }
+    /**
+     * @brief Consecutive steps a network with memory (a gru block) learns through; a network
+     *        without memory does not use it.
+     */
+    std::size_t SequenceLength() const noexcept { return Whole(PpoParameter::SequenceLength); }
 
     /** @brief The learner settings; values not in the catalog keep their PpoSettings default. */
     PpoSettings Settings() const noexcept

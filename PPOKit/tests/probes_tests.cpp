@@ -240,6 +240,35 @@ void Schedule()
 
 } // namespace
 
+/** @brief A memory is probed like any layer: the values of its state, and the size of its gradients. */
+void MemoriesAreProbed()
+{
+    constexpr std::size_t Inputs = 3;
+    constexpr std::size_t Memory = 4;
+    graph::Graph network;
+    auto const input = network.AddInput("input", graph::Shape::Vector(Inputs));
+    network.AddOutput(network.AddNode("memory", std::make_unique<graph::GruNode>(Inputs, Memory), {input}));
+    std::mt19937 rng(7);
+    network.Initialize(rng);
+    network.Reserve(2);
+    graph::GraphProbes probes(network);
+    float const steps[2 * Inputs] = {0.2F, 0.4F, 0.9F, 0.1F, 0.5F, 0.7F};
+    float const start[Memory] = {0.F, 0.F, 0.F, 0.F};
+    float const* const sequence[] = {start, nullptr};
+    network.BindStates(sequence);
+    network.Forward({graph::Signal{steps, nullptr}}, 2);
+    probes.ObserveForward();
+    float const ones[2 * Memory] = {1.F, 1.F, 1.F, 1.F, 1.F, 1.F, 1.F, 1.F};
+    network.ZeroGradients();
+    network.Backward(ones);
+    probes.ObserveGradients();
+    auto const summary = probes.Summary();
+    Check(summary.size() == 1 && summary[0].block == "memory" && summary[0].type == "gru"
+            && summary[0].samples == 2 * Memory && std::abs(summary[0].maximum) < 1.0,
+        "a memory is probed on every value of the state of every step");
+    Check(summary[0].hasGradient && summary[0].gradientNorm > 0.0, "a memory has parameters: its gradient is measured");
+}
+
 int main()
 {
     try
@@ -247,6 +276,7 @@ int main()
         ProbesNeverChangeTraining();
         SetsCountPresentEntities();
         ConvolutionsAreProbed();
+        MemoriesAreProbed();
         JournalAndDiagnostics();
         Schedule();
     }

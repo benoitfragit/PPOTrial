@@ -774,6 +774,56 @@ void TypesRealSettings(HeadlessImGui& imgui, schema::TaskSchema const& task)
         "a minimum above the maximum is shown with its error on the head: " + view.LastValidation().message);
 }
 
+/**
+ * @brief A GRU from the palette: drawn valid with the memory it keeps, on the node and in
+ *        the inspector, without modifying the graph; its width typed in the inspector is
+ *        applied when the field is left, in one undo step, and a width of zero is refused.
+ */
+void DrawsAndTypesMemory(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    editor::GraphDocument document;
+    std::string const own = document.AddNode(Network::Actor, schema::BlockType::Input, {0, 0});
+    document.SetParameter(Network::Actor, own, "from", "observation.own");
+    std::string const memory = document.AddNode(Network::Actor, schema::BlockType::Gru, {240, 0});
+    std::string const policy = document.AddNode(Network::Actor, schema::BlockType::GaussianHead, {480, 0});
+    document.Connect(Network::Actor, own, memory, "");
+    document.Connect(Network::Actor, memory, policy, "");
+    std::string const state = document.AddNode(Network::Critic, schema::BlockType::Input, {0, 0});
+    document.SetParameter(Network::Critic, state, "from", "observation.own");
+    document.Connect(Network::Critic, state, document.AddNode(Network::Critic, schema::BlockType::Value, {240, 0}), "");
+    std::string const graph = document.GraphJson();
+
+    studio::GraphEditorView view(task, std::move(document), {});
+    view.SelectNode(memory);
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        imgui.Frame(view);
+    }
+    std::string const drawn = imgui.FrameText(view);
+    Check(view.LastValidation().valid, "a GRU from the palette is drawn valid: " + view.LastValidation().message);
+    Check(view.LastValidation().actorLayouts.count(memory) == 1
+            && drawn.find("memory of 32 values, cleared at each episode") != std::string::npos
+            && drawn.find("State: memory of 32 values") != std::string::npos,
+        "the node and the inspector say what the GRU remembers");
+    Check(view.Document().GraphJson() == graph, "drawing a GRU and its setting does not modify the graph");
+
+    Check(EnterNumberField(imgui, view, memory, "Width"), "the Width field of the GRU takes the keyboard");
+    imgui.Type(view, "16");
+    Check(CountOf(view, memory, "width") == 32 && !view.Dirty(), "the width being typed is not applied");
+    imgui.Press(view, ImGuiKey_Enter);
+    Check(CountOf(view, memory, "width") == 16 && view.LastValidation().valid
+            && view.LastValidation().actorLayouts.at(memory) == "memory of 16 values, cleared at each episode",
+        "Enter applies the width typed: the memory has that size");
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(view.Document().GraphJson() == graph, "the width typed is one undo step");
+
+    Check(EnterNumberField(imgui, view, memory, "Width"), "the Width field takes the keyboard again");
+    imgui.Type(view, "0");
+    imgui.Press(view, ImGuiKey_Enter);
+    Check(view.Document().GraphJson() == graph && imgui.FrameText(view).find("Width: at least 1") != std::string::npos,
+        "a memory of zero values is refused with a message");
+}
+
 void KeyboardUndoRedo(HeadlessImGui& imgui, schema::TaskSchema const& task)
 {
     editor::GraphDocument document;
@@ -853,6 +903,7 @@ int main()
         DrawsNumberSettings(imgui, blue);
         TypesLayerCounts(imgui, blue);
         TypesRealSettings(imgui, blue);
+        DrawsAndTypesMemory(imgui, blue);
         KeyboardUndoRedo(imgui, blue);
         Saves(imgui, blue);
 #ifdef PPOKIT_TEST_COMPONENTS

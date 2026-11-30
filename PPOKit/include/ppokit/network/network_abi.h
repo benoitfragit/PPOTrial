@@ -17,6 +17,7 @@
  * Inference with a fixed-task module, in a few lines:
  * @code
  * PpokitPolicy* policy = ppokit_policy_open("projects/T6", "projects/T6/checkpoints/policy.ppokit", error, sizeof error);
+ * ppokit_policy_reset(policy);                         // at the start of each episode
  * ppokit_policy_act(policy, observation, action, 1);   // 1: deterministic (the mean)
  * ppokit_policy_close(policy);
  * @endcode
@@ -73,8 +74,13 @@ extern "C" {
  * Version 4: a learner says how many environments it collects from (ppokit_learner_environments,
  * ppokit_team_learner_environments); decide, value and append name their environment; a team
  * learner's act and observe take one buffer per environment.
+ * Version 5: networks may keep a memory of the earlier steps of an episode (a gru block). A
+ * host says when an episode starts: ppokit_policy_reset and ppokit_team_policy_reset before
+ * the first step of each episode a policy plays, ppokit_learner_restart_episode when it
+ * abandons the episodes a learner was following (a learner sees the other episode ends in
+ * the steps it is given). Networks without memory accept these calls and do nothing.
  */
-#define PPOKIT_NETWORK_ABI 4u
+#define PPOKIT_NETWORK_ABI 5u
 
 /**
  * @brief Shared graph module with contract-checked creation functions (version 2: also the
@@ -202,6 +208,13 @@ PPOKIT_NETWORK_EXPORT PpokitPolicy* ppokit_policy_open(const char* project, cons
 /** @brief Writes actionSize values: the mean when `deterministic`, else a sample. */
 PPOKIT_NETWORK_EXPORT int ppokit_policy_act(PpokitPolicy* policy, const float* observation, float* action,
     int deterministic);
+/**
+ * @brief An episode starts: the next ppokit_policy_act is its first step.
+ * @details A policy with a memory (a gru block) continues from one step to the next: this
+ * clears the memory, as the learner did at each episode start. Call it before the first step
+ * of every episode; a policy without memory does nothing.
+ */
+PPOKIT_NETWORK_EXPORT int ppokit_policy_reset(PpokitPolicy* policy);
 PPOKIT_NETWORK_EXPORT const char* ppokit_policy_error(const PpokitPolicy* policy);
 PPOKIT_NETWORK_EXPORT void ppokit_policy_close(PpokitPolicy* policy);
 
@@ -233,6 +246,15 @@ PPOKIT_NETWORK_EXPORT int ppokit_learner_value(PpokitLearner* learner, uint32_t 
  */
 PPOKIT_NETWORK_EXPORT int ppokit_learner_append(PpokitLearner* learner, uint32_t environment,
     const PpokitTransition* transition);
+/**
+ * @brief The host abandoned the episodes in progress: it reset its environments without
+ *        their episodes having ended (between two rollouts, for a curriculum stage).
+ * @details A learner whose networks keep a memory clears it for every environment, so that
+ * the new episodes do not continue the abandoned ones, and fails during a rollout (the steps
+ * already collected would run into the new episodes); another learner does nothing. The
+ * episodes that end in a step given to ppokit_learner_append need no call.
+ */
+PPOKIT_NETWORK_EXPORT int ppokit_learner_restart_episode(PpokitLearner* learner);
 /** @brief 1 when the rollout is full: time to update. */
 PPOKIT_NETWORK_EXPORT int ppokit_learner_full(const PpokitLearner* learner);
 /** @brief One PPO update on the rollout, which is then emptied. */
@@ -254,6 +276,11 @@ PPOKIT_NETWORK_EXPORT PpokitTeamPolicy* ppokit_team_policy_open(const char* proj
 /** @brief Writes the actions of the present agents (agentCapacity x actionSize; absent rows 0). */
 PPOKIT_NETWORK_EXPORT int ppokit_team_policy_act(PpokitTeamPolicy* policy, const float* observations,
     const uint8_t* available, float* actions);
+/**
+ * @brief An episode starts: the next ppokit_team_policy_act is its first step (see
+ *        ppokit_policy_reset). A team policy without memory does nothing.
+ */
+PPOKIT_NETWORK_EXPORT int ppokit_team_policy_reset(PpokitTeamPolicy* policy);
 PPOKIT_NETWORK_EXPORT const char* ppokit_team_policy_error(const PpokitTeamPolicy* policy);
 PPOKIT_NETWORK_EXPORT void ppokit_team_policy_close(PpokitTeamPolicy* policy);
 

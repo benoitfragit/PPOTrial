@@ -632,6 +632,88 @@ void Errors(schema::TaskSchema const& task, std::string const& text)
 
 } // namespace
 
+/**
+ * @brief gru on the own state of Blue: its width read, shapes inferred, the state the graph
+ *        carries, part of the identity, built and run step after step, and every mistake named.
+ */
+void Memory(schema::TaskSchema const& blue)
+{
+    std::string const text = R"({
+      "schema": "ppokit.graph/2",
+      "actor": {
+        "nodes": {
+          "own": { "type": "input", "from": "observation.own" },
+          "seen": { "type": "dense", "width": 12, "activation": "tanh" },
+          "memory": { "type": "gru", "width": 6 },
+          "policy": { "type": "gaussian_head" }
+        },
+        "edges": [ ["own", "seen"], ["seen", "memory"], ["memory", "policy"] ]
+      },
+      "critic": {
+        "nodes": { "own": { "type": "input", "from": "observation.own" },
+                   "memory": { "type": "gru", "width": 4 },
+                   "past": { "type": "gru", "width": 3 },
+                   "value": { "type": "value" } },
+        "edges": [ ["own", "memory"], ["memory", "past"], ["past", "value"] ]
+      }
+    })";
+    schema::BlockGraphSchema const graphs = schema::ParseBlockGraph(text, "graph.json", blue);
+    schema::BlockSpec const* const memory = FindBlock(graphs.actor, "memory");
+    Check(memory != nullptr && memory->type == schema::BlockType::Gru && memory->width == 6
+            && memory->output == graph::Shape::Vector(6),
+        "gru: its width is the size of its output");
+    Check(schema::BlockTypeFromName("gru") == schema::BlockType::Gru
+            && std::string(schema::BlockTypeName(schema::BlockType::Gru)) == "gru"
+            && (schema::BlockInputPorts(schema::BlockType::Gru, 0) == std::vector<std::string>{"in"}),
+        "gru: a block type with one input port");
+    std::uint64_t const identity = schema::ArtifactIdentityOf(blue, graphs).graphHash;
+    for (auto const& [from, to] : {std::pair<char const*, char const*>{R"("gru", "width": 6)", R"("gru", "width": 7)"},
+             {R"({ "type": "gru", "width": 6 })", R"({ "type": "dense", "width": 6 })"}})
+    {
+        BlockGraphSchema const changed = schema::ParseBlockGraph(Replace(text, from, to), "graph.json", blue);
+        Check(schema::ArtifactIdentityOf(blue, changed).graphHash != identity,
+            std::string("gru: part of the network identity: ") + from);
+    }
+
+    graph::Graph actor = schema::BuildGraph(graphs.actor);
+    graph::Graph critic = schema::BuildGraph(graphs.critic);
+    Check(actor.StateSize() == 6 && critic.StateSize() == 7,
+        "gru: a graph carries the states of its memories, one after the other");
+    std::mt19937 rng(5);
+    critic.Initialize(rng);
+    std::vector<float> own(critic.InputShape(0).width);
+    std::uniform_real_distribution<float> uniform(-1.F, 1.F);
+    for (float& feature : own)
+    {
+        feature = uniform(rng);
+    }
+    // Two steps on the same input: the second one starts from the states the first one left.
+    std::vector<float> states(critic.StateSize(), 0.F);
+    float const* const from[] = {states.data()};
+    critic.BindStates(from);
+    float const first = critic.Forward({{own.data(), nullptr}}).values[0];
+    critic.ReadStates(0, states.data());
+    float const second = critic.Forward({{own.data(), nullptr}}).values[0];
+    critic.BindStates(nullptr);
+    float const blank = critic.Forward({{own.data(), nullptr}}).values[0];
+    Check(std::isfinite(first) && std::isfinite(second) && first != second && blank == first,
+        "gru: the built critic remembers the step before, and starts from zero states when none is bound");
+
+    ExpectError(Replace(text, R"("gru", "width": 6)", R"("gru")"), blue, "missing width",
+        "actor.nodes.memory.width: missing (a positive integer)");
+    ExpectError(Replace(text, R"("gru", "width": 6)", R"("gru", "width": 0)"), blue, "width of zero",
+        "actor.nodes.memory.width: expected a positive integer");
+    ExpectError(Replace(text, R"("gru", "width": 6)", R"("gru", "width": 6, "activation": "relu")"), blue,
+        "a gru has no activation to choose", "actor.nodes.memory");
+    ExpectError(Replace(text, R"("gru", "width": 4)", R"("gru", "width": 4, "share": "memory")"), blue,
+        "a gru does not share its parameters", "critic.nodes.memory");
+    ExpectError(Replace(text, R"({ "type": "input", "from": "observation.own" },
+          "seen": { "type": "dense", "width": 12, "activation": "tanh" },)",
+            R"({ "type": "input", "from": "observation.red_tracks" },
+          "seen": { "type": "entity_encoder", "width": 12, "activation": "tanh" },)"),
+        blue, "a set on a memory", "actor.nodes.memory.in: expects a vector, node 'seen' gives set[10 x 12]");
+}
+
 int main()
 {
     try
@@ -647,6 +729,7 @@ int main()
         MaskFill(blue, blueGraph);
         Convolution(blue);
         GridConvolution(blue);
+        Memory(blue);
     }
     catch (std::exception const& error)
     {

@@ -1780,6 +1780,63 @@ void TeamOnSeveralEnvironments(fs::path const& root)
         "a network library of a single environment refuses several: " + refused.output);
 }
 
+/**
+ * @brief The reach project with a memory (gru block) after the trunk of the actor and of the
+ *        critic, trained through sequences of 8 steps on `environments` environments.
+ */
+fs::path MakeMemoryProject(fs::path const& folder, std::size_t environments)
+{
+    fs::path const project = MakeEnvironmentsProject(folder, environments);
+    Json network = ReadJson(project / "network.json");
+    for (auto const& [section, head] : {std::pair<char const*, char const*>{"actor", "policy"}, {"critic", "value"}})
+    {
+        network[section]["nodes"]["memory"] = Json{{"type", "gru"}, {"width", 8}};
+        network[section]["edges"] = Json::array({Json::array({"target", "features.in1"}),
+            Json::array({"clock", "features.in2"}), Json::array({"features", "trunk"}),
+            Json::array({"trunk", "memory"}), Json::array({"memory", head})});
+    }
+    WriteJson(project / "network.json", network);
+    Json training = ReadJson(project / "training.json");
+    training["ppo"]["sequence_length"] = 8;
+    WriteJson(project / "training.json", training);
+    return project;
+}
+
+/**
+ * @brief Networks with a memory through ppokit-run: several environments each keep their
+ *        memory and the threads change nothing; the training resumes; the saved policy plays
+ *        and is evaluated, its memory cleared at each episode.
+ */
+void MemoryOnSeveralEnvironments(fs::path const& root)
+{
+    fs::path const oneThread = MakeMemoryProject(root / "memory-1-thread", 4);
+    fs::path const threads = MakeMemoryProject(root / "memory-3-threads", 4);
+    Outcome const first = Run("train --updates 4 --fresh --threads 1 --project \"" + oneThread.string() + "\"");
+    Outcome const second = Run("train --updates 4 --fresh --threads 3 --project \"" + threads.string() + "\"");
+    Check(first.code == 0 && Contains(first.output, "update 4/4"), "networks with memory train: " + first.output);
+    Check(second.code == 0 && Contains(second.output, "Collecting from 4 environments on 3 threads."),
+        "networks with memory train on three threads: " + second.output);
+    if (first.code != 0 || second.code != 0) return;
+    Check(SameRun(oneThread, threads), "with memories too, the number of threads changes no weight, state or journal value");
+
+    std::string const at = " --project \"" + oneThread.string() + "\"";
+    Outcome const resumed = Run("train --resume --updates 2 --threads 1" + at);
+    Outcome const alsoResumed = Run("train --resume --updates 2 --threads 3 --project \"" + threads.string() + "\"");
+    Check(resumed.code == 0 && Contains(resumed.output, "update 6/6") && alsoResumed.code == 0
+            && SameRun(oneThread, threads),
+        "a training with memories resumes, the same on one thread and on three: " + resumed.output);
+    Outcome const played = Run("play --episodes 3" + at);
+    Outcome const again = Run("play --episodes 3" + at);
+    Check(played.code == 0 && Contains(played.output, "episode 3:") && played.output == again.output,
+        "a policy with memory plays its episodes, the same each time: " + played.output);
+
+    // A single environment takes the same path as several.
+    fs::path const single = MakeMemoryProject(root / "memory-single", 1);
+    Outcome const alone = Run("train --updates 2 --fresh --project \"" + single.string() + "\"");
+    Check(alone.code == 0 && Contains(alone.output, "update 2/2"),
+        "networks with memory train on one environment: " + alone.output);
+}
+
 /** @brief An explicit manifest keeps its checkpoints and journal separate from the default run. */
 void SeparateManifestRuns(fs::path const& root)
 {
@@ -1935,6 +1992,7 @@ int main()
         SeveralEnvironmentsTakeTurns(root);
         SeveralEnvironmentsStop(root);
         TeamOnSeveralEnvironments(root);
+        MemoryOnSeveralEnvironments(root);
         SeparateManifestRuns(root);
 
         fs::remove(project / "project.json");

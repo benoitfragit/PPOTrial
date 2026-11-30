@@ -1,7 +1,8 @@
 /**
  * @file PPOKit/include/ppokit/graph/blocks.hpp
  * @brief Differentiable blocks of PPOKit graphs: dense, entity encoder, masked attention,
- *        masked pooling, concatenation and convolution (along a line, over a grid).
+ *        masked pooling, concatenation, convolution (along a line, over a grid) and a recurrent
+ *        memory (GRU).
  * @details Each block owns its parameters and the buffers of one forward pass, allocated
  * in its constructor and by Reserve: Forward and Backward never allocate. Backward computes
  * the exact gradient of the outputs it receives, accumulates parameter gradients and
@@ -1470,6 +1471,323 @@ private:
     /** @brief Scratch of BackwardRow: d pre-activation and d padded grids, of one row. */
     std::vector<float> delta_;
     std::vector<float> paddedGradient_;
+};
+
+/**
+ * @brief Gated recurrent unit: a block with a memory of `width` values, its state h.
+ * @details One row computes the next state from an input x and the state h it starts from:
+ *
+ * @code
+ * r  = sigmoid(Wxr x + bxr + Whr h + bhr)        reset gate
+ * z  = sigmoid(Wxz x + bxz + Whz h + bhz)        update gate
+ * n  = tanh(Wxn x + bxn + r * (Whn h + bhn))     candidate
+ * h' = (1 - z) * n + z * h                       next state, the output of the row
+ * @endcode
+ *
+ * (the convention of PyTorch's GRU). Input weights are `[3 x width x inputs]`, state weights
+ * `[3 x width x width]`, biases `[3 x width]`, the three gates in the order r, z, n. The
+ * state is not a parameter: the caller gives it (Forward's `states`) and reads the output.
+ *
+ * Sequences: a row either starts from a state the caller gives, taken as a constant, or
+ * continues the row before it, whose output is then its state. Rows that continue one
+ * another are the consecutive steps of one sequence: Backward sends the gradient of a row
+ * back through the rows before it, up to the row that started the sequence (backpropagation
+ * through time, truncated there). The batch rule of the other blocks therefore holds between
+ * sequences and not between the rows of one: several sequences in a pass compute what they
+ * compute one sequence at a time, bit for bit; the rows of a sequence depend on one another.
+ * Parameter gradients accumulate sequence after sequence, each from its last row to its first.
+ */
+class Gru final
+{
+public:
+    Gru(std::size_t inputs, std::size_t width)
+        : inputs_(inputs), width_(width),
+          inputWeights_(detail::CheckedProduct(detail::CheckedProduct(GateCount, width), inputs)),
+          stateWeights_(detail::CheckedProduct(detail::CheckedProduct(GateCount, width), width)),
+          inputBiases_(detail::CheckedProduct(GateCount, width)), stateBiases_(detail::CheckedProduct(GateCount, width)),
+          total_(width), dReset_(width), dUpdate_(width), dCandidate_(width), dStateCandidate_(width), carried_(width)
+    {
+        if (inputs == 0 || width == 0)
+        {
+            throw std::invalid_argument("PPOKit gru: sizes must be positive");
+        }
+        Reserve(1);
+    }
+
+    /** @brief Every weight and bias uniform in +/- 1 / sqrt(width), as PyTorch initializes a GRU. */
+    template<typename Engine>
+    void Initialize(Engine& rng)
+    {
+        float const bound = 1.F / std::sqrt(static_cast<float>(width_));
+        std::uniform_real_distribution<float> uniform(-bound, bound);
+        for (Parameter* const parameter : {&inputWeights_, &stateWeights_, &inputBiases_, &stateBiases_})
+        {
+            for (float& value : parameter->value)
+            {
+                value = uniform(rng);
+            }
+        }
+    }
+
+    std::size_t Inputs() const noexcept { return inputs_; }
+    /** @brief Values of the state, which is also the output of a row. */
+    std::size_t Width() const noexcept { return width_; }
+
+    /** @brief Storage for passes of up to `rows` rows (one after construction); forgets the last pass. */
+    void Reserve(std::size_t rows)
+    {
+        reservedRows_ = detail::RequireRows(rows);
+        rows_ = 0;
+        previous_.assign(rows * width_, 0.F);
+        reset_.assign(rows * width_, 0.F);
+        update_.assign(rows * width_, 0.F);
+        candidate_.assign(rows * width_, 0.F);
+        stateCandidate_.assign(rows * width_, 0.F);
+        output_.assign(rows * width_, 0.F);
+        inputGradient_.assign(rows * inputs_, 0.F);
+        continues_.assign(rows, 0);
+    }
+
+    /**
+     * @brief Forward pass on `rows` input rows; `input` must stay valid until Backward.
+     * @param states One pointer per row, or null. A row with a pointer starts from the `width`
+     *        values found `stateOffset` values after it; a row with a null pointer continues
+     *        the row before it. With `states` null every row starts from the zero state.
+     * @param stateOffset Place of this block's state in the states the pointers lead to.
+     * @return The next state of every row, [reserved rows x width]; the first `rows` rows are
+     *         those of this pass.
+     * @throws std::invalid_argument when the first row continues a row that does not exist.
+     */
+    std::vector<float> const& Forward(float const* input, float const* const* states, std::size_t stateOffset,
+        std::size_t rows = 1)
+    {
+        detail::RequireReservedRows(rows, reservedRows_);
+        if (states != nullptr && states[0] == nullptr)
+        {
+            throw std::invalid_argument("PPOKit gru: the first row of a pass must start from a state");
+        }
+        lastInput_ = input;
+        rows_ = rows;
+        for (std::size_t row = 0; row < rows; ++row)
+        {
+            float* const previous = &previous_[row * width_];
+            bool const continues = states != nullptr && states[row] == nullptr;
+            continues_[row] = continues ? 1 : 0;
+            if (continues)
+            {
+                std::copy_n(&output_[(row - 1) * width_], width_, previous);
+            }
+            else if (states != nullptr)
+            {
+                std::copy_n(states[row] + stateOffset, width_, previous);
+            }
+            else
+            {
+                std::fill_n(previous, width_, 0.F);
+            }
+            ForwardRow(input + row * inputs_, row);
+        }
+        return output_;
+    }
+
+    /**
+     * @brief Backward pass of the last Forward, through time inside each sequence.
+     * @param outputGradient One gradient row per row of the last Forward.
+     * @return d input, [reserved rows x inputs]. The state a sequence started from is a
+     *         constant: it receives no gradient.
+     */
+    std::vector<float> const& Backward(float const* outputGradient)
+    {
+        std::size_t first = 0;
+        while (first < rows_)
+        {
+            std::size_t last = first + 1;
+            while (last < rows_ && continues_[last] != 0)
+            {
+                ++last;
+            }
+            BackwardSequence(outputGradient, first, last);
+            first = last;
+        }
+        return inputGradient_;
+    }
+
+    /** @brief [3 x width x inputs]: the rows of the reset gate, then the update gate, then the candidate. */
+    Parameter& InputWeights() noexcept { return inputWeights_; }
+    /** @brief [3 x width x width], in the same gate order. */
+    Parameter& StateWeights() noexcept { return stateWeights_; }
+    /** @brief [3 x width]: the biases added to the input terms. */
+    Parameter& InputBiases() noexcept { return inputBiases_; }
+    /** @brief [3 x width]: the biases added to the state terms. */
+    Parameter& StateBiases() noexcept { return stateBiases_; }
+
+private:
+    /** @brief The reset gate, the update gate and the candidate. */
+    static constexpr std::size_t GateCount = 3;
+
+    static float Sigmoid(float x) noexcept { return 1.F / (1.F + std::exp(-x)); }
+
+    /** @brief b + W x for output `out` of a tensor of `width` inputs: bias first, then the terms in input order. */
+    static float Affine(Parameter const& weights, Parameter const& biases, std::size_t out, float const* values,
+        std::size_t width) noexcept
+    {
+        float sum = biases.value[out];
+        float const* const row = &weights.value[out * width];
+        for (std::size_t in = 0; in < width; ++in)
+        {
+            sum += row[in] * values[in];
+        }
+        return sum;
+    }
+
+    /** @brief The gates and the next state of one row, from its input and the state stored in previous_. */
+    void ForwardRow(float const* input, std::size_t row) noexcept
+    {
+        float const* const previous = &previous_[row * width_];
+        for (std::size_t unit = 0; unit < width_; ++unit)
+        {
+            std::size_t const at = row * width_ + unit;
+            float const reset = Sigmoid(Affine(inputWeights_, inputBiases_, unit, input, inputs_)
+                + Affine(stateWeights_, stateBiases_, unit, previous, width_));
+            float const update = Sigmoid(Affine(inputWeights_, inputBiases_, width_ + unit, input, inputs_)
+                + Affine(stateWeights_, stateBiases_, width_ + unit, previous, width_));
+            float const stateCandidate = Affine(stateWeights_, stateBiases_, 2 * width_ + unit, previous, width_);
+            float const candidate =
+                std::tanh(Affine(inputWeights_, inputBiases_, 2 * width_ + unit, input, inputs_) + reset * stateCandidate);
+            reset_[at] = reset;
+            update_[at] = update;
+            stateCandidate_[at] = stateCandidate;
+            candidate_[at] = candidate;
+            output_[at] = (1.F - update) * candidate + update * previous[unit];
+        }
+    }
+
+    /** @brief Backward pass of the rows `first .. last` of one sequence, from its last row to its first. */
+    void BackwardSequence(float const* outputGradient, std::size_t first, std::size_t last) noexcept
+    {
+        std::fill(carried_.begin(), carried_.end(), 0.F);
+        for (std::size_t row = last; row-- > first;)
+        {
+            // The state of a row is the output of the row before it: its gradient adds to that output's.
+            for (std::size_t unit = 0; unit < width_; ++unit)
+            {
+                total_[unit] = outputGradient[row * width_ + unit] + carried_[unit];
+            }
+            BackwardRow(row);
+        }
+    }
+
+    /**
+     * @brief Backward pass of one row from total_, the gradient of its next state: accumulates
+     *        the parameter gradients, writes d input, and leaves in carried_ the gradient of
+     *        the state the row started from.
+     */
+    void BackwardRow(std::size_t row) noexcept
+    {
+        float const* const input = lastInput_ + row * inputs_;
+        float const* const previous = &previous_[row * width_];
+        for (std::size_t unit = 0; unit < width_; ++unit)
+        {
+            std::size_t const at = row * width_ + unit;
+            float const reset = reset_[at];
+            float const update = update_[at];
+            float const candidate = candidate_[at];
+            // h' = (1 - z) n + z h, n = tanh(a), a = ... + r q, q the state term of the candidate.
+            float const dCandidate = total_[unit] * (1.F - update) * (1.F - candidate * candidate);
+            dCandidate_[unit] = dCandidate;
+            dStateCandidate_[unit] = dCandidate * reset;
+            dReset_[unit] = dCandidate * stateCandidate_[at] * reset * (1.F - reset);
+            dUpdate_[unit] = total_[unit] * (previous[unit] - candidate) * update * (1.F - update);
+            carried_[unit] = total_[unit] * update;
+        }
+        AccumulateGate(dReset_.data(), dReset_.data(), 0, input, previous);
+        AccumulateGate(dUpdate_.data(), dUpdate_.data(), width_, input, previous);
+        AccumulateGate(dCandidate_.data(), dStateCandidate_.data(), 2 * width_, input, previous);
+        float* const inputGradient = &inputGradient_[row * inputs_];
+        std::fill_n(inputGradient, inputs_, 0.F);
+        SendBack(inputWeights_, inputs_, dCandidate_.data(), inputGradient);
+        SendBack(stateWeights_, width_, dStateCandidate_.data(), carried_.data());
+    }
+
+    /**
+     * @brief Parameter gradients of one gate for the current row.
+     * @param inputDelta Gradient of the gate's input term, one value per unit.
+     * @param stateDelta Gradient of its state term (the same, except for the candidate).
+     * @param offset First output of the gate in the tensors: 0, width or 2 x width.
+     */
+    void AccumulateGate(float const* inputDelta, float const* stateDelta, std::size_t offset, float const* input,
+        float const* previous) noexcept
+    {
+        for (std::size_t unit = 0; unit < width_; ++unit)
+        {
+            std::size_t const out = offset + unit;
+            inputBiases_.gradient[out] += inputDelta[unit];
+            stateBiases_.gradient[out] += stateDelta[unit];
+            float* const inputRow = &inputWeights_.gradient[out * inputs_];
+            for (std::size_t in = 0; in < inputs_; ++in)
+            {
+                inputRow[in] += inputDelta[unit] * input[in];
+            }
+            float* const stateRow = &stateWeights_.gradient[out * width_];
+            for (std::size_t in = 0; in < width_; ++in)
+            {
+                stateRow[in] += stateDelta[unit] * previous[in];
+            }
+        }
+    }
+
+    /**
+     * @brief Adds to `gradient` (`width` values) what the three gates send back through
+     *        `weights`: the input weights for d input, the state weights for d state.
+     * @param candidateDelta Gradient of the candidate's term read through `weights`.
+     */
+    void SendBack(Parameter const& weights, std::size_t width, float const* candidateDelta,
+        float* gradient) const noexcept
+    {
+        float const* const deltas[GateCount] = {dReset_.data(), dUpdate_.data(), candidateDelta};
+        for (std::size_t gate = 0; gate < GateCount; ++gate)
+        {
+            for (std::size_t unit = 0; unit < width_; ++unit)
+            {
+                float const delta = deltas[gate][unit];
+                float const* const row = &weights.value[(gate * width_ + unit) * width];
+                for (std::size_t in = 0; in < width; ++in)
+                {
+                    gradient[in] += row[in] * delta;
+                }
+            }
+        }
+    }
+
+    std::size_t inputs_;
+    std::size_t width_;
+    Parameter inputWeights_;
+    Parameter stateWeights_;
+    Parameter inputBiases_;
+    Parameter stateBiases_;
+    std::size_t reservedRows_ = 1;
+    /** @brief Rows of the last Forward. */
+    std::size_t rows_ = 0;
+    float const* lastInput_ = nullptr;
+    /** @brief Per row of the last Forward: the state it started from, its gates and its next state. */
+    std::vector<float> previous_;
+    std::vector<float> reset_;
+    std::vector<float> update_;
+    std::vector<float> candidate_;
+    /** @brief Whn h + bhn of each row: the state term of the candidate, before the reset gate. */
+    std::vector<float> stateCandidate_;
+    std::vector<float> output_;
+    std::vector<float> inputGradient_;
+    /** @brief 1 for a row that continued the row before it. */
+    std::vector<std::uint8_t> continues_;
+    /** @brief Scratch of BackwardRow, one value per unit: d next state and d of each gate term. */
+    std::vector<float> total_;
+    std::vector<float> dReset_;
+    std::vector<float> dUpdate_;
+    std::vector<float> dCandidate_;
+    std::vector<float> dStateCandidate_;
+    /** @brief Gradient of the state the row being differentiated started from, for the row before it. */
+    std::vector<float> carried_;
 };
 
 } // namespace ppokit::graph

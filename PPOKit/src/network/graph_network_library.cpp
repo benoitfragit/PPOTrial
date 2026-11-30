@@ -52,6 +52,8 @@ struct ProjectNetworks final
     std::size_t rolloutSteps = 2048;
     /** @brief Environments stepped together (training.json "environments"): they share the rollout. */
     std::size_t environments = 1;
+    /** @brief Steps networks with a memory learn through (training.json "sequence_length"). */
+    std::size_t sequenceLength = Learner::DefaultSequenceLength;
     /** @brief Interval between probed updates; zero disables probes. */
     std::size_t probeEvery = 0;
     ppokit::artifacts::ArtifactIdentity identity;
@@ -95,6 +97,7 @@ ProjectNetworks ReadProject(std::filesystem::path const& folder, std::uint64_t e
         project.settings = plan.ppo.Settings();
         project.rolloutSteps = plan.ppo.RolloutSteps();
         project.environments = plan.ppo.Environments();
+        project.sequenceLength = plan.ppo.SequenceLength();
         project.probeEvery = plan.probeEvery;
     }
     project.identity = ppokit::schema::ArtifactIdentityOf(project.task, project.graphs);
@@ -103,9 +106,11 @@ ProjectNetworks ReadProject(std::filesystem::path const& folder, std::uint64_t e
 
 Learner MakeLearner(ProjectNetworks const& project)
 {
-    return Learner(ppokit::schema::BuildGraph(project.graphs.actor), ppokit::schema::BuildGraph(project.graphs.critic),
+    Learner learner(ppokit::schema::BuildGraph(project.graphs.actor), ppokit::schema::BuildGraph(project.graphs.critic),
         ppokit::schema::MakePolicyLayout(project.graphs, project.task), project.settings,
         project.task.observation.size, project.task.actionSize);
+    learner.SetSequenceLength(project.sequenceLength);
+    return learner;
 }
 
 void CopyError(std::string const& message, char* error, std::size_t errorSize) noexcept
@@ -321,6 +326,11 @@ PPOKIT_NETWORK_EXPORT int ppokit_policy_act(PpokitPolicy* policy, float const* o
     });
 }
 
+PPOKIT_NETWORK_EXPORT int ppokit_policy_reset(PpokitPolicy* policy)
+{
+    return Guarded(policy->error, [&] { policy->learner.StartEpisodes(); });
+}
+
 PPOKIT_NETWORK_EXPORT char const* ppokit_policy_error(PpokitPolicy const* policy)
 {
     return policy->error.c_str();
@@ -351,6 +361,7 @@ PPOKIT_NETWORK_EXPORT PpokitLearner* ppokit_learner_create(char const* project, 
         }
         Learner learner = MakeLearner(networks);
         learner.ReserveEnvironments(networks.environments);
+        learner.ReserveRollout(networks.rolloutSteps);
         Rollout buffer(networks.rolloutSteps, networks.task.observation.size, networks.task.actionSize,
             networks.environments);
         auto row = MakeTransition(networks);
@@ -395,6 +406,26 @@ PPOKIT_NETWORK_EXPORT int ppokit_learner_append(PpokitLearner* learner, std::uin
         row.nextValue = transition->nextValue;
         row.end = ToStepEnd(transition->end);
         learner->buffer.Append(row, environment);
+        if (learner->learner.Recurrent())
+        {
+            // Networks with a memory: the states this step started from, and whether it ended its episode.
+            learner->learner.RecordStep(learner->buffer.Size() - 1, environment, row.end);
+        }
+    });
+}
+
+PPOKIT_NETWORK_EXPORT int ppokit_learner_restart_episode(PpokitLearner* learner)
+{
+    return Guarded(learner->error, [&] {
+        if (learner->learner.Recurrent() && learner->buffer.Size() != 0)
+        {
+            // The steps already collected would run, without an end between them, into the
+            // new episodes: the update would replay them from states the collection never had.
+            throw std::logic_error(
+                "PPOKit graph learner: restarting the episodes of a network with memory requires an empty rollout "
+                "(update boundary)");
+        }
+        learner->learner.StartEpisodes();
     });
 }
 
@@ -485,6 +516,12 @@ PPOKIT_NETWORK_EXPORT int ppokit_team_policy_act(PpokitTeamPolicy* policy, float
     std::uint8_t const* available, float* actions)
 {
     return Guarded(policy->error, [&] { policy->learner.Act(observations, available, actions, true); });
+}
+
+PPOKIT_NETWORK_EXPORT int ppokit_team_policy_reset(PpokitTeamPolicy*)
+{
+    // The networks of a team keep no memory (a gru block is refused for a team): nothing to forget.
+    return 0;
 }
 
 PPOKIT_NETWORK_EXPORT char const* ppokit_team_policy_error(PpokitTeamPolicy const* policy)

@@ -22,7 +22,8 @@
  *       "joined": { "type": "concat" },
  *       (also "select" with "indices": [0, 3] to pick features, "concat_sets" to stack sets,
  *        "conv1d" with "filters", "kernel" and "padding" to convolve a vector laid out as a line,
- *        and "conv2d" with "height" and "width" for a vector laid out as a grid)
+ *        "conv2d" with "height" and "width" for a vector laid out as a grid, and "gru" with
+ *        "width" for a memory of the earlier steps of the episode)
  *       "trunk":  { "type": "mlp", "layers": 2, "width": 128, "activation": "tanh" },
  *       "policy": { "type": "gaussian_head" }
  *     },
@@ -97,6 +98,7 @@ enum class BlockType : std::uint8_t
     MaskedPool,
     Conv1d,
     Conv2d,
+    Gru,
     GaussianHead,
     BernoulliHead,
     CategoricalHead,
@@ -161,7 +163,7 @@ struct BlockSpec final
     BlockType type = BlockType::Input;
     /** @brief Group read by an input block. */
     InputSource source;
-    /** @brief Output width of dense, mlp and entity_encoder blocks. */
+    /** @brief Output width of dense, mlp and entity_encoder blocks; size of the state of a gru block. */
     std::size_t width = 0;
     /** @brief Number of layers of an mlp block. */
     std::size_t layers = 0;

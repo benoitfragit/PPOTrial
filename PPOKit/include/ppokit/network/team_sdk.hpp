@@ -176,6 +176,11 @@ inline std::filesystem::path OptionalPath(char const* path)
         return ppokit::network::team_sdk::Guarded<Policy>(                                                          \
             policy, [&](Policy& self) { self.Act(observations, available, actions); });                            \
     }                                                                                                               \
+    /* The policies of this SDK decide each step from that step alone: nothing to forget. */                       \
+    extern "C" PPOKIT_NETWORK_EXPORT int ppokit_team_policy_reset(PpokitTeamPolicy*)                               \
+    {                                                                                                               \
+        return 0;                                                                                                   \
+    }                                                                                                               \
     extern "C" PPOKIT_NETWORK_EXPORT char const* ppokit_team_policy_error(PpokitTeamPolicy const* policy)          \
     {                                                                                                               \
         return ppokit::network::team_sdk::Error<Policy>(policy);                                                    \
