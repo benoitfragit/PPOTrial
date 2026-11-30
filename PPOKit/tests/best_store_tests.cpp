@@ -396,6 +396,78 @@ void RunFilesOfTheBest(fs::path const& root, EvaluationSuite const& suite)
     Check(files == expected, "the run files of the BEST are its manifest, its two files, pending copies and former generations");
 }
 
+/** @brief Offers `candidate` with a campaign of `stops` stops played at stage `index` of a curriculum. */
+bool OfferAtStage(fs::path const& checkpoints, EvaluationSuite const& suite, std::uint64_t update,
+    BestCandidate const& candidate, std::size_t stops, std::size_t index, std::string const& name)
+{
+    EvaluationReport report = Campaign(suite, stops, candidate.policy);
+    report.curriculum = ppokit::eval::CurriculumStage{index, name};
+    return ppokit::eval::OfferBest(checkpoints, suite, update, candidate, report);
+}
+
+/**
+ * @brief Under a curriculum the BEST follows the stage, and the BEST of each stage it leaves
+ *        is kept whole (policy, training checkpoint, manifest) in best/stages/<stage>/.
+ */
+void BestOfEachStage(fs::path const& root, EvaluationSuite const& suite)
+{
+    using ppokit::eval::CurriculumStage;
+    fs::path const checkpoints = root / "stages";
+    fs::create_directories(checkpoints);
+    fs::path const stages = checkpoints / "best" / "stages";
+    CurriculumStage const easy{0, "1v0"};
+    CurriculumStage const hard{1, "2v0"};
+    Check(ppokit::eval::StageBestDirectory(checkpoints, easy) == stages / "1v0"
+            && ppokit::eval::StageBestDirectory(checkpoints, CurriculumStage{2, "two words/.."}) == stages / "stage-3",
+        "a stage folder is named after the stage, or by its position when the name is not a folder name");
+
+    Check(OfferAtStage(checkpoints, suite, 10, Publish(checkpoints, "easy A", "optimizer easy A"), 3, 0, "1v0"),
+        "a first BEST is promoted at the first stage");
+    Check(OfferAtStage(checkpoints, suite, 20, Publish(checkpoints, "easy B", "optimizer easy B"), 4, 0, "1v0")
+            && !fs::exists(stages),
+        "within a stage a better campaign replaces the BEST, and nothing is kept aside");
+
+    // The next stage is harder: its first campaign scores less than the BEST of the stage before.
+    Check(OfferAtStage(checkpoints, suite, 30, Publish(checkpoints, "hard A", "optimizer hard A"), 1, 1, "2v0"),
+        "a campaign of the next stage replaces the BEST of the stage before, whatever its metrics");
+    auto const best = ppokit::eval::ReadBest(checkpoints, "validation");
+    Check(best && best->update == 30 && Read(best->policy) == "hard A" && Read(best->training) == "optimizer hard A"
+            && best->report.curriculum && best->report.curriculum->name == "2v0"
+            && best->policy == checkpoints / "best" / "policy.ppokit" && !HasLeftover(checkpoints),
+        "the project's BEST is the one of the stage being learned, under its fixed names");
+    auto const kept = ppokit::eval::ReadStageBest(checkpoints, "validation", easy);
+    Check(kept && kept->update == 20 && Read(kept->policy) == "easy B" && Read(kept->training) == "optimizer easy B"
+            && kept->sha256 == Sha256Hex("easy B") && kept->trainingSha256 == Sha256Hex("optimizer easy B")
+            && kept->policy == stages / "1v0" / "policy.ppokit" && kept->training == stages / "1v0" / "training.ppokit"
+            && kept->report.curriculum && kept->report.curriculum->index == 0,
+        "the BEST of the stage left is kept whole in its stage folder: policy, training checkpoint, manifest");
+    Check(!ppokit::eval::ReadStageBest(checkpoints, "validation", hard), "the stage being learned has no folder yet");
+
+    Check(!OfferAtStage(checkpoints, suite, 40, Publish(checkpoints, "easy C", "optimizer easy C"), 4, 0, "1v0")
+            && BestWeights(checkpoints) == "hard A"
+            && Read(ppokit::eval::ReadStageBest(checkpoints, "validation", easy)->policy) == "easy B",
+        "a campaign of an earlier stage replaces neither the BEST nor the BEST kept for its stage");
+
+    // A stage BEST whose file no longer holds the manifest's bytes is reported, not read.
+    Write(stages / "1v0" / "policy.ppokit", "other weights");
+    Check(Throws([&] { ppokit::eval::ReadStageBest(checkpoints, "validation", easy); }, "SHA-256 differs"),
+        "a damaged stage BEST is reported");
+
+    // Leaving a stage whose BEST cannot be copied does not move the BEST.
+    fs::remove(checkpoints / "best" / "training.ppokit");
+    Check(Throws([&] {
+              OfferAtStage(checkpoints, suite, 50, Publish(checkpoints, "harder", "optimizer harder"), 1, 2, "1v1");
+          }, "is missing")
+            && Read(checkpoints / "best" / "policy.ppokit") == "hard A"
+            && !fs::exists(stages / "2v0"),
+        "a BEST that cannot be kept for its stage is not replaced");
+
+    // The stage folders belong to the run: a fresh start archives them with the BEST.
+    auto const files = ppokit::eval::BestRunFiles(checkpoints, {suite}, checkpoints / "policy.ppokit");
+    Check(std::find(files.begin(), files.end(), stages) != files.end(),
+        "the run files of the BEST include the folder of the stage BESTs");
+}
+
 /** @brief Concurrent rank decisions cannot let a slower, worse candidate replace the winner. */
 void ConcurrentPromotion(fs::path const& root, EvaluationSuite const& suite)
 {
@@ -448,6 +520,7 @@ int main()
         FormerManifests(root, suite);
         OneBestPerProject(root, suite);
         RunFilesOfTheBest(root, suite);
+        BestOfEachStage(root, suite);
         ConcurrentPromotion(root, suite);
     }
     catch (std::exception const& error)

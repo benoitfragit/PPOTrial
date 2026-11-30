@@ -33,6 +33,8 @@ constexpr char const* PolicyStem = "policy";
 constexpr char const* TrainingStem = "training";
 /** @brief A complete, checked copy waiting beside the file it replaces until the manifest names it. */
 constexpr char const* PendingSuffix = ".new";
+/** @brief Folder of best/ that keeps the BEST of each curriculum stage the project has left. */
+constexpr char const* StagesFolder = "stages";
 
 std::filesystem::path BestDirectory(std::filesystem::path const& checkpoints)
 {
@@ -160,9 +162,9 @@ void Settle(std::filesystem::path const& file, std::string const& digest)
  * @brief Reads the manifest of `suite` without checking the files it names.
  * @throws std::runtime_error naming the manifest when it is damaged or belongs to another suite.
  */
-BestRecord ParseManifest(std::filesystem::path const& checkpoints, std::string const& suite)
+BestRecord ParseManifestIn(std::filesystem::path const& directory, std::string const& suite)
 {
-    std::filesystem::path const manifest = BestManifest(checkpoints, suite);
+    std::filesystem::path const manifest = directory / (suite + ".json");
     std::string const source = manifest.filename().string();
     BestRecord best;
     try
@@ -174,7 +176,7 @@ BestRecord ParseManifest(std::filesystem::path const& checkpoints, std::string c
             throw std::runtime_error("not the BEST manifest of suite '" + suite + "'");
         }
         best.update = root.at("update").get<std::uint64_t>();
-        best.policy = BestDirectory(checkpoints) / root.at("policy").get<std::string>();
+        best.policy = directory / root.at("policy").get<std::string>();
         best.report = ReportFromJson(root.at("report").dump(), source);
         if (best.report.suite != suite) throw std::runtime_error("report belongs to another evaluation suite");
         if (root.contains("environment_state"))
@@ -192,7 +194,7 @@ BestRecord ParseManifest(std::filesystem::path const& checkpoints, std::string c
         }
         if (root.contains("training"))
         {
-            best.training = BestDirectory(checkpoints) / root.at("training").get<std::string>();
+            best.training = directory / root.at("training").get<std::string>();
             best.trainingSha256 = root.at("training_sha256").get<std::string>();
             if (best.trainingSha256.size() != 64)
                 throw std::runtime_error("invalid training SHA-256 in BEST manifest");
@@ -203,6 +205,12 @@ BestRecord ParseManifest(std::filesystem::path const& checkpoints, std::string c
         throw std::runtime_error(manifest.string() + ": " + error.what());
     }
     return best;
+}
+
+/** @brief The manifest of the project's BEST: checkpoints/best/<suite>.json (ParseManifestIn). */
+BestRecord ParseManifest(std::filesystem::path const& checkpoints, std::string const& suite)
+{
+    return ParseManifestIn(BestDirectory(checkpoints), suite);
 }
 
 /** @brief Whether a promotion left a pending copy of one of the files of `best`. */
@@ -295,11 +303,87 @@ void RequireFilesFree(std::filesystem::path const& directory, std::string const&
     }
 }
 
+/** @brief Whether a curriculum stage name can be a folder name as it is. */
+bool IsFolderName(std::string const& name) noexcept
+{
+    constexpr std::size_t longest = 64;
+    return !name.empty() && name.size() <= longest
+        && std::all_of(name.begin(), name.end(), [](char const character) {
+               return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z')
+                   || (character >= '0' && character <= '9') || character == '_' || character == '-';
+           });
+}
+
+/**
+ * @brief Copies one file of a BEST into a stage folder, checked against the manifest's digest.
+ * @param digest Empty for a former manifest, whose policy is copied as it is.
+ * @throws std::runtime_error when the copy cannot be made or does not hold the manifest's bytes.
+ */
+void CopyChecked(std::filesystem::path const& source, std::string const& digest, std::filesystem::path const& target)
+{
+    std::filesystem::path const temporary = artifacts::detail::UniqueTemporaryPath(target, ".partial");
+    try
+    {
+        std::filesystem::copy_file(source, temporary);
+        if (!digest.empty() && artifacts::Sha256OfFile(temporary) != digest)
+        {
+            throw std::runtime_error("the copy of " + source.string() + " differs from its BEST manifest");
+        }
+        artifacts::CommitTemporaryFile(temporary, target, artifacts::AtomicWriteOptions::Binary(), "stage BEST file");
+    }
+    catch (...)
+    {
+        RemoveQuietly(temporary);
+        throw;
+    }
+}
+
+/**
+ * @brief Keeps `best`, the BEST of the curriculum stage the project leaves, in its stage folder.
+ * @details The caller holds the BEST lock and has not yet touched the BEST. The stage folder
+ * is a BEST of its own: the same manifest beside copies of the files it names. A manifest
+ * already there is removed first and written last, so the folder never names files it does
+ * not hold; a failure leaves the project's BEST as it was.
+ * @throws std::runtime_error when a copy cannot be made or checked.
+ */
+void KeepStageBest(std::filesystem::path const& checkpoints, std::string const& suite, BestRecord const& best)
+{
+    std::filesystem::path const directory = StageBestDirectory(checkpoints, *best.report.curriculum);
+    std::filesystem::path const manifest = directory / (suite + ".json");
+    std::filesystem::create_directories(directory);
+    std::filesystem::remove(manifest);
+    CopyChecked(best.policy, best.sha256, directory / best.policy.filename());
+    if (!best.training.empty())
+    {
+        CopyChecked(best.training, best.trainingSha256, directory / best.training.filename());
+    }
+    std::string const text = schema::detail::ReadTextFile(BestManifest(checkpoints, suite));
+    artifacts::WriteFileAtomically(
+        manifest, [&](std::ostream& out) { out << text; }, artifacts::AtomicWriteOptions{}, "stage BEST manifest");
+}
+
 } // namespace
 
 std::filesystem::path BestManifest(std::filesystem::path const& checkpoints, std::string const& suite)
 {
     return BestDirectory(checkpoints) / (suite + ".json");
+}
+
+std::filesystem::path StageBestDirectory(std::filesystem::path const& checkpoints, CurriculumStage const& stage)
+{
+    return BestDirectory(checkpoints) / StagesFolder
+        / (IsFolderName(stage.name) ? stage.name : "stage-" + std::to_string(stage.index + 1));
+}
+
+std::optional<BestRecord> ReadStageBest(std::filesystem::path const& checkpoints, std::string const& suite,
+    CurriculumStage const& stage)
+{
+    std::filesystem::path const directory = StageBestDirectory(checkpoints, stage);
+    std::filesystem::path const manifest = directory / (suite + ".json");
+    if (!std::filesystem::exists(manifest)) return std::nullopt;
+    BestRecord best = ParseManifestIn(directory, suite);
+    RequireFiles(manifest, best);
+    return best;
 }
 
 std::vector<std::filesystem::path> BestRunFiles(std::filesystem::path const& checkpoints,
@@ -315,7 +399,7 @@ std::vector<std::filesystem::path> BestRunFiles(std::filesystem::path const& che
     std::vector<std::filesystem::path> files, candidates;
     for (auto const& entry : std::filesystem::directory_iterator(directory))
     {
-        if (!entry.is_regular_file()) continue;  // Native gate champions use separate subdirectories.
+        if (!entry.is_regular_file()) continue;  // Folders: the stage BESTs below, or native gate champions.
         auto const& file = entry.path();
         auto const stem = file.stem().string();
         if (file.extension() == ".json")
@@ -348,6 +432,8 @@ std::vector<std::filesystem::path> BestRunFiles(std::filesystem::path const& che
         if (named.count(name) != 0 || pendingOfNamed || std::any_of(owners.begin(), owners.end(), matches))
             files.push_back(file);
     }
+    // The BEST of the stages the run has left belong to the run: the folder is archived whole.
+    if (std::filesystem::is_directory(directory / StagesFolder)) files.push_back(directory / StagesFolder);
     return files;
 }
 
@@ -399,6 +485,12 @@ bool OfferBest(std::filesystem::path const& checkpoints, EvaluationSuite const& 
     std::string const policyName = FixedName(PolicyStem, candidate.policy);
     std::string const trainingName = FixedName(TrainingStem, candidate.training);
     RequireFilesFree(directory, suite.name, policyName, trainingName);
+    // The curriculum moves the BEST to another stage: the BEST of the stage it leaves is kept.
+    if (incumbent && incumbent->report.curriculum && report.curriculum
+        && incumbent->report.curriculum->index != report.curriculum->index)
+    {
+        KeepStageBest(checkpoints, suite.name, *incumbent);
+    }
     // Both copies are complete and checked before the manifest names them, so a failure up
     // to the manifest leaves the previous BEST as it was.
     StagePending(candidate.policy, digest, directory / policyName, "policy evaluated");

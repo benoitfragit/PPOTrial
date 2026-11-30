@@ -307,6 +307,65 @@ Json PublishedCurriculum(fs::path const& project)
 }
 
 /**
+ * @brief Under a common curriculum the BEST follows the stage being learned: a promotion
+ *        changes what a campaign plays, so a campaign of a later stage replaces the BEST of
+ *        an earlier one whatever its metrics; within a stage the suite's criteria decide.
+ */
+void BestFollowsTheCurriculumStage(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "best-by-stage", 100.0);
+    WriteSuite(project, "campaign", ">= 0", 1);
+    WriteCurriculum(project, Json::array({
+        {{"name", "first"}, {"payload", Json::object()}, {"promotion", {{"source", "updates"}, {"updates", 3}}}},
+        {{"name", "second"}, {"payload", Json::object()}, {"promotion", {{"source", "updates"}, {"updates", 100}}}}}));
+    std::string const at = " --project \"" + project.string() + "\"";
+    fs::path const manifestPath = project / "checkpoints" / "best" / "campaign.json";
+
+    Outcome const first = Run("train --updates 1 --fresh" + at);
+    Json manifest = ReadJson(manifestPath);
+    Check(first.code == 0 && manifest.at("update") == 1
+            && manifest.at("report").at("curriculum") == Json{{"stage", 0}, {"name", "first"}},
+        "the BEST records the curriculum stage its campaign was played at: " + first.output);
+
+    // A report of the first stage that no campaign can equal on the suite's criteria.
+    manifest["report"]["aggregates"]["reached.rate"] = 2.0;
+    manifest["report"]["aggregates"]["distance.mean"] = -1.0;
+    WriteJson(manifestPath, manifest);
+    Outcome const same = Run("train --updates 1" + at);
+    Check(same.code == 0 && PublishedCurriculum(project).at("stage") == "first" && ReadJson(manifestPath).at("update") == 1,
+        "within a stage the criteria decide: the better report stays the BEST: " + same.output);
+
+    Outcome const later = Run("train --updates 2" + at);
+    Json const best = ReadJson(manifestPath);
+    Check(later.code == 0 && PublishedCurriculum(project).at("stage") == "second"
+            && best.at("update").get<std::uint64_t>() >= 3
+            && best.at("report").at("curriculum") == Json{{"stage", 1}, {"name", "second"}},
+        "a campaign of the next stage replaces the BEST of the stage before, whatever its metrics: " + later.output
+            + best.dump());
+    Check(ppokit::artifacts::ReadArtifactHeader(project / "checkpoints" / "best" / "policy.ppokit").updates
+            == best.at("update").get<std::uint64_t>(),
+        "and the BEST files are those of that campaign");
+
+    // The BEST of the stage left is kept whole, not overwritten.
+    fs::path const kept = project / "checkpoints" / "best" / "stages" / "first";
+    Check(fs::exists(kept / "campaign.json") && ReadJson(kept / "campaign.json") == manifest
+            && ppokit::artifacts::ReadArtifactHeader(kept / "policy.ppokit").updates == 1
+            && ppokit::artifacts::Sha256OfFile(kept / "policy.ppokit") == manifest.at("sha256")
+            && ppokit::artifacts::Sha256OfFile(kept / "training.ppokit") == manifest.at("training_sha256"),
+        "the BEST of the first stage is kept in best/stages/first: manifest, policy and training checkpoint");
+
+    Outcome const fresh = Run("train --updates 1 --fresh" + at);
+    bool archived = false;
+    for (auto const& entry : fs::directory_iterator(project / "checkpoints" / "archive"))
+    {
+        archived = archived || fs::exists(entry.path() / "best" / "stages" / "first" / "campaign.json");
+    }
+    Check(fresh.code == 0 && !fs::exists(project / "checkpoints" / "best" / "stages") && archived
+            && ReadJson(manifestPath).at("update") == 1,
+        "a fresh run archives the stage BESTs with the BEST of the former run: " + fresh.output);
+}
+
+/**
  * @brief Switching the curriculum off and on again continues it where it stopped: the standard
  *        runs carry its progress, and their updates count for no stage. A plan edited meanwhile
  *        starts again instead of blocking the training.
@@ -1371,6 +1430,7 @@ int main()
         Evaluations(root);
         CurriculumEndsTraining(root);
         CurriculumIsOptional(root);
+        BestFollowsTheCurriculumStage(root);
         CurriculumProgressSurvivesAPause(root);
         NoCurriculumOptionKeepsTheProgress(root);
         RefusedFreshRunKeepsTheFormerRun(root);

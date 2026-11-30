@@ -31,6 +31,12 @@
  * when a promotion replaces it.
  *
  * A project keeps one BEST: the fixed names belong to the suite that declares "best".
+ *
+ * Under a common curriculum the BEST follows the stage being learned (eval::RanksAbove): the
+ * metrics of two stages do not compare, so a campaign of a later stage replaces the BEST of
+ * an earlier one. The BEST of the stage the project leaves is not lost: it is kept, policy,
+ * training checkpoint and manifest, in best/stages/<stage>/ (StageBestDirectory), one per
+ * stage. best/ itself stays the BEST of the furthest stage reached, at its fixed names.
  */
 #pragma once
 
@@ -77,11 +83,28 @@ struct BestCandidate final
 std::filesystem::path BestManifest(std::filesystem::path const& checkpoints, std::string const& suite);
 
 /**
+ * @brief checkpoints/best/stages/<stage>: where the BEST of a curriculum stage is kept once
+ *        the project's BEST has moved to a later stage.
+ * @details The folder is named after the stage when its name is made of letters, digits,
+ *          '_' and '-' (at most 64), and "stage-<position from 1>" otherwise.
+ */
+std::filesystem::path StageBestDirectory(std::filesystem::path const& checkpoints, CurriculumStage const& stage);
+
+/**
+ * @brief The BEST kept for `stage`, if the project's BEST left that stage.
+ * @throws std::runtime_error for a damaged manifest, a missing file, or a file that does
+ *         not match the manifest's SHA-256.
+ */
+std::optional<BestRecord> ReadStageBest(std::filesystem::path const& checkpoints, std::string const& suite,
+    CurriculumStage const& stage);
+
+/**
  * @brief Enumerate the run's BEST manifests and the files they keep, for archiving on a fresh start.
  * @param checkpoints Directory containing best/.
  * @param configured Current suites. Manifests also identify suites removed from eval/.
  * @param policyFile Published actor path. Its extension identifies former generations of configured suites.
- * @return Flat files owned by PPOKit, once each. Native gate directories have their own lifecycle.
+ * @return Files owned by PPOKit, once each, and the best/stages folder when there is one.
+ *         Native gate directories have their own lifecycle.
  */
 std::vector<std::filesystem::path> BestRunFiles(std::filesystem::path const& checkpoints,
     std::vector<EvaluationSuite> const& configured, std::filesystem::path const& policyFile);

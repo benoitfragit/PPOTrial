@@ -531,6 +531,7 @@ std::string EvaluationReport::ToJson() const
     Json json;
     json["suite"] = suite;
     if (!policySha256.empty()) json["policy_sha256"] = policySha256;
+    if (curriculum) json["curriculum"] = Json{{"stage", curriculum->index}, {"name", curriculum->name}};
     json["passed"] = Passed();
     json["metrics"] = Json{{"mean_return", meanReturn}, {"success_rate", successRate},
         {"truncation_rate", truncationRate}, {"mean_length", meanLength}};
@@ -565,6 +566,11 @@ EvaluationReport ReadReportSummary(Json const& root, ErrorReporter const& errors
     {
         report.suite = root.at("suite").get<std::string>();
         report.policySha256 = root.value("policy_sha256", std::string{});
+        if (root.contains("curriculum"))
+        {
+            Json const& stage = root.at("curriculum");
+            report.curriculum = CurriculumStage{stage.at("stage").get<std::size_t>(), stage.at("name").get<std::string>()};
+        }
         Json const& metrics = root.at("metrics");
         report.meanReturn = metrics.at("mean_return").get<double>();
         report.successRate = metrics.at("success_rate").get<double>();
@@ -634,6 +640,22 @@ SavedEvaluation ReadSavedEvaluation(std::filesystem::path const& path)
 bool RanksAbove(EvaluationReport const& candidate, EvaluationReport const& incumbent,
     std::vector<RankKey> const& ranking)
 {
+    if (ranking.empty())
+    {
+        return false;
+    }
+    // The curriculum stage comes first: the metrics of two stages do not compare.
+    if (candidate.curriculum)
+    {
+        if (!incumbent.curriculum)
+        {
+            return true;
+        }
+        if (candidate.curriculum->index != incumbent.curriculum->index)
+        {
+            return candidate.curriculum->index > incumbent.curriculum->index;
+        }
+    }
     for (RankKey const& key : ranking)
     {
         double const ours = candidate.Metric(key.metric);
