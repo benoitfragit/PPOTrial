@@ -78,6 +78,15 @@ std::vector<HelpEntry> const& PpoParameterHelp()
             "Upper bound of the Gaussian log standard deviation, applied after every actor step.",
             "2 (default); -1 keeps the actions well inside [-1, 1].",
             "Lower it when the actions saturate at their bounds."},
+        {"sequence_length", "Sequence length",
+            "Only for a network with a memory (a GRU block); ignored otherwise. Consecutive steps of an episode "
+            "the memory learns through: the rollout is cut into sequences of this length, a minibatch is made of "
+            "whole sequences, and the gradient goes back in time inside a sequence (truncated backpropagation "
+            "through time). Each sequence starts from the memory recorded during collection.",
+            "8 to 32 (default 16): about the number of steps the policy must remember.",
+            "Longer sequences learn longer memories, but there are fewer of them per minibatch (minibatch / "
+            "sequence_length, at least one), so each step is noisier; 1 trains the memory one step at a time, "
+            "without looking back."},
         {"seed", "Seed",
             "Fixes weights, sampling and shuffling: two runs with the same seed and settings are identical.",
             "Any integer.",

@@ -193,6 +193,11 @@ public:
           rewards_(rows_), ends_(rows_), actions_(environments_ == 1 ? 0 : rows_ * actionSize_),
           episodeStarts_(environments_, true)
     {
+        if (models_.Actor().StateSize() != 0 || models_.Critic().StateSize() != 0)
+        {
+            throw std::invalid_argument("PPOKit team graph learner: a gru block (memory) is not supported for a "
+                                        "team yet: remove it from the actor and the critic");
+        }
     }
 
     /** @brief The trainer refers to the models and the generator: the learner stays in place. */

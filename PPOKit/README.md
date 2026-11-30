@@ -396,6 +396,8 @@ Learner::Buffer buffer(plan.ppo.RolloutSteps());
 
 Paramètres : `gamma`, `lambda`, `rollout_steps`, `environments` (copies de
 l'environnement qui collectent ensemble, voir plus bas), `minibatch`, `epochs`,
+`sequence_length` (pas consécutifs qu'apprend un réseau à mémoire, bloc `gru` ;
+16 par défaut, sans effet sur un réseau sans mémoire),
 `actor_learning_rate`, `critic_learning_rate`, `clip`, `target_kl` (0 : coupé),
 `entropy_coefficient`, `value_coefficient` (poids de la perte de valeur,
 utilisé quand le critique partage des couches de l'acteur),

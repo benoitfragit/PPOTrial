@@ -53,6 +53,7 @@ using ppokit::graph::Conv2dNode;
 using ppokit::graph::ConvPadding;
 using ppokit::graph::Graph;
 using ppokit::graph::GridPadding;
+using ppokit::graph::GruNode;
 using ppokit::graph::HeadKind;
 using ppokit::graph::HeadNode;
 using ppokit::graph::MlpNode;
@@ -207,6 +208,69 @@ void ConvolutionPathsDoNotAllocate()
     Check(allocations == before, "a PPO update through convolutions (batches of rows) does not allocate");
 }
 
+/** @brief The observation through a layer, then a memory of 12 values, then the given head. */
+Graph MemoryNetwork(HeadKind head, std::size_t outputs)
+{
+    constexpr std::size_t Memory = 12;
+    Graph network;
+    auto const input = network.AddInput("state", Shape::Vector(ObservationSize));
+    auto const seen =
+        network.AddNode("seen", std::make_unique<MlpNode>(ObservationSize, 1, 8, Activation::Tanh), {input});
+    auto const memory = network.AddNode("memory", std::make_unique<GruNode>(8, Memory), {seen});
+    network.AddOutput(network.AddNode("head", std::make_unique<HeadNode>(head, Memory, outputs), {memory}));
+    return network;
+}
+
+/**
+ * @brief Networks with memory, driven as ppokit-run drives them: decide, value the next
+ *        observation, append, report the step; episodes of 7 steps cut the sequences of 5.
+ */
+void MemoryPathsDoNotAllocate()
+{
+    constexpr std::size_t Rows = 128;
+    ppokit::graph::PolicyLayout layout;
+    layout.actorInputs = {{0, Shape::Vector(ObservationSize), std::nullopt}};
+    layout.criticInputs = {{0, Shape::Vector(ObservationSize), std::nullopt}};
+    layout.heads.gaussianAxes = {0, 1, 2, 3};
+    ppokit::core::PpoSettings settings;
+    settings.minibatch = 32;
+    settings.epochs = 2;
+    ppokit::graph::GraphLearnerCore learner(MemoryNetwork(HeadKind::Gaussian, ActionSize),
+        MemoryNetwork(HeadKind::Value, 1), std::move(layout), settings, ObservationSize, ActionSize);
+    learner.SetSequenceLength(5);
+    learner.ReserveRollout(Rows);
+    ppokit::runtime::DynamicRolloutBuffer buffer(Rows, ObservationSize, ActionSize);
+    ppokit::runtime::DynamicTransition row;
+    row.observation = {0.1F, 0.2F, -0.3F, 0.4F, 1.F, 1.F};
+    row.action.resize(ActionSize);
+    std::vector<float> next = row.observation;
+    auto const collect = [&]() {
+        while (!buffer.Full())
+        {
+            learner.Decide(row.observation.data(), row.action.data(), row.logProbability, row.value);
+            row.reward = static_cast<double>(row.action[0]);
+            next[0] = 0.5F * row.action[0];
+            row.end = buffer.Size() % 7 == 6 ? ppokit::runtime::StepEnd::Truncated : ppokit::runtime::StepEnd::Running;
+            row.nextValue = learner.Value(next.data());
+            buffer.Append(row);
+            learner.RecordStep(buffer.Size() - 1, 0, row.end);
+            std::copy(next.begin(), next.end(), row.observation.begin());
+        }
+    };
+    collect();
+    learner.Update(buffer);
+    long before = allocations;
+    collect();
+    Check(allocations == before, "PPO collection with memories (states kept and recorded) does not allocate");
+    before = allocations;
+    learner.Update(buffer);
+    Check(allocations == before, "a PPO update through sequences (memories, back through time) does not allocate");
+    before = allocations;
+    learner.StartEpisodes();
+    learner.Mean(row.observation.data(), row.action.data());
+    Check(allocations == before, "deterministic inference with a memory does not allocate");
+}
+
 void TeamPathsDoNotAllocate()
 {
     ppokit::core::PpoSettings settings;
@@ -256,6 +320,7 @@ int main()
 {
     SingleAgentPathsDoNotAllocate();
     ConvolutionPathsDoNotAllocate();
+    MemoryPathsDoNotAllocate();
     TeamPathsDoNotAllocate();
     if (failures != 0)
     {

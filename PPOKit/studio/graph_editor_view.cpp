@@ -1024,7 +1024,15 @@ void GraphEditorView::DrawNodeEditing(editor::EditorNode const& node)
     std::string const shape = ShapeText(validation_, network_, node.name);
     ImGui::Text("Output: %s", shape.empty() ? "(graph not valid yet)" : shape.c_str());
     std::string const layout = LayoutText(validation_, network_, node.name);
-    if (!layout.empty())
+    bool const memory = node.type == schema::BlockTypeName(schema::BlockType::Gru);
+    if (!layout.empty() && memory)
+    {
+        ImGui::Text("State: %s", layout.c_str());
+        HelpMark("This block remembers: its output is its memory, which the next step of the same episode "
+                 "starts from. The memory starts from zeros at every episode, in training and when the policy "
+                 "plays. The training setting sequence_length sets how many consecutive steps it learns through.");
+    }
+    if (!layout.empty() && !memory)
     {
         ImGui::Text("Layout: %s", layout.c_str());
         HelpMark("How to read the output vector: the filters one after the other, each with one value per "
@@ -1092,6 +1100,13 @@ void GraphEditorView::DrawParameters(editor::EditorNode const& node)
     {
         DrawConvolution(node, info->type == schema::BlockType::Conv2d);
         DrawActivation(node);
+    }
+    if (info->type == schema::BlockType::Gru)
+    {
+        DrawCount(node, "Width", "width", 0,
+            "Required. Size of the memory, which is also the output of the block: 16 to 64 is usual. A larger "
+            "memory holds more of the past and costs more at every step (about width x (width + inputs) x 3 "
+            "weights).");
     }
     DrawMaskParameters(node, info->type);
     if (info->type == schema::BlockType::MaskedPool)

@@ -10,6 +10,11 @@
  *
  * Convolution: outputs and gradients computed by hand on small lines and grids, for every
  * padding.
+ *
+ * Memory (GRU): next states computed by hand, gradients through time against finite
+ * differences on a whole sequence (inputs and parameters), a sequence that starts again
+ * from a given state in its middle, and several sequences in a pass equal to the sequences
+ * one by one, bit for bit.
  */
 #include "ppokit/graph/blocks.hpp"
 
@@ -981,6 +986,196 @@ void Conv2dBatches()
 
 } // namespace
 
+/** @brief Whether two values are equal up to float rounding. */
+bool Near(float value, double expected)
+{
+    return std::abs(static_cast<double>(value) - expected) <= 1e-6;
+}
+
+/** @brief A memory of one value fed by one input, every weight and bias zero. */
+Gru BlankGru()
+{
+    Gru gru(1, 1);
+    for (Parameter* const parameter : {&gru.InputWeights(), &gru.StateWeights(), &gru.InputBiases(), &gru.StateBiases()})
+    {
+        std::fill(parameter->value.begin(), parameter->value.end(), 0.F);
+    }
+    return gru;
+}
+
+void GruByHand()
+{
+    float const one = 1.F;
+    float const two = 2.F;
+    float const* const fromTwo[] = {&two};
+    float const* const fromOne[] = {&one};
+
+    // Zero weights: both gates are sigmoid(0) = 1/2 and the candidate is tanh(0) = 0, so h' = h / 2.
+    Gru blank = BlankGru();
+    Check(Near(blank.Forward(&one, fromTwo, 0)[0], 1.0), "gru: with zero weights the state is halved");
+    Check(Near(blank.Forward(&one, nullptr, 0)[0], 0.0), "gru: without states a row starts from the zero state");
+
+    // The candidate reads the input: n = tanh(Wxn x), h' = n / 2 from the zero state.
+    Gru input = BlankGru();
+    input.InputWeights().value[2] = 1.F;
+    Check(Near(input.Forward(&one, nullptr, 0)[0], 0.5 * std::tanh(1.0)), "gru: candidate from the input");
+
+    // The candidate reads the state through the reset gate: n = tanh(r Whn h) with r = 1/2.
+    Gru state = BlankGru();
+    state.StateWeights().value[2] = 1.F;
+    Check(Near(state.Forward(&one, fromOne, 0)[0], 0.5 * std::tanh(0.5) + 0.5),
+        "gru: candidate from the state, through the reset gate");
+
+    // A bias of 100 saturates the update gate to 1: the state is kept whatever the candidate.
+    Gru kept = BlankGru();
+    kept.InputBiases().value[1] = 100.F;
+    Check(Near(kept.Forward(&one, fromTwo, 0)[0], 2.0), "gru: a saturated update gate keeps the state");
+
+    // A row that continues the row before it starts from its output: 2 -> 1 -> 1/2.
+    Gru chain = BlankGru();
+    chain.Reserve(2);
+    float const inputs[] = {1.F, 1.F};
+    float const* const continued[] = {&two, nullptr};
+    std::vector<float> const& outputs = chain.Forward(inputs, continued, 0, 2);
+    Check(Near(outputs[0], 1.0) && Near(outputs[1], 0.5), "gru: a row continues the row before it");
+
+    // The state is read `offset` values after the pointer: the states of several blocks follow one another.
+    float const states[] = {7.F, 2.F};
+    float const* const shifted[] = {states};
+    Check(Near(blank.Forward(&one, shifted, 1)[0], 1.0), "gru: the state is read at the block's offset");
+
+    float const* const orphan[] = {nullptr};
+    Check(Refuses([&]() { blank.Forward(&one, orphan, 0); }, "must start from a state"),
+        "gru: a first row that continues nothing is refused");
+    Check(Refuses([]() { Gru gru(0, 3); }, "sizes must be positive")
+            && Refuses([]() { Gru gru(3, 0); }, "sizes must be positive"),
+        "gru: empty sizes are refused");
+}
+
+/**
+ * @brief A sequence of five steps: the first starts from a given state, the fourth starts
+ *        again from another given state (an episode that starts inside the sequence), the
+ *        others continue. Every gradient is checked through time.
+ */
+void GruGradients()
+{
+    constexpr std::size_t Inputs = 3;
+    constexpr std::size_t Width = 4;
+    constexpr std::size_t Steps = 5;
+    std::mt19937 rng(11);
+    Gru gru(Inputs, Width);
+    gru.Initialize(rng);
+    gru.Reserve(Steps);
+    auto input = RandomVector(Steps * Inputs, rng);
+    auto const first = RandomVector(Width, rng);
+    auto const restart = RandomVector(Width, rng);
+    auto const weights = RandomVector(Steps * Width, rng);
+    float const* const states[Steps] = {first.data(), nullptr, nullptr, restart.data(), nullptr};
+    auto const loss = [&]() {
+        std::vector<float> const& output = gru.Forward(input.data(), states, 0, Steps);
+        return Weighted(std::vector<float>(output.begin(), output.begin() + Steps * Width), weights);
+    };
+    loss();
+    std::vector<Parameter*> const parameters = {&gru.InputWeights(), &gru.StateWeights(), &gru.InputBiases(),
+        &gru.StateBiases()};
+    for (Parameter* const parameter : parameters)
+    {
+        parameter->ZeroGradient();
+    }
+    std::vector<float> const inputGradient = gru.Backward(weights.data());
+    bool ok = true;
+    for (std::size_t index = 0; index < input.size(); ++index)
+    {
+        ok = ok && MatchesFiniteDifference(input[index], inputGradient[index], loss);
+    }
+    Check(ok, "gru: input gradients of every step, through the steps after it");
+    for (Parameter* const parameter : parameters)
+    {
+        std::vector<float> const gradient = parameter->gradient;
+        bool tensor = true;
+        for (std::size_t index = 0; index < gradient.size(); ++index)
+        {
+            tensor = tensor && MatchesFiniteDifference(parameter->value[index], gradient[index], loss);
+        }
+        Check(tensor, "gru: parameter gradients accumulated over the sequence");
+    }
+
+    // The gradient stops at the step that starts again: the steps before it do not feel the steps after it.
+    std::vector<float> lateOnly(Steps * Width, 0.F);
+    std::copy(weights.begin() + 3 * Width, weights.end(), lateOnly.begin() + 3 * Width);
+    loss();
+    std::vector<float> const lateGradient = gru.Backward(lateOnly.data());
+    bool stopped = true;
+    for (std::size_t index = 0; index < 3 * Inputs; ++index)
+    {
+        stopped = stopped && lateGradient[index] == 0.F;
+    }
+    Check(stopped, "gru: no gradient goes back past a step that starts from a given state");
+}
+
+/** @brief Two sequences in one pass are the two sequences one after the other, bit for bit. */
+void GruBatches()
+{
+    constexpr std::size_t Inputs = 3;
+    constexpr std::size_t Width = 5;
+    constexpr std::size_t FirstSteps = 3;
+    constexpr std::size_t SecondSteps = 2;
+    constexpr std::size_t Rows = FirstSteps + SecondSteps;
+    std::mt19937 rng(12);
+    Gru batched(Inputs, Width);
+    batched.Initialize(rng);
+    Gru single(Inputs, Width);
+    single.InputWeights().value = batched.InputWeights().value;
+    single.StateWeights().value = batched.StateWeights().value;
+    single.InputBiases().value = batched.InputBiases().value;
+    single.StateBiases().value = batched.StateBiases().value;
+    // More rows reserved than a pass uses: the buffers hold the reserved rows.
+    batched.Reserve(Rows + 2);
+    single.Reserve(FirstSteps);
+    auto const input = RandomVector(Rows * Inputs, rng);
+    auto const gradient = RandomVector(Rows * Width, rng);
+    auto const firstState = RandomVector(Width, rng);
+    auto const secondState = RandomVector(Width, rng);
+    float const* const states[Rows] = {firstState.data(), nullptr, nullptr, secondState.data(), nullptr};
+
+    std::vector<float> const output = batched.Forward(input.data(), states, 0, Rows);
+    std::vector<float> const inputGradient = batched.Backward(gradient.data());
+
+    bool same = true;
+    std::vector<float> const firstOutput = single.Forward(input.data(), states, 0, FirstSteps);
+    std::vector<float> const firstGradient = single.Backward(gradient.data());
+    same = same && SameBits(output.data(), firstOutput.data(), FirstSteps * Width)
+        && SameBits(inputGradient.data(), firstGradient.data(), FirstSteps * Inputs);
+    std::vector<float> const secondOutput =
+        single.Forward(input.data() + FirstSteps * Inputs, states + FirstSteps, 0, SecondSteps);
+    std::vector<float> const secondGradient = single.Backward(gradient.data() + FirstSteps * Width);
+    same = same && SameBits(output.data() + FirstSteps * Width, secondOutput.data(), SecondSteps * Width)
+        && SameBits(inputGradient.data() + FirstSteps * Inputs, secondGradient.data(), SecondSteps * Inputs);
+    Check(same, "gru: two sequences in a pass give the outputs and input gradients of each one alone");
+    Check(SameBits(batched.InputWeights().gradient, single.InputWeights().gradient)
+            && SameBits(batched.StateWeights().gradient, single.StateWeights().gradient)
+            && SameBits(batched.InputBiases().gradient, single.InputBiases().gradient)
+            && SameBits(batched.StateBiases().gradient, single.StateBiases().gradient),
+        "gru: parameter gradients accumulate sequence after sequence, as one sequence at a time");
+
+    // A step alone from the state the step before it left: the same next state as inside the sequence.
+    Gru step(Inputs, Width);
+    step.InputWeights().value = batched.InputWeights().value;
+    step.StateWeights().value = batched.StateWeights().value;
+    step.InputBiases().value = batched.InputBiases().value;
+    step.StateBiases().value = batched.StateBiases().value;
+    std::vector<float> state = firstState;
+    bool stepwise = true;
+    for (std::size_t row = 0; row < FirstSteps; ++row)
+    {
+        float const* const from[] = {state.data()};
+        std::vector<float> const& next = step.Forward(input.data() + row * Inputs, from, 0);
+        stepwise = stepwise && SameBits(next.data(), output.data() + row * Width, Width);
+        state.assign(next.begin(), next.begin() + Width);
+    }
+    Check(stepwise, "gru: a sequence in one pass gives the states of its steps taken one at a time");
+}
+
 int main()
 {
     DenseGradients();
@@ -999,6 +1194,9 @@ int main()
     Conv2dByHand();
     Conv2dGradients();
     Conv2dBatches();
+    GruByHand();
+    GruGradients();
+    GruBatches();
     if (failures != 0)
     {
         std::cerr << failures << " graph block check(s) failed\n";

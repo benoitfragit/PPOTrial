@@ -7,6 +7,7 @@
  * // task is the validated schema::TaskSchema of the project.
  * auto const library = ppokit::network::NetworkLibrary::Open("ppokit_graph_network", {}, &task);
  * ppokit::network::Policy policy(library, "projects/T6", "projects/T6/checkpoints/policy.ppokit");
+ * policy.StartEpisode();   // at the start of each episode
  * policy.Act(observation, action, true);
  * @endcode
  */
@@ -32,6 +33,7 @@ struct NetworkFunctions final
     decltype(&ppokit_policy_open) policyOpen = nullptr;
     PpokitGraphPolicyOpen graphPolicyOpen = nullptr;
     decltype(&ppokit_policy_act) policyAct = nullptr;
+    decltype(&ppokit_policy_reset) policyReset = nullptr;
     decltype(&ppokit_policy_error) policyError = nullptr;
     decltype(&ppokit_policy_close) policyClose = nullptr;
     decltype(&ppokit_learner_create) learnerCreate = nullptr;
@@ -40,6 +42,7 @@ struct NetworkFunctions final
     decltype(&ppokit_learner_decide) learnerDecide = nullptr;
     decltype(&ppokit_learner_value) learnerValue = nullptr;
     decltype(&ppokit_learner_append) learnerAppend = nullptr;
+    decltype(&ppokit_learner_restart_episode) learnerRestartEpisode = nullptr;
     decltype(&ppokit_learner_full) learnerFull = nullptr;
     decltype(&ppokit_learner_update) learnerUpdate = nullptr;
     decltype(&ppokit_learner_save) learnerSave = nullptr;
@@ -50,6 +53,7 @@ struct NetworkFunctions final
     decltype(&ppokit_team_policy_open) teamPolicyOpen = nullptr;
     PpokitGraphTeamPolicyOpen graphTeamPolicyOpen = nullptr;
     decltype(&ppokit_team_policy_act) teamPolicyAct = nullptr;
+    decltype(&ppokit_team_policy_reset) teamPolicyReset = nullptr;
     decltype(&ppokit_team_policy_error) teamPolicyError = nullptr;
     decltype(&ppokit_team_policy_close) teamPolicyClose = nullptr;
     decltype(&ppokit_team_learner_create) teamLearnerCreate = nullptr;
@@ -125,6 +129,11 @@ public:
 
     /** @brief Writes the action for `observation`; the mean when `deterministic`. @throws std::runtime_error. */
     void Act(float const* observation, float* action, bool deterministic);
+    /**
+     * @brief An episode starts: a policy with a memory forgets the previous episode. Call it
+     *        before the first Act of every episode. @throws std::runtime_error.
+     */
+    void StartEpisode();
 
 private:
     std::shared_ptr<NetworkLibrary const> library_;
@@ -152,6 +161,11 @@ public:
         std::uint32_t environment = 0);
     double Value(float const* observation, std::uint32_t environment = 0);
     void Append(PpokitTransition const& transition, std::uint32_t environment = 0);
+    /**
+     * @brief The episodes in progress were abandoned (the environments are about to be reset
+     *        without their episodes having ended): networks with a memory forget them.
+     */
+    void RestartEpisode();
     bool Full() const;
     PpokitUpdateStatistics Update();
     /** @brief Empty paths skip a file. */
@@ -181,6 +195,11 @@ public:
 
     /** @brief agentCapacity rows of observations and actions. @throws std::runtime_error. */
     void Act(float const* observations, std::uint8_t const* available, float* actions);
+    /**
+     * @brief An episode starts: a team policy with a memory forgets the previous episode.
+     *        Call it before the first Act of every episode. @throws std::runtime_error.
+     */
+    void StartEpisode();
 
 private:
     std::shared_ptr<NetworkLibrary const> library_;

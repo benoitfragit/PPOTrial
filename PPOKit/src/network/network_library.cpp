@@ -91,6 +91,7 @@ std::shared_ptr<NetworkLibrary const> NetworkLibrary::Open(std::string const& re
         else
             Bind(module, "ppokit_policy_open", f.policyOpen, path);
         Bind(module, "ppokit_policy_act", f.policyAct, path);
+        Bind(module, "ppokit_policy_reset", f.policyReset, path);
         Bind(module, "ppokit_policy_error", f.policyError, path);
         Bind(module, "ppokit_policy_close", f.policyClose, path);
         if (dynamicGraph)
@@ -101,6 +102,7 @@ std::shared_ptr<NetworkLibrary const> NetworkLibrary::Open(std::string const& re
         Bind(module, "ppokit_learner_decide", f.learnerDecide, path);
         Bind(module, "ppokit_learner_value", f.learnerValue, path);
         Bind(module, "ppokit_learner_append", f.learnerAppend, path);
+        Bind(module, "ppokit_learner_restart_episode", f.learnerRestartEpisode, path);
         Bind(module, "ppokit_learner_full", f.learnerFull, path);
         Bind(module, "ppokit_learner_update", f.learnerUpdate, path);
         Bind(module, "ppokit_learner_save", f.learnerSave, path);
@@ -116,6 +118,7 @@ std::shared_ptr<NetworkLibrary const> NetworkLibrary::Open(std::string const& re
         else
             Bind(module, "ppokit_team_policy_open", f.teamPolicyOpen, path);
         Bind(module, "ppokit_team_policy_act", f.teamPolicyAct, path);
+        Bind(module, "ppokit_team_policy_reset", f.teamPolicyReset, path);
         Bind(module, "ppokit_team_policy_error", f.teamPolicyError, path);
         Bind(module, "ppokit_team_policy_close", f.teamPolicyClose, path);
         if (dynamicGraph)
@@ -193,6 +196,14 @@ void Policy::Act(float const* observation, float* action, bool deterministic)
     }
 }
 
+void Policy::StartEpisode()
+{
+    if (library_->Functions().policyReset(policy_) != 0)
+    {
+        throw std::runtime_error(std::string("policy: ") + library_->Functions().policyError(policy_));
+    }
+}
+
 Learner::Learner(std::shared_ptr<NetworkLibrary const> library, std::filesystem::path const& project,
     std::uint64_t seed)
     : library_(std::move(library))
@@ -249,6 +260,11 @@ double Learner::Value(float const* observation, std::uint32_t environment)
 void Learner::Append(PpokitTransition const& transition, std::uint32_t environment)
 {
     Require(library_->Functions().learnerAppend(learner_, environment, &transition), "append");
+}
+
+void Learner::RestartEpisode()
+{
+    Require(library_->Functions().learnerRestartEpisode(learner_), "restart episode");
 }
 
 bool Learner::Full() const
@@ -313,6 +329,14 @@ TeamPolicy::~TeamPolicy()
 void TeamPolicy::Act(float const* observations, std::uint8_t const* available, float* actions)
 {
     if (library_->Functions().teamPolicyAct(policy_, observations, available, actions) != 0)
+    {
+        throw std::runtime_error(std::string("team policy: ") + library_->Functions().teamPolicyError(policy_));
+    }
+}
+
+void TeamPolicy::StartEpisode()
+{
+    if (library_->Functions().teamPolicyReset(policy_) != 0)
     {
         throw std::runtime_error(std::string("team policy: ") + library_->Functions().teamPolicyError(policy_));
     }

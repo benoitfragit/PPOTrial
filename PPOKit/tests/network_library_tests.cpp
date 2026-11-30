@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <string>
 
@@ -52,6 +53,25 @@ graph::GraphLearner<ObservationSize, ActionSize> InProcess(tools::detail::Setup 
  * @brief Collects one rollout of the reach task through the DLL, exactly as the in-process
  *        collector does (decide, step, critic value of the next observation unless terminated).
  */
+/**
+ * @brief A copy of the reach project in `folder` whose actor keeps a memory: a gru block
+ *        between its trunk and its head.
+ * @return The folder of the copy.
+ */
+std::filesystem::path CopyWithActorMemory(std::filesystem::path const& project, std::filesystem::path const& folder)
+{
+    std::filesystem::copy(project, folder, std::filesystem::copy_options::recursive);
+    std::ifstream input(folder / "network.json");
+    std::string network((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    input.close();
+    std::string const head = R"("policy":   { "type": "gaussian_head" })";
+    std::string const edge = R"(["trunk", "policy"])";
+    network.replace(network.find(head), head.size(), R"("memory": { "type": "gru", "width": 8 }, )" + head);
+    network.replace(network.find(edge), edge.size(), R"(["trunk", "memory"], ["memory", "policy"])");
+    std::ofstream(folder / "network.json") << network;
+    return folder;
+}
+
 void CollectThroughDll(network::Learner& learner, reach_example::ReachTask& task)
 {
     auto observation = task.Reset();
@@ -257,6 +277,20 @@ int main()
         try { together.Decide(observation.data(), action.data(), logProbability, value, 2); }
         catch (std::exception const& error) { unknownEnvironment = Contains(error.what(), "environment 2 of 2"); }
         Check(unknownEnvironment, "a decision names an environment the learner has");
+        // Abandoning the episodes during a rollout: a learner without memory has nothing to
+        // forget; one with memory refuses, since the collected steps would run into the new episodes.
+        partial.RestartEpisode();
+        network::Learner remembering(shared, CopyWithActorMemory(project, folder / "memory"), Seed);
+        remembering.RestartEpisode();
+        remembering.Decide(observation.data(), action.data(), logProbability, value);
+        pending.logProbability = logProbability;
+        pending.value = value;
+        pending.nextValue = value;
+        remembering.Append(pending);
+        bool memoryRestartRefused = false;
+        try { remembering.RestartEpisode(); }
+        catch (std::exception const& error) { memoryRestartRefused = Contains(error.what(), "update boundary"); }
+        Check(memoryRestartRefused, "a learner with memory restarts its episodes between two rollouts only");
         bool wrongBoundTask = false;
         try { network::Learner invalid(other, project, Seed); }
         catch (std::exception const& error) { wrongBoundTask = Contains(error.what(), "bound graph task contract differs"); }

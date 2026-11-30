@@ -83,6 +83,7 @@ bit ; ce serait une option, jamais le comportement par défaut.
 | `masked_pool` | `set[c, n]` | `vector[n]` | `mode` : `mean` ou `max` ; zéro si l'ensemble est vide ; en cas d'égalité au max, le gradient est partagé ; `mask_fill` (`max` seulement) : une entité absente compte pour cette valeur (l'ensemble vide donne la valeur) |
 | `conv1d` | `vector[canaux × longueur]` | `vector[filters × longueur de sortie]` | `filters`, `kernel` ; `channels` (défaut 1), `stride` (défaut 1), `padding` (`none` par défaut, `zero`, `circular`), `activation` ; voir « Convolution » |
 | `conv2d` | `vector[canaux × hauteur × largeur]` | `vector[filters × hauteur de sortie × largeur de sortie]` | `height`, `width`, `filters`, `kernel` (carré) ; `channels` (défaut 1), `stride` (défaut 1), `padding` (`none` par défaut, `zero`, `circular_width`), `activation` ; voir « Convolution » |
+| `gru` | `vector[n]` | `vector[width]` | `width` : taille de la mémoire, qui est aussi la sortie ; voir « Mémoire » |
 
 `encode_absent` et `mask_fill` reproduisent les réseaux LibTorch qui masquaient par
 `masked_fill` (les agents rouges RLMission : −1e9) : sans aucune entité présente, la
@@ -211,6 +212,70 @@ par une, bit à bit, et une passe n'alloue rien. Les paramètres du bloc
 entrent dans l'identité du réseau ; les réseaux qui n'en ont pas gardent la
 leur.
 
+## Mémoire (`gru`)
+
+Un bloc `gru` se souvient des pas précédents de l'épisode : sa sortie dépend
+de son entrée et de son état, et cette sortie est l'état du pas suivant. On
+l'utilise quand une observation ne dit pas tout (une cible sortie du champ
+des capteurs, une vitesse à déduire de positions). Avec des observations
+complètes, un `dense` coûte moins et apprend plus vite.
+
+```json
+"seen":   { "type": "mlp", "layers": 1, "width": 32 },
+"memory": { "type": "gru", "width": 32 },
+"policy": { "type": "gaussian_head" }
+```
+
+Le calcul est celui d'un GRU, convention de PyTorch, pour une entrée `x` et
+un état `h` :
+
+```
+r  = sigmoid(Wxr x + bxr + Whr h + bhr)        porte de remise à zéro
+z  = sigmoid(Wxz x + bxz + Whz h + bhz)        porte de mise à jour
+n  = tanh(Wxn x + bxn + r * (Whn h + bhn))     candidat
+h' = (1 - z) * n + z * h                       état suivant = sortie
+```
+
+Poids et biais sont tirés uniformément dans ±1/√width. Le bloc n'a pas
+d'activation à choisir et ne se partage pas (`share`).
+
+**L'état n'est pas un paramètre.** Il appartient à celui qui exécute le
+réseau, par flux (un par environnement ; en équipe, un par agent) :
+
+- le graphe dit ce qu'il porte (`Graph::StateSize`, les états de ses `gru`
+  l'un après l'autre) ; on lui donne l'état de départ de chaque ligne
+  (`Graph::BindStates`) et on lit l'état suivant (`Graph::ReadStates`) ;
+- l'état repart de zéro au début de chaque épisode, à l'entraînement comme
+  quand la politique joue (`ppokit_policy_reset`, §18.2 de la conception) ;
+- il n'est pas sauvegardé : un checkpoint garde les poids du bloc, et
+  l'entraînement repris ouvre de nouveaux épisodes ;
+- sans état donné (outils, sondes), chaque ligne part de l'état nul.
+
+**Apprentissage par séquences** (`ppo.sequence_length`, 16 par défaut). Le
+learner enregistre, pour chaque pas collecté, l'état dont il est parti. À la
+mise à jour il coupe les pas de chaque environnement en séquences de
+`sequence_length` pas consécutifs, mélange les séquences, et compose chaque
+minibatch de séquences entières (environ `minibatch` pas, une séquence au
+moins). Une séquence traverse le réseau dans l'ordre du temps : elle part de
+l'état enregistré à son premier pas, pris comme une constante, repart de
+l'état enregistré (nul) là où un épisode commence en son milieu, et le
+gradient remonte le temps à l'intérieur de la séquence (rétropropagation à
+travers le temps, tronquée à la séquence). Avec les poids de la collecte, ce
+calcul redonne bit à bit les log-probabilités et les valeurs collectées.
+
+**Exception à la règle des lots.** Les lignes d'une même séquence dépendent
+les unes des autres : la règle « un lot = ses lignes une par une » vaut entre
+séquences, pas entre les pas d'une séquence. Plusieurs séquences dans une
+passe calculent ce qu'elles calculent une séquence à la fois, bit à bit ; le
+nombre de lignes par passe change donc toujours la vitesse et rien d'autre.
+Les gradients de paramètres s'accumulent séquence après séquence, chacune de
+son dernier pas à son premier. Les autres blocs ne changent pas, et un réseau
+sans `gru` ne prend aucun de ces chemins : même calcul, même coût, même
+identité qu'avant.
+
+Limites : un `gru` lit un `vector` ; les réseaux d'une équipe (MAPPO) ne
+l'acceptent pas encore, et le disent à la création du learner.
+
 ## Critique qui partage des couches de l'acteur
 
 Un nœud `dense`, `mlp` ou `entity_encoder` du critique peut porter
@@ -255,7 +320,7 @@ Chaque erreur nomme le nœud et le port, comme pour les autres fichiers :
   même largeur ; tête de la bonne taille pour les actions de `task.json` ;
   `conv1d` : entrée multiple de `channels`, `kernel` au plus long comme un
   canal ; `conv2d` : entrée égale à `channels × height × width`, `kernel` au
-  plus grand comme la grille) ;
+  plus grand comme la grille ; `gru` : `width` manquant ou nul) ;
 - cycle ;
 - nœud dont la sortie n'est utilisée par personne.
 

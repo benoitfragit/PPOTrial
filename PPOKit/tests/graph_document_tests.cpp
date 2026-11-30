@@ -240,7 +240,7 @@ void Catalog()
     {
         documented = documented && std::string(info.help).size() > 20 && std::string(info.title).size() > 2;
     }
-    Check(editor::BlockCatalog().size() == 15 && documented, "every block type has a title and a tooltip");
+    Check(editor::BlockCatalog().size() == 16 && documented, "every block type has a title and a tooltip");
 }
 
 /**
@@ -391,6 +391,50 @@ void GridConvolution(schema::TaskSchema const& task)
 }
 
 } // namespace
+
+/**
+ * @brief A user gives the actor a memory: the block comes with its width, says what it
+ *        remembers, and the graph is saved and reopens identical.
+ */
+void Memory(schema::TaskSchema const& task)
+{
+    GraphDocument document;
+    std::string const own = document.AddNode(Network::Actor, BlockType::Input, {0, 0});
+    document.SetParameter(Network::Actor, own, "from", "observation.own");
+    std::string const memory = document.AddNode(Network::Actor, BlockType::Gru, {240, 0});
+    std::string const policy = document.AddNode(Network::Actor, BlockType::GaussianHead, {480, 0});
+    document.Connect(Network::Actor, own, memory, "");
+    document.Connect(Network::Actor, memory, policy, "");
+    std::string const state = document.AddNode(Network::Critic, BlockType::Input, {0, 0});
+    document.SetParameter(Network::Critic, state, "from", "observation.own");
+    std::string const value = document.AddNode(Network::Critic, BlockType::Value, {240, 0});
+    document.Connect(Network::Critic, state, value, "");
+
+    nlohmann::ordered_json const& parameters = document.At(Network::Actor).nodes[1].parameters;
+    Check(memory == "gru_1" && parameters.size() == 1 && parameters["width"] == 32,
+        "a new GRU comes with its width, its only setting");
+    editor::Validation validation = document.Validate(task);
+    Check(validation.valid && validation.actorShapes[memory] == graph::Shape::Vector(32)
+            && validation.actorLayouts[memory] == "memory of 32 values, cleared at each episode"
+            && validation.criticLayouts.empty(),
+        "a GRU is valid as soon as it is wired and says what it remembers, got: " + validation.message);
+
+    document.SetParameter(Network::Actor, memory, "width", 8);
+    validation = document.Validate(task);
+    Check(validation.valid && validation.actorLayouts[memory] == "memory of 8 values, cleared at each episode",
+        "the width of a GRU is the size of its memory, got: " + validation.message);
+    document.SetParameter(Network::Actor, memory, "width", 0);
+    validation = document.Validate(task);
+    Check(!validation.valid && validation.message.find("width") != std::string::npos,
+        "a GRU without a memory says which setting to change, got: " + validation.message);
+    document.SetParameter(Network::Actor, memory, "width", 8);
+
+    std::string const saved = document.GraphJson();
+    auto const reopened = GraphDocument::Open(saved);
+    Check(saved.find("\"type\": \"gru\"") != std::string::npos && reopened.GraphJson() == saved
+            && reopened.Validate(task).valid,
+        "a graph with a memory is saved and reopens identical and valid");
+}
 
 /** @brief A user adds a component library, puts its trainable scale in the corridor actor, and saves. */
 void Components(schema::TaskSchema const& task)
@@ -605,6 +649,7 @@ int main()
         Catalog();
         Convolution(blue);
         GridConvolution(blue);
+        Memory(blue);
         ExtendedParameters();
         Components(corridor);
         Observers(schema::LoadTaskSchema(PPOKIT_OBSERVER_TASK));

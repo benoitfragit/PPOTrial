@@ -685,6 +685,8 @@ public:
     virtual ~Actor() = default;
     /** @brief Actions of the present agents of `signals.current` into `signals.action`. */
     virtual void Act(StepSignals& signals) = 0;
+    /** @brief An episode starts: a policy with a memory (a gru block) forgets the previous one. */
+    virtual void StartEpisode() = 0;
 };
 
 class SingleActor final : public Actor
@@ -695,6 +697,7 @@ public:
     {
     }
     void Act(StepSignals& signals) override { policy_.Act(signals.current.data(), signals.action.data(), true); }
+    void StartEpisode() override { policy_.StartEpisode(); }
 
 private:
     network::Policy policy_;
@@ -711,6 +714,7 @@ public:
     {
         policy_.Act(signals.current.data(), signals.currentAvailable.data(), signals.action.data());
     }
+    void StartEpisode() override { policy_.StartEpisode(); }
 
 private:
     network::TeamPolicy policy_;
@@ -878,6 +882,7 @@ PlayedEpisode PlayEpisode(environment::Environment& environment, Actor& actor, S
     runtime::ObserverSet& observers, Pace const& pace, ipc::Worker* control)
 {
     PlayedEpisode played;
+    actor.StartEpisode();
     while (!runtime::EndsEpisode(played.end))
     {
         CheckPlaying(control);
@@ -1755,8 +1760,11 @@ public:
             learner_.Append(transition, environment);
         }
     }
-    /** @brief Nothing to forget: between two rollouts a single agent's learner holds no step of the episode. */
-    void RestartEpisode() override {}
+    /**
+     * @brief Between two rollouts a single agent's learner holds no step of the episode; only
+     *        networks with a memory (a gru block) have something to forget.
+     */
+    void RestartEpisode() override { learner_.RestartEpisode(); }
     bool Ready() const override { return learner_.Full(); }
     PpokitUpdateStatistics Update() override { return learner_.Update(); }
     void Save(fs::path const& training, fs::path const& policy) override { learner_.Save(training, policy); }

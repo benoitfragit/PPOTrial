@@ -1198,6 +1198,7 @@ jamais rl_tools.
 ```c
 ppokit_policy* p = ppokit_policy_open("policy.ppokit", error, sizeof error);
 ppokit_policy_info(p, &info);            /* tailles, noms des observations et actions */
+ppokit_policy_reset(p);                  /* au début de chaque épisode */
 ppokit_policy_act(p, obs, actions, 1);   /* 1 = action déterministe */
 ppokit_policy_close(p);
 ```
@@ -1209,6 +1210,19 @@ et reprise. Un en-tête C++ fin enveloppe l'API C.
 API réseau 4 : l'apprenant annonce de combien d'environnements il collecte
 (`ppokit_learner_environments`, `ppokit_team_learner_environments`) et reçoit
 l'environnement de chaque décision (§18.11).
+
+API réseau 5 : un réseau peut garder une mémoire des pas précédents de
+l'épisode (bloc `gru`, `ppokit-graph-blocks.md`, « Mémoire »). L'hôte dit
+quand un épisode commence :
+- `ppokit_policy_reset` et `ppokit_team_policy_reset` avant le premier pas de
+  chaque épisode qu'une politique joue (`ppokit-run play`, `eval` et les
+  campagnes le font) ;
+- `ppokit_learner_restart_episode` quand il abandonne les épisodes en cours
+  d'un apprenant (changement d'étape entre deux rollouts). Les autres fins
+  d'épisode, l'apprenant les lit dans les pas qu'on lui donne.
+
+Un réseau sans mémoire accepte ces appels et ne fait rien. La mémoire n'est
+pas sauvegardée : après une reprise, l'hôte ouvre de nouveaux épisodes.
 
 ### 18.3 DLL d'environnement
 

@@ -319,6 +319,14 @@ if (PPO_BUILD_CORE_TESTS)
         PPOKIT_BLUE_ATTENTION_GRAPH="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/blue_attention/graph.json")
     add_test(NAME PPOKitGraphLearnerTests COMMAND PPOKitGraphLearnerTests)
 
+    # Networks with a memory (gru block): states, sequences, checkpoints and inference.
+    add_executable(PPOKitGraphMemoryTests tests/graph_memory_tests.cpp)
+    target_link_libraries(PPOKitGraphMemoryTests PRIVATE PPOKit::Schema PPOKit::Core)
+    target_compile_definitions(PPOKitGraphMemoryTests PRIVATE
+        PPOKIT_SWITCH_TASK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/switch/task.json"
+        PPOKIT_TEAM_LINE_GRAPH_PROJECT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/team_line_graph")
+    add_test(NAME PPOKitGraphMemoryTests COMMAND PPOKitGraphMemoryTests)
+
     add_executable(PPOKitCategoricalPolicyTests tests/categorical_policy_tests.cpp)
     target_link_libraries(PPOKitCategoricalPolicyTests PRIVATE PPOKit::Schema PPOKit::Core)
     add_test(NAME PPOKitCategoricalPolicyTests COMMAND PPOKitCategoricalPolicyTests)
