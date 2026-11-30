@@ -26,6 +26,11 @@ on:
         required: false
         type: boolean
         default: false
+      confirm_only:
+        description: "Do not train: replay the confirmation suite (100 other seeds) on the LATEST of resume_run_id"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -62,10 +67,15 @@ jobs:
       - name: Prepare the project
         env:
           FROM_SCRATCH: ${{ inputs.from_scratch || false }}
+          CONFIRM_ONLY: ${{ inputs.confirm_only || false }}
           RESUME_RUN_ID: ${{ inputs.resume_run_id }}
         run: |
           if [ "$FROM_SCRATCH" = "true" ] && [ -n "$RESUME_RUN_ID" ]; then
             echo "::error::from_scratch starts from nothing: it cannot be combined with resume_run_id"
+            exit 1
+          fi
+          if [ "$CONFIRM_ONLY" = "true" ] && { [ "$FROM_SCRATCH" = "true" ] || [ -z "$RESUME_RUN_ID" ]; }; then
+            echo "::error::confirm_only replays an earlier run: it needs resume_run_id and excludes from_scratch"
             exit 1
           fi
           mkdir -p build/flight-training
@@ -94,6 +104,7 @@ jobs:
       # and the run starts at update 0, curriculum level 0; the first validation that passes
       # its gates then becomes the BEST of this run.
       - name: Train FlightControl3D until validated or bounded
+        if: ${{ !inputs.confirm_only }}
         shell: bash
         env:
           ADDITIONAL_UPDATES: ${{ inputs.additional_updates || '10' }}
@@ -120,6 +131,30 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
+      # The validation suite decides on 20 episodes: one more or one less success changes its
+      # verdict. The confirmation suite (eval/confirmation.json) replays the same criteria on
+      # 100 other seeds. After a training it only reports; with confirm_only it is the verdict.
+      - name: Confirm the policy on 100 independent seeds
+        shell: bash
+        env:
+          CONFIRM_ONLY: ${{ inputs.confirm_only || false }}
+        run: |
+          set -o pipefail
+          status=0
+          build/release/PPOKit/ppokit-run eval --project "build/flight-training/$FLIGHT_PROJECT" \
+            --suite confirmation --model LATEST \
+            | tee build/flight-training/confirmation.log || status=$?
+          {
+            echo "### FlightControl3D $FLIGHT_PROJECT confirmation (100 independent seeds)"
+            grep -E "^SHA-256|^evaluation 'confirmation'" build/flight-training/confirmation.log || true
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Exit code 3: the suite ran and did not pass. Anything else is a failure of the run.
+          if [ "$status" -eq 3 ] && [ "$CONFIRM_ONLY" != "true" ]; then
+            echo "::warning::The validated policy does not pass the confirmation suite."
+            exit 0
+          fi
+          exit "$status"
+
       - name: Publish resumable checkpoint and telemetry
         if: always()
         uses: actions/upload-artifact@v4
@@ -129,5 +164,6 @@ jobs:
             build/flight-training/T6/checkpoints/**
             !build/flight-training/T6/checkpoints/archive/**
             build/flight-training/training.log
+            build/flight-training/confirmation.log
           if-no-files-found: warn
           retention-days: 30

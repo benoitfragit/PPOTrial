@@ -1,0 +1,12 @@
+{
+  "schema": "ppokit.eval/1",
+  "suite": "confirmation",
+  "seeds": { "first": 900001, "count": 100 },
+  "episodes": 1,
+  "environment_scope": "campaign",
+  "policy": "deterministic",
+  "gates": {
+    "stopped.rate": ">= 0.92",
+    "difficulty.mean": ">= 1"
+  }
+}
