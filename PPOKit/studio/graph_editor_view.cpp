@@ -24,7 +24,9 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <exception>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -109,6 +111,19 @@ constexpr std::size_t MaximumIndexDigits = 6;
 /** @brief Sizes a count field applies: a typing mistake cannot ask for gigabytes of weights. */
 constexpr int MinimumCount = 1;
 constexpr int MaximumCount = 4096;
+/** @brief Largest value of the count fields that have no bound of their own (layers and width of a layer). */
+constexpr int UnboundedCount = std::numeric_limits<int>::max();
+/** @brief Steps of the - / + buttons of the count fields (click, Ctrl + click). */
+constexpr int SizeStep = 1;
+constexpr int SizeFastStep = 4;
+constexpr int LayerStep = 1;
+constexpr int WidthStep = 8;
+constexpr int WidthFastStep = 32;
+/** @brief How the real-number fields show their value. */
+constexpr char const* MaskFillFormat = "%.10g";
+constexpr char const* LogStdFormat = "%.3f";
+/** @brief Longest text of a number shown by a field (a float written with "%.3f" has at most 43 characters). */
+constexpr std::size_t NumberTextSize = 64;
 
 constexpr ImU32 ErrorColor = IM_COL32(200, 60, 55, 255);
 constexpr ImU32 ErrorHoveredColor = IM_COL32(225, 80, 70, 255);
@@ -141,6 +156,34 @@ int CountParameter(editor::EditorNode const& node, char const* key, int fallback
 {
     auto const found = node.parameters.find(key);
     return found != node.parameters.end() && found->is_number_integer() ? found->get<int>() : fallback;
+}
+
+/** @brief Why a count typed in the field `label` cannot be applied, or nothing when it can. */
+std::string CountRefusal(char const* label, int count, int maximum)
+{
+    if (count < MinimumCount)
+    {
+        return std::string(label) + ": at least " + std::to_string(MinimumCount);
+    }
+    if (count > maximum)
+    {
+        return std::string(label) + ": at most " + std::to_string(maximum);
+    }
+    return {};
+}
+
+/**
+ * @brief Whether two values read the same in a field of printf format `format`. Typing back
+ *        what a field shows is not an edit: Escape does it, and the field may show fewer
+ *        digits than the node holds.
+ */
+bool ShowsTheSame(char const* format, double first, double second)
+{
+    std::array<char, NumberTextSize> firstText{};
+    std::array<char, NumberTextSize> secondText{};
+    std::snprintf(firstText.data(), firstText.size(), format, first);
+    std::snprintf(secondText.data(), secondText.size(), format, second);
+    return std::strcmp(firstText.data(), secondText.data()) == 0;
 }
 
 /** @brief A text parameter such as "share"; `fallback` when absent or not a string. */
@@ -924,10 +967,10 @@ void GraphEditorView::HandleDeletion()
 
 void GraphEditorView::DrawInspector()
 {
-    // Showing another node leaves the count field being typed: its value is applied, as when the field is left.
-    if (pendingCount_ && (pendingCount_->network != network_ || pendingCount_->node != selected_))
+    // Showing another node leaves the number field being typed: its value is applied, as when the field is left.
+    if (pendingNumber_ && (pendingNumber_->network != network_ || pendingNumber_->node != selected_))
     {
-        CommitPendingCount();
+        CommitPendingNumber();
     }
     ImGui::SeparatorText("Inspector");
     editor::NetworkDocument const& network = document_.At(network_);
@@ -1036,21 +1079,13 @@ void GraphEditorView::DrawParameters(editor::EditorNode const& node)
     }
     if (info->type == schema::BlockType::Mlp)
     {
-        int layers = node.parameters.value("layers", 0);
-        if (ImGui::InputInt("Layers", &layers, 1, 1, ImGuiInputTextFlags_EnterReturnsTrue) && layers > 0)
-        {
-            setParameter("layers", layers);
-        }
-        HelpMark("Number of dense layers in the stack.");
+        DrawWholeNumber(node, "Layers", "layers", 0, {LayerStep, LayerStep, UnboundedCount},
+            "Number of dense layers in the stack.");
     }
     if (hasWidth)
     {
-        int width = node.parameters.value("width", 0);
-        if (ImGui::InputInt("Width", &width, 8, 32, ImGuiInputTextFlags_EnterReturnsTrue) && width > 0)
-        {
-            setParameter("width", width);
-        }
-        HelpMark("Number of outputs of each layer (per entity for an encoder).");
+        DrawWholeNumber(node, "Width", "width", 0, {WidthStep, WidthFastStep, UnboundedCount},
+            "Number of outputs of each layer (per entity for an encoder).");
         DrawActivation(node);
     }
     if (info->type == schema::BlockType::Conv1d || info->type == schema::BlockType::Conv2d)
@@ -1135,40 +1170,82 @@ void GraphEditorView::DrawActivation(editor::EditorNode const& node)
     HelpMark("tanh: bounded, smooth. relu: unbounded, sparse. identity: linear.");
 }
 
-void GraphEditorView::DrawCount(editor::EditorNode const& node, char const* label, char const* key, int fallback,
-    char const* help)
+void GraphEditorView::DrawWholeNumber(editor::EditorNode const& node, char const* label, char const* key, int fallback,
+    CountRange const& range, char const* help)
 {
     int const shown = CountParameter(node, key, fallback);
-    bool const held = pendingCount_ && pendingCount_->network == network_ && pendingCount_->node == node.name
-        && pendingCount_->key == key;
-    int count = held ? pendingCount_->value : shown;
-    // The field is this node's: the same field of another node, selected while this one is typed in, is another
-    // widget and does not take over the text being edited.
-    ImGui::PushID(NetworkIndex(network_));
-    ImGui::PushID(node.name.c_str());
+    nlohmann::ordered_json const* const held = HeldNumber(node, key);
+    int count = held != nullptr ? held->get<int>() : shown;
+    BeginNumberField(node);
     // InputInt returns true when a digit is typed or a step button fires: the value is held, not applied yet.
-    if (ImGui::InputInt(label, &count, 1, 4))
+    if (ImGui::InputInt(label, &count, range.step, range.fastStep))
     {
-        pendingCount_ = PendingCount{network_, node.name, key, label, shown, count};
+        HoldNumber(node, key, shown, count, CountRefusal(label, count, range.maximum));
     }
-    // The field was left (Enter, Tab, a click elsewhere) or a step button was released: one change, one undo step.
-    if (ImGui::IsItemDeactivatedAfterEdit())
-    {
-        CommitPendingCount();
-    }
-    ImGui::PopID();
-    ImGui::PopID();
+    EndNumberField();
     HelpMark(help);
 }
 
-void GraphEditorView::CommitPendingCount()
+void GraphEditorView::DrawCount(editor::EditorNode const& node, char const* label, char const* key, int fallback,
+    char const* help)
 {
-    if (!pendingCount_)
+    DrawWholeNumber(node, label, key, fallback, {SizeStep, SizeFastStep, MaximumCount}, help);
+}
+
+void GraphEditorView::DrawLogStdBound(editor::EditorNode const& node, char const* label, char const* key,
+    float fallback)
+{
+    float const shown = NumberParameter(node, key, fallback);
+    nlohmann::ordered_json const* const held = HeldNumber(node, key);
+    float bound = held != nullptr ? held->get<float>() : shown;
+    BeginNumberField(node);
+    if (ImGui::InputFloat(label, &bound, 0.F, 0.F, LogStdFormat))
+    {
+        // The text the field already shows (Escape puts it back) keeps the bound as the node holds it.
+        HoldNumber(node, key, shown, ShowsTheSame(LogStdFormat, bound, shown) ? shown : bound, {});
+    }
+    EndNumberField();
+}
+
+nlohmann::ordered_json const* GraphEditorView::HeldNumber(editor::EditorNode const& node, char const* key) const
+{
+    bool const held = pendingNumber_ && pendingNumber_->network == network_ && pendingNumber_->node == node.name
+        && pendingNumber_->key == key;
+    return held ? &pendingNumber_->value : nullptr;
+}
+
+void GraphEditorView::BeginNumberField(editor::EditorNode const& node)
+{
+    ImGui::PushID(NetworkIndex(network_));
+    ImGui::PushID(node.name.c_str());
+}
+
+void GraphEditorView::HoldNumber(editor::EditorNode const& node, char const* key, nlohmann::ordered_json shown,
+    nlohmann::ordered_json value, std::string refusal)
+{
+    pendingNumber_ = PendingNumber{network_, node.name, key, std::move(shown), std::move(value), std::move(refusal)};
+}
+
+void GraphEditorView::EndNumberField()
+{
+    // The field was left (Enter, Tab, a click elsewhere) or a step button was released: one change, one undo step.
+    // Dear ImGui reports it here; its number inputs do not accept "Enter returns true".
+    if (ImGui::IsItemDeactivatedAfterEdit())
+    {
+        CommitPendingNumber();
+    }
+    ImGui::PopID();
+    ImGui::PopID();
+}
+
+void GraphEditorView::CommitPendingNumber()
+{
+    if (!pendingNumber_)
     {
         return;
     }
-    PendingCount const pending = *pendingCount_;
-    pendingCount_.reset();
+    PendingNumber const pending = *pendingNumber_;
+    pendingNumber_.reset();
     editor::NetworkDocument const& network = document_.At(pending.network);
     bool const exists = std::any_of(network.nodes.begin(), network.nodes.end(),
         [&pending](editor::EditorNode const& candidate) { return candidate.name == pending.node; });
@@ -1176,14 +1253,9 @@ void GraphEditorView::CommitPendingCount()
     {
         return; // The node was removed meanwhile, or the value typed is the one it had (e.g. after Escape).
     }
-    if (pending.value < MinimumCount)
+    if (!pending.refusal.empty())
     {
-        message_ = pending.label + ": at least " + std::to_string(MinimumCount);
-        return;
-    }
-    if (pending.value > MaximumCount)
-    {
-        message_ = pending.label + ": at most " + std::to_string(MaximumCount);
+        message_ = pending.refusal;
         return;
     }
     Apply([&]() { document_.SetParameter(pending.network, pending.node, pending.key, pending.value); });
@@ -1274,18 +1346,17 @@ void GraphEditorView::DrawMaskParameters(editor::EditorNode const& node, schema:
                "RLMission historically uses -1e9; changing it changes the network contract.");
     if (custom)
     {
-        double fill = node.parameters.value("mask_fill", -1.0e9);
-        if (ImGui::InputDouble("Mask fill", &fill, 0.0, 0.0, "%.10g", ImGuiInputTextFlags_EnterReturnsTrue))
+        double const shown = node.parameters.value("mask_fill", -1.0e9);
+        nlohmann::ordered_json const* const held = HeldNumber(node, "mask_fill");
+        double fill = held != nullptr ? held->get<double>() : shown;
+        BeginNumberField(node);
+        if (ImGui::InputDouble("Mask fill", &fill, 0.0, 0.0, MaskFillFormat))
         {
-            if (std::isfinite(fill))
-            {
-                Apply([&]() { document_.SetParameter(network_, name, "mask_fill", fill); });
-            }
-            else
-            {
-                message_ = "Mask fill must be finite.";
-            }
+            // The text the field already shows (Escape puts it back) keeps the fill as the node holds it.
+            HoldNumber(node, "mask_fill", shown, ShowsTheSame(MaskFillFormat, fill, shown) ? shown : fill,
+                std::isfinite(fill) ? std::string() : std::string("Mask fill must be finite."));
         }
+        EndNumberField();
     }
 }
 
@@ -1345,16 +1416,8 @@ void GraphEditorView::DrawLogStd(editor::EditorNode const& node)
     {
         return;
     }
-    float minimum = NumberParameter(node, "log_std_min", DefaultLogStdMinimum);
-    float maximum = NumberParameter(node, "log_std_max", DefaultLogStdMaximum);
-    if (ImGui::InputFloat("Log-std min", &minimum, 0.F, 0.F, "%.3f", ImGuiInputTextFlags_EnterReturnsTrue))
-    {
-        Apply([&]() { document_.SetParameter(network_, name, "log_std_min", minimum); });
-    }
-    if (ImGui::InputFloat("Log-std max", &maximum, 0.F, 0.F, "%.3f", ImGuiInputTextFlags_EnterReturnsTrue))
-    {
-        Apply([&]() { document_.SetParameter(network_, name, "log_std_max", maximum); });
-    }
+    DrawLogStdBound(node, "Log-std min", "log_std_min", DefaultLogStdMinimum);
+    DrawLogStdBound(node, "Log-std max", "log_std_max", DefaultLogStdMaximum);
     HelpMark("Clamp of the log-std; no gradient flows outside it. Min must be below max. Press Enter to apply.");
 }
 
