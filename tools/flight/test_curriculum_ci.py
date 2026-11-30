@@ -1,9 +1,11 @@
 """Check the current FlightControl3D workflows and Studio launchers."""
 
+import json
 from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+T6 = ROOT / "Examples" / "FlightControl3D" / "projects" / "T6"
 
 
 class RepositoryWiringTests(unittest.TestCase):
@@ -28,6 +30,25 @@ class RepositoryWiringTests(unittest.TestCase):
         self.assertIn("it cannot be combined with resume_run_id", workflow)
         # The repository's run, archived by --fresh, is not part of the resumable artifact.
         self.assertIn("!build/flight-training/T6/checkpoints/archive/**", workflow)
+
+    def test_t6_workflow_confirms_on_independent_seeds(self):
+        workflow = (ROOT / ".github" / "workflows" / "flight-control-training.yml").read_text()
+        self.assertIn("confirm_only:", workflow)
+        self.assertIn("if: ${{ !inputs.confirm_only }}", workflow)
+        self.assertIn("--suite confirmation --model LATEST", workflow)
+        self.assertIn("it needs resume_run_id and excludes from_scratch", workflow)
+        validation = json.loads((T6 / "eval" / "validation.json").read_text())
+        confirmation = json.loads((T6 / "eval" / "confirmation.json").read_text())
+        # Same criteria as the validation (its gates and its goal), on other and more seeds.
+        self.assertEqual(confirmation["gates"], {**validation["gates"], **validation["goal"]})
+        self.assertEqual(confirmation["policy"], validation["policy"])
+        first, count = validation["seeds"]["first"], validation["seeds"]["count"]
+        seeds = range(confirmation["seeds"]["first"], confirmation["seeds"]["first"] + confirmation["seeds"]["count"])
+        self.assertGreaterEqual(len(seeds), 100)
+        self.assertFalse(set(seeds) & set(range(first, first + count)))
+        # It neither runs during a training nor ranks the BEST.
+        self.assertNotIn("during_training", confirmation)
+        self.assertNotIn("best", confirmation)
 
     def test_pc7_workflow_is_isolated_from_the_t6(self):
         workflow = (ROOT / ".github" / "workflows" / "flight-control-pc7-training.yml").read_text()

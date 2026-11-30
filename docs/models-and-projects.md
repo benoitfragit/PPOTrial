@@ -81,6 +81,22 @@ Le rapport de chaque manifeste `best/<suite>.json` est celui d'une campagne rée
 jouée par `ppokit-run eval` sur la politique qu'il nomme ; rejouée, elle redonne les mêmes
 épisodes.
 
+## Confirmer une validation (T6)
+
+La suite `validation` du T6 décide sur 20 épisodes : un succès de plus ou de moins change son
+verdict (le seuil de 0,92 exige 19 succès sur 20). La suite `eval/confirmation.json` rejoue
+les mêmes critères sur 100 autres graines. Elle ne tourne pas pendant l'entraînement et ne
+classe pas le BEST :
+
+```
+ppokit-run eval --project Examples/FlightControl3D/projects/T6 --suite confirmation --model LATEST
+```
+
+Sur la CI, le workflow d'entraînement du T6 la joue après une validation réussie (compte
+rendu seulement), et l'entrée `confirm_only` la rejoue seule sur le LATEST d'un run précédent
+(`resume_run_id`) : son résultat est alors le verdict du run. Le LATEST versionné
+(update 870) y obtient 95 arrêts sur 100.
+
 ## Contenus identiques conservés volontairement
 
 - Le BEST et le LATEST du T6 et de BlueAgent ont aujourd'hui les mêmes octets (update 870
