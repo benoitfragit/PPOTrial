@@ -3,6 +3,8 @@
  */
 #pragma once
 
+#include "view_layout.hpp"
+
 #include "ppokit/schema/project.hpp"
 #include "ppokit/environment/environment_library.hpp"
 #include <nlohmann/json.hpp>
@@ -44,6 +46,16 @@ public:
     bool Save();
     void Revert();
     std::string const& Status() const noexcept { return status_; }
+    /**
+     * @brief Why the scenario file or the environment module cannot be used, in plain words.
+     * @return No problem when both can be used, or when the project has no scenario file.
+     */
+    ViewProblem EnvironmentProblem() const;
+    /**
+     * @brief Why the curriculum the project declares cannot be read, in plain words.
+     * @return No problem when it reads, or when the project declares none.
+     */
+    ViewProblem CurriculumProblem() const;
     /** @brief Reload the configured source files, retaining read errors for display. */
     void Reload();
     void DrawEnvironment();

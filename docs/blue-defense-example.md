@@ -33,7 +33,7 @@ ppokit-viewer --view <build>/Examples/BlueDefense/Release/blue_visualiser.dll --
 ```
 
 `ppokit-studio Examples/BlueDefense/projects/BluePatrol` ouvre le projet ; ses
-boutons « Train », « Evaluate » et « Inference » lancent les commandes de
+boutons « Train », « Evaluate » et « Play » lancent les commandes de
 `project.json`, et l'inférence ouvre ppokit-viewer sur le monde. Les anciens
 modes `blue-defense` et `blue-defense-inference` de PPO.exe ont été supprimés
 avec lui : `Examples/BlueDefense/Scenario/bluedefenseexample.cpp` ne fournit

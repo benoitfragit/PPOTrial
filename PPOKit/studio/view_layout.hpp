@@ -31,6 +31,7 @@
 #include <cstddef>
 #include <initializer_list>
 #include <optional>
+#include <string>
 
 namespace ppokit::studio {
 
@@ -79,6 +80,20 @@ std::optional<std::size_t> ViewHeader(char const* title, char const* purpose,
  * @param subtitle Short precision, or nullptr.
  */
 void SectionHeader(char const* title, char const* subtitle = nullptr);
+
+/** @brief A problem in plain words, as a status line shows it. */
+struct ViewProblem final
+{
+    /** @brief What is wrong, as a short sentence ("training.json cannot be read."); empty for no problem. */
+    std::string summary;
+    /** @brief The reason, where it is, or what to do about it. */
+    std::string detail;
+
+    /** @brief True when there is a problem. */
+    bool Any() const noexcept { return !summary.empty(); }
+    /** @brief The summary and the detail as one text, for a tooltip. */
+    std::string Text() const { return detail.empty() ? summary : summary + " " + detail; }
+};
 
 /**
  * @brief A state in plain words: a colored dot, a sentence that says how things are and, in

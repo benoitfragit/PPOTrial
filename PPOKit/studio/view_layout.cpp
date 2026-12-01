@@ -168,7 +168,9 @@ void StatusLine(editor::Health health, char const* sentence, char const* detail)
         diameter * 0.5F, ImGui::GetColorU32(HealthColor(health)));
     ImGui::SameLine();
     float const textStart = ImGui::GetCursorPosX();
+    ImGui::PushTextWrapPos(0.F);
     TitleText(sentence);
+    ImGui::PopTextWrapPos();
     if (detail == nullptr || detail[0] == '\0')
     {
         return;

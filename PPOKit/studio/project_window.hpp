@@ -1,10 +1,12 @@
 /**
  * @file PPOKit/studio/project_window.hpp
- * @brief One project open in the studio: a run bar (Train, Evaluate, Inference, Stop), a
- *        navigation column (Overview, Network, Training, Evaluation, Task, Run, Console) and
- *        the view of the section chosen.
+ * @brief One project open in the studio: a top bar (the project, what runs, Train, Evaluate
+ *        and Play, or Pause and Stop while a program runs), a menu in three groups (Set up,
+ *        Train, Follow) and the view of the section chosen.
  * @details Everything is read from and written to the project folder (schema/project.hpp).
- * Train, Evaluate and Inference start the project's program in the background
+ * A section whose configuration has a problem carries an amber dot in the menu: hovering it
+ * shows the message, and the same message is the first line of its view.
+ * Train, Evaluate and Play start the project's program in the background
  * (editor/process.hpp): its console shows live in Console, its curves in Run. Unsaved
  * network or training changes are saved before a launch, so that the program sees them.
  * Stop asks the supervised process to finish using UDP; training saves at an update boundary.
@@ -28,7 +30,9 @@
 #include "ppokit/ipc/control.hpp"
 #include "ppokit/schema/project.hpp"
 
+#include <array>
 #include <chrono>
+#include <cstddef>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -51,6 +55,15 @@ public:
         NativeCurriculum,
         Run,
         Console,
+    };
+    /** @brief Number of sections. */
+    static constexpr std::size_t SectionCount = 9;
+
+    /** @brief A problem in the configuration of a section: what is wrong, and why or what to do. */
+    struct SectionIssue final
+    {
+        Section section;
+        ViewProblem problem;
     };
 
     /**
@@ -112,11 +125,24 @@ public:
     std::uint32_t WatchedEnvironment() const noexcept { return watchedEnvironment_; }
 
     std::string const& Status() const noexcept { return status_; }
+    /**
+     * @brief Where the next Train starts from ("Latest checkpoint: update 870. Train continues
+     *        from it by default."), as the tooltip of Train says it; empty when it does not apply.
+     */
+    std::string const& TrainStart() const noexcept { return trainStart_; }
     std::vector<std::string> const& ConsoleLines() const noexcept { return console_; }
     /** @brief Model the last evaluation or inference reported loading, if it did. */
     std::optional<editor::LoadedModel> const& LoadedModel() const noexcept { return loadedModel_.Model(); }
-    /** @brief Problems found while opening the project, in plain words. */
-    std::vector<std::string> const& Remarks() const noexcept { return remarks_; }
+    /**
+     * @brief The configuration problems of the project, section by section: those found
+     *        while opening it, then those its views report now (a network that no longer
+     *        validates, a scenario that does not read). Empty when everything is fine.
+     */
+    std::vector<SectionIssue> Issues() const;
+    /** @brief The problems of Issues() about `section`, one per line; empty when it has none. */
+    std::string IssueText(Section section) const;
+    /** @brief Middle of the menu entry of `section` in the last Draw, for headless input tests. */
+    ImVec2 NavigationEntryCenter(Section section) const noexcept;
     OverviewView& Overview() noexcept { return overview_; }
     /** @brief Location of the visible stop button for headless input tests. */
     ImVec2 StopButtonCenter() const noexcept { return stopButtonCenter_; }
@@ -126,11 +152,39 @@ public:
 
 private:
     void Open();
+    /**
+     * @brief Records a file of `section` that does not open: the view says so in plain words
+     *        with the reason, and the Console keeps the error as the reader gave it.
+     * @param file Name of the file, as the user knows it ("training.json").
+     * @param error What the reader of the file reported.
+     */
+    void ReportUnreadable(Section section, std::string const& file, std::string const& error);
     /** @brief Reads the project's files again and rebuilds its views, after a file every view depends on changed. */
     void Reload();
-    void DrawRunBar();
-    void DrawStatusLine();
-    void DrawActions();
+    /** @brief Back and the project on the left; what runs and the run actions on the right. */
+    void DrawTopBar();
+    /** @brief "Idle", "Training · 1 h 12 min", "Paused · 3 min"...: what runs, in two or three words. */
+    std::string RunStateText() const;
+    /** @brief A dot and the text of RunStateText. */
+    void DrawRunState(std::string const& text) const;
+    /** @brief Width DrawRunState takes for `text`. */
+    float RunStateWidth(std::string const& text) const;
+    /** @brief Train (the only filled button), Evaluate, Play and the launch settings. */
+    void DrawLaunchActions();
+    /** @brief Width of DrawLaunchActions. */
+    float LaunchActionsWidth() const;
+    /** @brief Pause or Resume, then Stop: the actions of a program that runs. */
+    void DrawRunningActions();
+    /** @brief Width of DrawRunningActions. */
+    float RunningActionsWidth() const;
+    /** @brief Pause or Resume of a run the studio controls; nothing without such a run. */
+    void DrawPauseButton();
+    /** @brief Whether DrawPauseButton has a run to pause now. */
+    bool Pausable() const noexcept;
+    /** @brief Under the top bar: the last message, a control error, the model the program loaded. */
+    void DrawMessages();
+    /** @brief "Open viewer" or "Close viewer", and the environment the viewer watches. */
+    void DrawViewerControls();
     /** @brief "Stop" until a stop was asked, then "Kill". */
     char const* StopLabel() const noexcept;
     void StopOrKill();
@@ -151,10 +205,12 @@ private:
     /** @brief Asks the training to show the chosen environment, until it has taken the request. */
     void SendWatchedEnvironment();
     void DrawNavigation();
-    void DrawNavigationEntry(Section section, StudioIcon icon, char const* label, char const* help);
+    void DrawNavigationEntry(Section section, char const* label, char const* help);
     /** @brief The section edits a file with unsaved changes. */
     bool SectionUnsaved(Section section) const;
     void DrawSection();
+    /** @brief First lines of a view: the problems of its section, each as an amber status line. */
+    void DrawSectionIssues();
     void DrawOverview();
     void DrawNetwork();
     void DrawTraining();
@@ -235,7 +291,12 @@ private:
     std::string trainStart_;
     /** @brief When trainStart_ was last read from the disk; it is read again after TrainStartPeriod. */
     std::optional<std::chrono::steady_clock::time_point> trainStartReadAt_;
-    std::vector<std::string> remarks_;
+    /** @brief Problems found while opening the project. */
+    std::vector<SectionIssue> openIssues_;
+    /** @brief Issues() as of the frame being drawn: read once, used by the menu and by the view. */
+    std::vector<SectionIssue> frameIssues_;
+    /** @brief Middle of each menu entry in the last Draw. */
+    std::array<ImVec2, SectionCount> navigationCenters_{};
     std::string status_;
     bool statusIsError_ = false;
     Section section_ = Section::Overview;

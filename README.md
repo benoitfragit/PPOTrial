@@ -92,7 +92,7 @@ Chaque avion a son propre modèle. `FlightControlHeadless --trim --config FICHIE
 neutre des actions d'un avion (`initial.elevatorTrim` et `initial.throttle`) : trim
 JSBSim quand il fonctionne, sinon trim par vol simulé (cas du turbopropulseur du PC-7).
 
-L'inférence d'un projet de vol (bouton Inference du studio) fait voler la
+L'inférence d'un projet de vol (bouton Play du studio) fait voler la
 politique en accéléré (`ppokit-run play --realtime --step-seconds 0.002`) : chaque
 action avance de 0,1 seconde simulée, avec une attente de 2 ms comme dans l'ancien
 FlightControl3D. La vitesse effective dépend du calcul et du système. Pour un vol
@@ -207,7 +207,7 @@ Les règles RLMission et les modèles des Rouges restent inchangés.
 
 `ppokit-viewer` affiche le monde que le Visualiseur d'un projet envoie après
 chaque pas. Dans Studio, Train ouvre cette vue automatiquement si le projet en
-possède une ; **View** permet de la rouvrir. Pendant l'entraînement, l'image
+possède une ; **Open viewer**, dans la section Run, permet de la rouvrir. Pendant l'entraînement, l'image
 peut rester figée durant l'optimisation ou les sauvegardes et reprendre à la
 collecte suivante. La vue 2D de BluePatrol montre, vue de dessus, la zone défendue,
 le rectangle d'échec, les zones interdites, l'objectif, l'hippodrome du leader

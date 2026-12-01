@@ -392,7 +392,7 @@ void WatchedEnvironment(std::filesystem::path const& folder)
 void Sections(studio::ProjectWindow& window)
 {
     using Section = studio::ProjectWindow::Section;
-    Check(window.Remarks().empty(), "a complete project has nothing to look at");
+    Check(window.Issues().empty(), "a complete project has nothing to look at");
     for (Section const section : {Section::Overview, Section::Network, Section::Training, Section::Evaluation,
              Section::Task, Section::Run, Section::Console})
     {
@@ -401,13 +401,145 @@ void Sections(studio::ProjectWindow& window)
         Frame(window);
     }
     Check(window.Network() != nullptr && window.Training() != nullptr, "network and training settings are open");
-    std::string header;
-    Frame(window, &header);
-    Check(header.find("No checkpoint yet: Train starts a new training.") != std::string::npos,
-        "before any training, the header says that Train starts a new one: " + header);
+    Frame(window);
+    Check(window.TrainStart().find("No checkpoint yet: Train starts a new training.") != std::string::npos,
+        "before any training, the tooltip of Train says that it starts a new one: " + window.TrainStart());
     Check(window.Evaluation() != nullptr && window.Evaluation()->Document().Suites().size() == 1
             && !window.Evaluation()->Dirty(),
         "the evaluation suites of eval/ are open, unchanged");
+}
+
+/** @brief Position of `part` in `text`, or the end of the text when it is absent. */
+std::size_t PositionOf(std::string const& text, std::string const& part)
+{
+    std::size_t const found = text.find(part);
+    return found == std::string::npos ? text.size() : found;
+}
+
+/**
+ * @brief The frame of every view: the top bar says what runs and offers Train, Evaluate and
+ *        Play; the menu lists the sections in three groups and opens the one clicked.
+ */
+void TopBarAndMenu(studio::ProjectWindow& window)
+{
+    using Section = studio::ProjectWindow::Section;
+    window.Show(Section::Console);
+    std::string text;
+    Frame(window, &text);
+    Check(text.find("Idle") != std::string::npos, "with nothing running the top bar says Idle: " + text);
+    Check(text.find("[ Evaluate ]") != std::string::npos && text.find("[ Play ]") != std::string::npos
+            && text.find("Inference") == std::string::npos,
+        "the top bar offers Evaluate and Play");
+    Check(text.find("To look at") == std::string::npos, "a complete project shows no list of problems");
+    std::size_t const setUp = PositionOf(text, "Set up");
+    std::size_t const train = PositionOf(text, "Train\n");
+    std::size_t const follow = PositionOf(text, "Follow\n");
+    Check(setUp < train && train < follow && follow < text.size(), "the menu has three groups: Set up, Train, Follow");
+    for (Section const section : {Section::Overview, Section::Environment, Section::Task, Section::Network, Section::Training,
+             Section::NativeCurriculum, Section::Evaluation, Section::Run, Section::Console})
+    {
+        Click(window, window.NavigationEntryCenter(section));
+        Check(window.Shown() == section, "a click on a menu entry opens its section");
+    }
+}
+
+/** @brief The text of the frame drawn with the pointer on the menu entry of `section`: its tooltip included. */
+std::string HoverMenuEntry(studio::ProjectWindow& window, studio::ProjectWindow::Section section)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 const center = window.NavigationEntryCenter(section);
+    io.AddMousePosEvent(center.x, center.y);
+    // A tooltip that just opened is sized in its second frame.
+    Frame(window);
+    Frame(window);
+    std::string text;
+    Frame(window, &text);
+    io.AddMousePosEvent(-1.F, -1.F);
+    Frame(window);
+    Frame(window);
+    return text;
+}
+
+/** @brief How many times `part` occurs in `text`. */
+std::size_t Occurrences(std::string const& text, std::string const& part)
+{
+    std::size_t count = 0;
+    for (std::size_t found = text.find(part); found != std::string::npos; found = text.find(part, found + part.size()))
+    {
+        ++count;
+    }
+    return count;
+}
+
+/**
+ * @brief A section whose configuration has a problem: an amber dot in the menu whose tooltip
+ *        is the message, the same message as the first line of its view, and nothing left
+ *        once the problem is fixed.
+ */
+void SectionIssues(std::filesystem::path const& into)
+{
+    using Section = studio::ProjectWindow::Section;
+    std::filesystem::path const folder = CopyReach(into);
+    std::filesystem::path const training = folder / "training.json";
+    nlohmann::ordered_json const valid = ReadOrderedJson(training);
+    std::ofstream(training) << "{ this is not JSON";
+    {
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        std::string const message = window.IssueText(Section::Training);
+        Check(message.find("training.json cannot be read.") != std::string::npos
+                && message.find("Fix the file, then open the project again.") != std::string::npos
+                && message.find("json.exception") == std::string::npos,
+            "a training.json that does not read is a problem of Training, said in plain words: " + message);
+        Check(ConsoleHas(window, "! training.json") && ConsoleHas(window, "json.exception"),
+            "the Console keeps the error as the reader gave it");
+        Check(window.IssueText(Section::Network).empty() && window.IssueText(Section::Task).empty(),
+            "the other sections have no problem");
+        window.Show(Section::Console);
+        Frame(window);
+        std::string const hovered = HoverMenuEntry(window, Section::Training);
+        Check(Occurrences(hovered, message) == 1,
+            "hovering the entry shows the whole message in a tooltip: " + hovered);
+        std::string const elsewhere = HoverMenuEntry(window, Section::Task);
+        Check(Occurrences(elsewhere, message) == 0, "the entry of a section without problem shows no such message");
+        window.Show(Section::Training);
+        std::string view;
+        Frame(window, &view);
+        studio::ViewProblem const problem = window.Issues().front().problem;
+        Check(Occurrences(view, problem.summary) == 1 && Occurrences(view, problem.detail) == 1
+                && view.find(problem.summary) < view.find("Training\n"),
+            "the same message is the first line of the view: " + view);
+    }
+    WriteOrderedJson(training, valid);
+    {
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        Check(window.Issues().empty(), "once the file is fixed the project has no problem left");
+    }
+
+    // A problem only the view finds: a network that opens but does not validate.
+    std::filesystem::path const network = folder / "network.json";
+    nlohmann::ordered_json const wired = ReadOrderedJson(network);
+    nlohmann::ordered_json unwired = wired;
+    unwired["actor"]["edges"].erase(unwired["actor"]["edges"].size() - 1);
+    WriteOrderedJson(network, unwired);
+    {
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        std::string const message = window.IssueText(Section::Network);
+        Check(window.Network() != nullptr && message.find("The network cannot train yet.") != std::string::npos,
+            "a network that opens but does not validate is a problem of Network: " + message);
+        window.Show(Section::Network);
+        std::string view;
+        Frame(window, &view);
+        studio::ViewProblem const problem = window.Issues().front().problem;
+        Check(view.find(problem.summary) != std::string::npos && view.find(problem.detail) != std::string::npos,
+            "the view of Network starts with that message: " + view);
+        window.Show(Section::Console);
+        Frame(window);
+        Check(HoverMenuEntry(window, Section::Network).find(message) != std::string::npos,
+            "the tooltip of the Network entry shows that message");
+    }
+    WriteOrderedJson(network, wired);
+    studio::ProjectWindow fixed(folder, {RunnerProgram()});
+    Check(fixed.IssueText(Section::Network).empty(), "once the network is wired again the problem is gone");
 }
 
 /** @brief A narrow project window can scroll to the rightmost overview cards. */
@@ -613,10 +745,9 @@ void Launches(studio::ProjectWindow& window)
     Check(ConsoleHas(window, "update 3/3") && window.Status() == "Train finished.",
         "the console shows the training, and its end: " + window.Status());
     Check(std::filesystem::exists(window.Project().Journal()), "the journal is in the project's checkpoints");
-    std::string header;
-    Frame(window, &header);
-    Check(header.find("Latest checkpoint: update 3. Train continues from it by default.") != std::string::npos,
-        "after a training, the header says which checkpoint Train continues from: " + header);
+    Frame(window);
+    Check(window.TrainStart().find("Latest checkpoint: update 3. Train continues from it by default.") != std::string::npos,
+        "after a training, the tooltip of Train says which checkpoint it continues from: " + window.TrainStart());
 
     Check(window.Launch(schema::ProjectCommand::Inference), "Inference starts: " + window.Status());
     WaitForProgram(window);
@@ -739,7 +870,7 @@ void ProgramSettingsProject(std::filesystem::path const& into)
             std::ofstream(policy) << "fixture actor";
         });
     studio::ProjectWindow window(into, {});
-    Check(window.Remarks().empty(), "the own-program project is complete");
+    Check(window.Issues().empty(), "the own-program project is complete");
     using Section = studio::ProjectWindow::Section;
     for (Section const section :
         {Section::Overview, Section::Network, Section::Training, Section::Evaluation, Section::Task, Section::Run})
@@ -1040,6 +1171,7 @@ int Run()
     {
         studio::ProjectWindow window(folder, programs);
         Sections(window);
+        TopBarAndMenu(window);
         NarrowOverview(window);
         OverviewTooltips(window);
         OverviewClicks(window);
@@ -1057,6 +1189,7 @@ int Run()
     ExternalCurriculumEditing(root / "external_curriculum_editor");
     CommonCurriculumPage(root / "common_curriculum_page");
     ActionKindEditing(root / "action_kind");
+    SectionIssues(root / "section_issues");
 #if defined(PPOKIT_FLIGHT_ENVIRONMENT)
     FlightScenarioEditing(root / "flight_editor");
 #endif

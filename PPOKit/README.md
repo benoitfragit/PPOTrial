@@ -64,10 +64,13 @@ Dans un projet :
 - **Run** : santé de l'entraînement et courbes, suivies en direct.
 - **Console** : la sortie du programme lancé.
 
-La navigation suit les étapes du travail (« 1 Set up », « 2 Train », « 3 Follow ») et
-chaque page s'ouvre sur le même bloc de titre.
+Le menu suit les étapes du travail en trois groupes (« Set up », « Train », « Follow ») et
+chaque page s'ouvre sur le même bloc de titre. Une section dont la configuration pose
+problème (un fichier illisible, un réseau qui ne valide pas) porte un point ambre dans le
+menu : son infobulle donne le message, et le même message est la première ligne de la vue.
+Le détail technique d'un fichier illisible est écrit dans **Console**.
 
-Les boutons **Train**, **Evaluate** et **Inference** enregistrent le projet puis démarrent la commande de `project.json`. Le Studio cherche l’exécutable dans le projet, dans le registre du build puis dans le PATH. Avec `ppokit-run`, **Pause**, **Resume** et **Stop** passent par une session UDP locale. L’entraînement termine l’update en cours et publie atomiquement le learner, la politique, l’état de l’environnement et l’état du curriculum. En évaluation et en inférence, Stop prend effet au pas de simulation et une campagne inachevée ne publie aucun résultat. Le Studio observe la sortie réelle du processus, ferme le viewer qu’il a ouvert pour ce run et permet de régler le délai avant arrêt forcé (30 s par défaut, dans **Launch settings…**). **Kill** termine immédiatement le processus.
+Les boutons **Train**, **Evaluate** et **Play** (l’inférence) de la barre du haut enregistrent le projet puis démarrent la commande de `project.json`. Pendant qu’un programme tourne, ils laissent la place à **Pause** et **Stop**. Le Studio cherche l’exécutable dans le projet, dans le registre du build puis dans le PATH. Avec `ppokit-run`, **Pause**, **Resume** et **Stop** passent par une session UDP locale. L’entraînement termine l’update en cours et publie atomiquement le learner, la politique, l’état de l’environnement et l’état du curriculum. En évaluation et en inférence, Stop prend effet au pas de simulation et une campagne inachevée ne publie aucun résultat. Le Studio observe la sortie réelle du processus, ferme le viewer qu’il a ouvert pour ce run et permet de régler le délai avant arrêt forcé (30 s par défaut, dans **Launch settings…**). **Kill** termine immédiatement le processus.
 
 Le curriculum affiché dans **Curriculum** est celui du moteur commun : stage de
 promotion et stage actif de répétition, progression de la fenêtre ou du budget,
@@ -135,7 +138,7 @@ mini-carte tactique de l'ancien PPO.exe montrait, plus les lidars et les explosi
 Son inférence est un `ppokit-run play` de l'acteur de production, épisode après
 épisode ; le studio ouvre alors ppokit-viewer sur le monde, et son Stop interrompt l’inférence au prochain pas de simulation.
 
-**Launch settings...** ouvre un panneau défilant par-dessus la zone de travail. Les choix restent actifs pour les lancements de cette fenêtre ; **Done** ou un clic à l’extérieur ferme le panneau. Pour Train, choisir le mode du projet, **Resume checkpoint** ou **From scratch**, puis le budget du projet, un nombre d’updates supplémentaires ou une update cible absolue. Une reprise explicite exige un checkpoint. From scratch archive le run précédent. Les choix d’évaluation et d’inférence sont indépendants ; les références détaillées sont regroupées sous **Policy reference details**. Pour un projet muni d’un Visualiseur, Train ouvre automatiquement sa vue. Celle-ci montre les épisodes collectés à la vitesse de l’entraînement ; elle peut rester figée pendant l’optimisation et les sauvegardes, puis reprendre à la collecte suivante. Le bouton **View** permet de la rouvrir pendant le run.
+**Launch settings...** ouvre un panneau défilant par-dessus la zone de travail. Les choix restent actifs pour les lancements de cette fenêtre ; **Done** ou un clic à l’extérieur ferme le panneau. Pour Train, choisir le mode du projet, **Resume checkpoint** ou **From scratch**, puis le budget du projet, un nombre d’updates supplémentaires ou une update cible absolue. Une reprise explicite exige un checkpoint. From scratch archive le run précédent. Les choix d’évaluation et d’inférence sont indépendants ; les références détaillées sont regroupées sous **Policy reference details**. Pour un projet muni d’un Visualiseur, Train ouvre automatiquement sa vue. Celle-ci montre les épisodes collectés à la vitesse de l’entraînement ; elle peut rester figée pendant l’optimisation et les sauvegardes, puis reprendre à la collecte suivante. Le bouton **Open viewer** de la section Run permet de la rouvrir pendant le run.
 
 La page **Task** montre le contrat de la tâche. Le type de chaque action s’y choisit (**Kind** : continuous, on/off, choice) ; une confirmation liste les modèles enregistrés qui ne conviendront plus et rappelle que la bibliothèque d’environnement doit être recompilée et que l’acteur a besoin d’une tête du nouveau type. `ppokit-run` refuse de démarrer tant que ce n’est pas fait.
 
