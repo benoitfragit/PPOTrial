@@ -1,13 +1,21 @@
 /**
  * @file PPOKit/studio/graph_editor_view.hpp
- * @brief ImGui + imnodes view of a block graph: palette, canvas, inspector, live errors.
+ * @brief ImGui + imnodes view of a block graph: a toolbar, the canvas, one panel on its right
+ *        (the blocks to add, or the settings of a block) and a status line.
  * @details The view draws an editor::GraphDocument and turns user gestures into document
  * operations; it owns no network logic. Validation runs after every change with the same
- * parser as training, so the status bar says exactly whether the graph will train.
+ * parser as training, so the status line says exactly whether the graph will train.
  *
- * Gestures: click a palette entry to add a block; drag from an output pin to an input pin
- * to wire (the dashed "+" pin of a concatenation adds a port); Ctrl+click a wire to detach
- * it; Delete removes the selection; Ctrl+Z / Ctrl+Y undo and redo; Ctrl+S saves.
+ * Gestures:
+ * - "+ Add block" opens and closes the Blocks panel; a block is dragged from it onto the
+ *   canvas, or onto a wire to be inserted between the two blocks the wire joins.
+ * - Dragging from a pin to another pin wires (the dashed "+" pin of a concatenation adds a
+ *   port); meanwhile the pins the wire can reach are lit and the others dimmed.
+ * - A click selects a block or a wire. Delete, the Remove button, or a right-click on a block
+ *   then Remove, removes the selection; a block goes with its wires. Ctrl+click detaches a wire.
+ * - A double-click on a block opens its settings in the panel, in place of the Blocks. Back
+ *   returns to what the panel showed before, page by page; Escape does the same; x closes it.
+ * - Ctrl+Z / Ctrl+Y undo and redo every change; Ctrl+S saves.
  *
  * It needs a current ImGui context and imnodes context, nothing else: the studio window
  * uses raylib, the tests run it headless.
@@ -23,7 +31,9 @@
 #include <cstddef>
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct ImNodesEditorContext;
@@ -67,19 +77,28 @@ public:
     /** @brief Writes graph.json and its layout atomically; returns false and reports on failure. */
     bool Save();
 
+    /** @brief The network or its layout differs from what was last saved (or opened). */
     bool Dirty() const noexcept { return dirty_; }
-    /** @brief Shows the actor or the critic. */
-    void ShowNetwork(editor::Network network) noexcept { network_ = network; }
+    /**
+     * @brief What changed since the last save, oldest first, in plain words ("added GRU",
+     *        "connected gru_1 to mlp_1"). Empty when nothing is to save.
+     */
+    std::vector<std::string> const& UnsavedChanges() const noexcept { return changes_; }
+    /** @brief UnsavedChanges on one line, a change repeated in a row said once ("added GRU, changed mlp_1"). */
+    std::string UnsavedChangesText() const;
+
+    /** @brief Shows the actor, the critic or the observers; the panel leaves the settings of the other network. */
+    void ShowNetwork(editor::Network network);
 
     /**
-     * @brief The project's components/ folder: its libraries are offered in the palette, and
-     *        "Add a DLL..." copies a chosen library there.
+     * @brief The project's components/ folder: its libraries are offered in the Blocks panel,
+     *        and "Add a DLL..." copies a chosen library there.
      */
     void SetComponentFolder(std::filesystem::path folder);
 
     /**
      * @brief Shows the network without letting it change (a network compiled into its program).
-     * @param reason Shown in place of the palette, e.g. "FlightControl3D compiles this network".
+     * @param reason Shown under the graph, e.g. "FlightControl3D compiles this network".
      */
     void SetReadOnly(std::string reason) { readOnlyReason_ = std::move(reason); }
     /** @brief Temporarily allows or blocks graph changes while a run owns the configuration. */
@@ -102,10 +121,87 @@ public:
     void FitCanvas();
     editor::GraphDocument const& Document() const noexcept { return document_; }
     editor::Validation const& LastValidation() const noexcept { return validation_; }
+    /**
+     * @brief What keeps the network from training, as a sentence ("Block gru_1, in: input port
+     *        is not wired."); empty when it validates.
+     */
+    std::string ValidationText() const;
     editor::Network CurrentNetwork() const noexcept { return network_; }
-    void SelectNetwork(editor::Network network) noexcept { network_ = network; }
-    /** @brief Shows a node in the inspector, as a click on it would. */
-    void SelectNode(std::string name) { selected_ = std::move(name); }
+    void SelectNetwork(editor::Network network) { ShowNetwork(network); }
+    /** @brief Selects a block alone, as a click on it would. */
+    void SelectNode(std::string name);
+    /** @brief Selects a wire alone, as a click on it would. */
+    void SelectWire(std::size_t edge);
+    /** @brief Removes the selected blocks, with their wires, and the selected wires: one undo step. */
+    void RemoveSelection();
+
+    /** @brief What the panel on the right of the canvas shows. */
+    enum class Panel
+    {
+        None,
+        Blocks,
+        Settings,
+    };
+    Panel ShownPanel() const noexcept;
+    /** @brief The block whose settings the panel shows; empty unless ShownPanel is Settings. */
+    std::string SettingsNode() const;
+    /** @brief Opens the Blocks panel, or closes the panel when it shows the Blocks: the "+ Add block" button. */
+    void ToggleBlocksPanel();
+    /** @brief Shows the settings of a block in the panel, as a double-click on it would. */
+    void OpenSettings(std::string name);
+    /**
+     * @brief Label of the Back button: "Blocks", or the name of the block whose settings the
+     *        panel showed before. Empty when the panel has nothing to go back to.
+     */
+    std::string BackLabel() const;
+    /**
+     * @brief Returns to what the panel showed before; blocks removed meanwhile are skipped.
+     *        With nothing before, the panel closes.
+     */
+    void PanelBack();
+    /** @brief Closes the panel and forgets what it showed. */
+    void ClosePanel();
+
+    /** @brief Text typed in the search field of the Blocks panel. */
+    void SetBlockSearch(std::string const& text);
+    /** @brief Folds or unfolds a family of the Blocks panel, as a click on its title would. */
+    void SetCategoryCollapsed(std::string const& category, bool collapsed);
+    /** @brief One family of the Blocks panel: its title, whether it is folded, and its blocks after the search. */
+    struct OfferedCategory final
+    {
+        std::string title;
+        bool collapsed = false;
+        std::vector<std::string> blocks;
+    };
+    /** @brief What the Blocks panel lists for the network shown, family by family; families without match are left out. */
+    std::vector<OfferedCategory> OfferedBlocks() const;
+    /**
+     * @brief Adds the block `title` of the Blocks panel at `canvasPoint`, as dropping it there
+     *        would. On a wire, a block with an input and an output is inserted between the two
+     *        blocks the wire joins; the whole is one undo step.
+     * @param canvasPoint Point of the canvas, in pixels from its top left corner.
+     * @return Name of the new block; empty when the panel offers no such block or the network is read only.
+     */
+    std::string DropBlock(std::string const& title, ImVec2 canvasPoint);
+
+    /** @brief Middle of the title of a block in the last Draw, in screen pixels, for headless input tests. */
+    ImVec2 NodeCenter(std::string const& name) const;
+    /** @brief Middle of a wire in the last Draw, in pixels from the top left corner of the canvas. */
+    ImVec2 WireMiddle(std::size_t edge) const;
+    /** @brief Middle of the block `title` of the Blocks panel in the last Draw, in screen pixels; zero when not drawn. */
+    ImVec2 OfferCenter(std::string const& title) const;
+    /** @brief Top left corner of the canvas in the last Draw, in screen pixels. */
+    ImVec2 CanvasOrigin() const noexcept { return canvasOrigin_; }
+    /** @brief Middles of the buttons of the last Draw, in screen pixels, for headless input tests. */
+    struct Hotspots final
+    {
+        ImVec2 addBlock{};
+        ImVec2 remove{};
+        ImVec2 save{};
+        ImVec2 back{};
+        ImVec2 close{};
+    };
+    Hotspots const& LastHotspots() const noexcept { return hotspots_; }
 
 private:
     /** @brief imnodes identifiers of the nodes and pins drawn this frame. */
@@ -115,21 +211,85 @@ private:
         {
             std::size_t node = 0;
             std::string port;
+            /** @brief Where the pin is drawn, in screen pixels. */
+            ImVec2 position{};
         };
         std::vector<Input> inputs;
+        /** @brief Output pin of each node, in screen pixels; meaningless for a node without one. */
+        std::vector<ImVec2> outputs;
+        /** @brief Middle of the title of each node, in screen pixels. */
+        std::vector<ImVec2> titles;
     };
 
+    /** @brief One block the Blocks panel can add: a built-in type, or a component of a library. */
+    struct BlockOffer final
+    {
+        std::string category;
+        std::string title;
+        std::string help;
+        std::optional<schema::BlockType> type;
+        /** @brief Component of a library; null for a built-in type. */
+        component::ComponentRef const* component = nullptr;
+        /** @brief Whether the block takes an input and gives an output: the pins of its drawing. */
+        bool input = false;
+        bool output = false;
+    };
+
+    /** @brief One page of the panel: the Blocks, or the settings of a block. */
+    struct PanelPage final
+    {
+        Panel kind = Panel::Blocks;
+        editor::Network network = editor::Network::Actor;
+        std::string node;
+    };
+
+    /** @brief Actor, Critic, Observers; then the zoom and the file name. */
+    void DrawNetworkTabs();
+    /** @brief "+ Add block", Remove, Undo, Redo, and Save at the right end. */
     void DrawToolbar();
-    /** @brief Name, output shape, settings and removal of the selected node. */
+    /** @brief Save, with an amber dot while changes are not saved, and its shortcut. */
+    void DrawSaveButton();
+    /** @brief Name, output shape, settings and removal of a block. */
     void DrawNodeEditing(editor::EditorNode const& node);
     /** @brief Zoom out, zoom percentage (back to 100 %), zoom in, fit. */
     void DrawZoomControls();
-    void DrawPalette();
     void DrawCanvas();
-    /** @brief Where a block added from the palette appears, at 100 %. */
-    editor::Position NewNodePosition() const;
+    /** @brief Double-click on a block: its settings. Right-click: its menu (Settings, Remove). */
+    void HandleNodeClicks();
+
     void DrawNode(std::size_t index);
-    void DrawInspector();
+    /** @brief Color of a pin while a wire is dragged: lit when the wire can end there, dimmed otherwise. */
+    ImU32 PinColor(int pin, std::size_t node) const;
+
+    /** @brief The panel on the right: its header (Back, title, close), then the Blocks or the settings. */
+    void DrawPanel();
+    /** @brief Search field and the families of blocks, in a list that scrolls. */
+    void DrawBlocksPage();
+    /** @brief Title of a family, with its chevron and its count; a click folds or unfolds it. */
+    void DrawCategoryTitle(OfferedCategory const& category);
+    /** @brief One block of the panel: a small block with its pins and its name; dragged onto the canvas. */
+    void DrawMiniBlock(BlockOffer const& offer, std::size_t index);
+    /** @brief The settings of the block of the page shown. */
+    void DrawSettingsPage(PanelPage const& page);
+    /** @brief The page the panel shows, after the pages of removed blocks are dropped; null when closed. */
+    PanelPage const* CurrentPage();
+    /** @brief Whether the block of a settings page still exists. */
+    bool PageExists(PanelPage const& page) const;
+    /** @brief Every block the panel can add to the network shown. */
+    std::vector<BlockOffer> Offers() const;
+    /** @brief The wire drawn under a point of the screen, if any. */
+    std::optional<std::size_t> WireAt(ImVec2 screenPoint) const;
+    /**
+     * @brief Where a wire starts and ends on screen, from the pins of the last frame.
+     * @return False when the wire is not drawn (missing block or port, no frame drawn yet).
+     */
+    bool WireEnds(std::size_t edge, ImVec2& start, ImVec2& end) const;
+    /** @brief Adds the block of an offer to the network shown; returns its name. */
+    std::string AddOffered(BlockOffer const& offer, editor::Position position);
+    /** @brief Hands to imnodes the selection asked through SelectNode or SelectWire. */
+    void ApplySelectionRequests();
+    /** @brief The node `name` of the network shown, or null. */
+    editor::EditorNode const* FindNode(std::string const& name) const;
     void DrawParameters(editor::EditorNode const& node);
     /** @brief Activation of a layer (dense, mlp, entity encoder, convolution). */
     void DrawActivation(editor::EditorNode const& node);
@@ -217,8 +377,13 @@ private:
     void HandleShortcuts();
     void HandleWiring();
     void HandleDeletion();
+    /** @brief Whether a block or a wire is selected on the canvas. */
+    bool HasSelection() const;
+    /** @brief Undoes or redoes one change, and keeps the list of unsaved changes in step. */
+    void UndoChange();
+    void RedoChange();
     void TrackDrags();
-    void UpdateSelection(bool canvasClicked);
+
     /**
      * @brief Records the extent of the nodes just drawn, for FitCanvas.
      * @param settled False while positions just pushed to imnodes settle: the extent is then unknown.
@@ -229,16 +394,24 @@ private:
 
     /** @brief Applies a document change: revalidates and marks the canvas for repositioning. */
     void Changed();
-    /** @brief Wraps a document operation, reporting std::invalid_argument in the status bar. */
+    /** @brief Compares the document with what was last saved; a document back to it has nothing unsaved. */
+    void RefreshDirty();
+    /**
+     * @brief Wraps a document operation of the user: on success it is noted in the list of
+     *        unsaved changes; std::invalid_argument is reported in the status line instead.
+     * @param description The change in plain words ("added GRU").
+     * @return True when the operation was applied.
+     */
     template<typename Operation>
-    void Apply(Operation&& operation);
+    bool Apply(std::string description, Operation&& operation);
 
     std::vector<std::string> InputPortsOf(editor::EditorNode const& node) const;
     /** @brief The component of a "component:<name>@<version>" node, or null when no library provides it. */
     component::ComponentRef const* FindComponent(std::string const& type) const;
     /** @brief Reopens the libraries when the document's list changed (not every frame). */
     void RefreshLibraries();
-    void DrawComponentPalette();
+    /** @brief Under the Custom family: the libraries the graph uses, those of the project, and how to add one. */
+    void DrawLibraries();
     /** @brief Libraries of the components folder not used by the graph yet, with a "Use" button. */
     void DrawProjectLibraries();
     /** @brief Reads the components folder again. */
@@ -271,8 +444,9 @@ private:
     std::array<bool, NetworkCount> fitPending_{true, true, true};
     /** @brief Frames drawn since positions were last pushed to imnodes. */
     std::array<int, NetworkCount> settledFrames_{};
-    /** @brief Size of the canvas in pixels, from the last frame. */
+    /** @brief Size and top left corner of the canvas in pixels, from the last frame. */
     ImVec2 canvasSize_{};
+    ImVec2 canvasOrigin_{};
     /** @brief components/ of the project, and the libraries found there. */
     std::filesystem::path componentFolder_;
     std::vector<std::filesystem::path> componentFiles_;
@@ -281,7 +455,35 @@ private:
     bool dragging_ = false;
     /** @brief Layout when the left button went down on the canvas, to detect real moves. */
     std::string layoutAtDragStart_;
-    std::string selected_;
+
+    /** @brief Block whose right-click menu is open. */
+    std::string menuNode_;
+    /** @brief The wire being dragged: the pin it starts from and the block of that pin. */
+    struct Wiring final
+    {
+        int pin = 0;
+        std::size_t node = 0;
+    };
+    std::optional<Wiring> wiring_;
+    /** @brief A block or a wire to select on the canvas at the next frame (SelectNode, SelectWire). */
+    std::optional<std::string> nodeSelectRequest_;
+    std::optional<std::size_t> wireSelectRequest_;
+    /** @brief Pages of the panel: the last one is shown, the ones before are where Back returns. */
+    std::vector<PanelPage> pages_;
+    /** @brief Search text, folded families and scroll of the Blocks page: kept while the settings are shown. */
+    std::array<char, 64> blockSearch_{};
+    std::set<std::string> collapsedCategories_{"Custom"};
+    float blocksScroll_ = 0.F;
+    bool restoreBlocksScroll_ = false;
+    Hotspots hotspots_;
+    /** @brief Middle of each block drawn by the Blocks panel in the last frame, by title. */
+    std::vector<std::pair<std::string, ImVec2>> offerCenters_;
+    /** @brief Changes since the last save, and those undone that Redo would bring back. */
+    std::vector<std::string> changes_;
+    std::vector<std::string> undoneChanges_;
+    /** @brief The network and its layout as last saved (or opened). */
+    std::string savedGraph_;
+    std::string savedLayout_;
     std::array<char, 64> renameBuffer_{};
     std::array<char, 256> indicesBuffer_{};
     /** @brief A number typed in the inspector and not applied yet: its field is still being edited. */

@@ -54,8 +54,21 @@ Dans un projet :
   curriculum (étape, progression, seuil de passage) s'ajoute seulement si le projet a un
   curriculum activé. Un projet jamais entraîné n'affiche rien.
 - **Network** : l'éditeur de blocs (zoom à la molette ou par les loupes, « Fit »,
-  déplacement au bouton du milieu). Les DLL de `components/` apparaissent dans
-  la palette ; « Add a DLL... » en copie une dans le projet.
+  déplacement au bouton du milieu).
+  - « + Add block » ouvre à droite le panneau **Blocks** : les blocs y sont rangés par
+    familles repliables, avec une recherche. On en glisse un sur le graphe ; lâché sur
+    un fil, il s'insère entre les deux blocs. Les DLL de `components/` sont dans la
+    famille « Custom » ; « Add a DLL... » en copie une dans le projet.
+  - Un clic sélectionne un bloc ou un fil ; Suppr, le bouton **Remove** ou un clic droit
+    puis « Remove » le retire, un bloc partant avec ses fils.
+  - Un double-clic sur un bloc ouvre ses réglages dans le même panneau, à la place de
+    Blocks. « ← » revient à ce que le panneau montrait avant, page par page (Échap fait
+    de même) ; « × » le ferme.
+  - Tirer d'une broche à une autre câble ; pendant le tirage, les broches atteignables
+    sont mises en évidence et les autres estompées.
+  - Ctrl+Z / Ctrl+Y annulent et rétablissent tout ; **Save** (Ctrl+S) porte un point
+    ambre tant qu'il reste des changements, comptés sous le graphe. En quittant sans
+    enregistrer, la question « Save the network before leaving? » les liste en clair.
 - **Environment** : les réglages du scénario, en formulaire (valeurs en lignes, listes
   d'entités en tableaux) ; un champ est modifiable quand l'environnement l'autorise.
 - **Task** : ce que voit l'agent, ce qu'il décide, ses récompenses.
@@ -508,9 +521,9 @@ port, réglage ou version inconnus listent ce qui existe ; une exception de
 la DLL remonte avec son texte (« forward failed: sensor offline »). Pour
 l'instant, dans un graphe : une sortie float par composant, et pas de
 composant à état (leurs sorties devraient être stockées dans le rollout).
-Studio : section « Components » de la palette. Les bibliothèques de
+Studio : famille « Custom » du panneau Blocks. Les bibliothèques de
 `components/` y sont listées (« Use »), « Add a DLL... » en copie une dans le
-projet ; réglages du manifeste dans l'inspecteur.
+projet ; réglages du manifeste dans le panneau du bloc (double-clic).
 
 ### Éditer le curriculum dans le studio
 

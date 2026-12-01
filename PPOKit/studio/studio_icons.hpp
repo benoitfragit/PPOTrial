@@ -16,7 +16,6 @@ enum class StudioIcon
     Recent,
     Back,
     Train,
-    Save,
     Overview,
     ZoomIn,
     ZoomOut,
@@ -25,7 +24,6 @@ enum class StudioIcon
     Redo,
     Remove,
     Library,
-    Warning,
 };
 
 /**

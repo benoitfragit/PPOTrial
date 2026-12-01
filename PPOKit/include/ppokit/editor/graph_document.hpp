@@ -109,6 +109,8 @@ struct Validation final
 struct BlockInfo final
 {
     schema::BlockType type;
+    /** @brief Family the editor lists the block under, e.g. "Dense", "Memory", "Convolution". */
+    char const* category;
     /** @brief Short title shown on the node, e.g. "Masked attention". */
     char const* title;
     /** @brief Tooltip: what the block computes and when to use it. */
@@ -220,6 +222,28 @@ public:
     /** @brief Records the drag as one undo step if a node moved since BeginMove. */
     void EndMove();
 
+    /**
+     * @brief Runs several operations as one undo step (inserting a block on a wire, removing
+     *        a selection). Groups do not nest.
+     * @param operations Callable that applies the operations.
+     * @throws Whatever `operations` throws; the document is then left as it was before the call.
+     */
+    template<typename Operations>
+    void Grouped(Operations&& operations)
+    {
+        BeginGroup();
+        try
+        {
+            operations();
+        }
+        catch (...)
+        {
+            CancelGroup();
+            throw;
+        }
+        EndGroup();
+    }
+
     bool CanUndo() const noexcept { return !undo_.empty(); }
     bool CanRedo() const noexcept { return !redo_.empty(); }
     void Undo();
@@ -253,8 +277,14 @@ private:
 
     NetworkDocument& Mutable(Network network) noexcept;
     EditorNode& RequireNode(Network network, std::string const& name);
-    /** @brief Saves the current state for Undo and forgets the redo history. */
+    /** @brief Saves the current state for Undo and forgets the redo history; inside a group, the group did it. */
     void Record();
+    /** @brief Opens a group: remembers the state its operations start from. */
+    void BeginGroup();
+    /** @brief Closes the group: one undo step when its operations changed the document. */
+    void EndGroup();
+    /** @brief Closes the group and puts the document back as it was when the group opened. */
+    void CancelGroup();
     /** @brief Pushes a state on the undo history (bounded) and forgets the redo history. */
     void PushUndo(Snapshot snapshot);
     Snapshot Current() const;
@@ -271,6 +301,8 @@ private:
     std::vector<Snapshot> undo_;
     std::vector<Snapshot> redo_;
     std::optional<Snapshot> moveStart_;
+    /** @brief State at the opening of the group of operations in progress (Grouped). */
+    std::optional<Snapshot> groupStart_;
 };
 
 } // namespace ppokit::editor

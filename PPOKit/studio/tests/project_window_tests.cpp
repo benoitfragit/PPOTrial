@@ -28,6 +28,8 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
+#include <sstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -556,8 +558,8 @@ void SectionIssues(std::filesystem::path const& into)
         std::string view;
         Frame(window, &view);
         studio::ViewProblem const problem = window.Issues().front().problem;
-        Check(view.find(problem.summary) != std::string::npos && view.find(problem.detail) != std::string::npos,
-            "the view of Network starts with that message: " + view);
+        Check(Occurrences(view, problem.detail) == 1 && view.find(problem.summary) == std::string::npos,
+            "the view of Network says it once, under the graph: " + view);
         window.Show(Section::Console);
         Frame(window);
         Check(HoverMenuEntry(window, Section::Network).find(message) != std::string::npos,
@@ -566,6 +568,169 @@ void SectionIssues(std::filesystem::path const& into)
     WriteOrderedJson(network, wired);
     studio::ProjectWindow fixed(folder, {RunnerProgram()});
     Check(fixed.IssueText(Section::Network).empty(), "once the network is wired again the problem is gone");
+}
+
+/**
+ * @brief A problem the view finds while the network is edited: the dot of the menu appears
+ *        when a block the network needs is removed, and goes once it is back.
+ */
+void NetworkIssueFollowsTheEdits(std::filesystem::path const& into)
+{
+    using Section = studio::ProjectWindow::Section;
+    std::filesystem::path const folder = CopyReach(into);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(Section::Network);
+    Frame(window);
+    Frame(window);
+    Check(window.IssueText(Section::Network).empty(), "the network of the project validates");
+    window.Network()->SelectNode("trunk");
+    window.Network()->RemoveSelection();
+    Frame(window);
+    std::string const broken = window.IssueText(Section::Network);
+    Check(broken.find("The network cannot train yet. Block ") == 0 && window.Unsaved(),
+        "removing a block the network needs is a problem of Network, said in plain words: " + broken);
+    window.Show(Section::Console);
+    Frame(window);
+    Check(HoverMenuEntry(window, Section::Network).find(broken) != std::string::npos,
+        "the tooltip of the Network entry shows that message");
+    window.Show(Section::Network);
+    Frame(window);
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    io.AddKeyEvent(ImGuiKey_Z, true);
+    Frame(window);
+    io.AddKeyEvent(ImGuiKey_Z, false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    Frame(window);
+    Check(window.IssueText(Section::Network).empty() && !window.Unsaved(), "once the block is back the problem is gone");
+    window.Show(Section::Console);
+    Frame(window);
+    Check(HoverMenuEntry(window, Section::Network).find("cannot train") == std::string::npos,
+        "and so is the message of the menu entry");
+}
+
+/** @brief The whole text of a file. */
+std::string ReadText(std::filesystem::path const& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    std::stringstream text;
+    text << file.rdbuf();
+    return text.str();
+}
+
+/** @brief One frame of the whole application in a full-screen window; returns its text, popups included. */
+std::string AppFrame(studio::StudioApp& app)
+{
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.F, 0.F));
+    ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
+    ImGui::Begin("studio", nullptr, ImGuiWindowFlags_NoDecoration);
+    ImGui::LogToBuffer(4);
+    app.Draw();
+    std::string const text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+    ImGui::LogFinish();
+    ImGui::End();
+    ImGui::Render();
+    return text;
+}
+
+/**
+ * @brief Middle of a button of the question asked before leaving: its buttons are the last row
+ *        of the popup, in the order Cancel, Discard, Save.
+ * @param before Labels of the buttons on its left.
+ */
+ImVec2 LeaveButton(char const* label, std::initializer_list<char const*> before)
+{
+    for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+    {
+        if (window->Active && std::string(window->Name).find("###unsaved-changes") != std::string::npos)
+        {
+            ImGuiStyle const& style = ImGui::GetStyle();
+            float x = window->Pos.x + style.WindowPadding.x;
+            for (char const* other : before)
+            {
+                x += ImGui::CalcTextSize(other).x + style.FramePadding.x * 2.F + style.ItemSpacing.x;
+            }
+            x += ImGui::CalcTextSize(label).x * 0.5F + style.FramePadding.x;
+            return ImVec2(x, window->Pos.y + window->Size.y - style.WindowPadding.y - ImGui::GetFrameHeight() * 0.5F);
+        }
+    }
+    return ImVec2(-1.F, -1.F);
+}
+
+/** @brief A left click at `point` of the application. */
+void AppClick(studio::StudioApp& app, ImVec2 point)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(point.x, point.y);
+    AppFrame(app);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    AppFrame(app);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    AppFrame(app);
+    io.AddMousePosEvent(-1.F, -1.F);
+    AppFrame(app);
+}
+
+/**
+ * @brief Leaving with an unsaved network: the question names the network, lists its changes
+ *        in plain words and offers Cancel, Discard and Save.
+ */
+void LeavingAsksAboutTheNetwork(std::filesystem::path const& into)
+{
+    std::filesystem::path const folder = CopyReach(into);
+    std::string const saved = ReadText(folder / "network.json");
+    studio::StudioApp app(into / "recent.json", {RunnerProgram()});
+    Check(app.OpenProject(folder) && app.Project() != nullptr, "the application opens the project");
+    AppFrame(app);
+    AppFrame(app);
+    Check(app.RequestQuit(), "with nothing unsaved the application may quit at once");
+
+    studio::StudioApp edited(into / "recent.json", {RunnerProgram()});
+    edited.OpenProject(folder);
+    AppFrame(edited);
+    AppFrame(edited);
+    std::string const added = edited.Project()->Network()->DropBlock("GRU (memory)", ImVec2(300.F, 300.F));
+    edited.Project()->Network()->SelectNode(added);
+    edited.Project()->Network()->RemoveSelection();
+    Check(!edited.Project()->Unsaved(), "a block added then removed leaves nothing to save");
+    edited.Project()->Network()->DropBlock("GRU (memory)", ImVec2(300.F, 300.F));
+    edited.Project()->Network()->DropBlock("MLP", ImVec2(300.F, 420.F));
+    studio::ProjectWindow::LeaveQuestion const question = edited.Project()->UnsavedQuestion();
+    Check(question.title == "Save the network before leaving?" && question.lines.size() == 1,
+        "only the network changed: the question is about the network");
+    Check(question.lines.front() == "2 changes to network.json are not saved: added GRU (memory), added MLP.",
+        "the changes are listed in plain words: " + question.lines.front());
+
+    Check(!edited.RequestQuit(), "with an unsaved network the application asks before quitting");
+    AppFrame(edited);
+    std::string const asked = AppFrame(edited);
+    Check(asked.find(question.lines.front()) != std::string::npos && asked.find("[ Cancel ]") != std::string::npos
+            && asked.find("[ Discard ]") != std::string::npos && asked.find("[ Save ]") != std::string::npos,
+        "the question shows the changes and offers Cancel, Discard and Save: " + asked);
+    AppClick(edited, LeaveButton("Cancel", {}));
+    Check(!edited.QuitConfirmed() && edited.Project() != nullptr && edited.Project()->Unsaved()
+            && ReadText(folder / "network.json") == saved,
+        "Cancel stays in the project and writes nothing");
+
+    Check(!edited.RequestQuit(), "the question is asked again");
+    AppFrame(edited);
+    AppFrame(edited);
+    AppClick(edited, LeaveButton("Save", {"Cancel", "Discard"}));
+    Check(edited.QuitConfirmed() && ReadText(folder / "network.json").find("mlp_") != std::string::npos,
+        "Save writes the network, then the application quits");
+
+    studio::StudioApp discarded(into / "recent.json", {RunnerProgram()});
+    discarded.OpenProject(folder);
+    AppFrame(discarded);
+    AppFrame(discarded);
+    std::string const kept = ReadText(folder / "network.json");
+    discarded.Project()->Network()->DropBlock("Dense", ImVec2(300.F, 300.F));
+    Check(!discarded.RequestQuit(), "a new change asks again");
+    AppFrame(discarded);
+    AppFrame(discarded);
+    AppClick(discarded, LeaveButton("Discard", {"Cancel"}));
+    Check(discarded.QuitConfirmed() && ReadText(folder / "network.json") == kept, "Discard quits without writing the change");
 }
 
 /** @brief What the frame shows after the menu: the view of the section. */
@@ -1335,6 +1500,8 @@ int Run()
     SectionIssues(root / "section_issues");
     OverviewFigures();
     OverviewAfterTraining(root / "overview");
+    NetworkIssueFollowsTheEdits(root / "network_issue");
+    LeavingAsksAboutTheNetwork(root / "leaving");
 #if defined(PPOKIT_FLIGHT_ENVIRONMENT)
     FlightScenarioEditing(root / "flight_editor");
 #endif

@@ -64,6 +64,17 @@ public:
     {
         Section section;
         ViewProblem problem;
+        /** @brief True when the view of the section says the problem itself: the frame does not repeat it there. */
+        bool shownByView = false;
+    };
+
+    /** @brief What is asked before leaving a project with unsaved changes. */
+    struct LeaveQuestion final
+    {
+        /** @brief "Save the network before leaving?" when only the network changed, else about the project. */
+        std::string title;
+        /** @brief One line per file with unsaved changes; the network lists its changes in plain words. */
+        std::vector<std::string> lines;
     };
 
     /**
@@ -84,6 +95,8 @@ public:
 
     /** @brief Unsaved network, training, scenario or evaluation settings. */
     bool Unsaved() const noexcept;
+    /** @brief The question to ask before leaving while Unsaved(): its title and what is not saved. */
+    LeaveQuestion UnsavedQuestion() const;
     /** @brief Saves changed project files; false with a status on failure. */
     bool SaveAll();
 

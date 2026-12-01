@@ -59,29 +59,29 @@ std::vector<BlockInfo> MakeCatalog()
 {
     using schema::BlockType;
     return {
-        {BlockType::Input, "Input", "Reads one group of task.json: a vector, or a masked set of entities.",
+        {BlockType::Input, "Inputs", "Input", "Reads one group of task.json: a vector, or a masked set of entities.",
             Json{{"from", ""}}},
-        {BlockType::Dense, "Dense", "Fully connected layer: width outputs, then the activation.",
+        {BlockType::Dense, "Dense", "Dense", "Fully connected layer: width outputs, then the activation.",
             Json{{"width", 64}, {"activation", "tanh"}}},
-        {BlockType::Mlp, "MLP", "Stack of dense layers of the same width and activation.",
+        {BlockType::Mlp, "Dense", "MLP", "Stack of dense layers of the same width and activation.",
             Json{{"layers", 2}, {"width", 64}, {"activation", "tanh"}}},
-        {BlockType::Concat, "Concat", "Joins vectors end to end, in port order in1, in2...", Json::object()},
-        {BlockType::Select, "Select", "Keeps some features of a vector, by index (e.g. one scalar of a group).",
+        {BlockType::Concat, "Combine", "Concat", "Joins vectors end to end, in port order in1, in2...", Json::object()},
+        {BlockType::Select, "Combine", "Select", "Keeps some features of a vector, by index (e.g. one scalar of a group).",
             Json{{"indices", Json::array({0})}}},
-        {BlockType::ConcatSets, "Concat sets",
+        {BlockType::ConcatSets, "Sets", "Concat sets",
             "Stacks sets of the same width into one set (e.g. friendly tracks then the objective). Masks follow.",
             Json::object()},
-        {BlockType::EntityEncoder, "Entity encoder",
+        {BlockType::EntityEncoder, "Sets", "Entity encoder",
             "Same dense layer applied to every present entity of a set; absent entities stay zero.",
             Json{{"width", 8}, {"activation", "tanh"}}},
-        {BlockType::MaskedAttention, "Masked attention",
+        {BlockType::MaskedAttention, "Sets", "Masked attention",
             "One query attends over the present entities (score q.e/sqrt(d), softmax). Zero for an empty set. "
             "With keys, the scores use a separate keys set and the output averages the set.",
             Json::object()},
-        {BlockType::MaskedPool, "Masked pool",
+        {BlockType::MaskedPool, "Sets", "Masked pool",
             "Mean or maximum over the present entities, so the output ignores their order and number.",
             Json{{"mode", "mean"}}},
-        {BlockType::Conv1d, "Conv 1D",
+        {BlockType::Conv1d, "Convolution", "Conv 1D",
             "Convolution along a line: every filter slides a small kernel over the input and detects one local "
             "pattern wherever it is (e.g. an obstacle in the ranges of a lidar). The input vector holds its "
             "channels one after the other; the output holds its filters one after the other, so a second Conv 1D "
@@ -89,7 +89,7 @@ std::vector<BlockInfo> MakeCatalog()
             "azimuth).",
             Json{{"channels", 1}, {"filters", 8}, {"kernel", 3}, {"stride", 1}, {"padding", "zero"},
                 {"activation", "tanh"}}},
-        {BlockType::Conv2d, "Conv 2D",
+        {BlockType::Conv2d, "Convolution", "Conv 2D",
             "Convolution over a grid: every filter slides a small square kernel over rows and columns and detects "
             "one local pattern wherever it is (e.g. the ranges of a lidar by elevation layer and azimuth, or a "
             "local map). The input vector holds its channels one after the other, each one row after row: set "
@@ -98,24 +98,24 @@ std::vector<BlockInfo> MakeCatalog()
             "in azimuth).",
             Json{{"channels", 1}, {"height", 3}, {"width", 3}, {"filters", 8}, {"kernel", 3}, {"stride", 1},
                 {"padding", "zero"}, {"activation", "tanh"}}},
-        {BlockType::Gru, "GRU (memory)",
+        {BlockType::Gru, "Memory", "GRU (memory)",
             "Recurrent memory: its output depends on the earlier steps of the episode, not only on the current "
             "input. Use it when one observation does not tell the whole state (a target that leaves the sensors, "
             "a speed to infer from positions); with complete observations a Dense is cheaper and learns faster. "
             "Width is the size of the memory. The memory is cleared at the start of every episode; the training "
             "setting sequence_length is how many consecutive steps it learns through.",
             Json{{"width", 32}}},
-        {BlockType::GaussianHead, "Gaussian head",
+        {BlockType::GaussianHead, "Outputs", "Gaussian head",
             "Means of the Gaussian actions of task.json; the log-std is a learned parameter, or a clamped "
             "dense layer of the same input (state).",
             Json::object()},
-        {BlockType::BernoulliHead, "Bernoulli head", "Logits of the Bernoulli (on/off) actions of task.json.",
+        {BlockType::BernoulliHead, "Outputs", "Bernoulli head", "Logits of the Bernoulli (on/off) actions of task.json.",
             Json::object()},
-        {BlockType::CategoricalHead, "Categorical head",
+        {BlockType::CategoricalHead, "Outputs", "Categorical head",
             "Logits of the categorical (one choice among several) actions of task.json: one output per "
             "category of each action.",
             Json::object()},
-        {BlockType::Value, "Value", "State value estimated by the critic.", Json::object()},
+        {BlockType::Value, "Outputs", "Value", "State value estimated by the critic.", Json::object()},
     };
 }
 
@@ -803,7 +803,39 @@ Validation GraphDocument::Validate(schema::TaskSchema const& task) const
 
 void GraphDocument::Record()
 {
+    if (groupStart_)
+    {
+        return;
+    }
     PushUndo(Current());
+}
+
+void GraphDocument::BeginGroup()
+{
+    if (groupStart_)
+    {
+        throw std::logic_error("PPOKit editor: groups of operations do not nest");
+    }
+    groupStart_ = Current();
+}
+
+void GraphDocument::EndGroup()
+{
+    Snapshot start = std::move(*groupStart_);
+    groupStart_.reset();
+    GraphDocument before;
+    before.Restore(start);
+    if (before.GraphJson() != GraphJson() || before.LayoutJson() != LayoutJson())
+    {
+        PushUndo(std::move(start));
+    }
+}
+
+void GraphDocument::CancelGroup()
+{
+    Snapshot const start = std::move(*groupStart_);
+    groupStart_.reset();
+    Restore(start);
 }
 
 void GraphDocument::PushUndo(Snapshot snapshot)

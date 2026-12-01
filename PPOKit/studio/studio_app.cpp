@@ -17,7 +17,10 @@
 namespace ppokit::studio {
 namespace {
 
-constexpr char UnsavedPopup[] = "Unsaved changes";
+/** @brief Identifier of the question asked before leaving with unsaved changes; its title comes before it. */
+constexpr char UnsavedPopup[] = "###unsaved-changes";
+/** @brief Widest line of that question, in font sizes. */
+constexpr float QuestionWidthInEms = 34.F;
 
 } // namespace
 
@@ -138,24 +141,32 @@ void StudioApp::DrawUnsavedQuestion()
     {
         return;
     }
-    if (!ImGui::IsPopupOpen(UnsavedPopup))
+    // The title says what is at stake; the identifier after ### stays the same whatever the title.
+    ProjectWindow::LeaveQuestion const question = project_->UnsavedQuestion();
+    std::string const popup = question.title + UnsavedPopup;
+    if (!ImGui::IsPopupOpen(popup.c_str()))
     {
-        ImGui::OpenPopup(UnsavedPopup);
+        ImGui::OpenPopup(popup.c_str());
     }
-    if (!ImGui::BeginPopupModal(UnsavedPopup, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (!ImGui::BeginPopupModal(popup.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize))
     {
         return;
     }
-    ImGui::TextUnformatted("The project has unsaved network, training, scenario or evaluation changes.");
+    ImGui::PushTextWrapPos(ImGui::GetFontSize() * QuestionWidthInEms);
+    for (std::string const& line : question.lines)
+    {
+        ImGui::TextUnformatted(line.c_str());
+    }
+    ImGui::PopTextWrapPos();
+    ImGui::Spacing();
     bool const quitting = pending_ == Pending::Quit;
     bool done = false;
     bool leave = false;
-    if (AccentButton("Save"))
+    if (ImGui::Button("Cancel"))
     {
         done = true;
-        leave = project_->SaveAll();
     }
-    ItemTooltip("Validate and save the changed project files, then continue.");
+    ItemTooltip("Stay in the project: nothing is saved, nothing is lost.");
     ImGui::SameLine();
     if (ImGui::Button("Discard"))
     {
@@ -164,10 +175,12 @@ void StudioApp::DrawUnsavedQuestion()
     }
     ItemTooltip("Leave without writing the changes.");
     ImGui::SameLine();
-    if (ImGui::Button("Cancel"))
+    if (AccentButton("Save"))
     {
         done = true;
+        leave = project_->SaveAll();
     }
+    ItemTooltip("Validate and save the changed project files, then continue.");
     if (done)
     {
         ImGui::CloseCurrentPopup();

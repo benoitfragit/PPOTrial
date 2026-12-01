@@ -770,7 +770,8 @@ std::vector<ProjectWindow::SectionIssue> ProjectWindow::Issues() const
     // made at opening already says it in plain words.
     if (network_ && !network_->LastValidation().valid && !HasIssue(issues, Section::Network))
     {
-        issues.push_back({Section::Network, {"The network cannot train yet.", network_->LastValidation().message}});
+        // The view says it itself, under the graph, with a link to the block concerned.
+        issues.push_back({Section::Network, {"The network cannot train yet.", network_->ValidationText()}, true});
     }
     ViewProblem environment = scenario_.EnvironmentProblem();
     if (environment.Any() && !HasIssue(issues, Section::Environment))
@@ -1251,6 +1252,36 @@ void ProjectWindow::DrawNavigationEntry(Section section, char const* label, char
     ItemTooltip(help);
 }
 
+ProjectWindow::LeaveQuestion ProjectWindow::UnsavedQuestion() const
+{
+    LeaveQuestion question;
+    bool const network = network_ && network_->Dirty();
+    if (network)
+    {
+        std::size_t const count = std::max<std::size_t>(1, network_->UnsavedChanges().size());
+        std::string line = std::to_string(count) + (count == 1 ? " change to " : " changes to ")
+            + project_.Network().filename().string() + (count == 1 ? " is not saved" : " are not saved");
+        std::string const changes = network_->UnsavedChangesText();
+        question.lines.push_back(line + (changes.empty() ? "." : ": " + changes + "."));
+    }
+    std::size_t const networkLines = question.lines.size();
+    if (scenario_.Dirty())
+    {
+        question.lines.push_back("The scenario settings have unsaved changes.");
+    }
+    if (training_ && training_->Dirty())
+    {
+        question.lines.push_back("training.json has unsaved changes.");
+    }
+    if (evaluation_ && evaluation_->Dirty())
+    {
+        question.lines.push_back("The evaluation suites (eval/) have unsaved changes.");
+    }
+    bool const onlyNetwork = network && question.lines.size() == networkLines;
+    question.title = onlyNetwork ? "Save the network before leaving?" : "Save the project before leaving?";
+    return question;
+}
+
 bool ProjectWindow::SectionUnsaved(Section section) const
 {
     if (section == Section::Environment)
@@ -1277,7 +1308,7 @@ void ProjectWindow::DrawSectionIssues()
     bool any = false;
     for (SectionIssue const& issue : frameIssues_)
     {
-        if (issue.section == section_)
+        if (issue.section == section_ && !issue.shownByView)
         {
             StatusLine(editor::Health::Watch, issue.problem.summary.c_str(), issue.problem.detail.c_str());
             any = true;
@@ -1373,7 +1404,7 @@ void ProjectWindow::OpenCurriculum()
 
 void ProjectWindow::DrawNetwork()
 {
-    Heading("Network", "The actor and the critic of the project, as blocks and wires.");
+    ViewHeader("Network", "The blocks that turn what the agent sees into actions.");
     if (network_)
     {
         network_->Draw();
