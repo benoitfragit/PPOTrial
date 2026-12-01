@@ -238,6 +238,43 @@ void SentenceWithBlanksWraps()
     Check(lastLine > firstLine + ImGui::GetTextLineHeight(), "on a narrow column the sentence wraps");
 }
 
+void SentenceHoldsBoxesButtonsAndLinks()
+{
+    bool during = false;
+    bool removed = false;
+    bool added = false;
+    ImVec2 box;
+    ImVec2 button;
+    ImVec2 link;
+    float right = 0.F;
+    auto const draw = [&]() {
+        studio::FillInSentence rule;
+        rule.Checkbox("During training, run it", during);
+        box = ImVec2(ImGui::GetItemRectMin().x + ImGui::GetFrameHeight() * 0.5F, ItemCenter().y);
+        right = std::max(right, ImGui::GetItemRectMax().x);
+        rule.Text("and stop when the campaign passes");
+        removed = rule.Button("x##condition") || removed;
+        button = ItemCenter();
+        right = std::max(right, ImGui::GetItemRectMax().x);
+        added = rule.Link("+ condition") || added;
+        link = ItemCenter();
+        right = std::max(right, ImGui::GetItemRectMax().x);
+    };
+    std::string const text = Frame(draw);
+    Check(Has(text, "[ ] During training, run it") && Has(text, "[ x ]") && Has(text, "+ condition"),
+        "a sentence holds a box, a button and a link: " + text);
+    Click(draw, box);
+    Check(during, "the box of a sentence is checked by a click");
+    Click(draw, button);
+    Check(removed, "the button of a sentence answers a click");
+    Click(draw, link);
+    Check(added, "the link of a sentence answers a click");
+    right = 0.F;
+    float const narrow = 200.F;
+    Frame(draw, narrow);
+    Check(right <= narrow, "on a narrow column the box, the button and the link stay inside");
+}
+
 void ColumnIsBounded()
 {
     float columnWidth = 0.F;
@@ -313,6 +350,7 @@ int Run()
     SettingsSayDefaultOrOfferReset();
     AdvancedSettingsHideBehindALink();
     SentenceWithBlanksWraps();
+    SentenceHoldsBoxesButtonsAndLinks();
     ColumnIsBounded();
     BarsStayInsideTheirWidth();
 

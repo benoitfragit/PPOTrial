@@ -936,6 +936,11 @@ float ProjectWindow::LaunchActionsWidth() const
     return width;
 }
 
+bool ProjectWindow::CanLaunch(schema::ProjectCommand command) const
+{
+    return schema::CommandArguments(project_, command).has_value() && !ConfigurationLocked() && !viewerStopAt_;
+}
+
 void ProjectWindow::DrawLaunchActions()
 {
     // The checkpoint changes on disk (a run from a terminal) and the launch settings in their
@@ -950,11 +955,10 @@ void ProjectWindow::DrawLaunchActions()
         DrawPauseButton();
         ImGui::SameLine();
     }
-    bool const locked = ConfigurationLocked();
     for (CommandButton const& button : CommandButtons)
     {
         bool const offered = schema::CommandArguments(project_, button.command).has_value();
-        bool const enabled = offered && !locked && !viewerStopAt_;
+        bool const enabled = CanLaunch(button.command);
         bool const primary = button.command == schema::ProjectCommand::Train;
         std::string help = offered ? CommandHelp(button.command) : "project.json has no such command.";
         if (primary && offered && !trainStart_.empty())
@@ -1401,14 +1405,21 @@ void ProjectWindow::DrawNetwork()
 
 void ProjectWindow::DrawEvaluation()
 {
-    Heading("Evaluation", "The evaluation suites of the project (eval/<suite>.json): the episodes they play, "
-                          "their gates and the choice of the BEST policy.");
     if (evaluation_)
     {
-        evaluation_->Draw(dashboard_->Log());
+        if (evaluation_->Draw(dashboard_->Log(), CanLaunch(schema::ProjectCommand::Evaluate)))
+        {
+            Launch(schema::ProjectCommand::Evaluate);
+        }
         return;
     }
-    MutedWrapped("The suites need a valid task.json first: their metrics come from it.");
+    if (BeginViewColumn("evaluation"))
+    {
+        ViewHeader("Evaluation",
+            "Checks the agent on scenarios it never trained on, and decides which policy is kept as BEST.");
+        MutedWrapped("The suites need a valid task.json first: their metrics come from it.");
+    }
+    EndViewColumn();
 }
 
 void ProjectWindow::DrawCurriculum()

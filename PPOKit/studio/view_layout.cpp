@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstring>
 #include <string>
+#include <vector>
 
 namespace ppokit::studio {
 namespace {
@@ -31,6 +32,9 @@ constexpr float StateColumnInEms = 12.F;
 constexpr float SettingRowPaddingInEms = 0.55F;
 /** @brief Thickness of a thin bar, in font sizes. */
 constexpr float ThinBarInEms = 0.25F;
+
+/** @brief Middle of each action of the header drawn last (ViewActionCenter). */
+std::vector<ImVec2> lastActionCenters;
 
 /** @brief End of the visible part of an ImGui label: its "##identifier" suffix is not shown. */
 char const* VisibleEnd(char const* label) noexcept
@@ -104,6 +108,7 @@ std::optional<std::size_t> ViewHeader(char const* title, char const* purpose,
     TitleText(title, ViewTitleScale);
     float const titleWidth = ImGui::GetItemRectSize().x;
     std::optional<std::size_t> clicked;
+    lastActionCenters.clear();
     if (actions.size() != 0 || note != nullptr)
     {
         float const actionsWidth = ActionsWidth(actions, note);
@@ -132,6 +137,9 @@ std::optional<std::size_t> ViewHeader(char const* title, char const* purpose,
             {
                 clicked = index;
             }
+            ImVec2 const minimum = ImGui::GetItemRectMin();
+            ImVec2 const maximum = ImGui::GetItemRectMax();
+            lastActionCenters.emplace_back((minimum.x + maximum.x) * 0.5F, (minimum.y + maximum.y) * 0.5F);
             ++index;
         }
     }
@@ -145,6 +153,11 @@ std::optional<std::size_t> ViewHeader(char const* title, char const* purpose,
     }
     ImGui::Spacing();
     return clicked;
+}
+
+ImVec2 ViewActionCenter(std::size_t index)
+{
+    return index < lastActionCenters.size() ? lastActionCenters[index] : ImVec2(0.F, 0.F);
 }
 
 void SectionHeader(char const* title, char const* subtitle)
@@ -404,6 +417,27 @@ bool FillInSentence::Choice(char const* id, int& index, char const* const* label
     Place(width);
     ImGui::SetNextItemWidth(width);
     return ImGui::Combo(id, &index, labels, count);
+}
+
+bool FillInSentence::Checkbox(char const* label, bool& value)
+{
+    ImGuiStyle const& style = ImGui::GetStyle();
+    Place(ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(label, VisibleEnd(label)).x);
+    return ImGui::Checkbox(label, &value);
+}
+
+bool FillInSentence::Button(char const* label)
+{
+    Place(ButtonWidth(label));
+    return ImGui::Button(label);
+}
+
+bool FillInSentence::Link(char const* label)
+{
+    Place(ImGui::CalcTextSize(label, VisibleEnd(label)).x);
+    // The link sits on the baseline of the fields of the sentence.
+    ImGui::AlignTextToFramePadding();
+    return ImGui::TextLink(label);
 }
 
 } // namespace ppokit::studio
