@@ -6,16 +6,20 @@
 
 #include "help_tooltip.hpp"
 #include "studio_theme.hpp"
+#include "view_layout.hpp"
 
 #include "ppokit/editor/ppo_help.hpp"
 
 #include <imgui.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <exception>
 #include <iomanip>
+#include <optional>
 #include <sstream>
+#include <thread>
 #include <utility>
 
 namespace ppokit::studio {
@@ -23,12 +27,57 @@ namespace {
 
 using core::PpoParameter;
 
-constexpr ImVec4 WarningText{1.F, 0.78F, 0.3F, 1.F};
-constexpr ImVec4 ErrorText{1.F, 0.45F, 0.4F, 1.F};
-constexpr ImVec4 SavedText{0.45F, 0.85F, 0.45F, 1.F};
+/** @brief One of the settings shown first: its name and its explanation in plain words. */
+struct MainSetting final
+{
+    PpoParameter parameter;
+    char const* label;
+    /** @brief One sentence; the horizon writes its own (HorizonExplanation). */
+    char const* explanation;
+    /** @brief Unit written after the value, or nullptr. */
+    char const* unit;
+};
+
+/** @brief The five settings that matter most, in reading order; the others are advanced. */
+constexpr std::array<MainSetting, 5> MainSettings{{
+    {PpoParameter::ActorLearningRate, "Learning rate", "Size of each learning step. Lower it if the curves jump around.",
+        nullptr},
+    {PpoParameter::Gamma, "Horizon (gamma)", nullptr, nullptr},
+    {PpoParameter::RolloutSteps, "Data per update", "Steps collected before each update. More is steadier but slower.",
+        "steps"},
+    {PpoParameter::EntropyCoefficient, "Exploration", "Higher keeps the agent trying new actions for longer.", nullptr},
+    {PpoParameter::Environments, "Parallel environments", "Episodes run at the same time while collecting.", nullptr},
+}};
+
+/** @brief Number of advanced settings: every parameter that is not a main one, and the probes. */
+constexpr std::size_t AdvancedCount = core::PpoParameterCount - MainSettings.size() + 1;
+
+/** @brief The main setting of a parameter, or null for an advanced one. */
+MainSetting const* FindMain(PpoParameter parameter) noexcept
+{
+    for (MainSetting const& setting : MainSettings)
+    {
+        if (setting.parameter == parameter)
+        {
+            return &setting;
+        }
+    }
+    return nullptr;
+}
+
+/** @brief What gamma means: how many steps ahead a reward still counts (1 / (1 - gamma)). */
+std::string HorizonExplanation(double gamma)
+{
+    if (gamma >= 1.0)
+    {
+        return "How far ahead the agent plans: the whole episode.";
+    }
+    return "How far ahead the agent plans: about " + std::to_string(std::lround(1.0 / (1.0 - gamma))) + " steps.";
+}
 /** @brief A drag over the whole range takes about this many pixels. */
 constexpr double DragPixelsPerRange = 2000.0;
-constexpr float ValueWidthInEms = 14.F;
+/** @brief Width of the widget of a value, in font sizes: it fits the value column of the page. */
+constexpr float ValueWidthInEms = 8.F;
 /** @brief Probe interval proposed when the probes are switched on. */
 constexpr std::size_t DefaultProbeEvery = 10;
 
@@ -71,23 +120,6 @@ char const* GestureHint(PpoParameter parameter) noexcept
     return "Drag to adjust, or double-click to type a value.";
 }
 
-/** @brief The groups in catalog order, each once (computed on first use). */
-std::vector<char const*> const& Groups()
-{
-    static std::vector<char const*> const groups = [] {
-        std::vector<char const*> names;
-        for (core::PpoParameterSpec const& spec : core::PpoParameterSpecs)
-        {
-            if (names.empty() || std::string(names.back()) != spec.group)
-            {
-                names.push_back(spec.group);
-            }
-        }
-        return names;
-    }();
-    return groups;
-}
-
 } // namespace
 
 TrainSettingsView::TrainSettingsView(std::filesystem::path path, std::optional<schema::TaskSchema> task,
@@ -108,13 +140,118 @@ void TrainSettingsView::Draw()
         Analyse();
     }
     HandleShortcuts();
-    Heading("Training", "PPO and GAE parameters. Hover a name for what it does and its usual values.");
-    if (!editingAllowed_) ImGui::TextDisabled("Read-only while a process is running.");
-    ImGui::BeginDisabled(!editingAllowed_);
-    DrawToolbar(true);
-    ImGui::Separator();
-    DrawPpo();
-    ImGui::EndDisabled();
+    if (BeginViewColumn("training"))
+    {
+        DrawHeader();
+        ImGui::BeginDisabled(!editingAllowed_);
+        DrawVerdict();
+        SectionHeader("Main settings");
+        if (BeginSettings("main"))
+        {
+            for (MainSetting const& setting : MainSettings)
+            {
+                DrawRow(setting.parameter);
+            }
+            EndSettings();
+        }
+        ImGui::Spacing();
+        std::string const summary = AdvancedSummary();
+        if (AdvancedSettingsLink(AdvancedCount, advancedShown_, summary.c_str()) && BeginSettings("advanced"))
+        {
+            for (std::size_t index = 0; index < core::PpoParameterCount; ++index)
+            {
+                if (FindMain(static_cast<PpoParameter>(index)) == nullptr)
+                {
+                    DrawRow(static_cast<PpoParameter>(index));
+                }
+            }
+            DrawProbes();
+            EndSettings();
+        }
+        DrawAdvice();
+        ImGui::EndDisabled();
+    }
+    EndViewColumn();
+}
+
+void TrainSettingsView::DrawHeader()
+{
+    bool const exists = std::filesystem::exists(path_);
+    std::string note;
+    if (!exists)
+    {
+        note = "New file: Save creates it.";
+    }
+    else if (document_.Dirty())
+    {
+        note = "Unsaved changes";
+    }
+    else if (!statusIsError_)
+    {
+        note = status_;
+    }
+    std::string const file = path_.lexically_normal().string();
+    std::string const saveHelp = "Write " + file + " (Ctrl+S). Only the parameters you set are written.";
+    std::optional<std::size_t> const action = ViewHeader("Training",
+        "How PPO learns. The five settings that matter most are here; the rest keeps working values.",
+        {{"Reset to defaults", "Every parameter back to its default (Ctrl+Z undoes it).", editingAllowed_},
+            {"Revert", "Drop the unsaved changes and read the file again.", editingAllowed_ && document_.Dirty() && exists},
+            {"Save", saveHelp.c_str(), editingAllowed_ && document_.Dirty(), true}},
+        note.empty() ? nullptr : note.c_str());
+    if (action == std::optional<std::size_t>(0))
+    {
+        document_.ResetAll();
+    }
+    else if (action == std::optional<std::size_t>(1))
+    {
+        Revert();
+    }
+    else if (action == std::optional<std::size_t>(2))
+    {
+        Save();
+    }
+    if (statusIsError_)
+    {
+        StatusLine(editor::Health::Watch, status_.c_str());
+    }
+    if (!editingAllowed_)
+    {
+        MutedWrapped("Read-only while a process is running.");
+    }
+}
+
+void TrainSettingsView::DrawVerdict()
+{
+    bool warned = false;
+    for (editor::PpoAdvice const& entry : advice_)
+    {
+        if (entry.level == editor::AdviceLevel::Warning)
+        {
+            // What to change: the settings concerned are written in amber below.
+            StatusLine(editor::Health::Watch, entry.message.c_str());
+            warned = true;
+        }
+    }
+    if (!warned)
+    {
+        StatusLine(editor::Health::Good, "These values work together.");
+    }
+}
+
+std::string TrainSettingsView::AdvancedSummary() const
+{
+    std::string summary;
+    for (std::size_t index = 0; index < core::PpoParameterCount; ++index)
+    {
+        PpoParameter const parameter = static_cast<PpoParameter>(index);
+        if (FindMain(parameter) != nullptr)
+        {
+            continue;
+        }
+        summary += (summary.empty() ? "" : " \xC2\xB7 ") + std::string(core::SpecOf(parameter).name) + " "
+            + Shown(document_.Values()[parameter]);
+    }
+    return summary;
 }
 
 void TrainSettingsView::DrawCurriculum()
@@ -127,18 +264,6 @@ void TrainSettingsView::DrawCurriculum()
     if (document_.Task()) curriculum_.Draw();
     else ImGui::TextDisabled("A valid task is required to edit curriculum stages.");
     ImGui::EndDisabled();
-}
-
-void TrainSettingsView::DrawPpo()
-{
-    ImGui::BeginChild("##ppo-parameters", ImVec2(0.F, 0.F));
-    for (char const* group : Groups())
-    {
-        DrawGroup(group);
-    }
-    DrawProbes();
-    DrawAdvice();
-    ImGui::EndChild();
 }
 
 bool TrainSettingsView::Save()
@@ -259,79 +384,55 @@ void TrainSettingsView::DrawStatus()
 {
     if (statusIsError_)
     {
-        ImGui::TextColored(ErrorText, "%s", status_.c_str());
+        ImGui::TextColored(HealthColor(editor::Health::Watch), "%s", status_.c_str());
         return;
     }
     if (!std::filesystem::exists(path_))
     {
-        ImGui::TextColored(WarningText, "New file: Save creates it.");
+        ImGui::TextColored(HealthColor(editor::Health::Watch), "New file: Save creates it.");
         return;
     }
     if (document_.Dirty())
     {
-        ImGui::TextColored(WarningText, "Unsaved changes");
+        ImGui::TextColored(HealthColor(editor::Health::Watch), "Unsaved changes");
         return;
     }
-    ImGui::TextColored(SavedText, "%s", status_.empty() ? "Up to date" : status_.c_str());
-}
-
-void TrainSettingsView::DrawGroup(char const* group)
-{
-    if (!ImGui::CollapsingHeader(group, ImGuiTreeNodeFlags_DefaultOpen))
-    {
-        return;
-    }
-    std::string const id = std::string("##group-") + group;
-    if (!ImGui::BeginTable(id.c_str(), 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg))
-    {
-        return;
-    }
-    ImGui::TableSetupColumn("Parameter", ImGuiTableColumnFlags_WidthStretch, 1.F);
-    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * (ValueWidthInEms + 5.F));
-    ImGui::TableSetupColumn("Default", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 9.F);
-    for (std::size_t index = 0; index < core::PpoParameterCount; ++index)
-    {
-        if (std::string(core::PpoParameterSpecs[index].group) == group)
-        {
-            DrawRow(static_cast<PpoParameter>(index));
-        }
-    }
-    ImGui::EndTable();
+    ImGui::TextColored(HealthColor(editor::Health::Good), "%s", status_.empty() ? "Up to date" : status_.c_str());
 }
 
 void TrainSettingsView::DrawRow(PpoParameter parameter)
 {
     core::PpoParameterSpec const& spec = core::SpecOf(parameter);
     editor::HelpEntry const* const help = editor::FindHelp(spec.name);
-    std::size_t const index = static_cast<std::size_t>(parameter);
+    MainSetting const* const main = FindMain(parameter);
     ImGui::PushID(spec.name);
-    ImGui::TableNextRow();
-
-    // Name: highlighted when a warning below is about it; the tooltip explains it.
-    ImGui::TableNextColumn();
-    char const* const title = help != nullptr ? help->title : spec.name;
-    if (warned_[index])
+    // Name: in amber when a warning above is about it; its tooltip keeps the detail.
+    char const* title = help != nullptr ? help->title : spec.name;
+    if (main != nullptr)
     {
-        ImGui::TextColored(WarningText, "%s  (see below)", title);
+        title = main->label;
     }
-    else
-    {
-        ImGui::TextUnformatted(title);
-    }
+    BeginSettingRow(title, warned_[static_cast<std::size_t>(parameter)]);
     if (help != nullptr)
     {
         HelpTooltip(*help, Footer(spec, GestureHint(parameter)));
     }
+    std::string explanation = help != nullptr ? help->what : "";
+    if (parameter == PpoParameter::Gamma)
+    {
+        explanation = HorizonExplanation(document_.Values()[parameter]);
+    }
+    else if (main != nullptr)
+    {
+        explanation = main->explanation;
+    }
+    SettingExplanation(explanation.c_str());
 
-    // Value.
-    ImGui::TableNextColumn();
-    bool const teamValueCoefficient = parameter == PpoParameter::ValueCoefficient && separateTeamNetworks_;
-    if (teamValueCoefficient)
+    if (parameter == PpoParameter::ValueCoefficient && separateTeamNetworks_)
     {
         ImGui::TextDisabled("Not applicable");
         ImGui::SetItemTooltip("The team actor and critic have separate optimizers; this coefficient is unused.");
-        ImGui::TableNextColumn();
-        ImGui::TextDisabled("-");
+        SettingState(SettingMark::None);
         ImGui::PopID();
         return;
     }
@@ -340,23 +441,29 @@ void TrainSettingsView::DrawRow(PpoParameter parameter)
     {
         document_.Set(parameter, value, ImGui::IsItemActive() && !ImGui::IsItemActivated());
     }
+    if (main != nullptr && main->unit != nullptr)
+    {
+        SettingUnit(main->unit);
+    }
 
-    // Default: either it applies, or a button brings it back.
-    ImGui::TableNextColumn();
+    // State: the default applies, or the file sets the value and Reset removes it from the file.
     if (document_.IsSet(parameter))
     {
-        if (ImGui::SmallButton("Use default"))
+        std::string const fallback = "default " + Shown(spec.defaultValue);
+        if (SettingState(SettingMark::Changed, fallback.c_str()))
         {
             document_.Reset(parameter);
         }
-        ImGui::SetItemTooltip("Remove %s from train.json: the default %s applies.", spec.name,
-            Shown(spec.defaultValue).c_str());
+    }
+    else if (parameter == PpoParameter::Environments)
+    {
+        // A useful comparison: more environments than threads do not collect faster.
+        std::string const threads = "this PC has " + std::to_string(std::thread::hardware_concurrency()) + " threads";
+        SettingState(SettingMark::Default, threads.c_str());
     }
     else
     {
-        ImGui::TextDisabled("default");
-        ImGui::SetItemTooltip("Not in train.json: the default %s applies. Change the value to set it.",
-            Shown(spec.defaultValue).c_str());
+        SettingState(SettingMark::Default);
     }
     ImGui::PopID();
 }
@@ -408,54 +515,51 @@ bool TrainSettingsView::DrawValue(PpoParameter parameter, double& value)
 
 void TrainSettingsView::DrawProbes()
 {
-    if (!ImGui::CollapsingHeader("Diagnostics", ImGuiTreeNodeFlags_DefaultOpen))
-    {
-        return;
-    }
     std::size_t const every = document_.ProbeEvery();
     bool enabled = every != 0;
-    if (ImGui::Checkbox("Probe the network blocks", &enabled))
+    ImGui::PushID("probes");
+    SettingLabel("Probe the network blocks",
+        "Measures every block of the actor and critic during a probed update: what it outputs and how much "
+        "gradient reaches it. Shown in the Probes tab of Run; a probed update is a little slower.");
+    if (ImGui::Checkbox("##enabled", &enabled))
     {
         document_.SetProbeEvery(enabled ? DefaultProbeEvery : 0);
     }
-    ImGui::SetItemTooltip("Measures every block of the actor and critic during a probed update: what it outputs "
-                          "(spread, dead or saturated units) and how much gradient reaches it. Shown in the "
-                          "Probes tab of the run. Costs nothing when off; a probed update is a little slower.");
-    if (!enabled)
+    if (enabled)
     {
-        return;
+        ImGui::SameLine();
+        int interval = static_cast<int>(every);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.F);
+        if (ImGui::InputInt("##every", &interval, 0, 0))
+        {
+            document_.SetProbeEvery(static_cast<std::size_t>(std::max(interval, 1)));
+        }
+        ImGui::SetItemTooltip("Updates between two probed updates: 1 probes every update; 10 is enough to follow a long run.");
+        SettingUnit("updates");
     }
-    ImGui::SameLine();
-    int interval = static_cast<int>(every);
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.F);
-    if (ImGui::InputInt("updates between two probed updates", &interval, 1, 10))
+    if (SettingState(enabled ? SettingMark::Changed : SettingMark::Default, enabled ? "default off" : "off by default"))
     {
-        document_.SetProbeEvery(static_cast<std::size_t>(std::max(interval, 1)));
+        document_.SetProbeEvery(0);
     }
-    ImGui::SetItemTooltip("1 probes every update; 10 is enough to follow a long run.");
+    ImGui::PopID();
 }
 
 void TrainSettingsView::DrawAdvice()
 {
-    ImGui::Spacing();
-    ImGui::SeparatorText("How these values fit together");
-    ImGui::PushTextWrapPos(0.F);
-    // Warnings first: they are what to look at.
+    bool titled = false;
     for (editor::PpoAdvice const& entry : advice_)
     {
-        if (entry.level == editor::AdviceLevel::Warning)
+        if (entry.level != editor::AdviceLevel::Info)
         {
-            ImGui::TextColored(WarningText, "Warning: %s", entry.message.c_str());
+            continue;
         }
-    }
-    for (editor::PpoAdvice const& entry : advice_)
-    {
-        if (entry.level == editor::AdviceLevel::Info)
+        if (!titled)
         {
-            ImGui::BulletText("%s", entry.message.c_str());
+            SectionHeader("How these values fit together");
+            titled = true;
         }
+        MutedWrapped(entry.message.c_str());
     }
-    ImGui::PopTextWrapPos();
 }
 
 void TrainSettingsView::Analyse()
