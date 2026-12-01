@@ -232,6 +232,12 @@ private:
     void DrawCurriculumSwitch();
     void DrawEvaluation();
     void DrawTask();
+    /** @brief "The agent sees": the groups of the observation, their size and what they hold. */
+    void DrawTaskObservation();
+    /** @brief "It is rewarded for": the reward channels, and where their weights are changed. */
+    void DrawTaskRewards();
+    /** @brief Behind "Show details": the file, the modules, the scenario parameters, the episode metrics. */
+    void DrawTaskDetails();
     /** @brief The actions of the task, each with the selector of its kind. */
     void DrawActionKinds();
     /** @brief The confirmation of a change of kind: what it invalidates, then Change or Cancel. */
@@ -320,6 +326,8 @@ private:
     bool statusIsError_ = false;
     Section section_ = Section::Overview;
     bool closeRequested_ = false;
+    /** @brief Whether the Task view shows its details (file, modules, scenario parameters, metrics). */
+    bool taskDetailsShown_ = false;
     /** @brief The change of kind waiting for its confirmation: the action group and what it becomes. */
     std::string actionKindGroup_;
     editor::ActionKind actionKindChoice_;

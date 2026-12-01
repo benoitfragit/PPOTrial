@@ -961,8 +961,10 @@ void ActionKindEditing(std::filesystem::path const& folder)
     window.Show(studio::ProjectWindow::Section::Task);
     std::string page;
     Frame(window, &page);
-    Check(page.find("Task contract") != std::string::npos && page.find("(read-only)") == std::string::npos
-            && page.find("Kind") != std::string::npos && page.find("continuous") != std::string::npos,
+    Check(page.find("The agent sees") != std::string::npos && page.find("The agent controls") != std::string::npos
+            && page.find("It is rewarded for") != std::string::npos && page.find("(read-only)") == std::string::npos
+            && page.find("continuous") != std::string::npos && page.find("Changing a kind changes the network output.") != std::string::npos
+            && page.find("Validated schema") == std::string::npos,
         "the Task page offers the kind of each action, 'move' being continuous");
 
     Check(!window.ChangeActionKind("flaps", ppokit::editor::ActionKind{schema::ActionHead::Bernoulli})
@@ -1229,8 +1231,8 @@ void ShippedProjectNavigation()
         std::string rendered;
         window.Show(Section::Task);
         Frame(window, &rendered);
-        Check(rendered.find("Task contract") != std::string::npos
-            && rendered.find("Validated schema") != std::string::npos, project.name + ": task contract is visible");
+        Check(rendered.find("The agent sees") != std::string::npos
+            && rendered.find("It is rewarded for") != std::string::npos, project.name + ": the task is visible");
         window.Show(Section::Environment);
         Frame(window, &rendered);
         Check(rendered.find("Environment module") != std::string::npos

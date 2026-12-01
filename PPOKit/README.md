@@ -71,7 +71,12 @@ Dans un projet :
     enregistrer, la question « Save the network before leaving? » les liste en clair.
 - **Environment** : les réglages du scénario, en formulaire (valeurs en lignes, listes
   d'entités en tableaux) ; un champ est modifiable quand l'environnement l'autorise.
-- **Task** : ce que voit l'agent, ce qu'il décide, ses récompenses.
+- **Task** : trois sections qui répondent à trois questions, en lecture seule sauf le type
+  d'une action : « The agent sees » (groupes, tailles, contenu), « The agent controls »
+  (actions, sélecteur de type, composantes, avec l'avertissement sur les checkpoints) et
+  « It is rewarded for » (canaux, avec un lien vers leurs poids dans Run). Le fichier, les
+  modules, les paramètres de scénario et les métriques d'épisode sont derrière « Show
+  details ».
 - **Training** : les paramètres PPO et GAE, sur une colonne. Une ligne d'état dit si les
   valeurs vont ensemble, ou quoi changer. Puis les cinq réglages principaux (learning
   rate, horizon, données par update, exploration, environnements en parallèle), chacun

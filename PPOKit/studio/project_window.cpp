@@ -1499,110 +1499,147 @@ void ProjectWindow::DrawTraining()
 
 void ProjectWindow::DrawTask()
 {
-    Heading("Task contract", "The environment module defines what the policy sees and controls.");
-    ImGui::TextWrapped("%s", project_.Task().string().c_str());
-    MutedWrapped("This is a compatibility contract, not a scenario editor. Only the kind of an action can be changed here; "
-                 "any change of observations or actions invalidates existing checkpoints.");
-    if (ImGui::Button("Environment settings")) section_ = Section::Environment;
-    ImGui::SameLine();
-    if (ImGui::Button("Training settings")) section_ = Section::Training;
-    ImGui::SameLine();
-    if (ImGui::Button("Copy task path")) ImGui::SetClipboardText(project_.Task().string().c_str());
-    if (!task_)
+    if (BeginViewColumn("task"))
     {
-        // The first line of the view says why (DrawSectionIssues).
+        ViewHeader("Task", "What the agent sees, what it controls and what it is rewarded for. Set by the environment: "
+                           "read only, except the kind of an action.");
+        // Without a task the first line of the view says why (DrawSectionIssues).
+        if (task_)
+        {
+            DrawTaskObservation();
+            DrawActionKinds();
+        }
+        // A change of kind reloads the project: the task may have to be read again.
+        if (task_)
+        {
+            DrawTaskRewards();
+            ImGui::Spacing();
+            if (ImGui::TextLink(taskDetailsShown_ ? "Hide details###task-details" : "Show details###task-details"))
+            {
+                taskDetailsShown_ = !taskDetailsShown_;
+            }
+            ItemTooltip("The file, the modules, the scenario parameters and the episode metrics of the task.");
+            if (taskDetailsShown_)
+            {
+                DrawTaskDetails();
+            }
+        }
+    }
+    EndViewColumn();
+}
+
+void ProjectWindow::DrawTaskObservation()
+{
+    std::size_t const groups = task_->observation.groups.size();
+    std::string const count = std::to_string(task_->observation.size) + " values in " + std::to_string(groups)
+        + (groups == 1 ? " group" : " groups");
+    SectionHeader("The agent sees", count.c_str());
+    if (!ImGui::BeginTable("observation", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit))
+    {
         return;
+    }
+    ImGui::TableSetupColumn("Group", ImGuiTableColumnFlags_WidthFixed);
+    ImGui::TableSetupColumn("Values", ImGuiTableColumnFlags_WidthFixed);
+    ImGui::TableSetupColumn("Contents", ImGuiTableColumnFlags_WidthStretch);
+    for (schema::ObservationGroup const& group : task_->observation.groups)
+    {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        MonoText(group.name.c_str(), ImGui::GetStyleColorVec4(ImGuiCol_Text));
+        ImGui::TableNextColumn();
+        std::string const size = group.isSet ? "up to " + std::to_string(group.capacity) + " x " + std::to_string(group.features)
+                                             : std::to_string(group.features);
+        MonoText(size.c_str(), FaintText);
+        if (group.isSet)
+        {
+            ItemTooltip("A set of entities (tracks, team mates): some places may be empty.");
+        }
+        ImGui::TableNextColumn();
+        std::string names;
+        for (std::string const& name : group.featureNames)
+        {
+            names += (names.empty() ? "" : ", ") + name;
+        }
+        MutedWrapped(names.c_str());
+    }
+    ImGui::EndTable();
+}
+
+void ProjectWindow::DrawTaskRewards()
+{
+    std::size_t const channels = task_->rewards.size();
+    std::string const count = std::to_string(channels) + (channels == 1 ? " channel" : " channels");
+    SectionHeader("It is rewarded for", count.c_str());
+    if (ImGui::BeginTable("rewards", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit))
+    {
+        ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Channel", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("Weight", ImGuiTableColumnFlags_WidthFixed);
+        for (schema::RewardChannel const& channel : task_->rewards)
+        {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(channel.label.empty() ? channel.name.c_str() : channel.label.c_str());
+            ImGui::TableNextColumn();
+            MonoText(channel.name.c_str(), FaintText);
+            ImGui::TableNextColumn();
+            char weight[32];
+            std::snprintf(weight, sizeof weight, "weight %g", channel.weight);
+            MonoText(weight, FaintText);
+        }
+        ImGui::EndTable();
+    }
+    // Where the weights are changed: a sentence that ends on a link.
+    ImGui::TextColored(MutedText, "Their weights can be changed during a training in");
+    ImGui::SameLine(0.F, ImGui::CalcTextSize(" ").x);
+    if (ImGui::TextLink("Run"))
+    {
+        section_ = Section::Run;
+        dashboard_->SelectTab(TrainingDashboardView::Tab::Weights);
+    }
+    ItemTooltip("Opens the reward weights of the run.");
+}
+
+void ProjectWindow::DrawTaskDetails()
+{
+    SectionHeader("Contract", task_->name.c_str());
+    MutedWrapped(project_.Task().string().c_str());
+    if (ImGui::TextLink("Copy the path"))
+    {
+        ImGui::SetClipboardText(project_.Task().string().c_str());
     }
     ImGui::TextWrapped("Validated schema  %s  |  %zu observations  |  %zu actions", task_->name.c_str(),
         task_->observation.size, task_->actionSize);
     ImGui::TextWrapped("Environment module  %s   Network module  %s", project_.environmentLibrary.c_str(),
         project_.networkLibrary.c_str());
-    if (!task_->contract.empty()) ImGui::TextWrapped("Contract  %s", task_->contract.c_str());
-    constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp;
-    ImGui::SeparatorText("Observation");
-    if (ImGui::BeginTable("observation", 3, flags))
+    if (!task_->contract.empty())
     {
-        ImGui::TableSetupColumn("Group");
-        ImGui::TableSetupColumn("Values");
-        ImGui::TableSetupColumn("Features");
-        ImGui::TableHeadersRow();
-        for (schema::ObservationGroup const& group : task_->observation.groups)
-        {
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(group.name.c_str());
-            ImGui::TableNextColumn();
-            if (group.isSet)
-            {
-                ImGui::Text("set of up to %zu, %zu each", group.capacity, group.features);
-                ItemTooltip("A set of entities (tracks, team mates): some places may be empty.");
-            }
-            else
-            {
-                ImGui::Text("%zu", group.features);
-            }
-            ImGui::TableNextColumn();
-            std::string names;
-            for (std::string const& name : group.featureNames)
-            {
-                names += (names.empty() ? "" : ", ") + name;
-            }
-            ImGui::TextWrapped("%s", names.c_str());
-        }
-        ImGui::EndTable();
+        ImGui::TextWrapped("Contract  %s", task_->contract.c_str());
     }
-    ImGui::SeparatorText("Actions");
-    DrawActionKinds();
-    // A change of kind reloads the project: the task may have to be read again.
-    if (!task_)
-    {
-        return;
-    }
-    ImGui::SeparatorText("Reward channels");
-    if (ImGui::BeginTable("rewards", 3, flags))
-    {
-        ImGui::TableSetupColumn("Channel");
-        ImGui::TableSetupColumn("Label");
-        ImGui::TableSetupColumn("Weight");
-        ImGui::TableHeadersRow();
-        for (schema::RewardChannel const& channel : task_->rewards)
-        {
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(channel.name.c_str());
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(channel.label.c_str());
-            ImGui::TableNextColumn();
-            ImGui::Text("%g", channel.weight);
-        }
-        ImGui::EndTable();
-    }
-    MutedWrapped("Weights of a running training are shown in Run > Reward weights.");
-    if (ImGui::Button("Open reward weights")) { section_ = Section::Run; dashboard_->SelectTab(TrainingDashboardView::Tab::Weights); }
     if (!task_->scenario.empty())
     {
-        ImGui::SeparatorText("Scenario parameters");
+        SectionHeader("Scenario parameters", "the curriculum chooses their values, stage by stage");
         for (schema::ScenarioParameter const& parameter : task_->scenario)
         {
-            ImGui::BulletText("%s", parameter.name.c_str());
+            MonoText(parameter.name.c_str(), MutedText);
         }
-        MutedWrapped("The curriculum chooses their values, stage by stage.");
-        if (ImGui::Button("Open curriculum"))
+        if (ImGui::TextLink("Open the curriculum"))
+        {
             OpenCurriculum();
+        }
     }
     if (!task_->metrics.empty())
     {
-        ImGui::SeparatorText("Episode metrics");
+        SectionHeader("Episode metrics", "reported at the end of each episode");
         for (schema::EpisodeMetric const& metric : task_->metrics)
         {
             bool const flag = metric.kind == schema::MetricKind::Flag;
-            ImGui::BulletText("%s  %s%s%s", metric.name.c_str(), metric.label.c_str(), metric.unit.empty() ? "" : ", ",
+            ImGui::Text("%s  %s%s%s", metric.name.c_str(), metric.label.c_str(), metric.unit.empty() ? "" : ", ",
                 metric.unit.c_str());
             ImGui::SameLine();
             ImGui::TextDisabled(flag ? "(flag: %s.rate)" : "(number: %s.mean)", metric.name.c_str());
         }
-        MutedWrapped("The environment reports them at the end of each episode; the evaluation suites "
-                     "(Evaluation) set gates on them and rank the BEST policy with them.");
+        MutedWrapped("The evaluation suites (Evaluation) set gates on them and rank the BEST policy with them.");
     }
 }
 
@@ -1610,37 +1647,53 @@ void ProjectWindow::DrawActionKinds()
 {
     bool const running = Running();
     bool confirm = false;
-    for (schema::ActionGroup const& group : task_->actions)
+    std::string const count = std::to_string(task_->actionSize) + (task_->actionSize == 1 ? " output" : " outputs");
+    SectionHeader("The agent controls", count.c_str());
+    if (ImGui::BeginTable("actions", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit))
     {
-        ImGui::PushID(group.name.c_str());
-        // Bounds exist for continuous actions only; the description says what each kind needs.
-        ImGui::BulletText("%s", editor::DescribeActionGroup(group).c_str());
-        ImGui::SameLine();
-        ImGui::BeginDisabled(running);
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * ActionKindSelectorWidthInEms);
-        if (ImGui::BeginCombo("Kind", editor::ActionKindLabel(group.head)))
+        ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("Kind", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("Components", ImGuiTableColumnFlags_WidthStretch);
+        for (schema::ActionGroup const& group : task_->actions)
         {
-            for (schema::ActionHead const head : ActionKinds)
+            ImGui::PushID(group.name.c_str());
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            MonoText(group.name.c_str(), ImGui::GetStyleColorVec4(ImGuiCol_Text));
+            ImGui::TableNextColumn();
+            ImGui::BeginDisabled(running);
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * ActionKindSelectorWidthInEms);
+            if (ImGui::BeginCombo("##kind", editor::ActionKindLabel(group.head)))
             {
-                // A choice can be selected again to change its number of categories.
-                bool const selectable = head != group.head || head == schema::ActionHead::Categorical;
-                if (ImGui::Selectable(editor::ActionKindLabel(head), head == group.head) && selectable)
+                for (schema::ActionHead const head : ActionKinds)
                 {
-                    actionKindGroup_ = group.name;
-                    actionKindChoice_ = editor::ActionKindOf(group);
-                    actionKindChoice_.head = head;
-                    confirm = true;
+                    // A choice can be selected again to change its number of categories.
+                    bool const selectable = head != group.head || head == schema::ActionHead::Categorical;
+                    if (ImGui::Selectable(editor::ActionKindLabel(head), head == group.head) && selectable)
+                    {
+                        actionKindGroup_ = group.name;
+                        actionKindChoice_ = editor::ActionKindOf(group);
+                        actionKindChoice_.head = head;
+                        confirm = true;
+                    }
                 }
+                ImGui::EndCombo();
             }
-            ImGui::EndCombo();
+            ImGui::EndDisabled();
+            ItemTooltip("The kind of an action: continuous (a value in its bounds, Gaussian head), on/off (Bernoulli "
+                        "head) or one choice among several (categorical head).");
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            // Bounds exist for continuous actions only; the description says what each kind needs.
+            MutedWrapped(editor::DescribeActionGroup(group).c_str());
+            ImGui::PopID();
         }
-        ImGui::EndDisabled();
-        ImGui::PopID();
+        ImGui::EndTable();
     }
-    HelpMark("The kind of an action: continuous (a value in its bounds, Gaussian head), on/off (Bernoulli head) "
-             "or one choice among several (categorical head).\n"
-             "Changing it rewrites task.json. The saved models no longer fit, and the environment library must "
-             "be rebuilt to read the action as its new kind.");
+    StatusLine(editor::Health::Watch, "Changing a kind changes the network output.",
+        "It rewrites task.json: checkpoints trained before can no longer be loaded, and the environment library "
+        "must be rebuilt to read the action as its new kind.");
     if (running)
     {
         MutedWrapped("Stop the running process to change the kind of an action.");
@@ -1687,7 +1740,7 @@ void ProjectWindow::DrawActionKindConfirmation()
     ImGui::BulletText("The environment library '%s' was built with the current task.json:", project_.environmentLibrary.c_str());
     ImGui::Indent();
     ImGui::TextUnformatted("rebuild it so that it reads this action as its new kind.");
-    ImGui::TextUnformatted("Until then Train, Evaluate and Inference refuse to start.");
+    ImGui::TextUnformatted("Until then Train, Evaluate and Play refuse to start.");
     ImGui::Unindent();
     ImGui::BulletText("The actor needs a %s_head node for this action: see Network.",
         schema::ActionHeadName(actionKindChoice_.head));
