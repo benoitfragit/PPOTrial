@@ -413,11 +413,33 @@ void Sections(studio::ProjectWindow& window)
         "the evaluation suites of eval/ are open, unchanged");
 }
 
-/** @brief Position of `part` in `text`, or the end of the text when it is absent. */
-std::size_t PositionOf(std::string const& text, std::string const& part)
+/**
+ * @brief Position in `text` of the first line that is exactly `line`, or the end of the text
+ *        when there is none. ImGui ends the lines of its log as the platform does ("\r\n" on
+ *        Windows): the carriage return is not part of the line.
+ */
+std::size_t PositionOfLine(std::string const& text, std::string const& line)
 {
-    std::size_t const found = text.find(part);
-    return found == std::string::npos ? text.size() : found;
+    std::size_t start = 0;
+    while (start <= text.size())
+    {
+        std::size_t end = text.find('\n', start);
+        if (end == std::string::npos)
+        {
+            end = text.size();
+        }
+        std::size_t length = end - start;
+        if (length > 0 && text[end - 1] == '\r')
+        {
+            --length;
+        }
+        if (text.compare(start, length, line) == 0)
+        {
+            return start;
+        }
+        start = end + 1;
+    }
+    return text.size();
 }
 
 /**
@@ -435,9 +457,9 @@ void TopBarAndMenu(studio::ProjectWindow& window)
             && text.find("Inference") == std::string::npos,
         "the top bar offers Evaluate and Play");
     Check(text.find("To look at") == std::string::npos, "a complete project shows no list of problems");
-    std::size_t const setUp = PositionOf(text, "Set up");
-    std::size_t const train = PositionOf(text, "Train\n");
-    std::size_t const follow = PositionOf(text, "Follow\n");
+    std::size_t const setUp = PositionOfLine(text, "Set up");
+    std::size_t const train = PositionOfLine(text, "Train");
+    std::size_t const follow = PositionOfLine(text, "Follow");
     Check(setUp < train && train < follow && follow < text.size(), "the menu has three groups: Set up, Train, Follow");
     for (Section const section : {Section::Overview, Section::Environment, Section::Task, Section::Network, Section::Training,
              Section::NativeCurriculum, Section::Evaluation, Section::Run, Section::Console})
@@ -510,7 +532,7 @@ void SectionIssues(std::filesystem::path const& into)
         Frame(window, &view);
         studio::ViewProblem const problem = window.Issues().front().problem;
         Check(Occurrences(view, problem.summary) == 1 && Occurrences(view, problem.detail) == 1
-                && view.find(problem.summary) < view.find("Training\n"),
+                && view.find(problem.summary) < PositionOfLine(view, "Training"),
             "the same message is the first line of the view: " + view);
     }
     WriteOrderedJson(training, valid);
@@ -550,12 +572,12 @@ void SectionIssues(std::filesystem::path const& into)
 std::string ViewText(std::string const& frame)
 {
     // "Follow" is the caption of the last group of the menu, alone on its line.
-    std::size_t const caption = frame.rfind("\nFollow");
-    if (caption == std::string::npos)
+    std::size_t const caption = PositionOfLine(frame, "Follow");
+    if (caption == frame.size())
     {
         return frame;
     }
-    std::size_t const lineEnd = frame.find('\n', caption + 1);
+    std::size_t const lineEnd = frame.find('\n', caption);
     return lineEnd == std::string::npos ? std::string() : frame.substr(lineEnd + 1);
 }
 
@@ -572,7 +594,7 @@ void OverviewOfANewProject(studio::ProjectWindow& window)
         std::string text;
         Frame(window, &text);
         Check(!window.Overview().trained, "a project without journal was never trained");
-        Check(ViewText(text).find_first_not_of(" \n") == std::string::npos,
+        Check(ViewText(text).find_first_not_of(" \r\n") == std::string::npos,
             "the Overview of a project never trained shows nothing: [" + ViewText(text) + "]");
     }
     io.DisplaySize = previousSize;
@@ -688,7 +710,7 @@ void OverviewFigures()
         "a project without curriculum has no curriculum line");
     host.model.trained = false;
     Frame(host, &text);
-    Check(text.find_first_not_of(" \n") == std::string::npos, "never trained: nothing is drawn: [" + text + "]");
+    Check(text.find_first_not_of(" \r\n") == std::string::npos, "never trained: nothing is drawn: [" + text + "]");
 }
 
 /** @brief The menu entry of the curriculum opens its page on the stages of the project. */
