@@ -115,7 +115,38 @@ int Run()
         // The environments of the collection are a setting of this panel, explained as they are edited.
         std::string panel;
         Frame(view, &panel);
-        Check(panel.find("Environments") != std::string::npos, "the panel offers the number of environments");
+        Check(panel.find("Parallel environments") != std::string::npos, "the panel offers the number of environments");
+
+        // One column: a line that says how the values fit, the five main settings, the others behind a link.
+        Check(panel.find("These values work together.") != std::string::npos, "values that fit are said to work together");
+        for (char const* main : {"Learning rate", "Horizon (gamma)", "Data per update", "Exploration"})
+        {
+            Check(panel.find(main) != std::string::npos, std::string("a main setting is shown: ") + main);
+        }
+        Check(panel.find("How far ahead the agent plans: about 100 steps.") != std::string::npos,
+            "the horizon is said in steps: " + panel);
+        Check(panel.find("Show 14 advanced settings") != std::string::npos && panel.find("lambda 0.95") != std::string::npos
+                && panel.find("seed 7") != std::string::npos,
+            "the advanced settings are hidden, counted and summed up on one line");
+        Check(panel.find("Clip") == std::string::npos && panel.find("Probe the network blocks") == std::string::npos,
+            "hidden, an advanced setting is not drawn");
+        Check(panel.find("this PC has ") != std::string::npos, "the environments are compared with the threads of the machine");
+        // "default" for a value the file does not set; the default and Reset once it sets it.
+        Check(panel.find("default 0.99") == std::string::npos, "a setting at its default does not repeat the default value");
+        view.Document().Set(PpoParameter::Gamma, 0.995);
+        Frame(view);
+        Frame(view, &panel);
+        Check(panel.find("default 0.99") != std::string::npos && panel.find("Reset") != std::string::npos
+                && panel.find("about 200 steps") != std::string::npos,
+            "a changed setting shows its default, offers Reset, and its explanation follows the value");
+        view.Document().Reset(PpoParameter::Gamma);
+        view.SetAdvancedShown(true);
+        Frame(view);
+        Frame(view, &panel);
+        Check(panel.find("Hide advanced settings") != std::string::npos && panel.find("Probe the network blocks") != std::string::npos
+                && panel.find("lambda 0.95") == std::string::npos,
+            "shown, the advanced settings replace their summary");
+        view.SetAdvancedShown(false);
         view.Document().Set(PpoParameter::Environments, 4);
         Frame(view);
         Frame(view, &panel);
@@ -138,6 +169,7 @@ int Run()
         ppokit::schema::TaskSchema team;
         team.maximumAgents = 3;
         ppokit::studio::TrainSettingsView view(created, team, true);
+        view.SetAdvancedShown(true);
         Frame(view);
         std::string rendered;
         Frame(view, &rendered);

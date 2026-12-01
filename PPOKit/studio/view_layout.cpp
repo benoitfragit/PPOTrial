@@ -218,9 +218,28 @@ void EndSettings()
 
 void SettingLabel(char const* label, char const* explanation)
 {
+    BeginSettingRow(label);
+    SettingExplanation(explanation);
+}
+
+void BeginSettingRow(char const* label, bool flagged)
+{
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
-    ImGui::TextUnformatted(label);
+    // The name sits on the line of the value, whose widget has a frame.
+    ImGui::AlignTextToFramePadding();
+    if (flagged)
+    {
+        ImGui::TextColored(HealthColor(editor::Health::Watch), "%s", label);
+    }
+    else
+    {
+        ImGui::TextUnformatted(label);
+    }
+}
+
+void SettingExplanation(char const* explanation)
+{
     if (explanation != nullptr && explanation[0] != '\0')
     {
         ImGui::PushStyleColor(ImGuiCol_Text, FaintText);

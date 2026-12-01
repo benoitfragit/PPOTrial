@@ -2,12 +2,14 @@
  * @file PPOKit/studio/train_settings_view.hpp
  * @brief ImGui editor of a train.json: PPO parameters and probes on the Training page, and
  *        its curriculum (when the task is known) on the Curriculum page.
- * @details The parameters are grouped by what they control (returns, data per update,
- * step size, exploration, reproducibility). Each row shows a widget suited to the value
- * (logarithmic slider for learning rates, halve/double for sizes), a tooltip explaining
- * it with its default and range, and a "default" button when the file sets it. Under the
- * rows, plain-language remarks say how the values fit together; a parameter a warning is
- * about is highlighted. Ctrl+S saves, Ctrl+Z / Ctrl+Y undo and redo.
+ * @details The Training page reads from top to bottom in one column. A status line says
+ * whether the values work together, or what to change. Then the five settings that matter
+ * most (learning rate, horizon, data per update, exploration, parallel environments), each
+ * with a sentence that explains it, a widget suited to the value (logarithmic slider for
+ * learning rates, halve/double for sizes) and its state: "default", or the default value
+ * with a Reset link once the file sets it. The other settings are behind "Show advanced
+ * settings", summed up on one line while hidden. A setting a warning is about is written in
+ * amber; its tooltip keeps the detail. Ctrl+S saves, Ctrl+Z / Ctrl+Y undo and redo.
  *
  * Needs a current ImGui context, nothing else (the tests run it headless).
  */
@@ -53,10 +55,18 @@ public:
     /** @brief Reloads the file from disk, dropping unsaved changes. */
     void Revert();
     std::string const& Status() const noexcept { return status_; }
+    /** @brief Shows or hides the advanced settings, as a click on their link would. */
+    void SetAdvancedShown(bool shown) noexcept { advancedShown_ = shown; }
+    bool AdvancedShown() const noexcept { return advancedShown_; }
 
 private:
     void HandleShortcuts();
-    void DrawPpo();
+    /** @brief Title, purpose, and the actions of the page: Reset to defaults, Revert, Save. */
+    void DrawHeader();
+    /** @brief The warnings on the values, or one line saying they work together. */
+    void DrawVerdict();
+    /** @brief The values of the advanced settings on one line ("lambda 0.95 · epochs 10"). */
+    std::string AdvancedSummary() const;
     /**
      * @brief File path, Save, Revert, Undo, Redo and the state of the file.
      * @param parameterActions True adds "All defaults", which only concerns the PPO parameters.
@@ -64,11 +74,11 @@ private:
     void DrawToolbar(bool parameterActions);
     /** @brief New file, unsaved changes, saved, or the last error. */
     void DrawStatus();
-    void DrawGroup(char const* group);
+    /** @brief One setting: its name and explanation, its value, then "default" or the default with Reset. */
     void DrawRow(core::PpoParameter parameter);
     /** @brief The value widget; true when the user changed the value. */
     bool DrawValue(core::PpoParameter parameter, double& value);
-    /** @brief Probes on or off, and their interval. */
+    /** @brief The row of the probes: on or off, and their interval. */
     void DrawProbes();
     void DrawAdvice();
     /** @brief Recomputes the remarks and the warned parameters (when the document changed). */
@@ -84,6 +94,8 @@ private:
     bool statusIsError_ = false;
     bool editingAllowed_ = true;
     bool separateTeamNetworks_ = false;
+    /** @brief Whether the settings rarely needed are shown. */
+    bool advancedShown_ = false;
     CurriculumView curriculum_;
 };
 

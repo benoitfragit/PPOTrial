@@ -123,6 +123,21 @@ void EndSettings();
  */
 void SettingLabel(char const* label, char const* explanation);
 
+/**
+ * @brief First half of SettingLabel: starts the row and draws the name of the setting. The
+ *        name is then the last item: the caller may give it a tooltip before SettingExplanation.
+ * @param label Name of the setting, in plain words.
+ * @param flagged True draws the name in amber: a remark of the view is about this setting.
+ */
+void BeginSettingRow(char const* label, bool flagged = false);
+
+/**
+ * @brief Second half of SettingLabel: the sentence under the name, then the cursor where the
+ *        value is drawn (the next widget takes the width of the value column).
+ * @param explanation One sentence: what the setting does, or nullptr.
+ */
+void SettingExplanation(char const* explanation);
+
 /** @brief Unit of the value just drawn ("steps", "s"), on the same line. */
 void SettingUnit(char const* unit);
 

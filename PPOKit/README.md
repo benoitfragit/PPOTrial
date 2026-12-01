@@ -72,7 +72,12 @@ Dans un projet :
 - **Environment** : les réglages du scénario, en formulaire (valeurs en lignes, listes
   d'entités en tableaux) ; un champ est modifiable quand l'environnement l'autorise.
 - **Task** : ce que voit l'agent, ce qu'il décide, ses récompenses.
-- **Training** : les paramètres PPO et GAE.
+- **Training** : les paramètres PPO et GAE, sur une colonne. Une ligne d'état dit si les
+  valeurs vont ensemble, ou quoi changer. Puis les cinq réglages principaux (learning
+  rate, horizon, données par update, exploration, environnements en parallèle), chacun
+  avec sa phrase d'explication et son état : « default », ou la valeur par défaut et
+  « Reset » quand le fichier la fixe. Les autres sont derrière « Show advanced
+  settings », résumés sur une ligne tant qu'ils sont repliés.
 - **Curriculum** : l'interrupteur « Enable curriculum », la progression en clair (stage en
   cours, règle de promotion, dernière décision) et les stages en tableau.
 - **Evaluation** : les suites d'évaluation, leurs seuils et le choix du BEST.
