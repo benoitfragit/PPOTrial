@@ -119,6 +119,41 @@ void UndoRedo()
     document.BeginMove();
     document.EndMove();
     Check(document.CanRedo(), "a click without move records nothing");
+
+    // Several operations in a group are one undo step; a group that fails changes nothing.
+    GraphDocument grouped;
+    std::string const first = grouped.AddNode(Network::Actor, BlockType::Dense, {0, 0});
+    std::string const last = grouped.AddNode(Network::Actor, BlockType::Dense, {0, 200});
+    grouped.Connect(Network::Actor, first, last, "");
+    std::string const before = grouped.GraphJson();
+    grouped.Grouped([&]() {
+        std::string const inserted = grouped.AddNode(Network::Actor, BlockType::Mlp, {0, 100});
+        grouped.Connect(Network::Actor, first, inserted, "");
+        grouped.Connect(Network::Actor, inserted, last, "");
+    });
+    Check(grouped.At(Network::Actor).nodes.size() == 3 && grouped.At(Network::Actor).edges.size() == 2,
+        "a group applies its operations");
+    grouped.Undo();
+    Check(grouped.GraphJson() == before, "one undo puts back everything a group did");
+    grouped.Redo();
+    Check(grouped.At(Network::Actor).nodes.size() == 3, "one redo replays the group");
+    grouped.Undo();
+    bool refused = false;
+    try
+    {
+        grouped.Grouped([&]() {
+            grouped.AddNode(Network::Actor, BlockType::Mlp, {0, 100});
+            grouped.Connect(Network::Actor, "nowhere", last, "");
+        });
+    }
+    catch (std::invalid_argument const&)
+    {
+        refused = true;
+    }
+    Check(refused && grouped.GraphJson() == before && grouped.CanRedo(),
+        "a group that fails leaves the document and its history as they were");
+    grouped.Grouped([]() {});
+    Check(grouped.CanRedo(), "an empty group records nothing");
 }
 
 /** @brief Renaming and removing keep the wires consistent; bad names are refused. */
@@ -238,9 +273,13 @@ void Catalog()
     bool documented = true;
     for (editor::BlockInfo const& info : editor::BlockCatalog())
     {
-        documented = documented && std::string(info.help).size() > 20 && std::string(info.title).size() > 2;
+        documented = documented && std::string(info.help).size() > 20 && std::string(info.title).size() > 2
+            && std::string(info.category).size() > 2;
     }
-    Check(editor::BlockCatalog().size() == 16 && documented, "every block type has a title and a tooltip");
+    Check(editor::BlockCatalog().size() == 16 && documented, "every block type has a family, a title and a tooltip");
+    Check(std::string(editor::FindBlock("mlp")->category) == "Dense" && std::string(editor::FindBlock("gru")->category) == "Memory"
+            && std::string(editor::FindBlock("conv1d")->category) == std::string(editor::FindBlock("conv2d")->category),
+        "blocks of the same kind share a family");
 }
 
 /**

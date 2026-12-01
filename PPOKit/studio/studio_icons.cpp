@@ -70,16 +70,6 @@ void PaintTrain(ImDrawList& d, Glyph const& g, ImU32 c)
     d.AddTriangleFilled(At(g, -0.6F, -0.9F), At(g, 0.9F, 0.F), At(g, -0.6F, 0.9F), c);
 }
 
-void PaintSave(ImDrawList& d, Glyph const& g, ImU32 c)
-{
-    // Floppy disk: body with a cut corner, shutter on top, label below.
-    ImVec2 const body[] = {At(g, -0.9F, -0.9F), At(g, 0.55F, -0.9F), At(g, 0.9F, -0.55F), At(g, 0.9F, 0.9F),
-        At(g, -0.9F, 0.9F)};
-    d.AddPolyline(body, 5, c, ImDrawFlags_Closed, g.thickness);
-    d.AddRect(At(g, -0.45F, -0.9F), At(g, 0.35F, -0.35F), c, 0.F, ImDrawFlags_None, g.thickness);
-    d.AddRectFilled(At(g, -0.5F, 0.2F), At(g, 0.5F, 0.9F), c, g.radius * 0.1F);
-}
-
 void PaintOverview(ImDrawList& d, Glyph const& g, ImU32 c)
 {
     // The learning loop: a ring with an arrow head.
@@ -154,14 +144,6 @@ void PaintLibrary(ImDrawList& d, Glyph const& g, ImU32 c)
     Line(d, g, 0.F, 0.F, 0.F, 1.F, c);
 }
 
-void PaintWarning(ImDrawList& d, Glyph const& g, ImU32 c)
-{
-    ImVec2 const triangle[] = {At(g, 0.F, -1.F), At(g, 1.F, 0.85F), At(g, -1.F, 0.85F)};
-    d.AddPolyline(triangle, 3, c, ImDrawFlags_Closed, g.thickness);
-    Line(d, g, 0.F, -0.4F, 0.F, 0.25F, c);
-    d.AddCircleFilled(At(g, 0.F, 0.55F), g.thickness * 0.7F, c);
-}
-
 /** @brief End of the visible part of an ImGui label: text after "##" is only the identifier. */
 char const* VisibleEnd(char const* label) noexcept
 {
@@ -192,7 +174,6 @@ void PaintIcon(ImDrawList& drawList, StudioIcon icon, ImVec2 topLeft, float size
     case StudioIcon::Recent: PaintRecent(drawList, g, color); return;
     case StudioIcon::Back: PaintBack(drawList, g, color); return;
     case StudioIcon::Train: PaintTrain(drawList, g, color); return;
-    case StudioIcon::Save: PaintSave(drawList, g, color); return;
     case StudioIcon::Overview: PaintOverview(drawList, g, color); return;
     case StudioIcon::ZoomIn: PaintMagnifier(drawList, g, color, true); return;
     case StudioIcon::ZoomOut: PaintMagnifier(drawList, g, color, false); return;
@@ -201,7 +182,6 @@ void PaintIcon(ImDrawList& drawList, StudioIcon icon, ImVec2 topLeft, float size
     case StudioIcon::Redo: PaintTurn(drawList, g, color, 1.F); return;
     case StudioIcon::Remove: PaintRemove(drawList, g, color); return;
     case StudioIcon::Library: PaintLibrary(drawList, g, color); return;
-    case StudioIcon::Warning: PaintWarning(drawList, g, color); return;
     }
 }
 

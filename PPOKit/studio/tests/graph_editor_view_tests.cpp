@@ -254,7 +254,7 @@ void DrawsConvolution(HeadlessImGui& imgui, schema::TaskSchema const& task)
     std::string const graph = document.GraphJson();
 
     studio::GraphEditorView view(task, std::move(document), {});
-    view.SelectNode(scan);
+    view.OpenSettings(scan);
     for (int frame = 0; frame < 3; ++frame)
     {
         imgui.Frame(view);
@@ -268,7 +268,7 @@ void DrawsConvolution(HeadlessImGui& imgui, schema::TaskSchema const& task)
     auto broken = editor::GraphDocument::Open(graph);
     broken.SetParameter(Network::Actor, scan, "channels", 2);
     studio::GraphEditorView brokenView(task, std::move(broken), {});
-    brokenView.SelectNode(scan);
+    brokenView.OpenSettings(scan);
     for (int frame = 0; frame < 3; ++frame)
     {
         imgui.Frame(brokenView);
@@ -302,7 +302,7 @@ void DrawsGridConvolution(HeadlessImGui& imgui, schema::TaskSchema const& task)
     std::string const fromPalette = document.GraphJson();
 
     studio::GraphEditorView fresh(task, editor::GraphDocument::Open(fromPalette), {});
-    fresh.SelectNode(grid);
+    fresh.OpenSettings(grid);
     for (int frame = 0; frame < 3; ++frame)
     {
         imgui.Frame(fresh);
@@ -316,7 +316,7 @@ void DrawsGridConvolution(HeadlessImGui& imgui, schema::TaskSchema const& task)
         {"padding", "circular_width"}});
     std::string const graph = document.GraphJson();
     studio::GraphEditorView view(task, std::move(document), {});
-    view.SelectNode(grid);
+    view.OpenSettings(grid);
     for (int frame = 0; frame < 3; ++frame)
     {
         imgui.Frame(view);
@@ -336,7 +336,7 @@ ImGuiID NumberFieldId(std::string const& node, char const* label)
 {
     for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
     {
-        if (std::string(window->Name).find("inspector") != std::string::npos)
+        if (std::string(window->Name).find("block-panel") != std::string::npos)
         {
             int const network = static_cast<int>(Network::Actor);
             ImGuiID const networkScope = ImHashData(&network, sizeof(network), window->ID);
@@ -406,7 +406,7 @@ void TypesConvolutionCounts(HeadlessImGui& imgui, schema::TaskSchema const& task
     std::string const graph = document.GraphJson();
 
     studio::GraphEditorView view(task, std::move(document), {});
-    view.SelectNode(scan);
+    view.OpenSettings(scan);
     for (int frame = 0; frame < 3; ++frame)
     {
         imgui.Frame(view);
@@ -464,7 +464,7 @@ void TypesConvolutionCounts(HeadlessImGui& imgui, schema::TaskSchema const& task
     // field of the node now shown does not take over the text.
     Check(EnterNumberField(imgui, view, scan, "Filters"), "the Filters field takes the keyboard a last time");
     imgui.Type(view, "12");
-    view.SelectNode(deeper);
+    view.OpenSettings(deeper);
     for (int frame = 0; frame < 3; ++frame)
     {
         imgui.Frame(view);
@@ -495,7 +495,7 @@ void TypesTheGridOfAConvolution(HeadlessImGui& imgui, schema::TaskSchema const& 
         document.AddNode(Network::Critic, schema::BlockType::Value, {240, 0}), "");
 
     studio::GraphEditorView view(task, std::move(document), {});
-    view.SelectNode(grid);
+    view.OpenSettings(grid);
     for (int frame = 0; frame < 3; ++frame)
     {
         imgui.Frame(view);
@@ -586,7 +586,7 @@ void DrawsNumberSettings(HeadlessImGui& imgui, schema::TaskSchema const& task)
     studio::GraphEditorView view(task, std::move(document), {});
     for (std::string const& node : {trunk, best, policy})
     {
-        view.SelectNode(node);
+        view.OpenSettings(node);
         for (int frame = 0; frame < 3; ++frame)
         {
             imgui.Frame(view);
@@ -609,7 +609,7 @@ void TypesLayerCounts(HeadlessImGui& imgui, schema::TaskSchema const& task)
     std::string const trunk = NodeOfType(document, "mlp");
     std::string const deeper = NodeOfType(document, "mlp", 1);
     studio::GraphEditorView view(task, std::move(document), {});
-    view.SelectNode(trunk);
+    view.OpenSettings(trunk);
     for (int frame = 0; frame < 3; ++frame)
     {
         imgui.Frame(view);
@@ -668,7 +668,7 @@ void TypesLayerCounts(HeadlessImGui& imgui, schema::TaskSchema const& task)
     // Selecting another node leaves the field: the width goes to the node it was typed for.
     Check(EnterNumberField(imgui, view, trunk, "Width"), "the Width field takes the keyboard a last time");
     imgui.Type(view, "32");
-    view.SelectNode(deeper);
+    view.OpenSettings(deeper);
     for (int frame = 0; frame < 3; ++frame)
     {
         imgui.Frame(view);
@@ -696,7 +696,7 @@ void TypesRealSettings(HeadlessImGui& imgui, schema::TaskSchema const& task)
     document.SetParameter(Network::Actor, policy, "log_std_min", -4.12345F);
     std::string const graph = document.GraphJson();
     studio::GraphEditorView view(task, std::move(document), {});
-    view.SelectNode(best);
+    view.OpenSettings(best);
     for (int frame = 0; frame < 3; ++frame)
     {
         imgui.Frame(view);
@@ -725,7 +725,7 @@ void TypesRealSettings(HeadlessImGui& imgui, schema::TaskSchema const& task)
     // Selecting another node leaves the field: the fill goes to the pool, not to the node now shown.
     Check(EnterNumberField(imgui, view, best, "Mask fill"), "the Mask fill field takes the keyboard a last time");
     imgui.Type(view, "-3");
-    view.SelectNode(trunk);
+    view.OpenSettings(trunk);
     for (int frame = 0; frame < 3; ++frame)
     {
         imgui.Frame(view);
@@ -736,7 +736,7 @@ void TypesRealSettings(HeadlessImGui& imgui, schema::TaskSchema const& task)
     Check(view.Document().GraphJson() == graph, "that fill is one undo step");
 
     // Log-std bounds: Escape leaves a bound as it is, even one the field shows rounded.
-    view.SelectNode(policy);
+    view.OpenSettings(policy);
     for (int frame = 0; frame < 3; ++frame)
     {
         imgui.Frame(view);
@@ -794,7 +794,7 @@ void DrawsAndTypesMemory(HeadlessImGui& imgui, schema::TaskSchema const& task)
     std::string const graph = document.GraphJson();
 
     studio::GraphEditorView view(task, std::move(document), {});
-    view.SelectNode(memory);
+    view.OpenSettings(memory);
     for (int frame = 0; frame < 3; ++frame)
     {
         imgui.Frame(view);
@@ -833,8 +833,330 @@ void KeyboardUndoRedo(HeadlessImGui& imgui, schema::TaskSchema const& task)
     Check(view.Document().At(Network::Actor).nodes.size() == 1, "the document is shown as given");
     imgui.Chord(view, ImGuiKey_Z);
     Check(view.Document().At(Network::Actor).nodes.empty(), "Ctrl+Z undoes");
+    Check(view.Dirty(), "a document that differs from the one opened is to save");
     imgui.Chord(view, ImGuiKey_Y);
-    Check(view.Document().At(Network::Actor).nodes.size() == 1 && view.Dirty(), "Ctrl+Y redoes and marks dirty");
+    Check(view.Document().At(Network::Actor).nodes.size() == 1, "Ctrl+Y redoes");
+    Check(!view.Dirty() && view.UnsavedChanges().empty(), "back to the document as opened, nothing is to save");
+}
+
+/** @brief A click of a mouse button at a point of the screen: the pointer moves, presses, then releases. */
+void Click(HeadlessImGui& imgui, studio::GraphEditorView& view, ImVec2 point, ImGuiMouseButton button = ImGuiMouseButton_Left)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(point.x, point.y);
+    imgui.Frame(view);
+    io.AddMouseButtonEvent(button, true);
+    imgui.Frame(view);
+    io.AddMouseButtonEvent(button, false);
+    imgui.Frame(view);
+    imgui.Frame(view);
+}
+
+/** @brief Two clicks at the same point, close enough in time to be a double-click. */
+void DoubleClick(HeadlessImGui& imgui, studio::GraphEditorView& view, ImVec2 point)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(point.x, point.y);
+    imgui.Frame(view);
+    for (int click = 0; click < 2; ++click)
+    {
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        imgui.Frame(view);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        imgui.Frame(view);
+    }
+    imgui.Frame(view);
+}
+
+/** @brief An input, then two dense layers one after the other: three blocks, two wires. */
+editor::GraphDocument Chain()
+{
+    editor::GraphDocument document;
+    std::string const input = document.AddNode(Network::Actor, schema::BlockType::Input, {40, 60});
+    std::string const first = document.AddNode(Network::Actor, schema::BlockType::Dense, {330, 60});
+    std::string const second = document.AddNode(Network::Actor, schema::BlockType::Dense, {620, 60});
+    document.Connect(Network::Actor, input, first, "");
+    document.Connect(Network::Actor, first, second, "");
+    return document;
+}
+
+/** @brief Frames until the canvas has measured its blocks and fitted them. */
+void Settle(HeadlessImGui& imgui, studio::GraphEditorView& view)
+{
+    for (int frame = 0; frame < 6; ++frame)
+    {
+        imgui.Frame(view);
+    }
+}
+
+std::size_t NodeCount(studio::GraphEditorView const& view)
+{
+    return view.Document().At(Network::Actor).nodes.size();
+}
+
+std::size_t WireCount(studio::GraphEditorView const& view)
+{
+    return view.Document().At(Network::Actor).edges.size();
+}
+
+/** @brief Whether the actor has a wire from `source` to `target`. */
+bool Wired(studio::GraphEditorView const& view, std::string const& source, std::string const& target)
+{
+    for (editor::EditorEdge const& wire : view.Document().At(Network::Actor).edges)
+    {
+        if (wire.source == source && wire.target == target)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** @brief Middle of the entry at `row` (from 0) of the popup menu that is open, in screen pixels. */
+ImVec2 MenuEntry(int row)
+{
+    for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+    {
+        if (window->Active && (window->Flags & ImGuiWindowFlags_Popup) != 0 && (window->Flags & ImGuiWindowFlags_Tooltip) == 0)
+        {
+            ImGuiStyle const& style = ImGui::GetStyle();
+            float const line = ImGui::GetTextLineHeight() + style.ItemSpacing.y;
+            return ImVec2(window->Pos.x + window->Size.x * 0.5F,
+                window->Pos.y + style.WindowPadding.y + line * (static_cast<float>(row) + 0.5F) - style.ItemSpacing.y * 0.5F);
+        }
+    }
+    return ImVec2(-1.F, -1.F);
+}
+
+/**
+ * @brief Removing: Delete, the Remove button and the right-click menu remove the selected
+ *        block with its wires; a selected wire is removed alone; each is one undo step; the
+ *        Remove button does nothing while nothing is selected.
+ */
+void RemovesBlocksAndWires(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    std::string const before = view.Document().GraphJson();
+
+    Click(imgui, view, view.NodeCenter("dense_1"));
+    imgui.Press(view, ImGuiKey_Delete);
+    Check(NodeCount(view) == 2 && WireCount(view) == 0, "Delete removes the selected block and its two connections");
+    Check(view.UnsavedChangesText() == "removed dense_1" && view.Dirty(), "the removal is noted as an unsaved change");
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(view.Document().GraphJson() == before && !view.Dirty(), "one undo brings the block back with its connections");
+    imgui.Chord(view, ImGuiKey_Y);
+    Check(NodeCount(view) == 2 && WireCount(view) == 0, "redo removes it again");
+    imgui.Chord(view, ImGuiKey_Z);
+    Settle(imgui, view);
+
+    Click(imgui, view, view.NodeCenter("dense_1"));
+    Click(imgui, view, view.LastHotspots().remove);
+    Check(NodeCount(view) == 2 && WireCount(view) == 0, "the Remove button removes the selected block and its connections");
+    imgui.Chord(view, ImGuiKey_Z);
+    Settle(imgui, view);
+    Check(view.Document().GraphJson() == before, "one undo puts back what the Remove button removed");
+
+    // Nothing selected: a click on the empty canvas, then on Remove, changes nothing.
+    ImVec2 const empty(view.CanvasOrigin().x + 30.F, view.CanvasOrigin().y + 600.F);
+    Click(imgui, view, empty);
+    Click(imgui, view, view.LastHotspots().remove);
+    Check(view.Document().GraphJson() == before, "Remove does nothing while nothing is selected");
+
+    Click(imgui, view, view.NodeCenter("dense_2"), ImGuiMouseButton_Right);
+    Click(imgui, view, MenuEntry(1));
+    Check(NodeCount(view) == 2 && WireCount(view) == 1 && Wired(view, "input_1", "dense_1"),
+        "right-click then Remove removes the block and its connection");
+    imgui.Chord(view, ImGuiKey_Z);
+    Settle(imgui, view);
+
+    ImVec2 const middle = view.WireMiddle(1);
+    Click(imgui, view, ImVec2(view.CanvasOrigin().x + middle.x, view.CanvasOrigin().y + middle.y));
+    imgui.Press(view, ImGuiKey_Delete);
+    Check(NodeCount(view) == 3 && WireCount(view) == 1 && !Wired(view, "dense_1", "dense_2"),
+        "Delete removes the selected connection and leaves the blocks");
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(view.Document().GraphJson() == before, "one undo brings the connection back");
+
+    // The same through the class, without a frame in between: what a test or a caller selects is removed.
+    view.SelectWire(0);
+    view.RemoveSelection();
+    Check(WireCount(view) == 1 && !Wired(view, "input_1", "dense_1"), "a wire selected through the view is removed");
+    view.SelectNode("dense_2");
+    view.RemoveSelection();
+    Check(NodeCount(view) == 2 && WireCount(view) == 0, "a block selected through the view is removed with its wire");
+}
+
+/**
+ * @brief The Blocks panel: its families and its search; a block dropped on the canvas is
+ *        added, dropped on a wire it is inserted between the two blocks; each is one undo step.
+ */
+void AddsBlocksFromThePanel(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    std::string const before = view.Document().GraphJson();
+    Check(view.ShownPanel() == studio::GraphEditorView::Panel::None, "the canvas starts without panel");
+    Click(imgui, view, view.LastHotspots().addBlock);
+    Check(view.ShownPanel() == studio::GraphEditorView::Panel::Blocks, "+ Add block opens the Blocks panel");
+
+    std::vector<studio::GraphEditorView::OfferedCategory> const families = view.OfferedBlocks();
+    std::string titles;
+    for (studio::GraphEditorView::OfferedCategory const& family : families)
+    {
+        titles += family.title + (family.collapsed ? "- " : " ");
+    }
+    Check(titles == "Inputs Dense Combine Sets Convolution Memory Outputs Custom- ",
+        "the blocks are listed by family, Custom folded: " + titles);
+    Check(families[1].blocks == std::vector<std::string>{"Dense", "MLP"}, "the Dense family lists the dense blocks");
+    view.SetBlockSearch("conv");
+    std::vector<studio::GraphEditorView::OfferedCategory> const found = view.OfferedBlocks();
+    Check(found.size() == 1 && found[0].title == "Convolution" && found[0].blocks == std::vector<std::string>{"Conv 1D", "Conv 2D"},
+        "the search keeps the blocks that match, whatever the case");
+    view.SetBlockSearch("memory");
+    Check(view.OfferedBlocks().size() == 1 && view.OfferedBlocks()[0].blocks.size() == 1, "the search also matches a family");
+    view.SetBlockSearch("");
+    view.SetCategoryCollapsed("Sets", true);
+    imgui.Frame(view);
+    Check(view.OfferedBlocks()[3].collapsed && view.OfferCenter("Masked pool").x == 0.F && view.OfferCenter("MLP").x > 0.F,
+        "a folded family draws none of its blocks");
+    view.ShowNetwork(Network::Observers);
+    Check(view.OfferedBlocks()[0].blocks == std::vector<std::string>{"Input"} && view.OfferedBlocks().size() == 2,
+        "the observers are offered inputs and custom blocks only");
+    view.ShowNetwork(Network::Actor);
+    Settle(imgui, view);
+
+    // Dragged from the panel and dropped on the empty canvas: added there.
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 const source = view.OfferCenter("MLP");
+    ImVec2 const target(view.CanvasOrigin().x + 200.F, view.CanvasOrigin().y + 420.F);
+    io.AddMousePosEvent(source.x, source.y);
+    imgui.Frame(view);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    imgui.Frame(view);
+    for (int step = 1; step <= 6; ++step)
+    {
+        float const share = static_cast<float>(step) / 6.F;
+        io.AddMousePosEvent(source.x + (target.x - source.x) * share, source.y + (target.y - source.y) * share);
+        imgui.Frame(view);
+    }
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    imgui.Frame(view);
+    imgui.Frame(view);
+    Check(NodeCount(view) == 4 && WireCount(view) == 2, "a block dragged from the panel onto the canvas is added");
+    Check(view.UnsavedChangesText() == "added MLP", "the addition is noted: " + view.UnsavedChangesText());
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(view.Document().GraphJson() == before, "one undo removes the block added");
+    Settle(imgui, view);
+
+    // Dropped on a wire: inserted between the two blocks the wire joins.
+    std::string const inserted = view.DropBlock("MLP", view.WireMiddle(1));
+    Check(NodeCount(view) == 4 && WireCount(view) == 3 && Wired(view, "dense_1", inserted) && Wired(view, inserted, "dense_2")
+            && !Wired(view, "dense_1", "dense_2"),
+        "a block dropped on a wire is inserted between its two blocks");
+    Check(view.UnsavedChangesText() == "inserted MLP between dense_1 and dense_2", "the insertion is noted: " + view.UnsavedChangesText());
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(view.Document().GraphJson() == before, "one undo takes the block out and puts the wire back");
+    imgui.Chord(view, ImGuiKey_Y);
+    Check(NodeCount(view) == 4 && WireCount(view) == 3, "one redo inserts it again");
+    imgui.Chord(view, ImGuiKey_Z);
+    Settle(imgui, view);
+
+    // A block without output cannot sit on a wire: it is added beside it.
+    std::string const head = view.DropBlock("Gaussian head", view.WireMiddle(1));
+    Check(!head.empty() && NodeCount(view) == 4 && WireCount(view) == 2 && Wired(view, "dense_1", "dense_2"),
+        "a head dropped on a wire is added without cutting the wire");
+    Check(view.DropBlock("No such block", ImVec2(10.F, 10.F)).empty(), "a block the panel does not offer is not added");
+    view.SetReadOnly("compiled into its program");
+    Check(view.DropBlock("MLP", ImVec2(10.F, 10.F)).empty() && NodeCount(view) == 4, "a read-only network takes no block");
+}
+
+/**
+ * @brief The panel on the right shows one thing at a time: a double-click on a block puts its
+ *        settings in place of the Blocks; Back and Escape return page by page, the Blocks as
+ *        they were left; a block removed meanwhile is skipped; x closes the panel.
+ */
+void NavigatesThePanel(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    using Panel = studio::GraphEditorView::Panel;
+    studio::GraphEditorView view(task, Chain(), {});
+    Settle(imgui, view);
+    Click(imgui, view, view.LastHotspots().addBlock);
+    view.SetBlockSearch("conv");
+    view.SetCategoryCollapsed("Convolution", true);
+    Settle(imgui, view);
+    Check(view.BackLabel().empty(), "the Blocks opened first have nothing to go back to");
+
+    DoubleClick(imgui, view, view.NodeCenter("dense_1"));
+    Check(view.ShownPanel() == Panel::Settings && view.SettingsNode() == "dense_1",
+        "a double-click on a block shows its settings in place of the Blocks");
+    Check(view.BackLabel() == "Blocks", "Back then returns to the Blocks");
+    Check(imgui.FrameText(view).find("Remove block") != std::string::npos, "the settings of the block are drawn");
+    DoubleClick(imgui, view, view.NodeCenter("dense_2"));
+    Check(view.SettingsNode() == "dense_2" && view.BackLabel() == "dense_1", "a second block is one more page: Back names the first");
+    DoubleClick(imgui, view, view.NodeCenter("dense_2"));
+    Check(view.BackLabel() == "dense_1", "the block already shown is not a new page");
+
+    Click(imgui, view, view.LastHotspots().back);
+    Check(view.SettingsNode() == "dense_1" && view.BackLabel() == "Blocks", "Back returns to the settings of the first block");
+    imgui.Press(view, ImGuiKey_Escape);
+    Check(view.ShownPanel() == Panel::Blocks && view.BackLabel().empty(), "Escape does as Back: the Blocks are shown again");
+    std::vector<studio::GraphEditorView::OfferedCategory> const families = view.OfferedBlocks();
+    Check(families.size() == 1 && families[0].title == "Convolution", "the Blocks come back with their search");
+    view.SetBlockSearch("");
+    Check(view.OfferedBlocks()[4].collapsed, "and with their folded families");
+
+    // A block of the history that was removed is skipped.
+    view.OpenSettings("dense_1");
+    view.OpenSettings("dense_2");
+    view.SelectNode("dense_1");
+    view.RemoveSelection();
+    imgui.Frame(view);
+    Check(view.SettingsNode() == "dense_2" && view.BackLabel() == "Blocks", "Back skips a block removed meanwhile");
+    // The block shown is removed: the panel goes back by itself.
+    view.SelectNode("dense_2");
+    view.RemoveSelection();
+    imgui.Frame(view);
+    Check(view.ShownPanel() == Panel::Blocks, "when the block shown is removed the panel returns to the page before");
+
+    view.OpenSettings("input_1");
+    imgui.Frame(view);
+    Click(imgui, view, view.LastHotspots().close);
+    Check(view.ShownPanel() == Panel::None, "x closes the panel, whatever it shows");
+    view.OpenSettings("input_1");
+    Check(view.BackLabel().empty(), "settings opened on a closed panel have no Back");
+    imgui.Press(view, ImGuiKey_Escape);
+    Check(view.ShownPanel() == Panel::None, "Escape then closes the panel");
+    view.OpenSettings("no_such_block");
+    Check(view.ShownPanel() == Panel::None, "a block that does not exist has no settings to show");
+}
+
+/** @brief What is to save: counted and said under the graph, written by Ctrl+S, known again after an undo. */
+void TracksUnsavedChanges(HeadlessImGui& imgui, schema::TaskSchema const& task)
+{
+    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_studio_unsaved_tests";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    std::filesystem::path const graphPath = folder / "network.json";
+    studio::GraphEditorView view(task, Chain(), {graphPath, {}});
+    Settle(imgui, view);
+    Check(!view.Dirty() && view.UnsavedChanges().empty(), "a network just opened has nothing to save");
+    Check(imgui.FrameText(view).find("unsaved") == std::string::npos, "and the status line does not speak of saving");
+
+    view.DropBlock("GRU (memory)", ImVec2(200.F, 400.F));
+    view.DropBlock("MLP", ImVec2(500.F, 400.F));
+    Check(view.Dirty() && view.UnsavedChanges().size() == 2 && view.UnsavedChangesText() == "added GRU (memory), added MLP",
+        "each change is listed in plain words: " + view.UnsavedChangesText());
+    Check(imgui.FrameText(view).find("2 unsaved changes.") != std::string::npos, "the status line counts the unsaved changes");
+    imgui.Chord(view, ImGuiKey_S);
+    Check(!view.Dirty() && view.UnsavedChanges().empty() && std::filesystem::exists(graphPath), "Ctrl+S saves and clears the list");
+    Check(ReadFile(graphPath).find("gru_1") != std::string::npos, "the file holds the blocks added");
+
+    imgui.Chord(view, ImGuiKey_Z);
+    Check(view.Dirty() && view.UnsavedChangesText() == "undid a saved change", "undoing past the save is a change to save");
+    imgui.Chord(view, ImGuiKey_Y);
+    Check(!view.Dirty() && view.UnsavedChanges().empty(), "redoing it leaves nothing to save");
+    std::filesystem::remove_all(folder);
 }
 
 void Saves(HeadlessImGui& imgui, schema::TaskSchema const& task)
@@ -876,7 +1198,7 @@ void DrawsComponents(HeadlessImGui& imgui)
     auto document = editor::GraphDocument::Open(graph);
     document.SetDirectory(std::filesystem::path(PPOKIT_TEST_COMPONENTS).parent_path());
     studio::GraphEditorView view(task, std::move(document), {});
-    view.SelectNode("scaled");
+    view.OpenSettings("scaled");
     for (int frame = 0; frame < 3; ++frame)
     {
         imgui.Frame(view);
@@ -905,6 +1227,10 @@ int main()
         TypesRealSettings(imgui, blue);
         DrawsAndTypesMemory(imgui, blue);
         KeyboardUndoRedo(imgui, blue);
+        RemovesBlocksAndWires(imgui, blue);
+        AddsBlocksFromThePanel(imgui, blue);
+        NavigatesThePanel(imgui, blue);
+        TracksUnsavedChanges(imgui, blue);
         Saves(imgui, blue);
 #ifdef PPOKIT_TEST_COMPONENTS
         DrawsComponents(imgui);
