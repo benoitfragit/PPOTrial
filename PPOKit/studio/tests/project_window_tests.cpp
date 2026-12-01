@@ -1235,6 +1235,10 @@ void ShippedProjectNavigation()
             && rendered.find("It is rewarded for") != std::string::npos, project.name + ": the task is visible");
         window.Show(Section::Environment);
         Frame(window, &rendered);
+        Check(rendered.find("What the simulation does in each episode.") != std::string::npos,
+            project.name + ": the Environment view says what it is for");
+        window.Scenario().SetWholeFileShown(true);
+        Frame(window, &rendered);
         Check(rendered.find("Environment module") != std::string::npos
             && project.SettingsFile() && rendered.find(project.SettingsFile()->filename().string()) != std::string::npos,
             project.name + ": real environment settings source is visible");
@@ -1387,6 +1391,48 @@ void BlueScenarioEditing(std::filesystem::path const& into)
     auto const project = schema::LoadProject(into);
     studio::ScenarioView view(project, {PPOKIT_BLUE_ENVIRONMENT});
     Check(view.Editable(), "Blue environment exposes a validated scenario editor");
+
+    // The Environment page: the editable settings by group, the search, "changed" with Reset, the unsaved count.
+    struct EnvironmentPage final
+    {
+        studio::ScenarioView* view;
+        void Draw() { view->DrawEnvironment(); }
+    };
+    EnvironmentPage page{&view};
+    std::string const teamTitle = ppokit::editor::FieldCaption("blueTeam");
+    std::string const countLabel = ppokit::editor::FieldCaption("activeCount");
+    std::string text;
+    Frame(page, &text);
+    Check(text.find("What the simulation does in each episode.") != std::string::npos && text.find(teamTitle) != std::string::npos
+            && text.find(countLabel) != std::string::npos,
+        "the Environment page lists the settings the environment lets edit, by group: " + text);
+    Check(text.find("unsaved") == std::string::npos && text.find("Reset") == std::string::npos
+            && text.find("The whole file") == std::string::npos && text.find("Show the whole file") != std::string::npos,
+        "nothing is changed, and the whole file stays behind its link");
+    std::uint64_t const count = original["blueDefense"]["blueTeam"]["activeCount"].get<std::uint64_t>();
+    Check(view.SetScalar("/blueDefense/blueTeam/activeCount", count + 1) && view.UnsavedScenarioChanges() == 1,
+        "one value changed is one unsaved change");
+    Frame(page, &text);
+    Check(text.find("1 unsaved change") != std::string::npos && text.find("changed") != std::string::npos
+            && text.find("Reset") != std::string::npos,
+        "the header counts the change and its row offers Reset: " + text);
+    view.SetFind("REDTEAM");
+    Frame(page, &text);
+    Check(text.find(ppokit::editor::FieldCaption("redTeam")) != std::string::npos && text.find(teamTitle) == std::string::npos,
+        "the search keeps the settings whose name or place matches, whatever the case");
+    view.SetFind("no such setting");
+    Frame(page, &text);
+    Check(text.find("No editable setting matches this search.") != std::string::npos, "a search without match says so");
+    view.SetFind("");
+    view.SetWholeFileShown(true);
+    Frame(page, &text);
+    Check(text.find("The whole file") != std::string::npos && text.find("Environment module") != std::string::npos
+            && text.find("scenario.json") != std::string::npos,
+        "the whole file is shown on demand, with its path and its module");
+    view.SetWholeFileShown(false);
+    view.Revert();
+    Check(!view.Dirty() && view.UnsavedScenarioChanges() == 0, "Revert drops the change");
+
     Check(!view.SetScalar("/formatVersion", std::uint64_t{1}), "scenario contract is read-only");
     Check(view.SetScalar("/blueDefense/blueTeam/activeCount", std::uint64_t{0}), "invalid team draft is editable");
     Check(!view.Save() && ReadOrderedJson(into / "scenario.json") == original,
@@ -1394,6 +1440,9 @@ void BlueScenarioEditing(std::filesystem::path const& into)
     Check(view.SetScalar("/blueDefense/blueTeam/activeCount", std::uint64_t{1})
             && view.SetScalar("/blueDefense/redTeam/activeCount", std::uint64_t{0}) && view.Save(),
         "a valid 1v0 scenario is saved: " + view.Status());
+    Frame(page, &text);
+    Check(text.find("Scenario validated by the environment and saved.") != std::string::npos,
+        "the page shows what the environment answered to Save");
     auto expected = original;
     expected["blueDefense"]["blueTeam"]["activeCount"] = 1U;
     expected["blueDefense"]["redTeam"]["activeCount"] = 0U;

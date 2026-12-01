@@ -69,8 +69,13 @@ Dans un projet :
   - Ctrl+Z / Ctrl+Y annulent et rétablissent tout ; **Save** (Ctrl+S) porte un point
     ambre tant qu'il reste des changements, comptés sous le graphe. En quittant sans
     enregistrer, la question « Save the network before leaving? » les liste en clair.
-- **Environment** : les réglages du scénario, en formulaire (valeurs en lignes, listes
-  d'entités en tableaux) ; un champ est modifiable quand l'environnement l'autorise.
+- **Environment** : ce que l'environnement laisse régler dans `scenario.json`, sur une
+  colonne et groupé comme le fichier (un groupe par objet, les listes d'entités en
+  tableaux). « Find a setting… » filtre par nom ou par groupe. Une valeur modifiée porte
+  « changed » et « Reset » (retour à la valeur enregistrée) ; l'en-tête compte les
+  changements non enregistrés et porte **Revert** et **Save**. L'environnement valide
+  chaque valeur et tout le scénario avant l'écriture ; son refus s'affiche en clair. Le
+  reste du fichier, en lecture seule, est derrière « Show the whole file ».
 - **Task** : trois sections qui répondent à trois questions, en lecture seule sauf le type
   d'une action : « The agent sees » (groupes, tailles, contenu), « The agent controls »
   (actions, sélecteur de type, composantes, avec l'avertissement sur les checkpoints) et

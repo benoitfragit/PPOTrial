@@ -10,6 +10,7 @@
 #include "ppokit/schema/task_schema.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <random>
 #include <utility>
@@ -44,6 +45,48 @@ Json Read(std::filesystem::path const& path, std::string& error)
 void DrawPath(std::filesystem::path const& path)
 {
     MutedWrapped(path.lexically_normal().string().c_str());
+}
+
+/** @brief Width of the "Find a setting" field, in font sizes. */
+constexpr float FindWidthInEms = 22.F;
+
+/** @brief Number of values that differ between two documents of the same shape. */
+std::size_t CountDifferences(Json const& first, Json const& second)
+{
+    bool const sameShape = first.is_structured() && first.type() == second.type() && first.size() == second.size();
+    if (!sameShape)
+    {
+        return first == second ? 0 : 1;
+    }
+    std::size_t count = 0;
+    if (first.is_array())
+    {
+        for (std::size_t index = 0; index < first.size(); ++index)
+        {
+            count += CountDifferences(first[index], second[index]);
+        }
+        return count;
+    }
+    for (auto const& item : first.items())
+    {
+        count += second.contains(item.key()) ? CountDifferences(item.value(), second[item.key()]) : 1;
+    }
+    return count;
+}
+
+/** @brief Whether the name or the place of a setting contains the text searched, whatever the case. */
+bool Matches(EditableSetting const& setting, std::string const& wanted)
+{
+    if (wanted.empty())
+    {
+        return true;
+    }
+    auto const contains = [&wanted](std::string const& text) {
+        return std::search(text.begin(), text.end(), wanted.begin(), wanted.end(), [](char first, char second) {
+            return std::tolower(static_cast<unsigned char>(first)) == std::tolower(static_cast<unsigned char>(second));
+        }) != text.end();
+    };
+    return contains(setting.label) || contains(setting.pointer);
 }
 
 /** @brief Show a read-only configuration file as a form, or explain why it could not be read. */
@@ -222,6 +265,7 @@ bool ScenarioView::SetExternalScalar(std::string const& pointer, Json value)
                 || value.get<std::uint64_t>() > 100)
             {
                 status_ = "Rehearsal period must be between 2 and 100 blocks.";
+                statusIsError_ = true;
                 return false;
             }
         }
@@ -232,6 +276,7 @@ bool ScenarioView::SetExternalScalar(std::string const& pointer, Json value)
             if (!std::isfinite(threshold) || threshold <= 0. || threshold > 100.)
             {
                 status_ = "Threshold must be greater than 0 and at most 100 percent.";
+                statusIsError_ = true;
                 return false;
             }
         }
@@ -241,6 +286,7 @@ bool ScenarioView::SetExternalScalar(std::string const& pointer, Json value)
                 || value.get<std::uint64_t>() > 18000)
             {
                 status_ = "Gate duration must be between 1 and 18000 seconds.";
+                statusIsError_ = true;
                 return false;
             }
         }
@@ -282,11 +328,13 @@ bool ScenarioView::SaveScenario()
         savedScenario_ = scenario_;
         dirty_ = false;
         status_ = "Scenario validated by the environment and saved.";
+        statusIsError_ = false;
         return true;
     }
     catch (std::exception const& error)
     {
         status_ = std::string("Not saved: ") + error.what();
+        statusIsError_ = true;
         return false;
     }
 }
@@ -305,11 +353,13 @@ bool ScenarioView::SaveExternal()
         savedExternalCurriculum_ = externalCurriculum_;
         externalDirty_ = false;
         status_ = "Curriculum saved; resume will refuse state from the previous plan, so start a fresh run.";
+        statusIsError_ = false;
         return true;
     }
     catch (std::exception const& error)
     {
         status_ = std::string("Not saved: ") + error.what();
+        statusIsError_ = true;
         return false;
     }
 }
@@ -427,32 +477,185 @@ void ScenarioView::ReloadPublishedState()
     catch (std::exception const& error) { stateError_ = error.what(); }
 }
 
+void ScenarioView::SetFind(std::string const& text)
+{
+    std::size_t const length = std::min(text.size(), find_.size() - 1);
+    std::copy_n(text.begin(), length, find_.begin());
+    find_[length] = '\0';
+}
+
+std::size_t ScenarioView::UnsavedScenarioChanges() const
+{
+    return CountDifferences(scenario_, savedScenario_);
+}
+
 void ScenarioView::DrawEnvironment()
 {
-    Heading("Environment", "Scenario settings used at the next launch.");
-    ImGui::TextWrapped("Environment module  %s", project_.environmentLibrary.empty()
-        ? schema::CommandExecutable(project_, schema::ProjectCommand::Inference).c_str() : project_.environmentLibrary.c_str());
-    auto const path = project_.SettingsFile();
+    if (BeginViewColumn("environment"))
+    {
+        std::size_t const changes = dirty_ ? std::max<std::size_t>(1, UnsavedScenarioChanges()) : 0;
+        std::string const note = changes == 0 ? std::string()
+            : std::to_string(changes) + (changes == 1 ? " unsaved change" : " unsaved changes");
+        bool const savable = provider_ != nullptr && editingAllowed_ && dirty_;
+        std::optional<std::size_t> const action = ViewHeader("Environment",
+            "What the simulation does in each episode. The environment checks every value before it is saved.",
+            {{"Revert", "Drop the unsaved changes and read the file again.", savable},
+                {"Save", "Have the environment validate the values, then write the file. They apply at the next launch.",
+                    savable, true}},
+            note.empty() ? nullptr : note.c_str());
+        if (action == std::optional<std::size_t>(0))
+        {
+            Revert();
+        }
+        else if (action == std::optional<std::size_t>(1))
+        {
+            SaveScenario();
+        }
+        DrawEnvironmentSettings();
+    }
+    EndViewColumn();
+}
+
+void ScenarioView::DrawEnvironmentSettings()
+{
+    std::optional<std::filesystem::path> const path = project_.SettingsFile();
     if (!path)
     {
         MutedWrapped("This project declares no separate scenario settings file. Its settings belong to the environment module.");
         return;
     }
-    if (ImGui::Button("Reload settings")) Reload();
-    ImGui::SameLine();
-    if (ImGui::Button("Copy scenario path"))
-        ImGui::SetClipboardText(path->lexically_normal().string().c_str());
-    DrawEditStatus();
     if (!scenarioError_.empty())
     {
-        DrawSource(*path, scenario_, scenarioError_);
+        // The first line of the view says that the scenario does not read, and why.
+        DrawPath(*path);
+        if (ImGui::TextLink("Read the file again"))
+        {
+            Reload();
+        }
         return;
     }
-    DrawPath(*path);
-    // No task-specific field list is maintained in the Studio: the environment says, value
-    // by value, what may be edited.
+    if (!status_.empty())
+    {
+        // What the environment answered to the last Save: its refusal must be read.
+        if (statusIsError_)
+        {
+            StatusLine(editor::Health::Watch, status_.c_str());
+        }
+        else
+        {
+            StatusLine(editor::Health::Good, status_.c_str());
+        }
+    }
+    if (provider_ == nullptr)
+    {
+        MutedWrapped("Read only: this environment exposes no validated editing of its scenario. The values below are "
+                     "the file as it is.");
+        DrawWholeScenario(*path);
+        return;
+    }
+    if (!editingAllowed_)
+    {
+        MutedWrapped("Read-only while a process is running.");
+    }
+
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * FindWidthInEms);
+    ImGui::InputTextWithHint("##find", "Find a setting\xE2\x80\xA6", find_.data(), find_.size());
+    std::string const wanted = find_.data();
+    // No task-specific list of fields is kept in the Studio: the environment says, value by
+    // value, what may be edited, and the file gives the groups.
     ScenarioAccess access(*this);
-    DrawSettingsForm(scenario_, Json::json_pointer{}, provider_ ? &access : nullptr);
+    EditableLayout const layout = LayOutEditable(scenario_, access);
+    bool any = false;
+    for (EditableGroup const& group : layout.groups)
+    {
+        any = DrawEnvironmentGroup(group, wanted, access) || any;
+    }
+    for (EditableSetting const& table : layout.tables)
+    {
+        if (!Matches(table, wanted))
+        {
+            continue;
+        }
+        any = true;
+        SectionHeader(table.label.c_str(), "a table: its values are edited in place");
+        DrawSettingsForm(scenario_.at(Json::json_pointer(table.pointer)), Json::json_pointer(table.pointer), &access);
+    }
+    if (!any)
+    {
+        MutedWrapped(wanted.empty() ? "The environment lets no value of this scenario be edited here."
+                                    : "No editable setting matches this search.");
+    }
+    ImGui::Spacing();
+    if (ImGui::TextLink(wholeFileShown_ ? "Hide the whole file###whole-file" : "Show the whole file###whole-file"))
+    {
+        wholeFileShown_ = !wholeFileShown_;
+    }
+    ItemTooltip("Every value of the scenario file, read only: also those the environment keeps to itself.");
+    if (wholeFileShown_)
+    {
+        DrawWholeScenario(*path);
+    }
+}
+
+bool ScenarioView::DrawEnvironmentGroup(EditableGroup const& group, std::string const& wanted, SettingsFormAccess& access)
+{
+    bool const any = std::any_of(group.settings.begin(), group.settings.end(),
+        [&wanted](EditableSetting const& setting) { return Matches(setting, wanted); });
+    if (!any)
+    {
+        return false;
+    }
+    SectionHeader(group.title.c_str(), group.path.empty() ? nullptr : group.path.c_str());
+    std::string const identifier = "settings" + group.path + "/" + group.title;
+    if (!BeginSettings(identifier.c_str()))
+    {
+        return true;
+    }
+    ImGui::BeginDisabled(!editingAllowed_);
+    for (EditableSetting const& setting : group.settings)
+    {
+        if (!Matches(setting, wanted))
+        {
+            continue;
+        }
+        Json::json_pointer const pointer(setting.pointer);
+        ImGui::PushID(setting.pointer.c_str());
+        BeginSettingRow(setting.label.c_str());
+        // The tooltip says where the value is in the file.
+        ItemTooltip(setting.pointer.c_str());
+        SettingExplanation(nullptr);
+        DrawEditableSetting(scenario_, setting.pointer, access);
+        // "changed" compares with the file: Reset puts back the value it holds.
+        bool const changed = !savedScenario_.contains(pointer) || scenario_.at(pointer) != savedScenario_.at(pointer);
+        if (SettingState(changed ? SettingMark::Changed : SettingMark::None) && savedScenario_.contains(pointer))
+        {
+            scenario_.at(pointer) = savedScenario_.at(pointer);
+            dirty_ = scenario_ != savedScenario_;
+            status_.clear();
+        }
+        ImGui::PopID();
+    }
+    ImGui::EndDisabled();
+    EndSettings();
+    return true;
+}
+
+void ScenarioView::DrawWholeScenario(std::filesystem::path const& path)
+{
+    SectionHeader("The whole file", "read only");
+    DrawPath(path);
+    ImGui::TextWrapped("Environment module  %s", project_.environmentLibrary.empty()
+        ? schema::CommandExecutable(project_, schema::ProjectCommand::Inference).c_str() : project_.environmentLibrary.c_str());
+    if (ImGui::TextLink("Copy the path"))
+    {
+        ImGui::SetClipboardText(path.lexically_normal().string().c_str());
+    }
+    ImGui::SameLine();
+    if (ImGui::TextLink("Read the file again"))
+    {
+        Reload();
+    }
+    DrawSettingsForm(scenario_, Json::json_pointer{}, nullptr);
 }
 
 void ScenarioView::DrawCurriculumTitle()
