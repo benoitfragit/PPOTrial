@@ -29,6 +29,8 @@ constexpr float ValueFieldInEms = 8.F;
 constexpr float StateColumnInEms = 12.F;
 /** @brief Padding above and under the row of a setting, in font sizes. */
 constexpr float SettingRowPaddingInEms = 0.55F;
+/** @brief Thickness of a thin bar, in font sizes. */
+constexpr float ThinBarInEms = 0.25F;
 
 /** @brief End of the visible part of an ImGui label: its "##identifier" suffix is not shown. */
 char const* VisibleEnd(char const* label) noexcept
@@ -277,6 +279,25 @@ bool AdvancedSettingsLink(std::size_t count, bool& shown, char const* summary)
         PopMonoFont();
     }
     return shown;
+}
+
+void ThinBar(float fraction, float width)
+{
+    float const line = ImGui::GetTextLineHeight();
+    float const thickness = ImGui::GetFontSize() * ThinBarInEms;
+    ImVec2 const corner = ImGui::GetCursorScreenPos();
+    // The bar takes the height of a line of text and is centered on it.
+    ImGui::Dummy(ImVec2(width, line));
+    ImVec2 const start(corner.x, corner.y + (line - thickness) * 0.5F);
+    ImDrawList& drawList = *ImGui::GetWindowDrawList();
+    drawList.AddRectFilled(start, ImVec2(start.x + width, start.y + thickness), ImGui::GetColorU32(FrameOutline),
+        thickness * 0.5F);
+    float const filled = width * std::clamp(fraction, 0.F, 1.F);
+    if (filled > 0.F)
+    {
+        drawList.AddRectFilled(start, ImVec2(start.x + filled, start.y + thickness), ImGui::GetColorU32(PrimaryAccent),
+            thickness * 0.5F);
+    }
 }
 
 void FillInSentence::Place(float width)

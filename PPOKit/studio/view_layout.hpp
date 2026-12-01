@@ -158,6 +158,13 @@ bool SettingState(SettingMark mark, char const* note = nullptr);
 bool AdvancedSettingsLink(std::size_t count, bool& shown, char const* summary = nullptr);
 
 /**
+ * @brief A thin horizontal bar filled from the left: a share or a progress.
+ * @param fraction Filled share, from 0 to 1 (clamped).
+ * @param width Width of the bar, in pixels.
+ */
+void ThinBar(float fraction, float width);
+
+/**
  * @brief A sentence with blanks to fill in: words and small fields on one line, wrapped at
  *        the width of the column. Reads better than a form for a rule.
  * @details

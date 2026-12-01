@@ -58,13 +58,18 @@ public:
     ViewProblem CurriculumProblem() const;
     /** @brief Reload the configured source files, retaining read errors for display. */
     void Reload();
+    /** @brief Reads again the status the curriculum run by ppokit-run publishes; the files being edited are left alone. */
+    void ReloadCurriculumStatus();
     void DrawEnvironment();
     /** @brief Title of the curriculum page. Drawn apart so that the caller may put its own controls under it. */
     void DrawCurriculumTitle();
     void DrawCurriculum();
     void DrawLearnerSettings() const;
-    /** @brief Overview rows obtained from the declared curriculum, including read errors. */
-    std::vector<std::string> CurriculumSummary() const;
+    /**
+     * @brief The status the curriculum run by ppokit-run last published
+     *        ("ppokit.curriculum-status/1"); null without such a curriculum or before its first run.
+     */
+    nlohmann::ordered_json const& CurriculumStatus() const noexcept { return externalProgress_; }
 
 private:
     /** @brief Snapshot the committed metadata when opening or refreshing the native curriculum. */

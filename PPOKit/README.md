@@ -47,10 +47,12 @@ pas le disque : c'est l'utilisateur qui choisit le dossier.
 
 Dans un projet :
 
-- **Overview** : la boucle acteur-critique en un schéma (environnement,
-  observation, acteur, actions, critique, V(s), récompenses, GAE, update PPO,
-  curriculum). Survoler une boîte l'explique ; cliquer ouvre l'endroit où elle
-  se règle. Sur une fenêtre étroite, la barre horizontale donne accès à tout le schéma.
+- **Overview** : où en est le projet. Un seul bloc, « Last training » : la date et la
+  durée du dernier entraînement (« Open run » ouvre ses courbes), la courbe du reward moyen
+  par épisode, puis trois chiffres : **BEST** (la métrique qui le classe et son update),
+  **LATEST** (l'update d'où Train repart) et la dernière évaluation. Une ligne de
+  curriculum (étape, progression, seuil de passage) s'ajoute seulement si le projet a un
+  curriculum activé. Un projet jamais entraîné n'affiche rien.
 - **Network** : l'éditeur de blocs (zoom à la molette ou par les loupes, « Fit »,
   déplacement au bouton du milieu). Les DLL de `components/` apparaissent dans
   la palette ; « Add a DLL... » en copie une dans le projet.
