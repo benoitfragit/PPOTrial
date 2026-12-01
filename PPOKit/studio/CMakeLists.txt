@@ -3,7 +3,7 @@
 
 add_library(ppokit_studio_view STATIC curriculum_view.cpp file_dialogs.cpp graph_editor_view.cpp help_tooltip.cpp
     evaluation_view.cpp scenario_view.cpp settings_form.cpp launch_settings.cpp overview_view.cpp project_window.cpp start_view.cpp studio_app.cpp studio_icons.cpp studio_theme.cpp
-    training_dashboard_view.cpp train_settings_view.cpp)
+    training_dashboard_view.cpp train_settings_view.cpp view_layout.cpp)
 target_include_directories(ppokit_studio_view PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ppokit_studio_view PUBLIC PPOKit::Editor PPOKit::Live PPOKit::Artifacts PPOKit::Scaffold PPOKit::Network imgui imnodes implot)
 if (WIN32)
@@ -76,6 +76,10 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     add_executable(PPOKitStudioFormTests tests/settings_form_tests.cpp)
     target_link_libraries(PPOKitStudioFormTests PRIVATE ppokit_studio_view)
     add_test(NAME PPOKitStudioFormTests COMMAND PPOKitStudioFormTests)
+    # The parts shared by the views (header, section, setting, status line, sentence with blanks), headless.
+    add_executable(PPOKitStudioLayoutTests tests/view_layout_tests.cpp)
+    target_link_libraries(PPOKitStudioLayoutTests PRIVATE ppokit_studio_view)
+    add_test(NAME PPOKitStudioLayoutTests COMMAND PPOKitStudioLayoutTests)
 
     add_executable(PPOKitStudioCurriculumTests tests/curriculum_view_tests.cpp)
     target_link_libraries(PPOKitStudioCurriculumTests PRIVATE ppokit_studio_view)
