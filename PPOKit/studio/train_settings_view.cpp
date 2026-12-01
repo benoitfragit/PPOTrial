@@ -174,22 +174,35 @@ void TrainSettingsView::Draw()
     EndViewColumn();
 }
 
+std::string TrainSettingsView::HeaderNote() const
+{
+    if (!std::filesystem::exists(path_))
+    {
+        return "New file: Save creates it.";
+    }
+    if (document_.Dirty())
+    {
+        return "Unsaved changes";
+    }
+    return statusIsError_ ? std::string() : status_;
+}
+
+void TrainSettingsView::DrawHeaderState()
+{
+    if (statusIsError_)
+    {
+        StatusLine(editor::Health::Watch, status_.c_str());
+    }
+    if (!editingAllowed_)
+    {
+        MutedWrapped("Read-only while a process is running.");
+    }
+}
+
 void TrainSettingsView::DrawHeader()
 {
     bool const exists = std::filesystem::exists(path_);
-    std::string note;
-    if (!exists)
-    {
-        note = "New file: Save creates it.";
-    }
-    else if (document_.Dirty())
-    {
-        note = "Unsaved changes";
-    }
-    else if (!statusIsError_)
-    {
-        note = status_;
-    }
+    std::string const note = HeaderNote();
     std::string const file = path_.lexically_normal().string();
     std::string const saveHelp = "Write " + file + " (Ctrl+S). Only the parameters you set are written.";
     std::optional<std::size_t> const action = ViewHeader("Training",
@@ -210,14 +223,29 @@ void TrainSettingsView::DrawHeader()
     {
         Save();
     }
-    if (statusIsError_)
+    DrawHeaderState();
+}
+
+void TrainSettingsView::DrawCurriculumHeader()
+{
+    bool const exists = std::filesystem::exists(path_);
+    std::string const note = HeaderNote();
+    std::string const file = path_.lexically_normal().string();
+    std::string const saveHelp = "Write the stages to " + file + " (Ctrl+S).";
+    std::optional<std::size_t> const action = ViewHeader("Curriculum",
+        "Optional. Train on easy scenarios first and move on once the agent succeeds.",
+        {{"Revert", "Drop the unsaved changes and read the file again.", editingAllowed_ && document_.Dirty() && exists},
+            {"Save", saveHelp.c_str(), editingAllowed_ && document_.Dirty(), true}},
+        note.empty() ? nullptr : note.c_str());
+    if (action == std::optional<std::size_t>(0))
     {
-        StatusLine(editor::Health::Watch, status_.c_str());
+        Revert();
     }
-    if (!editingAllowed_)
+    else if (action == std::optional<std::size_t>(1))
     {
-        MutedWrapped("Read-only while a process is running.");
+        Save();
     }
+    DrawHeaderState();
 }
 
 void TrainSettingsView::DrawVerdict()
@@ -257,13 +285,14 @@ std::string TrainSettingsView::AdvancedSummary() const
 void TrainSettingsView::DrawCurriculum()
 {
     HandleShortcuts();
-    if (!editingAllowed_) ImGui::TextDisabled("Read-only while a process is running.");
-    ImGui::BeginDisabled(!editingAllowed_);
-    DrawToolbar(false);
-    ImGui::Separator();
-    if (document_.Task()) curriculum_.Draw();
-    else ImGui::TextDisabled("A valid task is required to edit curriculum stages.");
-    ImGui::EndDisabled();
+    if (BeginViewColumn("curriculum"))
+    {
+        DrawCurriculumHeader();
+        ImGui::BeginDisabled(!editingAllowed_);
+        curriculum_.Draw();
+        ImGui::EndDisabled();
+    }
+    EndViewColumn();
 }
 
 bool TrainSettingsView::Save()
@@ -329,75 +358,6 @@ void TrainSettingsView::HandleShortcuts()
     {
         Save();
     }
-}
-
-void TrainSettingsView::DrawToolbar(bool parameterActions)
-{
-    MutedWrapped(path_.lexically_normal().string().c_str());
-
-    ImGui::BeginDisabled(!document_.Dirty());
-    if (ImGui::Button("Save"))
-    {
-        Save();
-    }
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Write train.json (Ctrl+S). Only the parameters you set are written.");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!document_.Dirty() || !std::filesystem::exists(path_));
-    if (ImGui::Button("Revert"))
-    {
-        Revert();
-    }
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Drop the unsaved changes and reload the file");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!document_.CanUndo());
-    if (ImGui::Button("Undo"))
-    {
-        document_.Undo();
-    }
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Undo the last change (Ctrl+Z)");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!document_.CanRedo());
-    if (ImGui::Button("Redo"))
-    {
-        document_.Redo();
-    }
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Redo (Ctrl+Y)");
-    if (parameterActions)
-    {
-        ImGui::SameLine();
-        if (ImGui::Button("All defaults"))
-        {
-            document_.ResetAll();
-        }
-        ImGui::SetItemTooltip("Every parameter back to its default (can be undone)");
-    }
-
-    ImGui::SameLine();
-    DrawStatus();
-}
-
-void TrainSettingsView::DrawStatus()
-{
-    if (statusIsError_)
-    {
-        ImGui::TextColored(HealthColor(editor::Health::Watch), "%s", status_.c_str());
-        return;
-    }
-    if (!std::filesystem::exists(path_))
-    {
-        ImGui::TextColored(HealthColor(editor::Health::Watch), "New file: Save creates it.");
-        return;
-    }
-    if (document_.Dirty())
-    {
-        ImGui::TextColored(HealthColor(editor::Health::Watch), "Unsaved changes");
-        return;
-    }
-    ImGui::TextColored(HealthColor(editor::Health::Good), "%s", status_.empty() ? "Up to date" : status_.c_str());
 }
 
 void TrainSettingsView::DrawRow(PpoParameter parameter)

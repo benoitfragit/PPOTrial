@@ -43,8 +43,10 @@ public:
 
     /** @brief Draws the Training page (PPO and GAE parameters, probes, remarks) in the current ImGui window. */
     void Draw();
-    /** @brief Draws the curriculum editor of the same document, with the same save controls. */
+    /** @brief Draws the Curriculum page: the curriculum editor of the same document, with Revert and Save. */
     void DrawCurriculum();
+    /** @brief The curriculum editor of the page, for tests and for opening a stage. */
+    CurriculumView& Curriculum() noexcept { return curriculum_; }
     /** @brief Prevent edits, including keyboard shortcuts, while a process is active. */
     void SetEditingAllowed(bool allowed) noexcept { editingAllowed_ = allowed; }
 
@@ -67,13 +69,12 @@ private:
     void DrawVerdict();
     /** @brief The values of the advanced settings on one line ("lambda 0.95 · epochs 10"). */
     std::string AdvancedSummary() const;
-    /**
-     * @brief File path, Save, Revert, Undo, Redo and the state of the file.
-     * @param parameterActions True adds "All defaults", which only concerns the PPO parameters.
-     */
-    void DrawToolbar(bool parameterActions);
-    /** @brief New file, unsaved changes, saved, or the last error. */
-    void DrawStatus();
+    /** @brief Title, purpose, Revert and Save of the Curriculum page. */
+    void DrawCurriculumHeader();
+    /** @brief State of the file for a header: a new file, unsaved changes, or the last save. */
+    std::string HeaderNote() const;
+    /** @brief Under a header: the refusal of the last Save, and why the page is read-only. */
+    void DrawHeaderState();
     /** @brief One setting: its name and explanation, its value, then "default" or the default with Reset. */
     void DrawRow(core::PpoParameter parameter);
     /** @brief The value widget; true when the user changed the value. */

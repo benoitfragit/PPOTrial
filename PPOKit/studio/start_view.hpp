@@ -65,7 +65,7 @@ private:
     std::optional<StartChoice> choice_;
     std::string error_;
     bool creating_ = false;
-    /** @brief "Enable curriculum" of the project being created; off by default. */
+    /** @brief "Use a curriculum" of the project being created; off by default. */
     bool enableCurriculum_ = false;
     /** @brief Without a native folder picker, "Open project" shows a path field. */
     bool typingPath_ = false;

@@ -4,6 +4,11 @@
  */
 #include "curriculum_view.hpp"
 
+#include "studio_theme.hpp"
+#include "view_layout.hpp"
+
+#include "ppokit/editor/settings_layout.hpp"
+
 #include <imgui.h>
 #include <implot.h>
 
@@ -20,30 +25,30 @@ using editor::SamplerKind;
 using schema::ParameterType;
 using schema::ScenarioParameter;
 
-constexpr ImVec4 ValidText{0.45F, 0.85F, 0.45F, 1.F};
-constexpr ImVec4 ErrorText{1.F, 0.45F, 0.4F, 1.F};
-constexpr float StageListWidthInEms = 15.F;
 constexpr float PreviewPlotHeight = 150.F;
+/** @brief Width of the bar that locates a draw within the limits of its setting. */
+constexpr float LimitsBarInEms = 9.F;
 /** @brief A stage name: letters, digits and '_', as train.json requires. */
 constexpr std::size_t StageNameCapacity = 64;
 
 constexpr std::array<SamplerKind, 5> Kinds{SamplerKind::TaskDefault, SamplerKind::Fixed, SamplerKind::Uniform,
     SamplerKind::Normal, SamplerKind::Choice};
 
+/** @brief How a stage draws a setting, as the "Drawn as" column says it. */
 char const* KindName(SamplerKind kind) noexcept
 {
     switch (kind)
     {
     case SamplerKind::TaskDefault:
-        return "Task default";
+        return "default";
     case SamplerKind::Fixed:
-        return "Fixed";
+        return "fixed";
     case SamplerKind::Uniform:
-        return "Uniform";
+        return "between";
     case SamplerKind::Normal:
-        return "Normal";
+        return "around";
     case SamplerKind::Choice:
-        return "Choice";
+        return "one of";
     }
     return "";
 }
@@ -157,32 +162,96 @@ std::string FreshStageName(editor::EditableCurriculum const& curriculum)
     }
 }
 
+/** @brief Name of a scenario setting as shown: "start_distance" reads "Start distance". */
+std::string SettingName(ScenarioParameter const& parameter)
+{
+    return editor::FieldCaption(parameter.name);
+}
+
+/** @brief Lowest and highest value a stage may draw for a setting, whatever its rule. */
+std::pair<double, double> DrawnRange(ScenarioParameter const& parameter, editor::EditableSampler const& sampler)
+{
+    switch (sampler.kind)
+    {
+    case SamplerKind::TaskDefault:
+        return {*parameter.defaultValue, *parameter.defaultValue};
+    case SamplerKind::Fixed:
+        return {sampler.value, sampler.value};
+    case SamplerKind::Uniform:
+        return {sampler.low, sampler.high};
+    case SamplerKind::Normal:
+        // Nearly every draw is within two deviations of the mean.
+        return {sampler.mean - 2.0 * sampler.deviation, sampler.mean + 2.0 * sampler.deviation};
+    case SamplerKind::Choice:
+    {
+        if (sampler.choices.empty())
+        {
+            return {parameter.minimum, parameter.minimum};
+        }
+        auto const [lowest, highest] = std::minmax_element(sampler.choices.begin(), sampler.choices.end(),
+            [](schema::WeightedValue const& left, schema::WeightedValue const& right) { return left.value < right.value; });
+        return {lowest->value, highest->value};
+    }
+    }
+    return {parameter.minimum, parameter.maximum};
+}
+
+/** @brief The bar of the "Within its limits" column; nothing for a switch or a list of names. */
+void DrawLimits(ScenarioParameter const& parameter, editor::EditableSampler const& sampler)
+{
+    bool const numeric = parameter.type == ParameterType::Float || parameter.type == ParameterType::Int;
+    double const span = parameter.maximum - parameter.minimum;
+    if (!numeric || !(span > 0.0))
+    {
+        return;
+    }
+    std::pair<double, double> const range = DrawnRange(parameter, sampler);
+    // The bar sits on the line of the fields of its row.
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ImGui::GetStyle().FramePadding.y);
+    RangeBar(static_cast<float>((range.first - parameter.minimum) / span),
+        static_cast<float>((range.second - parameter.minimum) / span), ImGui::GetFontSize() * LimitsBarInEms);
+    ItemTooltip(Describe(parameter).c_str());
+}
+
+/** @brief Middle of the item just drawn. */
+ImVec2 ItemCenter()
+{
+    ImVec2 const minimum = ImGui::GetItemRectMin();
+    ImVec2 const maximum = ImGui::GetItemRectMax();
+    return ImVec2((minimum.x + maximum.x) * 0.5F, (minimum.y + maximum.y) * 0.5F);
+}
+
+/** @brief True when the next item of `width` still fits on the line of the last one. */
+bool FitsOnTheLine(float width)
+{
+    float const lineEnd = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    return ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= lineEnd;
+}
+
 } // namespace
 
 void CurriculumView::Draw()
 {
     if (!document_.Task())
     {
-        ImGui::TextDisabled("Open the studio with --task task.json to edit the curriculum.");
+        MutedWrapped("A valid task is required to edit curriculum stages: the scenario settings come from task.json.");
         return;
     }
+    DrawSwitch();
     if (!document_.Curriculum())
     {
-        DrawEmpty();
+        DrawExplanation();
         return;
     }
     DrawStatus();
     // Each section edits a fresh copy: an edit of one is never undone by a stale copy of another.
+    DrawStages();
+    selected_ = std::min(selected_, document_.Curriculum()->stages.size() - 1);
     DrawPromotion();
-    if (document_.Curriculum())
+    DrawStage();
+    if (document_.Curriculum() && previewShown_)
     {
-        ImGui::Separator();
-        DrawStageList();
         selected_ = std::min(selected_, document_.Curriculum()->stages.size() - 1);
-        ImGui::SameLine();
-        ImGui::BeginGroup();
-        DrawStage();
-        ImGui::EndGroup();
         DrawPreview();
     }
     activeLastFrame_ = ImGui::IsAnyItemActive();
@@ -194,25 +263,57 @@ bool CurriculumView::Continuing() const noexcept
     return activeLastFrame_ && ImGui::IsAnyItemActive();
 }
 
-void CurriculumView::DrawEmpty()
+void CurriculumView::SetUsed(bool used)
 {
-    ImGui::PushTextWrapPos(0.F);
-    ImGui::TextUnformatted("No curriculum: every episode uses the task.json defaults of the scenario parameters.");
-    ImGui::TextDisabled("A curriculum trains on easy scenarios first, then harder ones: each stage says how to "
-                        "draw the scenario parameters, and training moves to the next stage once the success "
-                        "rate over a window of episodes reaches a threshold.");
-    ImGui::PopTextWrapPos();
-    if (document_.Task()->scenario.empty())
+    if (used == document_.Curriculum().has_value())
     {
-        ImGui::TextDisabled("This task declares no scenario parameter (\"scenario\" in task.json): nothing to vary.");
         return;
     }
-    if (ImGui::Button("Create a curriculum"))
+    if (!used)
     {
-        editor::EditableCurriculum curriculum;
+        setAside_ = *document_.Curriculum();
+        document_.SetCurriculum(std::nullopt);
+        return;
+    }
+    editor::EditableCurriculum curriculum;
+    if (setAside_)
+    {
+        curriculum = *setAside_;
+    }
+    else
+    {
         curriculum.stages.push_back(editor::NewStage(*document_.Task(), "start"));
         selected_ = 0;
-        document_.SetCurriculum(std::move(curriculum));
+    }
+    document_.SetCurriculum(std::move(curriculum));
+}
+
+void CurriculumView::DrawSwitch()
+{
+    bool used = document_.Curriculum().has_value();
+    bool const nothingToVary = document_.Task()->scenario.empty();
+    ImGui::BeginDisabled(nothingToVary && !used);
+    if (ImGui::Checkbox("Use a curriculum", &used))
+    {
+        SetUsed(used);
+    }
+    hotspots_.use = ItemCenter();
+    ImGui::EndDisabled();
+    ItemTooltip("On: training goes through the stages below, from easy to hard.\n"
+                "Off: every episode uses the defaults of the scenario settings, and the stages leave the file "
+                "at the next Save (Ctrl+Z brings them back).");
+    ImGui::Spacing();
+}
+
+void CurriculumView::DrawExplanation()
+{
+    MutedWrapped("Without a curriculum, every episode uses the defaults of the scenario settings. A curriculum "
+                 "trains on easy scenarios first, then harder ones: each stage says how to draw the scenario "
+                 "settings, and training moves to the next stage once the success rate over a window of episodes "
+                 "reaches a threshold.");
+    if (document_.Task()->scenario.empty())
+    {
+        MutedWrapped("This task declares no scenario setting (\"scenario\" in task.json): there is nothing to vary.");
     }
 }
 
@@ -223,121 +324,98 @@ void CurriculumView::DrawStatus()
         checkedText_ = document_.Text();
         problem_ = document_.CurriculumProblem();
     }
-    ImGui::PushTextWrapPos(0.F);
-    if (problem_.empty())
+    if (!problem_.empty())
     {
-        ImGui::TextColored(ValidText, "Valid: training reads %zu stage(s).", document_.Curriculum()->stages.size());
+        StatusLine(editor::Health::Watch, "Training would refuse this curriculum.", problem_.c_str());
+        ImGui::Spacing();
     }
-    else
+}
+
+void CurriculumView::DrawStages()
+{
+    editor::EditableCurriculum curriculum = *document_.Curriculum();
+    ImGuiStyle const& style = ImGui::GetStyle();
+    char const* const arrow = "\xE2\x86\x92";
+    float const arrowWidth = ImGui::CalcTextSize(arrow).x;
+    for (std::size_t stage = 0; stage < curriculum.stages.size(); ++stage)
     {
-        ImGui::TextColored(ErrorText, "Training would refuse this curriculum: %s", problem_.c_str());
+        std::string const label = std::to_string(stage + 1) + "  " + curriculum.stages[stage].name + "###stage-"
+            + std::to_string(stage);
+        float const width = ImGui::CalcTextSize(label.c_str(), nullptr, true).x + style.FramePadding.x * 2.F;
+        if (stage > 0)
+        {
+            // The arrow stays with the stage it leads to: both go to the next line together.
+            if (FitsOnTheLine(arrowWidth + style.ItemSpacing.x + width))
+            {
+                ImGui::SameLine();
+            }
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(FaintText, "%s", arrow);
+            ImGui::SameLine();
+        }
+        if (ToggleChip(label.c_str(), stage == selected_, nullptr))
+        {
+            selected_ = stage;
+        }
+        if (stage == 0)
+        {
+            hotspots_.firstStage = ItemCenter();
+        }
     }
-    ImGui::PopTextWrapPos();
+    char const* const add = "+ Add stage";
+    if (FitsOnTheLine(ImGui::CalcTextSize(add).x + style.FramePadding.x * 2.F))
+    {
+        ImGui::SameLine();
+    }
+    if (ImGui::Button(add))
+    {
+        curriculum.stages.push_back(editor::NewStage(*document_.Task(), FreshStageName(curriculum)));
+        selected_ = curriculum.stages.size() - 1;
+        Commit(curriculum);
+    }
+    hotspots_.addStage = ItemCenter();
+    ItemTooltip("A new last stage, with every scenario setting at its default. "
+                "\"Duplicate stage\" starts from the selected stage instead.");
+    ImGui::Spacing();
 }
 
 void CurriculumView::DrawPromotion()
 {
     editor::EditableCurriculum curriculum = *document_.Curriculum();
     bool changed = false;
+    FillInSentence sentence;
+    sentence.Text("Move to the next stage when success reaches");
+    double promote = curriculum.promoteAt * 100.0;
+    if (sentence.Number("##promote-at", promote, "%.0f", 3.5F))
+    {
+        curriculum.promoteAt = std::clamp(promote, 0.0, 100.0) / 100.0;
+        changed = true;
+    }
+    ItemTooltip("Success rate over a full window that moves training to the next stage. 70 to 90 % is "
+                "usual; too low and harder stages come before the policy is ready.");
+    sentence.Text("% over the last");
     int window = static_cast<int>(curriculum.window);
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.F);
-    if (ImGui::InputInt("Window (episodes)", &window, 10, 100))
+    if (sentence.Whole("##window", window, 4.5F))
     {
         curriculum.window = static_cast<std::size_t>(std::max(window, 1));
         changed = true;
     }
-    ImGui::SetItemTooltip("Episodes of the current stage over which the success rate is measured. Larger windows "
-                          "promote later but more surely. A stage can set its own.");
-    ImGui::SameLine();
-    float promote = static_cast<float>(curriculum.promoteAt * 100.0);
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.F);
-    if (ImGui::SliderFloat("Promote at", &promote, 0.F, 100.F, "%.0f %% success", ImGuiSliderFlags_AlwaysClamp))
+    ItemTooltip("Episodes of the current stage over which the success rate is measured. Larger windows "
+                "promote later but more surely. A stage can set its own.");
+    sentence.Text("episodes. Keep");
+    double rehearse = curriculum.rehearse * 100.0;
+    if (sentence.Number("##rehearse", rehearse, "%.0f", 3.5F))
     {
-        curriculum.promoteAt = static_cast<double>(promote) / 100.0;
+        curriculum.rehearse = std::clamp(rehearse, 0.0, 50.0) / 100.0;
         changed = true;
     }
-    ImGui::SetItemTooltip("Success rate over a full window that moves training to the next stage. 70 to 90 %% is "
-                          "usual; too low and harder stages come before the policy is ready.");
-    ImGui::SameLine();
-    float rehearse = static_cast<float>(curriculum.rehearse * 100.0);
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.F);
-    if (ImGui::SliderFloat("Rehearse", &rehearse, 0.F, 50.F, "%.0f %% of episodes", ImGuiSliderFlags_AlwaysClamp))
-    {
-        curriculum.rehearse = static_cast<double>(rehearse) / 100.0;
-        changed = true;
-    }
-    ImGui::SetItemTooltip("Share of episodes that replay an earlier stage, so that the policy does not forget it. "
-                          "They never count for promotion. 5 to 20 %% is usual.");
-    ImGui::SameLine();
-    if (ImGui::Button("Remove the curriculum"))
-    {
-        document_.SetCurriculum(std::nullopt);
-        return;
-    }
-    ImGui::SetItemTooltip("Every episode will use the task.json defaults again (Undo brings it back).");
+    ItemTooltip("Share of episodes that replay an earlier stage, so that the policy does not forget it. "
+                "They never count for promotion. 5 to 20 % is usual.");
+    sentence.Text("% of episodes from earlier stages so they are not forgotten.");
     if (changed)
     {
         document_.SetCurriculum(std::move(curriculum), Continuing());
     }
-}
-
-void CurriculumView::DrawStageList()
-{
-    editor::EditableCurriculum curriculum = *document_.Curriculum();
-    ImGui::BeginChild("##stages", ImVec2(ImGui::GetFontSize() * StageListWidthInEms, 0.F),
-        ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
-    ImGui::TextDisabled("Stages, easiest first");
-    for (std::size_t stage = 0; stage < curriculum.stages.size(); ++stage)
-    {
-        std::string const label = std::to_string(stage + 1) + ". " + curriculum.stages[stage].name;
-        if (ImGui::Selectable(label.c_str(), stage == selected_))
-        {
-            selected_ = stage;
-        }
-    }
-    ImGui::Spacing();
-    bool const any = !curriculum.stages.empty();
-    if (ImGui::SmallButton("Add"))
-    {
-        // A copy of the selected stage: the next stage is usually a harder variant of it.
-        editor::EditableStage stage = any ? curriculum.stages[selected_] : editor::NewStage(*document_.Task(), "");
-        stage.name = FreshStageName(curriculum);
-        std::size_t const position = any ? selected_ + 1 : 0;
-        curriculum.stages.insert(curriculum.stages.begin() + static_cast<std::ptrdiff_t>(position), std::move(stage));
-        selected_ = position;
-        Commit(curriculum);
-    }
-    ImGui::SetItemTooltip("A copy of the selected stage, right after it");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(curriculum.stages.size() <= 1);
-    if (ImGui::SmallButton("Remove"))
-    {
-        curriculum.stages.erase(curriculum.stages.begin() + static_cast<std::ptrdiff_t>(selected_));
-        selected_ = std::min(selected_, curriculum.stages.size() - 1);
-        Commit(curriculum);
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(selected_ == 0);
-    if (ImGui::SmallButton("Up"))
-    {
-        std::swap(curriculum.stages[selected_], curriculum.stages[selected_ - 1]);
-        --selected_;
-        Commit(curriculum);
-    }
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Train this stage earlier");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(selected_ + 1 >= curriculum.stages.size());
-    if (ImGui::SmallButton("Down"))
-    {
-        std::swap(curriculum.stages[selected_], curriculum.stages[selected_ + 1]);
-        ++selected_;
-        Commit(curriculum);
-    }
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Train this stage later");
-    ImGui::EndChild();
 }
 
 void CurriculumView::DrawStage()
@@ -345,70 +423,54 @@ void CurriculumView::DrawStage()
     editor::EditableCurriculum curriculum = *document_.Curriculum();
     editor::EditableStage& edited = curriculum.stages[selected_];
     bool changed = false;
+    std::string const title = "Stage " + std::to_string(selected_ + 1) + " \xC2\xB7 " + edited.name;
+    SectionHeader(title.c_str(), allShown_ ? "every scenario setting" : "what changes in this stage");
 
     std::array<char, StageNameCapacity> name{};
     std::snprintf(name.data(), name.size(), "%s", edited.name.c_str());
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(MutedText, "Name");
+    ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.F);
-    if (ImGui::InputText("Name", name.data(), name.size()))
+    if (ImGui::InputText("##stage-name", name.data(), name.size()))
     {
         edited.name = name.data();
         changed = true;
     }
-    ImGui::SetItemTooltip("Letters, digits and _ (it names the stage in logs and checkpoints).");
-
-    bool ownWindow = edited.window.has_value();
-    if (ImGui::Checkbox("Own window", &ownWindow))
-    {
-        edited.window = ownWindow ? std::optional<std::size_t>(curriculum.window) : std::nullopt;
-        changed = true;
-    }
-    ImGui::SetItemTooltip("This stage measures its success over its own number of episodes");
-    if (edited.window)
-    {
-        ImGui::SameLine();
-        int window = static_cast<int>(*edited.window);
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.F);
-        if (ImGui::InputInt("episodes##stage-window", &window, 10, 100))
-        {
-            edited.window = static_cast<std::size_t>(std::max(window, 1));
-            changed = true;
-        }
-    }
-    ImGui::SameLine();
-    bool ownRate = edited.promoteAt.has_value();
-    if (ImGui::Checkbox("Own threshold", &ownRate))
-    {
-        edited.promoteAt = ownRate ? std::optional<double>(curriculum.promoteAt) : std::nullopt;
-        changed = true;
-    }
-    ImGui::SetItemTooltip("This stage promotes at its own success rate");
-    if (edited.promoteAt)
-    {
-        ImGui::SameLine();
-        float rate = static_cast<float>(*edited.promoteAt * 100.0);
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.F);
-        if (ImGui::SliderFloat("##stage-rate", &rate, 0.F, 100.F, "%.0f %%", ImGuiSliderFlags_AlwaysClamp))
-        {
-            edited.promoteAt = static_cast<double>(rate) / 100.0;
-            changed = true;
-        }
-    }
+    ItemTooltip("Letters, digits and _ (it names the stage in logs and checkpoints).");
+    changed = DrawOwnRule(edited, curriculum) || changed;
 
     schema::TaskSchema const& task = *document_.Task();
-    if (ImGui::BeginTable("##parameters", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
+    std::size_t kept = 0;
+    for (editor::EditableSampler const& sampler : edited.samplers)
     {
-        ImGui::TableSetupColumn("Parameter");
-        ImGui::TableSetupColumn("Rule");
-        ImGui::TableSetupColumn("Values");
+        kept += sampler.kind == SamplerKind::TaskDefault ? 1U : 0U;
+    }
+    bool const anyRow = allShown_ || kept < task.scenario.size();
+    if (anyRow && ImGui::BeginTable("##settings", 4, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerH))
+    {
+        ImGui::TableSetupColumn("Scenario setting", ImGuiTableColumnFlags_WidthStretch, 3.F);
+        ImGui::TableSetupColumn("Drawn as", ImGuiTableColumnFlags_WidthStretch, 2.F);
+        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 5.F);
+        ImGui::TableSetupColumn("Within its limits", ImGuiTableColumnFlags_WidthStretch, 2.5F);
+        ImGui::PushStyleColor(ImGuiCol_Text, MutedText);
         ImGui::TableHeadersRow();
+        ImGui::PopStyleColor();
         for (std::size_t index = 0; index < task.scenario.size(); ++index)
         {
+            if (!allShown_ && edited.samplers[index].kind == SamplerKind::TaskDefault)
+            {
+                continue;
+            }
             ImGui::PushID(static_cast<int>(index));
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(task.scenario[index].name.c_str());
-            ImGui::SetItemTooltip("%s", Describe(task.scenario[index]).c_str());
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(SettingName(task.scenario[index]).c_str());
+            ItemTooltip((task.scenario[index].name + ": " + Describe(task.scenario[index])).c_str());
             changed = DrawSampler(task.scenario[index], edited.samplers[index]) || changed;
+            ImGui::TableNextColumn();
+            DrawLimits(task.scenario[index], edited.samplers[index]);
             ImGui::PopID();
         }
         ImGui::EndTable();
@@ -417,13 +479,155 @@ void CurriculumView::DrawStage()
     {
         document_.SetCurriculum(std::move(curriculum), Continuing());
     }
+    DrawOthers(kept);
+    DrawStageActions();
+}
+
+bool CurriculumView::DrawOwnRule(editor::EditableStage& stage, editor::EditableCurriculum const& curriculum)
+{
+    bool changed = false;
+    bool ownWindow = stage.window.has_value();
+    if (ImGui::Checkbox("Own window", &ownWindow))
+    {
+        stage.window = ownWindow ? std::optional<std::size_t>(curriculum.window) : std::nullopt;
+        changed = true;
+    }
+    ItemTooltip("This stage measures its success over its own number of episodes");
+    if (stage.window)
+    {
+        ImGui::SameLine();
+        int window = static_cast<int>(*stage.window);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4.5F);
+        PushMonoFont();
+        if (ImGui::InputInt("##stage-window", &window, 0, 0))
+        {
+            stage.window = static_cast<std::size_t>(std::max(window, 1));
+            changed = true;
+        }
+        PopMonoFont();
+        SettingUnit("episodes");
+    }
+    ImGui::SameLine(0.F, ImGui::GetFontSize() * 1.5F);
+    bool ownRate = stage.promoteAt.has_value();
+    if (ImGui::Checkbox("Own threshold", &ownRate))
+    {
+        stage.promoteAt = ownRate ? std::optional<double>(curriculum.promoteAt) : std::nullopt;
+        changed = true;
+    }
+    ItemTooltip("This stage promotes at its own success rate");
+    if (stage.promoteAt)
+    {
+        ImGui::SameLine();
+        double rate = *stage.promoteAt * 100.0;
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 3.5F);
+        PushMonoFont();
+        if (ImGui::InputDouble("##stage-rate", &rate, 0.0, 0.0, "%.0f"))
+        {
+            stage.promoteAt = std::clamp(rate, 0.0, 100.0) / 100.0;
+            changed = true;
+        }
+        PopMonoFont();
+        SettingUnit("% success");
+    }
+    ImGui::Spacing();
+    return changed;
+}
+
+void CurriculumView::DrawOthers(std::size_t kept)
+{
+    std::size_t const settings = document_.Task()->scenario.size();
+    if (allShown_)
+    {
+        if (ImGui::TextLink("Show only what changes"))
+        {
+            allShown_ = false;
+        }
+        return;
+    }
+    if (kept == 0)
+    {
+        return;
+    }
+    std::string sentence = kept == settings && settings > 1 ? "The " + std::to_string(kept) + " scenario settings keep"
+        : std::to_string(kept) + (kept == 1 ? " other setting keeps" : " other settings keep");
+    if (kept == settings && settings == 1)
+    {
+        sentence = "The scenario setting keeps";
+    }
+    sentence += kept == 1 ? " its default value." : " their default value.";
+    ImGui::TextColored(MutedText, "%s", sentence.c_str());
+    ItemTooltip("Not written in the stage: the default of task.json applies.");
+    ImGui::SameLine();
+    if (ImGui::TextLink("Show all"))
+    {
+        allShown_ = true;
+    }
+    hotspots_.showAll = ItemCenter();
+}
+
+void CurriculumView::DrawStageActions()
+{
+    editor::EditableCurriculum curriculum = *document_.Curriculum();
+    ImGui::Spacing();
+    if (ImGui::Button(previewShown_ ? "Hide the preview" : "Preview 2 000 scenarios"))
+    {
+        previewShown_ = !previewShown_;
+    }
+    ItemTooltip("Scenarios drawn from this stage by the curriculum engine itself, as histograms.");
+    ImGui::SameLine();
+    if (ImGui::Button("Duplicate stage"))
+    {
+        // The next stage is usually a harder variant of this one.
+        editor::EditableStage copy = curriculum.stages[selected_];
+        copy.name = FreshStageName(curriculum);
+        curriculum.stages.insert(curriculum.stages.begin() + static_cast<std::ptrdiff_t>(selected_ + 1), std::move(copy));
+        ++selected_;
+        Commit(curriculum);
+        return;
+    }
+    ItemTooltip("A copy of this stage, right after it");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(selected_ == 0);
+    if (ImGui::Button("Move earlier"))
+    {
+        std::swap(curriculum.stages[selected_], curriculum.stages[selected_ - 1]);
+        --selected_;
+        Commit(curriculum);
+        ImGui::EndDisabled();
+        return;
+    }
+    ImGui::EndDisabled();
+    ItemTooltip("Train this stage earlier");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(selected_ + 1 >= curriculum.stages.size());
+    if (ImGui::Button("Move later"))
+    {
+        std::swap(curriculum.stages[selected_], curriculum.stages[selected_ + 1]);
+        ++selected_;
+        Commit(curriculum);
+        ImGui::EndDisabled();
+        return;
+    }
+    ImGui::EndDisabled();
+    ItemTooltip("Train this stage later");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(curriculum.stages.size() <= 1);
+    if (ImGui::Button("Remove"))
+    {
+        curriculum.stages.erase(curriculum.stages.begin() + static_cast<std::ptrdiff_t>(selected_));
+        selected_ = std::min(selected_, curriculum.stages.size() - 1);
+        Commit(curriculum);
+    }
+    hotspots_.remove = ItemCenter();
+    ImGui::EndDisabled();
+    ItemTooltip("Remove this stage (Ctrl+Z brings it back). A curriculum keeps at least one stage.");
 }
 
 bool CurriculumView::DrawSampler(ScenarioParameter const& parameter, editor::EditableSampler& sampler)
 {
     bool changed = false;
     ImGui::TableNextColumn();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.F);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.F);
     if (ImGui::BeginCombo("##rule", KindName(sampler.kind)))
     {
         for (SamplerKind const kind : Kinds)
@@ -444,11 +648,11 @@ bool CurriculumView::DrawSampler(ScenarioParameter const& parameter, editor::Edi
                 sampler.kind = kind;
                 changed = true;
             }
-            ImGui::SetItemTooltip("%s", KindHelp(kind));
+            ItemTooltip(KindHelp(kind));
         }
         ImGui::EndCombo();
     }
-    ImGui::SetItemTooltip("%s", KindHelp(sampler.kind));
+    ItemTooltip(KindHelp(sampler.kind));
 
     ImGui::TableNextColumn();
     switch (sampler.kind)
@@ -467,20 +671,24 @@ bool CurriculumView::DrawSampler(ScenarioParameter const& parameter, editor::Edi
     case SamplerKind::Uniform:
         changed = ValueWidget("##low", parameter, sampler.low) || changed;
         ImGui::SameLine();
-        ImGui::TextUnformatted("to");
+        ImGui::TextColored(MutedText, "and");
         ImGui::SameLine();
         changed = ValueWidget("##high", parameter, sampler.high) || changed;
         break;
     case SamplerKind::Normal:
     {
-        changed = ValueWidget("mean", parameter, sampler.mean) || changed;
+        changed = ValueWidget("##mean", parameter, sampler.mean) || changed;
+        ItemTooltip("Mean of the draws");
+        ImGui::SameLine();
+        ImGui::TextColored(MutedText, "\xC2\xB1");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.F);
         double const zero = 0.0;
         float const speed = static_cast<float>(std::max(parameter.maximum - parameter.minimum, 1e-6) / 500.0);
-        changed = ImGui::DragScalar("spread", ImGuiDataType_Double, &sampler.deviation, speed, &zero, nullptr, "%.4g",
+        changed = ImGui::DragScalar("##spread", ImGuiDataType_Double, &sampler.deviation, speed, &zero, nullptr, "%.4g",
                       ImGuiSliderFlags_AlwaysClamp)
             || changed;
+        ItemTooltip("Spread of the draws around the mean (standard deviation)");
         break;
     }
     case SamplerKind::Choice:
@@ -491,9 +699,11 @@ bool CurriculumView::DrawSampler(ScenarioParameter const& parameter, editor::Edi
             ImGui::PushID(static_cast<int>(choice));
             changed = ValueWidget("##choice", parameter, sampler.choices[choice].value) || changed;
             ImGui::SameLine();
+            ImGui::TextColored(MutedText, "weight");
+            ImGui::SameLine();
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4.F);
             double const zero = 0.0;
-            changed = ImGui::DragScalar("weight", ImGuiDataType_Double, &sampler.choices[choice].weight, 0.05F, &zero,
+            changed = ImGui::DragScalar("##weight", ImGuiDataType_Double, &sampler.choices[choice].weight, 0.05F, &zero,
                           nullptr, "%.3g", ImGuiSliderFlags_AlwaysClamp)
                 || changed;
             ImGui::SameLine();
@@ -501,7 +711,7 @@ bool CurriculumView::DrawSampler(ScenarioParameter const& parameter, editor::Edi
             {
                 removed = choice;
             }
-            ImGui::SetItemTooltip("Remove this value");
+            ItemTooltip("Remove this value");
             ImGui::PopID();
         }
         if (removed < sampler.choices.size())
@@ -532,10 +742,7 @@ void CurriculumView::DrawPreview()
         previewStage_ = selected_;
         preview_ = editor::PreviewStage(previewText_, *document_.Task(), selected_);
     }
-    if (!ImGui::CollapsingHeader("Preview: 2000 scenarios drawn from this stage", ImGuiTreeNodeFlags_DefaultOpen))
-    {
-        return;
-    }
+    SectionHeader("Preview", "2 000 scenarios drawn from this stage");
     if (!ImGui::BeginTable("##preview", 3))
     {
         return;

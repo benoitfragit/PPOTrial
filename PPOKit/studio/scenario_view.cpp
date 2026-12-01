@@ -378,30 +378,6 @@ void ScenarioView::RevertExternal()
     Reload();
 }
 
-void ScenarioView::DrawEditStatus()
-{
-    if (!provider_)
-    {
-        MutedWrapped("Read-only: this provider exposes no validated scenario editing interface. "
-            "The values below are the configured source, not editable controls.");
-        if (!providerError_.empty()) ImGui::TextWrapped("%s", providerError_.c_str());
-        return;
-    }
-    if (!editingAllowed_) MutedWrapped("Read-only while a process is running.");
-    else MutedWrapped("Edit existing numeric/boolean settings. Save validates them with the environment. "
-        "Changes apply at the next launch and may affect learned behaviour.");
-    if (dirty_)
-    {
-        ImGui::TextUnformatted("Unsaved scenario changes");
-        ImGui::BeginDisabled(!editingAllowed_);
-        if (ImGui::Button("Validate and save scenario")) SaveScenario();
-        ImGui::SameLine();
-        if (ImGui::Button("Discard scenario changes")) Revert();
-        ImGui::EndDisabled();
-    }
-    if (!status_.empty()) ImGui::TextWrapped("%s", status_.c_str());
-}
-
 void ScenarioView::Reload()
 {
     if (auto const file = project_.SettingsFile())
@@ -658,78 +634,149 @@ void ScenarioView::DrawWholeScenario(std::filesystem::path const& path)
     DrawSettingsForm(scenario_, Json::json_pointer{}, nullptr);
 }
 
-void ScenarioView::DrawCurriculumTitle()
+bool ScenarioView::CurriculumEditable() const noexcept
 {
-    Heading("Curriculum", "The stages training goes through, from easy to hard, and where it stands.");
+    if (!project_.externalCurriculum.empty())
+    {
+        // The gate schedule the Studio knows: its first threshold tells whether the file is one.
+        return CanEditExternal("/gates/0/thresholdPercent");
+    }
+    return !project_.curriculumPointer.empty() && Editable();
+}
+
+void ScenarioView::DrawCurriculumHeader()
+{
+    char const* const title = "Curriculum";
+    char const* const purpose = "Optional. Train on easy scenarios first and move on once the agent succeeds.";
+    bool const external = !project_.externalCurriculum.empty();
+    bool const changed = external ? externalDirty_ : dirty_;
+    if (!changed && !CurriculumEditable())
+    {
+        // Nothing can be changed here: the header offers no action.
+        ViewHeader(title, purpose);
+        return;
+    }
+    std::optional<std::size_t> const action = ViewHeader(title, purpose,
+        {{"Revert", "Drop the unsaved changes and read the file again.", editingAllowed_ && changed},
+            {"Save", external ? "Write the curriculum file." : "The environment checks the scenario, then it is written.",
+                editingAllowed_ && changed, true}},
+        changed ? "Unsaved changes" : nullptr);
+    if (action == std::optional<std::size_t>(0))
+    {
+        if (external) RevertExternal();
+        else Revert();
+    }
+    else if (action == std::optional<std::size_t>(1))
+    {
+        if (external) SaveExternal();
+        else SaveScenario();
+    }
 }
 
 void ScenarioView::DrawCurriculumProgress() const
 {
-    ImGui::SeparatorText("Progress");
     if (!externalProgressError_.empty())
     {
-        ImGui::TextWrapped("%s", externalProgressError_.c_str());
+        StatusLine(editor::Health::Watch, "The progress of the curriculum cannot be read.", externalProgressError_.c_str());
         return;
     }
     if (externalProgress_.is_null())
     {
-        MutedWrapped("No progress has been published yet: training starts at the first stage.");
+        StatusLine(editor::Health::Unknown, "No progress has been published yet: training starts at the first stage.");
         return;
     }
     auto const progress = editor::ReadCurriculumProgress(externalProgress_);
     if (!progress)
     {
-        MutedWrapped("The progress file is not a curriculum status this Studio knows. It is shown as written below.");
+        StatusLine(editor::Health::Unknown, "The progress file is not a curriculum status this Studio knows.",
+            "It is shown as written under \"Show the progress file\".");
         return;
     }
-    ImGui::TextColored(PrimaryAccent, "%s", progress->position.c_str());
-    if (!progress->rule.empty()) ImGui::TextWrapped("%s", progress->rule.c_str());
+    StatusLine(editor::Health::Good, progress->position.c_str(), progress->rule.c_str());
     if (!progress->window.empty()) ImGui::TextWrapped("%s", progress->window.c_str());
     if (!progress->reason.empty()) MutedWrapped(("Last decision: " + progress->reason).c_str());
+}
+
+void ScenarioView::DrawCurriculumSaveStatus() const
+{
+    if (!status_.empty())
+    {
+        StatusLine(statusIsError_ ? editor::Health::Watch : editor::Health::Good, status_.c_str());
+    }
 }
 
 void ScenarioView::DrawCommonCurriculum()
 {
     auto const source = project_.root / project_.externalCurriculum;
     if (!project_.externalCurriculumProgress.empty()) DrawCurriculumProgress();
-    ImGui::SeparatorText("Configured curriculum");
-    if (ImGui::Button("Refresh curriculum")) Reload();
-    ImGui::SameLine();
-    if (ImGui::Button("Copy curriculum path"))
-        ImGui::SetClipboardText(source.lexically_normal().string().c_str());
-    MutedWrapped("Studio, CLI and CI execute this schedule through ppokit-run. Progress belongs to the "
-        "same published generation as learner and environment state; a changed plan is refused on resume.");
+    DrawCurriculumSaveStatus();
+    SectionHeader("Stages", source.filename().string().c_str());
     if (!externalCurriculumError_.empty())
     {
-        DrawSource(source, externalCurriculum_, externalCurriculumError_);
+        StatusLine(editor::Health::Watch, "The curriculum file cannot be read.", externalCurriculumError_.c_str());
+    }
+    else
+    {
+        if (!editingAllowed_) MutedWrapped("Read-only while a process is running.");
+        else if (CurriculumEditable())
+            MutedWrapped("Thresholds, durations, zone and advance options, and the rehearsal period can be changed here. "
+                "Gate order and team sizes follow the project contract.");
+        else MutedWrapped("The stages are read-only here: edit the file to change them.");
+        CurriculumAccess access(*this);
+        auto const progress = editor::ReadCurriculumProgress(externalProgress_);
+        // The stage being validated is marked in the table of stages.
+        DrawSettingsForm(externalCurriculum_, Json::json_pointer{}, &access,
+            progress && !progress->completed ? progress->stage : std::string());
+    }
+    SectionHeader("File");
+    MutedWrapped("Studio, CLI and CI execute this schedule through ppokit-run. Progress belongs to the "
+        "same published generation as learner and environment state; a changed plan is refused on resume.");
+    DrawPath(source);
+    if (ImGui::TextLink("Copy the path")) ImGui::SetClipboardText(source.lexically_normal().string().c_str());
+    ImGui::SameLine();
+    if (ImGui::TextLink("Read the file again")) Reload();
+    if (externalProgress_.is_null())
+    {
         return;
     }
-    DrawPath(source);
-    if (!editingAllowed_) MutedWrapped("Read-only while a process is running.");
-    else if (CanEditExternal("/gates/0/thresholdPercent"))
-        MutedWrapped("Thresholds, durations, zone and advance options, and the rehearsal period can be changed here. "
-            "Gate order and team sizes follow the project contract.");
-    else MutedWrapped("The stages are read-only here: edit the file to change them.");
-    CurriculumAccess access(*this);
-    auto const progress = editor::ReadCurriculumProgress(externalProgress_);
-    // The stage being validated is marked in the table of stages.
-    DrawSettingsForm(externalCurriculum_, Json::json_pointer{}, &access,
-        progress && !progress->completed ? progress->stage : std::string());
-    if (externalDirty_)
+    ImGui::SameLine();
+    if (ImGui::TextLink(progressFileShown_ ? "Hide the progress file###progress-file" : "Show the progress file###progress-file"))
     {
-        ImGui::TextUnformatted("Unsaved curriculum changes");
-        ImGui::BeginDisabled(!editingAllowed_);
-        if (ImGui::Button("Save curriculum")) SaveExternal();
-        ImGui::SameLine();
-        if (ImGui::Button("Discard curriculum changes")) RevertExternal();
-        ImGui::EndDisabled();
+        progressFileShown_ = !progressFileShown_;
     }
-    if (!status_.empty()) ImGui::TextWrapped("%s", status_.c_str());
-    if (!externalProgress_.is_null() && ImGui::TreeNode("Progress file"))
+    if (progressFileShown_)
     {
+        ImGui::PushID("progress-file");
         DrawSource(project_.root / project_.externalCurriculumProgress, externalProgress_, externalProgressError_);
-        ImGui::TreePop();
+        ImGui::PopID();
     }
+}
+
+void ScenarioView::DrawNativeCurriculum()
+{
+    auto const file = *project_.SettingsFile();
+    DrawCurriculumSaveStatus();
+    // The curriculum is a section of the scenario file: say which one.
+    SectionHeader("Stages and rules", (file.filename().string() + "  " + project_.curriculumPointer).c_str());
+    if (!curriculumError_.empty())
+    {
+        StatusLine(editor::Health::Watch, "The curriculum of the scenario cannot be read.", curriculumError_.c_str());
+    }
+    else
+    {
+        if (!provider_)
+            MutedWrapped("Read-only: this environment exposes no validated editing of its scenario.");
+        else if (!editingAllowed_) MutedWrapped("Read-only while a process is running.");
+        else MutedWrapped("Save has the environment check the values. Changes apply at the next launch and may "
+            "affect learned behaviour.");
+        auto const pointer = Json::json_pointer(project_.curriculumPointer);
+        ScenarioAccess access(*this);
+        DrawSettingsForm(scenario_.at(pointer), pointer, provider_ ? &access : nullptr);
+    }
+    DrawPublishedState();
+    ImGui::Spacing();
+    DrawPath(file);
+    if (ImGui::TextLink("Read the files again")) Reload();
 }
 
 void ScenarioView::DrawCurriculum()
@@ -737,46 +784,29 @@ void ScenarioView::DrawCurriculum()
     if (!project_.externalCurriculum.empty())
     {
         DrawCommonCurriculum();
-        return;
     }
-    if (project_.curriculumPointer.empty())
+    else if (!project_.curriculumPointer.empty())
     {
-        MutedWrapped("The project does not declare a native curriculum source.");
-        return;
+        DrawNativeCurriculum();
     }
-    DrawPublishedState();
-    ImGui::SeparatorText("Configured curriculum");
-    if (ImGui::Button("Refresh curriculum")) Reload();
-    DrawEditStatus();
-    auto const file = *project_.SettingsFile();
-    if (!curriculumError_.empty())
-    {
-        DrawSource(file, nullptr, curriculumError_);
-        return;
-    }
-    // The curriculum is a section of the scenario file: say which one.
-    MutedWrapped((file.lexically_normal().string() + "  " + project_.curriculumPointer).c_str());
-    auto const pointer = Json::json_pointer(project_.curriculumPointer);
-    ScenarioAccess access(*this);
-    DrawSettingsForm(scenario_.at(pointer), pointer, provider_ ? &access : nullptr);
 }
 
 void ScenarioView::DrawPublishedState() const
 {
-    ImGui::SeparatorText("Last published training state");
     auto const file = project_.Checkpoints() / "generation.json";
+    std::string const subtitle = stateUpdate_ ? "checkpoint update " + std::to_string(*stateUpdate_) : std::string();
+    SectionHeader("Last published training state", subtitle.empty() ? nullptr : subtitle.c_str());
     if (!stateError_.empty())
     {
-        DrawSource(file, nullptr, stateError_);
+        StatusLine(editor::Health::Watch, "The published state cannot be read.", stateError_.c_str());
+        DrawPath(file);
         return;
     }
     if (!stateUpdate_)
     {
-        MutedWrapped("This project has no PPOKit generation manifest.");
+        MutedWrapped("Nothing has been published yet: this project has no PPOKit generation manifest.");
         return;
     }
-    ImGui::Text("Checkpoint update %s", std::to_string(*stateUpdate_).c_str());
-    DrawPath(file);
     if (publishedState_.is_null()) MutedWrapped("The environment supplied no state.");
     else
     {
@@ -784,6 +814,7 @@ void ScenarioView::DrawPublishedState() const
         DrawSettingsForm(publishedState_, Json::json_pointer{}, nullptr);
         ImGui::PopID();
     }
+    DrawPath(file);
 }
 
 void ScenarioView::DrawLearnerSettings() const

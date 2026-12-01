@@ -196,7 +196,7 @@ void StartView::DrawCreate(float width)
             }
         }
     }
-    ImGui::Checkbox("Enable curriculum", &enableCurriculum_);
+    ImGui::Checkbox("Use a curriculum", &enableCurriculum_);
     HelpMark("Off: Train runs standard training on the environment as configured.\n"
              "On: Train follows stages from easy to hard (curriculum.json).\n"
              "The stages are written either way; this can be changed later in the Curriculum section.");

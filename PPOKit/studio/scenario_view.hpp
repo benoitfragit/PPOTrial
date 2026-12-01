@@ -71,9 +71,16 @@ public:
     /** @brief Reads again the status the curriculum run by ppokit-run publishes; the files being edited are left alone. */
     void ReloadCurriculumStatus();
     void DrawEnvironment();
-    /** @brief Title of the curriculum page. Drawn apart so that the caller may put its own controls under it. */
-    void DrawCurriculumTitle();
+    /**
+     * @brief Header of the Curriculum page of a project that declares a curriculum: title,
+     *        purpose, and Revert and Save when the Studio may change it. Drawn apart so that
+     *        the caller may put the switch of the curriculum under it.
+     */
+    void DrawCurriculumHeader();
+    /** @brief Under the header: where the declared curriculum stands, its stages as a form, its files. */
     void DrawCurriculum();
+    /** @brief Whether the Studio may change values of the curriculum the project declares. */
+    bool CurriculumEditable() const noexcept;
     void DrawLearnerSettings() const;
     /**
      * @brief The status the curriculum run by ppokit-run last published
@@ -87,10 +94,12 @@ private:
     void DrawPublishedState() const;
     /** @brief The curriculum ppokit-run executes: where it stands, then its stages as a form. */
     void DrawCommonCurriculum();
+    /** @brief The curriculum an environment keeps in its scenario: its section as a form, then the published state. */
+    void DrawNativeCurriculum();
+    /** @brief What the last Save of the curriculum answered. */
+    void DrawCurriculumSaveStatus() const;
     /** @brief Stage, promotion rule and last decision of the common curriculum, in sentences. */
     void DrawCurriculumProgress() const;
-    /** @brief On the curriculum page of a native environment: whether it may be edited, and the save controls. */
-    void DrawEditStatus();
     /** @brief Under the header of Environment: the search, the editable settings by group, then the whole file. */
     void DrawEnvironmentSettings();
     /**
@@ -117,6 +126,8 @@ private:
     /** @brief Text of "Find a setting", and whether the whole file is shown. */
     std::array<char, 64> find_{};
     bool wholeFileShown_ = false;
+    /** @brief Whether the status file of the common curriculum is shown as written. */
+    bool progressFileShown_ = false;
     nlohmann::ordered_json learnerSettings_;
     std::string scenarioError_;
     std::string learnerError_;
