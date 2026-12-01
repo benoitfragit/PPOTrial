@@ -88,8 +88,20 @@ Dans un projet :
   avec sa phrase d'explication et son état : « default », ou la valeur par défaut et
   « Reset » quand le fichier la fixe. Les autres sont derrière « Show advanced
   settings », résumés sur une ligne tant qu'ils sont repliés.
-- **Curriculum** : l'interrupteur « Enable curriculum », la progression en clair (stage en
-  cours, règle de promotion, dernière décision) et les stages en tableau.
+- **Curriculum** (optionnel) : la case « Use a curriculum » ; décochée, la page ne garde
+  que l'explication.
+  - Stages de `training.json` : les stages en ligne, reliés par des flèches, et « + Add
+    stage » ; la règle de promotion en phrase à compléter (seuil, fenêtre, part de
+    rappel des stages précédents) ; le stage choisi ne montre que les réglages qu'il
+    change (tirage, valeurs, barre situant la plage dans ses bornes), les autres sont
+    comptés sur une ligne et affichés par « Show all ». Preview, Duplicate stage, Move
+    earlier, Move later et Remove agissent sur le stage choisi. Décocher la case retire
+    les stages du fichier au prochain Save (Ctrl+Z les rend).
+  - Curriculum commun (`externalCurriculum`) : la case écrit `curriculumEnabled` ; la
+    progression est dite en clair (stage en cours, règle de promotion, dernière décision)
+    et les stages restent en tableau.
+  - Curriculum de l'environnement (`nativeCurriculum`) : sa section du scénario en
+    formulaire, puis le dernier état publié ; il ne se coupe pas depuis le Studio.
 - **Evaluation** : les suites d'évaluation, leurs seuils et le choix du BEST.
 - **Run** : santé de l'entraînement et courbes, suivies en direct.
 - **Console** : la sortie du programme lancé.

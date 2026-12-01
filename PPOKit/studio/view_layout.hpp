@@ -180,6 +180,14 @@ bool AdvancedSettingsLink(std::size_t count, bool& shown, char const* summary = 
 void ThinBar(float fraction, float width);
 
 /**
+ * @brief A thin horizontal bar with one part filled: where a range sits within its limits.
+ * @param from Start of the filled part, from 0 to 1 (clamped).
+ * @param to End of the filled part, from 0 to 1 (clamped); a part too short to see is drawn as a tick.
+ * @param width Width of the bar, in pixels.
+ */
+void RangeBar(float from, float to, float width);
+
+/**
  * @brief A sentence with blanks to fill in: words and small fields on one line, wrapped at
  *        the width of the column. Reads better than a form for a rule.
  * @details

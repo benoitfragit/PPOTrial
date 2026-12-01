@@ -319,6 +319,25 @@ void ThinBar(float fraction, float width)
     }
 }
 
+void RangeBar(float from, float to, float width)
+{
+    float const line = ImGui::GetTextLineHeight();
+    float const thickness = ImGui::GetFontSize() * ThinBarInEms;
+    ImVec2 const corner = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(ImVec2(width, line));
+    ImVec2 const start(corner.x, corner.y + (line - thickness) * 0.5F);
+    ImDrawList& drawList = *ImGui::GetWindowDrawList();
+    drawList.AddRectFilled(start, ImVec2(start.x + width, start.y + thickness), ImGui::GetColorU32(FrameOutline),
+        thickness * 0.5F);
+    float const low = std::clamp(std::min(from, to), 0.F, 1.F);
+    float const high = std::clamp(std::max(from, to), 0.F, 1.F);
+    // A single value is still seen: its part is never thinner than the bar is thick.
+    float const filled = std::max((high - low) * width, thickness);
+    float const left = std::min(start.x + low * width, start.x + width - filled);
+    drawList.AddRectFilled(ImVec2(left, start.y), ImVec2(left + filled, start.y + thickness),
+        ImGui::GetColorU32(PrimaryAccent), thickness * 0.5F);
+}
+
 void FillInSentence::Place(float width)
 {
     if (!started_)

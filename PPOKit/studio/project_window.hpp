@@ -230,8 +230,14 @@ private:
     void DrawOverview();
     void DrawNetwork();
     void DrawTraining();
-    /** @brief "Enable curriculum" of a project whose curriculum ppokit-run executes. */
-    void DrawCurriculumSwitch();
+    /** @brief The Curriculum page: the stages of training.json, or the curriculum the project declares. */
+    void DrawCurriculum();
+    /**
+     * @brief "Use a curriculum" of a project whose curriculum ppokit-run executes; a sentence
+     *        for a curriculum the environment owns.
+     * @return True when the curriculum is used: its stages are then drawn under the switch.
+     */
+    bool DrawCurriculumSwitch();
     void DrawEvaluation();
     void DrawTask();
     /** @brief "The agent sees": the groups of the observation, their size and what they hold. */

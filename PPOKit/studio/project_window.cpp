@@ -1339,25 +1339,7 @@ void ProjectWindow::DrawSection()
         DrawTraining();
         break;
     case Section::NativeCurriculum:
-        if (project_.HasDeclaredCurriculum())
-        {
-            scenario_.DrawCurriculumTitle();
-            DrawCurriculumSwitch();
-            scenario_.DrawCurriculum();
-        }
-        else
-        {
-            scenario_.DrawCurriculumTitle();
-            // The curriculum editor says itself when training.json has no stage.
-            if (training_) training_->DrawCurriculum();
-            else
-            {
-                MutedWrapped("This project declares no native curriculum and no PPOKit training.json. "
-                    "External CI curricula are not configured by this Studio.");
-                if (!project_.learnerSettings.empty() && ImGui::Button("Open native training settings"))
-                    section_ = Section::Training;
-            }
-        }
+        DrawCurriculum();
         break;
     case Section::Evaluation:
         DrawEvaluation();
@@ -1429,17 +1411,46 @@ void ProjectWindow::DrawEvaluation()
     MutedWrapped("The suites need a valid task.json first: their metrics come from it.");
 }
 
-void ProjectWindow::DrawCurriculumSwitch()
+void ProjectWindow::DrawCurriculum()
 {
-    // A curriculum owned by the environment is not run by ppokit-run: nothing to switch here.
+    if (!project_.HasDeclaredCurriculum() && training_)
+    {
+        // The stages of training.json: the editor has its own switch.
+        training_->DrawCurriculum();
+        return;
+    }
+    if (BeginViewColumn("curriculum"))
+    {
+        if (!project_.HasDeclaredCurriculum())
+        {
+            ViewHeader("Curriculum", "Optional. Train on easy scenarios first and move on once the agent succeeds.");
+            MutedWrapped("This project declares no native curriculum and no PPOKit training.json. "
+                "External CI curricula are not configured by this Studio.");
+            if (!project_.learnerSettings.empty() && ImGui::Button("Open native training settings"))
+                section_ = Section::Training;
+        }
+        else
+        {
+            scenario_.DrawCurriculumHeader();
+            if (DrawCurriculumSwitch()) scenario_.DrawCurriculum();
+        }
+    }
+    EndViewColumn();
+}
+
+bool ProjectWindow::DrawCurriculumSwitch()
+{
     if (project_.externalCurriculum.empty())
     {
-        return;
+        // A curriculum owned by the environment is not run by ppokit-run: nothing to switch here.
+        MutedWrapped("This curriculum belongs to the environment: it is part of its scenario and cannot be "
+            "switched off here.");
+        return true;
     }
     bool enabled = project_.curriculumEnabled;
     bool const running = Running();
     ImGui::BeginDisabled(running);
-    if (ImGui::Checkbox("Enable curriculum", &enabled))
+    if (ImGui::Checkbox("Use a curriculum", &enabled))
     {
         try
         {
@@ -1454,19 +1465,22 @@ void ProjectWindow::DrawCurriculumSwitch()
         }
     }
     ImGui::EndDisabled();
-    HelpMark("On: Train follows the stages below, from easy to hard.\n"
-               "Off: Train runs standard training on the environment as configured. The stages below and "
-               "the progress already made stay saved: switching the curriculum on again continues at the "
-               "same stage.\n"
-               "Evaluation, BEST, checkpoints, resume and inference work the same either way.");
+    ItemTooltip("On: Train follows the stages below, from easy to hard.\n"
+                "Off: Train runs standard training on the environment as configured. The stages and the "
+                "progress already made stay saved: switching the curriculum on again continues at the same "
+                "stage.\n"
+                "Evaluation, BEST, checkpoints, resume and inference work the same either way.");
     if (running)
     {
         MutedWrapped("Stop the running process to change this.");
     }
-    else if (!project_.curriculumEnabled)
+    ImGui::Spacing();
+    if (!project_.curriculumEnabled)
     {
-        MutedWrapped("Standard training: the curriculum below and its progress are kept but not run.");
+        MutedWrapped("Train runs standard training on the environment as configured. The stages and the progress "
+            "already made are kept: check the box to continue at the same stage.");
     }
+    return project_.curriculumEnabled;
 }
 
 void ProjectWindow::DrawTraining()
