@@ -649,30 +649,32 @@ std::vector<std::filesystem::path> ReadProgramRegistry(std::filesystem::path con
     return programs;
 }
 
-std::vector<std::string> CheckProject(Project const& project)
+std::vector<ProjectRemark> CheckProjectParts(Project const& project)
 {
-    std::vector<std::string> remarks;
+    std::vector<ProjectRemark> remarks;
     if (!IsFile(project.Task()))
     {
-        remarks.emplace_back("task.json is missing: the observation, actions and rewards are not described.");
+        remarks.push_back({ProjectPart::Task, "task.json is missing: the observation, actions and rewards are not described."});
     }
     if (!IsFile(project.Network()))
     {
-        remarks.emplace_back("network.json is missing: there is no actor and critic to train.");
+        remarks.push_back({ProjectPart::Network, "network.json is missing: there is no actor and critic to train."});
     }
     std::optional<std::filesystem::path> const settings = project.SettingsFile();
     if (settings && !IsFile(*settings))
     {
-        remarks.emplace_back(project.settings + " is missing: the program has no settings to start from.");
+        remarks.push_back({ProjectPart::Settings, project.settings + " is missing: the program has no settings to start from."});
     }
     if (!project.externalCurriculum.empty() && !IsFile(project.root / project.externalCurriculum))
-        remarks.emplace_back(project.externalCurriculum + " is missing: the external curriculum cannot be inspected.");
+        remarks.push_back({ProjectPart::Curriculum,
+            project.externalCurriculum + " is missing: the external curriculum cannot be inspected."});
     if (!project.learnerSettings.empty() && !IsFile(project.root / project.learnerSettings))
-        remarks.emplace_back(project.learnerSettings + " is missing: the native learner settings cannot be read.");
+        remarks.push_back({ProjectPart::Training,
+            project.learnerSettings + " is missing: the native learner settings cannot be read."});
     // A program with its own settings file takes its PPO parameters and evaluation from there.
     if (!settings && !IsFile(project.Training()))
     {
-        remarks.emplace_back("training.json is missing: training uses the default PPO parameters.");
+        remarks.push_back({ProjectPart::Training, "training.json is missing: training uses the default PPO parameters."});
     }
     std::error_code error;
     bool suite = false;
@@ -682,13 +684,23 @@ std::vector<std::string> CheckProject(Project const& project)
     }
     if (!settings && !suite)
     {
-        remarks.emplace_back("eval/ has no evaluation suite: Evaluate has nothing to check.");
+        remarks.push_back({ProjectPart::Evaluation, "eval/ has no evaluation suite: Evaluate has nothing to check."});
     }
     if (project.program.executable.empty())
     {
-        remarks.emplace_back("project.json names no program: the project can be edited, not trained.");
+        remarks.push_back({ProjectPart::Program, "project.json names no program: the project can be edited, not trained."});
     }
     return remarks;
+}
+
+std::vector<std::string> CheckProject(Project const& project)
+{
+    std::vector<std::string> messages;
+    for (ProjectRemark& remark : CheckProjectParts(project))
+    {
+        messages.push_back(std::move(remark.message));
+    }
+    return messages;
 }
 
 } // namespace ppokit::schema

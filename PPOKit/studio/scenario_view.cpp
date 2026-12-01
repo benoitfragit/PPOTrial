@@ -128,6 +128,37 @@ ScenarioView::ScenarioView(schema::Project const& project, std::vector<std::file
     Reload();
 }
 
+ViewProblem ScenarioView::EnvironmentProblem() const
+{
+    if (!scenarioError_.empty())
+    {
+        return {"The scenario cannot be read.", scenarioError_ + ". Fix the file, then reload the settings."};
+    }
+    if (!providerError_.empty())
+    {
+        return {"The environment module cannot be used: the scenario is read-only.", providerError_ + "."};
+    }
+    return {};
+}
+
+ViewProblem ScenarioView::CurriculumProblem() const
+{
+    if (!project_.externalCurriculum.empty())
+    {
+        if (externalCurriculumError_.empty())
+        {
+            return {};
+        }
+        return {"The curriculum cannot be read.", externalCurriculumError_ + ". Fix the file, then open this section again."};
+    }
+    // A scenario that does not read is the problem of Environment; its curriculum follows from it.
+    if (project_.curriculumPointer.empty() || !scenarioError_.empty() || curriculumError_.empty())
+    {
+        return {};
+    }
+    return {"The curriculum cannot be read.", curriculumError_ + " in " + project_.settings + "."};
+}
+
 bool ScenarioView::Editable() const noexcept
 {
     return editingAllowed_ && provider_ && scenarioError_.empty() && scenario_.is_object();

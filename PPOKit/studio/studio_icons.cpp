@@ -70,37 +70,6 @@ void PaintTrain(ImDrawList& d, Glyph const& g, ImU32 c)
     d.AddTriangleFilled(At(g, -0.6F, -0.9F), At(g, 0.9F, 0.F), At(g, -0.6F, 0.9F), c);
 }
 
-void PaintEvaluate(ImDrawList& d, Glyph const& g, ImU32 c)
-{
-    // A check mark in a ring: "does the policy pass on new seeds?"
-    d.AddCircle(g.center, g.radius, c, 0, g.thickness);
-    ImVec2 const check[] = {At(g, -0.45F, 0.F), At(g, -0.1F, 0.38F), At(g, 0.5F, -0.35F)};
-    d.AddPolyline(check, 3, c, ImDrawFlags_None, g.thickness);
-}
-
-void PaintInference(ImDrawList& d, Glyph const& g, ImU32 c)
-{
-    // An eye: two arcs and the pupil, "watch the policy act".
-    float const lid = g.radius * 1.25F;
-    d.PathArcTo(At(g, 0.F, 0.75F), lid, Pi * 1.25F, Pi * 1.75F, 16);
-    d.PathStroke(c, ImDrawFlags_None, g.thickness);
-    d.PathArcTo(At(g, 0.F, -0.75F), lid, Pi * 0.25F, Pi * 0.75F, 16);
-    d.PathStroke(c, ImDrawFlags_None, g.thickness);
-    d.AddCircleFilled(g.center, g.radius * 0.3F, c);
-}
-
-void PaintStop(ImDrawList& d, Glyph const& g, ImU32 c)
-{
-    d.AddRectFilled(At(g, -0.75F, -0.75F), At(g, 0.75F, 0.75F), c, g.radius * 0.18F);
-}
-
-void PaintKill(ImDrawList& d, Glyph const& g, ImU32 c)
-{
-    d.AddCircle(g.center, g.radius, c, 0, g.thickness);
-    Line(d, g, -0.45F, -0.45F, 0.45F, 0.45F, c);
-    Line(d, g, 0.45F, -0.45F, -0.45F, 0.45F, c);
-}
-
 void PaintSave(ImDrawList& d, Glyph const& g, ImU32 c)
 {
     // Floppy disk: body with a cut corner, shutter on top, label below.
@@ -119,58 +88,6 @@ void PaintOverview(ImDrawList& d, Glyph const& g, ImU32 c)
     ImVec2 const tip = At(g, 0.85F * std::cos(-0.35F * Pi), 0.85F * std::sin(-0.35F * Pi));
     d.AddTriangleFilled(tip, ImVec2(tip.x - g.radius * 0.55F, tip.y - g.radius * 0.1F),
         ImVec2(tip.x - g.radius * 0.05F, tip.y + g.radius * 0.5F), c);
-}
-
-void PaintNetwork(ImDrawList& d, Glyph const& g, ImU32 c)
-{
-    // Two inputs wired into one block.
-    Line(d, g, -0.65F, -0.6F, 0.6F, 0.F, c);
-    Line(d, g, -0.65F, 0.6F, 0.6F, 0.F, c);
-    float const node = g.radius * 0.32F;
-    d.AddCircleFilled(At(g, -0.65F, -0.6F), node, c);
-    d.AddCircleFilled(At(g, -0.65F, 0.6F), node, c);
-    d.AddCircleFilled(At(g, 0.6F, 0.F), node * 1.2F, c);
-}
-
-void PaintTraining(ImDrawList& d, Glyph const& g, ImU32 c)
-{
-    // Three sliders.
-    float const knob = g.radius * 0.22F;
-    float const positions[] = {0.35F, -0.4F, 0.1F};
-    for (int row = 0; row < 3; ++row)
-    {
-        float const y = -0.7F + 0.7F * static_cast<float>(row);
-        Line(d, g, -1.F, y, 1.F, y, c);
-        d.AddCircleFilled(At(g, positions[row], y), knob * 1.3F, c);
-    }
-}
-
-void PaintTask(ImDrawList& d, Glyph const& g, ImU32 c)
-{
-    // A sheet with three lines.
-    d.AddRect(At(g, -0.8F, -1.F), At(g, 0.8F, 1.F), c, g.radius * 0.15F, ImDrawFlags_None, g.thickness);
-    for (int row = 0; row < 3; ++row)
-    {
-        float const y = -0.45F + 0.45F * static_cast<float>(row);
-        Line(d, g, -0.4F, y, 0.4F, y, c);
-    }
-}
-
-void PaintRun(ImDrawList& d, Glyph const& g, ImU32 c)
-{
-    // A rising curve on axes.
-    ImVec2 const axes[] = {At(g, -1.F, -1.F), At(g, -1.F, 1.F), At(g, 1.F, 1.F)};
-    d.AddPolyline(axes, 3, c, ImDrawFlags_None, g.thickness);
-    ImVec2 const curve[] = {At(g, -0.65F, 0.45F), At(g, -0.2F, -0.05F), At(g, 0.15F, 0.2F), At(g, 0.8F, -0.65F)};
-    d.AddPolyline(curve, 4, c, ImDrawFlags_None, g.thickness);
-}
-
-void PaintConsole(ImDrawList& d, Glyph const& g, ImU32 c)
-{
-    d.AddRect(At(g, -1.F, -0.85F), At(g, 1.F, 0.85F), c, g.radius * 0.15F, ImDrawFlags_None, g.thickness);
-    Line(d, g, -0.6F, -0.35F, -0.2F, 0.F, c);
-    Line(d, g, -0.2F, 0.F, -0.6F, 0.35F, c);
-    Line(d, g, 0.05F, 0.4F, 0.55F, 0.4F, c);
 }
 
 void PaintMagnifier(ImDrawList& d, Glyph const& g, ImU32 c, bool plus)
@@ -275,17 +192,8 @@ void PaintIcon(ImDrawList& drawList, StudioIcon icon, ImVec2 topLeft, float size
     case StudioIcon::Recent: PaintRecent(drawList, g, color); return;
     case StudioIcon::Back: PaintBack(drawList, g, color); return;
     case StudioIcon::Train: PaintTrain(drawList, g, color); return;
-    case StudioIcon::Evaluate: PaintEvaluate(drawList, g, color); return;
-    case StudioIcon::Inference: PaintInference(drawList, g, color); return;
-    case StudioIcon::Stop: PaintStop(drawList, g, color); return;
-    case StudioIcon::Kill: PaintKill(drawList, g, color); return;
     case StudioIcon::Save: PaintSave(drawList, g, color); return;
     case StudioIcon::Overview: PaintOverview(drawList, g, color); return;
-    case StudioIcon::Network: PaintNetwork(drawList, g, color); return;
-    case StudioIcon::Training: PaintTraining(drawList, g, color); return;
-    case StudioIcon::Task: PaintTask(drawList, g, color); return;
-    case StudioIcon::Run: PaintRun(drawList, g, color); return;
-    case StudioIcon::Console: PaintConsole(drawList, g, color); return;
     case StudioIcon::ZoomIn: PaintMagnifier(drawList, g, color, true); return;
     case StudioIcon::ZoomOut: PaintMagnifier(drawList, g, color, false); return;
     case StudioIcon::Fit: PaintFit(drawList, g, color); return;

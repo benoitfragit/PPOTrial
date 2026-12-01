@@ -244,11 +244,36 @@ std::vector<std::filesystem::path> ReadProgramRegistry(std::filesystem::path con
 std::filesystem::path FindLibrary(Project const& project, std::string const& name,
     std::vector<std::filesystem::path> const& knownPrograms);
 
+/** @brief The part of a project a remark is about. */
+enum class ProjectPart
+{
+    Task,
+    Network,
+    /** @brief The settings file of a program that owns its configuration (its scenario). */
+    Settings,
+    Curriculum,
+    Training,
+    Evaluation,
+    /** @brief The program project.json names. */
+    Program,
+};
+
+/** @brief One remark of CheckProjectParts: what is missing or unusual, and where. */
+struct ProjectRemark final
+{
+    ProjectPart part;
+    /** @brief The remark in plain words: what is wrong and what follows from it. */
+    std::string message;
+};
+
 /**
- * @brief What is missing or unusual in a project, in plain words (empty when complete).
+ * @brief What is missing or unusual in a project, part by part (empty when complete).
  * @details Missing task.json, network.json or training.json; no evaluation suite; a
  * program that cannot be found is reported by the caller, which knows the studio folder.
  */
+std::vector<ProjectRemark> CheckProjectParts(Project const& project);
+
+/** @brief The messages of CheckProjectParts, in the same order. */
 std::vector<std::string> CheckProject(Project const& project);
 
 } // namespace ppokit::schema

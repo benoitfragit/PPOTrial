@@ -232,6 +232,10 @@ int main()
 
     auto const remarks = schema::CheckProject(loaded);
     Check(remarks.size() == 4, "missing task, network, training and evaluation are reported");
+    auto const parts = schema::CheckProjectParts(loaded);
+    Check(parts.size() == 4 && parts[0].part == schema::ProjectPart::Task && parts[1].part == schema::ProjectPart::Network
+            && parts[2].part == schema::ProjectPart::Training && parts[3].part == schema::ProjectPart::Evaluation,
+        "each remark names the part of the project it is about");
     WriteText(folder / "task.json", "{}");
     WriteText(folder / "network.json", "{}");
     WriteText(folder / "training.json", "{}");

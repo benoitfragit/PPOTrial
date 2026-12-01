@@ -16,17 +16,8 @@ enum class StudioIcon
     Recent,
     Back,
     Train,
-    Evaluate,
-    Inference,
-    Stop,
-    Kill,
     Save,
     Overview,
-    Network,
-    Training,
-    Task,
-    Run,
-    Console,
     ZoomIn,
     ZoomOut,
     Fit,
@@ -58,7 +49,7 @@ void PaintIcon(ImDrawList& drawList, StudioIcon icon, ImVec2 topLeft, float size
 bool IconButton(char const* id, StudioIcon icon, char const* tooltip, bool enabled = true);
 
 /**
- * @brief Pill button with an icon and a label, for the main actions.
+ * @brief Button with an icon and a label, for the main actions.
  * @param label Visible text (also the ImGui identifier).
  * @param icon Icon left of the text.
  * @param tooltip Shown when hovered.
