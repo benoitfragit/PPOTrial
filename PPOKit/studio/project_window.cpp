@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <ctime>
 #include <exception>
 #include <fstream>
 #include <random>
@@ -40,6 +41,8 @@ constexpr std::size_t MaximumConsoleLines = editor::Process::MaximumLines;
 constexpr auto InteractiveStopTimeout = std::chrono::seconds(2);
 /** @brief How often the "where Train starts from" line is read again from the disk. */
 constexpr auto TrainStartPeriod = std::chrono::seconds(1);
+/** @brief How often the Overview reads the journal and the checkpoints again. */
+constexpr auto OverviewPeriod = std::chrono::seconds(1);
 
 /** @brief One entry of the menu. */
 struct SectionInfo final
@@ -52,7 +55,7 @@ struct SectionInfo final
 };
 
 constexpr SectionInfo Sections[] = {
-    {ProjectWindow::Section::Overview, "Overview", "The project at a glance.", nullptr},
+    {ProjectWindow::Section::Overview, "Overview", "Where the project stands: its last training, BEST and LATEST.", nullptr},
     {ProjectWindow::Section::Environment, "Environment", "Simulation module and scenario settings.", "Set up"},
     {ProjectWindow::Section::Task, "Task", "What the agent sees, what it controls and what it is rewarded for (task.json).",
         nullptr},
@@ -429,6 +432,7 @@ void ProjectWindow::RefreshTrainStart()
 {
     trainStartReadAt_ = std::chrono::steady_clock::now();
     trainStart_.clear();
+    trainStartMode_ = editor::TrainStart::Default;
     std::optional<std::vector<std::string>> const arguments =
         schema::CommandArguments(project_, schema::ProjectCommand::Train);
     bool const runner =
@@ -446,6 +450,7 @@ void ProjectWindow::RefreshTrainStart()
     {
         // Launch settings that cannot launch yet (an update budget of zero) say so themselves.
     }
+    trainStartMode_ = start;
     trainStart_ = editor::DescribeTrainStart(editor::ReadTrainCheckpoint(project_.LatestCheckpoint()), start);
 }
 
@@ -704,27 +709,56 @@ void ProjectWindow::Poll()
     ApplyEditingPolicy();
 }
 
-OverviewModel ProjectWindow::Model() const
+OverviewFigure ProjectWindow::BestOfProject() const
+{
+    if (evaluation_)
+    {
+        // The first suite that keeps a BEST speaks for the project.
+        for (editor::EditableSuite const& suite : evaluation_->Document().Suites())
+        {
+            try
+            {
+                if (std::optional<eval::BestRecord> const best = eval::ReadBest(project_.Checkpoints(), suite.name))
+                {
+                    return BestFigure(best, suite.ranking.empty() ? std::string() : suite.ranking.front().metric);
+                }
+            }
+            catch (std::exception const&)
+            {
+                // A BEST manifest that does not read is reported by Evaluation, where it is shown.
+            }
+        }
+    }
+    return BestFigure(std::nullopt, {});
+}
+
+OverviewModel ProjectWindow::Overview() const
 {
     OverviewModel model;
-    model.task = task_;
-    model.settings = project_.settings;
-    model.learnerSettings = project_.learnerSettings;
-    model.environment = project_.environmentLibrary;
-    model.nativeCurriculum = scenario_.CurriculumSummary();
-    model.networkEditable = project_.networkEditable;
-    if (network_)
+    runtime::RunLog const* const log = dashboard_->Log();
+    if (log == nullptr || log->updates.empty())
     {
-        model.hasNetwork = true;
-        model.actorBlocks = network_->Document().At(editor::Network::Actor).nodes.size();
-        model.criticBlocks = network_->Document().At(editor::Network::Critic).nodes.size();
+        return model;
     }
-    if (training_)
+    model.trained = true;
+    std::error_code error;
+    std::filesystem::file_time_type const written = std::filesystem::last_write_time(project_.Journal(), error);
+    if (!error)
     {
-        model.hasTraining = true;
-        model.ppo = training_->Document().Values();
-        model.curriculum = training_->Document().Curriculum();
-        model.probeEvery = training_->Document().ProbeEvery();
+        // C++17 does not convert the clock of files to the system clock: the age of the file is the same on both.
+        auto const age = std::chrono::duration_cast<std::chrono::seconds>(std::filesystem::file_time_type::clock::now() - written);
+        std::time_t const now = std::time(nullptr);
+        model.when = WhenText(now - static_cast<std::time_t>(age.count()), now);
+    }
+    model.duration = editor::FormatDuration(log->updates.back().elapsedSeconds);
+    model.meanReturn = editor::ReturnSeries(*log);
+    model.best = BestOfProject();
+    model.latest = LatestFigure(editor::ReadTrainCheckpoint(project_.LatestCheckpoint()), trainStartMode_);
+    model.evaluation = EvaluationFigure(*log);
+    // A curriculum that is switched off is not part of where the project stands.
+    if (!project_.externalCurriculum.empty() && project_.curriculumEnabled)
+    {
+        model.curriculum = CurriculumLine(scenario_.CurriculumStatus());
     }
     return model;
 }
@@ -781,8 +815,7 @@ void ProjectWindow::Draw()
     ImGui::GetWindowDrawList()->AddLine(ImVec2(ImGui::GetItemRectMax().x, ImGui::GetItemRectMin().y),
         ImGui::GetItemRectMax(), ImGui::GetColorU32(Hairline));
     ImGui::SameLine(0.F, 0.F);
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoBackground;
-    if (section_ == Section::Overview) flags |= ImGuiWindowFlags_HorizontalScrollbar;
+    ImGuiWindowFlags const flags = ImGuiWindowFlags_NoBackground;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(line * SectionPaddingInLines.x, line * SectionPaddingInLines.y));
     ImGui::BeginChild("section", ImVec2(0.F, height), ImGuiChildFlags_AlwaysUseWindowPadding, flags);
     ImGui::PopStyleVar();
@@ -1312,51 +1345,30 @@ void ProjectWindow::DrawSection()
 
 void ProjectWindow::DrawOverview()
 {
-    overview_.Draw(Model());
-    if (std::optional<OverviewTarget> const target = overview_.TakeChoice())
+    // The figures come from files a run may be writing: they are read again every second.
+    auto const now = std::chrono::steady_clock::now();
+    if (!overviewReadAt_ || now - *overviewReadAt_ >= OverviewPeriod)
     {
-        Follow(*target);
+        overviewReadAt_ = now;
+        // As the Run view does: a run followed on its live channel brings its journal itself.
+        dashboard_->PollLive();
+        if (!dashboard_->Live())
+        {
+            dashboard_->Refresh();
+        }
+        scenario_.ReloadCurriculumStatus();
+        overview_ = Overview();
+    }
+    if (studio::DrawOverview(overview_))
+    {
+        section_ = Section::Run;
     }
 }
 
-void ProjectWindow::Follow(OverviewTarget target)
+void ProjectWindow::OpenCurriculum()
 {
-    switch (target)
-    {
-    case OverviewTarget::Environment:
-        section_ = Section::Environment;
-        break;
-    case OverviewTarget::Task:
-        section_ = Section::Task;
-        break;
-    case OverviewTarget::Actor:
-    case OverviewTarget::Critic:
-        section_ = Section::Network;
-        if (network_)
-        {
-            network_->ShowNetwork(target == OverviewTarget::Actor ? editor::Network::Actor : editor::Network::Critic);
-        }
-        break;
-    case OverviewTarget::Training:
-        section_ = Section::Training;
-        break;
-    case OverviewTarget::Curriculum:
-        if (project_.HasDeclaredCurriculum()) scenario_.Reload();
-        section_ = Section::NativeCurriculum;
-        break;
-    case OverviewTarget::Rewards:
-        // Live weights belong to a training run; without a journal, the task lists the channels.
-        if (std::filesystem::exists(project_.Journal()))
-        {
-            section_ = Section::Run;
-            dashboard_->SelectTab(TrainingDashboardView::Tab::Weights);
-        }
-        else
-        {
-            section_ = Section::Task;
-        }
-        break;
-    }
+    if (project_.HasDeclaredCurriculum()) scenario_.Reload();
+    section_ = Section::NativeCurriculum;
 }
 
 void ProjectWindow::DrawNetwork()
@@ -1545,7 +1557,7 @@ void ProjectWindow::DrawTask()
         }
         MutedWrapped("The curriculum chooses their values, stage by stage.");
         if (ImGui::Button("Open curriculum"))
-            Follow(OverviewTarget::Curriculum);
+            OpenCurriculum();
     }
     if (!task_->metrics.empty())
     {

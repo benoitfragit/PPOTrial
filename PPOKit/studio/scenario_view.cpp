@@ -378,17 +378,23 @@ void ScenarioView::Reload()
             externalCurriculum_ = Read(project_.root / project_.externalCurriculum, externalCurriculumError_);
             savedExternalCurriculum_ = externalCurriculum_;
         }
-        externalProgress_ = nullptr;
-        externalProgressError_.clear();
-        if (!project_.externalCurriculumProgress.empty())
-        {
-            auto const progress = project_.root / project_.externalCurriculumProgress;
-            std::error_code error;
-            bool const exists = std::filesystem::exists(progress, error);
-            if (error) externalProgressError_ = error.message();
-            else if (exists) externalProgress_ = Read(progress, externalProgressError_);
-        }
+        ReloadCurriculumStatus();
     }
+}
+
+void ScenarioView::ReloadCurriculumStatus()
+{
+    externalProgress_ = nullptr;
+    externalProgressError_.clear();
+    if (project_.externalCurriculum.empty() || project_.externalCurriculumProgress.empty())
+    {
+        return;
+    }
+    auto const progress = project_.root / project_.externalCurriculumProgress;
+    std::error_code error;
+    bool const exists = std::filesystem::exists(progress, error);
+    if (error) externalProgressError_ = error.message();
+    else if (exists) externalProgress_ = Read(progress, externalProgressError_);
 }
 
 void ScenarioView::ReloadPublishedState()
@@ -447,38 +453,6 @@ void ScenarioView::DrawEnvironment()
     // by value, what may be edited.
     ScenarioAccess access(*this);
     DrawSettingsForm(scenario_, Json::json_pointer{}, provider_ ? &access : nullptr);
-}
-
-std::vector<std::string> ScenarioView::CurriculumSummary() const
-{
-    if (!project_.externalCurriculum.empty())
-    {
-        if (!externalCurriculumError_.empty()) return {externalCurriculumError_};
-        std::vector<std::string> lines{"Common curriculum",
-            std::filesystem::path(project_.externalCurriculum).filename().string(), "Executed by ppokit-run"};
-        if (externalProgress_.is_object()
-            && externalProgress_.value("schema", std::string{}) == "ppokit.curriculum-status/1")
-        {
-            lines.push_back("Stage " + std::to_string(externalProgress_.value("index", std::size_t{}) + 1)
-                + "/" + std::to_string(externalProgress_.value("count", std::size_t{})) + " "
-                + externalProgress_.value("stage", std::string{}));
-            lines.push_back(externalProgress_.value("reason", std::string{}));
-        }
-        return lines;
-    }
-    if (project_.curriculumPointer.empty()) return {};
-    if (!curriculumError_.empty()) return {curriculumError_};
-    auto const& curriculum = scenario_.at(Json::json_pointer(project_.curriculumPointer));
-    std::vector<std::string> lines{project_.settings};
-    if (curriculum.is_object() && curriculum.contains("stages") && curriculum.at("stages").is_array())
-    {
-        auto const& stages = curriculum.at("stages");
-        lines.push_back(std::to_string(stages.size()) + " named stages");
-        for (auto const& stage : stages)
-            if (stage.is_object() && stage.contains("name") && stage.at("name").is_string())
-                lines.push_back(stage.at("name").get<std::string>());
-    }
-    return lines;
 }
 
 void ScenarioView::DrawCurriculumTitle()

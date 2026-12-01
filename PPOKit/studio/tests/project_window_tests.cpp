@@ -1,7 +1,8 @@
 /**
  * @file PPOKit/studio/tests/project_window_tests.cpp
- * @brief The studio on a copy of the reach project, headless: every section draws, overview
- *        clicks open what they summarize, Train / Evaluate / Inference start the real program
+ * @brief The studio on a copy of the reach project, headless: every section draws, the
+ *        Overview says where the project stands (and nothing before a first training), the
+ *        menu opens the sections, Train / Evaluate / Play start the real program
  *        and its console arrives, Stop ends training cleanly, changes are saved before a
  *        launch, a missing program is explained, a project run by its own program keeps its
  *        settings, a new project is created and opened.
@@ -9,6 +10,7 @@
 #include "studio_app.hpp"
 #include "launch_settings.hpp"
 #include "studio_theme.hpp"
+#include "view_layout.hpp"
 
 #include "ppokit/runtime/publication.hpp"
 #include "ppokit/schema/project.hpp"
@@ -19,9 +21,11 @@
 #include <implot.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -542,89 +546,208 @@ void SectionIssues(std::filesystem::path const& into)
     Check(fixed.IssueText(Section::Network).empty(), "once the network is wired again the problem is gone");
 }
 
-/** @brief A narrow project window can scroll to the rightmost overview cards. */
-void NarrowOverview(studio::ProjectWindow& window)
+/** @brief What the frame shows after the menu: the view of the section. */
+std::string ViewText(std::string const& frame)
+{
+    // "Follow" is the caption of the last group of the menu, alone on its line.
+    std::size_t const caption = frame.rfind("\nFollow");
+    if (caption == std::string::npos)
+    {
+        return frame;
+    }
+    std::size_t const lineEnd = frame.find('\n', caption + 1);
+    return lineEnd == std::string::npos ? std::string() : frame.substr(lineEnd + 1);
+}
+
+/** @brief A project that was never trained: the Overview shows nothing, on a wide or a narrow window. */
+void OverviewOfANewProject(studio::ProjectWindow& window)
 {
     ImGuiIO& io = ImGui::GetIO();
     ImVec2 const previousSize = io.DisplaySize;
-    io.DisplaySize = ImVec2(640.F, 720.F);
     window.Show(studio::ProjectWindow::Section::Overview);
-    Frame(window);
-    Frame(window);
-    bool scrollable = false;
-    for (ImGuiWindow const* child : ImGui::GetCurrentContext()->Windows)
+    for (ImVec2 const size : {previousSize, ImVec2(640.F, 720.F)})
     {
-        if (child->Active && std::string(child->Name).find("/section_") != std::string::npos)
-            scrollable = child->ScrollMax.x > 0.F;
+        io.DisplaySize = size;
+        Frame(window);
+        std::string text;
+        Frame(window, &text);
+        Check(!window.Overview().trained, "a project without journal was never trained");
+        Check(ViewText(text).find_first_not_of(" \n") == std::string::npos,
+            "the Overview of a project never trained shows nothing: [" + ViewText(text) + "]");
     }
-    Check(scrollable, "the overview exposes horizontal scrolling on a narrow window");
     io.DisplaySize = previousSize;
 }
 
-/** @brief Whether a tooltip is visible in the current rendered headless ImGui frame. */
-bool TooltipVisible()
+/** @brief The Overview drawn alone, as the project window hosts it; remembers a click on "Open run". */
+struct OverviewHost final
 {
-    for (ImGuiWindow const* window : ImGui::GetCurrentContext()->Windows)
+    studio::OverviewModel model;
+    bool openRun = false;
+    /** @brief Middle of the "Open run" link: it ends the first line of the reading column. */
+    ImVec2 link{};
+
+    void Draw()
     {
-        if (window->Active && !window->Hidden && (window->Flags & ImGuiWindowFlags_Tooltip) != 0)
-        {
-            return true;
-        }
+        ImVec2 const start = ImGui::GetCursorScreenPos();
+        float const column = std::min(ImGui::GetContentRegionAvail().x,
+            studio::ViewColumnWidth * ImGui::GetFontSize() / studio::StudioFontSize);
+        link = ImVec2(start.x + column - ImGui::CalcTextSize("Open run").x * 0.5F, start.y + ImGui::GetTextLineHeight() * 0.5F);
+        openRun = studio::DrawOverview(model) || openRun;
     }
-    return false;
+};
+
+/** @brief The figures of the Overview say what they mean, and the block draws them. */
+void OverviewFigures()
+{
+    using Json = nlohmann::ordered_json;
+    // When: today, yesterday, then the date.
+    std::time_t const now = std::time(nullptr);
+    Check(studio::WhenText(now, now).find("today ") == 0, "a journal written today says so");
+    Check(studio::WhenText(now - 24 * 60 * 60, now).find("yesterday ") == 0, "a journal written yesterday says so");
+    std::string const older = studio::WhenText(now - 5 * 24 * 60 * 60, now);
+    Check(older.size() == 16 && older[4] == '-' && older[13] == ':', "an older journal gives its date and time: " + older);
+
+    // BEST: the metric that ranks it, else the success rate.
+    Check(studio::BestFigure(std::nullopt, "stopped.rate").value == "\xE2\x80\x94", "without BEST the figure is a dash");
+    eval::BestRecord best;
+    best.update = 4200;
+    best.report.successRate = 0.95;
+    best.report.aggregates = {{"stopped.rate", 0.875}};
+    studio::OverviewFigure const ranked = studio::BestFigure(best, "stopped.rate");
+    Check(ranked.value == "0.875" && ranked.note == "stopped.rate \xC2\xB7 update 4200", "the BEST shows the metric that ranks it: " + ranked.note);
+    studio::OverviewFigure const builtIn = studio::BestFigure(best, "success_rate");
+    Check(builtIn.value == "0.95" && builtIn.note.find("success_rate") == 0, "a built-in ranking metric is read from the report");
+    studio::OverviewFigure const unranked = studio::BestFigure(best, "");
+    Check(unranked.value == "0.95" && unranked.note == "success rate \xC2\xB7 update 4200", "without ranking the BEST shows its success rate");
+
+    // LATEST: the checkpoint and what Train does with it.
+    editor::TrainCheckpoint checkpoint;
+    checkpoint.update = 4210;
+    studio::OverviewFigure const resumes = studio::LatestFigure(checkpoint, editor::TrainStart::Default);
+    Check(resumes.value == "4210" && resumes.note == "Train resumes here", "LATEST says where Train resumes");
+    Check(studio::LatestFigure(checkpoint, editor::TrainStart::Fresh).note.find("starts over") != std::string::npos,
+        "a start from scratch chosen in the launch settings is said");
+    Check(studio::LatestFigure(std::nullopt, editor::TrainStart::Default).value == "\xE2\x80\x94", "without checkpoint the figure is a dash");
+
+    // Last evaluation.
+    runtime::RunLog log;
+    Check(studio::EvaluationFigure(log).value == "\xE2\x80\x94", "a run without evaluation shows a dash");
+    runtime::EvaluationRecord campaign;
+    campaign.update = 4200;
+    campaign.suite = "validation";
+    campaign.passed = true;
+    log.evaluations.push_back(campaign);
+    campaign.update = 4300;
+    campaign.passed = false;
+    log.evaluations.push_back(campaign);
+    studio::OverviewFigure const evaluation = studio::EvaluationFigure(log);
+    Check(evaluation.value == "failed" && evaluation.note == "validation \xC2\xB7 update 4300", "the last evaluation gives its result, suite and update");
+
+    // Curriculum line: only from a status ppokit-run published.
+    Check(!studio::CurriculumLine(Json()) && !studio::CurriculumLine(Json{{"schema", "other/1"}}),
+        "without a published status there is no curriculum line");
+    Json status = {{"schema", "ppokit.curriculum-status/1"}, {"stage", "downwind"}, {"index", 2U}, {"count", 6U},
+        {"window", {{"episodes", 50U}, {"successes", 39U}}}, {"criterion", {{"threshold", 0.92}}}};
+    std::optional<studio::OverviewCurriculum> const line = studio::CurriculumLine(status);
+    Check(line && line->stage == "stage 3 / 6 \xC2\xB7 downwind" && line->progress && std::fabs(*line->progress - 0.78F) < 1e-4F
+            && line->figures == "78 % / 92 %",
+        "the curriculum line gives the stage, the progress and the threshold");
+    status["window"]["episodes"] = 0U;
+    std::optional<studio::OverviewCurriculum> const empty = studio::CurriculumLine(status);
+    Check(empty && !empty->progress && empty->figures.empty(), "before any counted episode the line only names the stage");
+    status["completed"] = true;
+    std::optional<studio::OverviewCurriculum> const completed = studio::CurriculumLine(status);
+    Check(completed && completed->stage == "stage 3 / 6 \xC2\xB7 downwind \xC2\xB7 completed" && !completed->progress,
+        "a curriculum that passed its last stage says so");
+
+    // The block: everything with a curriculum, no curriculum line without one, nothing when never trained.
+    OverviewHost host;
+    host.model.trained = true;
+    host.model.when = "today 06:10";
+    host.model.duration = "2 h 04 min";
+    host.model.meanReturn.updates = {1., 2., 3.};
+    host.model.meanReturn.values = {0.1, 0.4, 0.6};
+    host.model.best = ranked;
+    host.model.latest = resumes;
+    host.model.evaluation = evaluation;
+    host.model.curriculum = line;
+    std::string text;
+    Frame(host, &text);
+    for (char const* part : {"Last training", "today 06:10", "2 h 04 min", "Open run", "Mean episode reward", "BEST", "0.875",
+             "LATEST", "4210", "Train resumes here", "Last evaluation", "failed", "Curriculum", "stage 3 / 6", "78 % / 92 %"})
+    {
+        Check(text.find(part) != std::string::npos, std::string("the Overview shows: ") + part);
+    }
+    Check(text.find("gamma") == std::string::npos && text.find("Actor") == std::string::npos,
+        "the Overview shows neither PPO parameters nor the former diagram");
+    Click(host, host.link);
+    Check(host.openRun, "a click on Open run is reported");
+    host.model.curriculum.reset();
+    Frame(host, &text);
+    Check(text.find("Curriculum") == std::string::npos && text.find("stage") == std::string::npos && text.find("BEST") != std::string::npos,
+        "a project without curriculum has no curriculum line");
+    host.model.trained = false;
+    Frame(host, &text);
+    Check(text.find_first_not_of(" \n") == std::string::npos, "never trained: nothing is drawn: [" + text + "]");
 }
 
-/** @brief Every diagram card opens its help immediately and leaving the diagram hides it. */
-void OverviewTooltips(studio::ProjectWindow& window)
+/** @brief The menu entry of the curriculum opens its page on the stages of the project. */
+void CurriculumFromTheMenu(studio::ProjectWindow& window)
 {
-    using Box = studio::OverviewView::Box;
-    window.Show(studio::ProjectWindow::Section::Overview);
-    Frame(window);
-    ImGuiIO& io = ImGui::GetIO();
-    for (std::size_t index = 0; index < static_cast<std::size_t>(Box::Count); ++index)
-    {
-        ImVec2 const center = window.Overview().BoxCenter(static_cast<Box>(index));
-        io.AddMousePosEvent(center.x, center.y);
-        // Allow ImGui to size a newly opened tooltip, but not to pass the normal hover delay.
-        Frame(window);
-        Frame(window);
-        Frame(window);
-        Check(TooltipVisible(), "overview card " + std::to_string(index) + " displays immediate help");
-        io.AddMousePosEvent(-1.F, -1.F);
-        Frame(window);
-        Frame(window);
-        Check(!TooltipVisible(), "overview help disappears when the pointer leaves");
-    }
-}
-
-void OverviewClicks(studio::ProjectWindow& window)
-{
-    using Box = studio::OverviewView::Box;
     using Section = studio::ProjectWindow::Section;
     window.Show(Section::Overview);
     Frame(window);
-    Click(window, window.Overview().BoxCenter(Box::Critic));
-    Check(window.Shown() == Section::Network, "the critic box opens the network");
-    window.Show(Section::Overview);
-    Frame(window);
-    Click(window, window.Overview().BoxCenter(Box::Gae));
-    Check(window.Shown() == Section::Training, "the GAE box opens the training settings");
-    window.Show(Section::Overview);
-    Frame(window);
-    Click(window, window.Overview().BoxCenter(Box::Environment));
-    Check(window.Shown() == Section::Environment, "the environment card opens the actual simulation settings");
-    window.Show(Section::Overview);
-    Frame(window);
-    Click(window, window.Overview().BoxCenter(Box::Observation));
-    Check(window.Shown() == Section::Task, "the observation box opens the task");
-    window.Show(Section::Overview);
-    Frame(window);
-    Click(window, window.Overview().BoxCenter(Box::Curriculum));
-    Check(window.Shown() == Section::NativeCurriculum, "the generic curriculum card opens the editor directly");
+    Click(window, window.NavigationEntryCenter(Section::NativeCurriculum));
+    Check(window.Shown() == Section::NativeCurriculum, "the Curriculum entry opens the curriculum");
     std::string rendered;
     Frame(window, &rendered);
     Check(rendered.find("near") != std::string::npos && rendered.find("far") != std::string::npos,
-        "the dedicated curriculum page renders the real stages without another navigation step");
+        "the curriculum page renders the real stages");
+}
+
+/**
+ * @brief After a training the Overview says where the project stands, and the curriculum
+ *        line is there only while the project has a curriculum switched on.
+ */
+void OverviewAfterTraining(std::filesystem::path const& into)
+{
+    using Section = studio::ProjectWindow::Section;
+    std::filesystem::path const folder = CopyReach(into);
+    {
+        schema::Project project = schema::LoadProject(folder);
+        project.externalCurriculumProgress = "checkpoints/curriculum-status.json";
+        schema::SaveProject(project);
+    }
+    {
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        Check(window.Launch(schema::ProjectCommand::Train), "Train starts the program: " + window.Status());
+        WaitForProgram(window);
+        window.Show(Section::Overview);
+        Frame(window);
+        std::string text;
+        Frame(window, &text);
+        studio::OverviewModel const model = window.Overview();
+        Check(model.trained && model.meanReturn.values.size() == 3 && model.when.find("today ") == 0,
+            "after three updates the Overview has the curve of the training: " + model.when);
+        Check(model.latest.value == "3" && model.latest.note == "Train resumes here", "LATEST is the checkpoint of update 3");
+        Check(model.curriculum && model.curriculum->stage.find("stage 1 / 2") == 0,
+            "the project's curriculum gives its stage: " + (model.curriculum ? model.curriculum->stage : std::string("none")));
+        std::string const view = ViewText(text);
+        Check(view.find("Last training") != std::string::npos && view.find("LATEST") != std::string::npos
+                && view.find("Curriculum") != std::string::npos,
+            "the Overview draws the last training and the curriculum line: " + view);
+    }
+    {
+        schema::Project project = schema::LoadProject(folder);
+        schema::SetCurriculumEnabled(project, false);
+    }
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(Section::Overview);
+    Frame(window);
+    std::string text;
+    Frame(window, &text);
+    Check(window.Overview().trained && !window.Overview().curriculum && ViewText(text).find("Curriculum") == std::string::npos,
+        "with its curriculum switched off the Overview has no curriculum line");
 }
 
 /** @brief The text of the curriculum page of a project, read again from its files. */
@@ -841,14 +964,13 @@ void ProgramSettingsProject(std::filesystem::path const& into)
 
     auto const native = schema::LoadProject(into);
     studio::ScenarioView scenario(native);
-    auto const summary = scenario.CurriculumSummary();
-    Check(std::find(summary.begin(), summary.end(), "runway-heading-offset") != summary.end(),
-        "the native scenario exposes its last named stage without a training.json");
+    Check(!scenario.CurriculumProblem().Any() && !scenario.EnvironmentProblem().Any(),
+        "the native scenario reads its curriculum without a training.json");
     auto const savedScenario = ReadOrderedJson(into / "scenario.json");
     WriteOrderedJson(into / "scenario.json", {{"aircraft", "PC7-visible-scenario"}});
     scenario.Reload();
-    Check(scenario.CurriculumSummary().front().find("/training/curriculum") != std::string::npos,
-        "a missing native curriculum identifies its configured path");
+    Check(scenario.CurriculumProblem().detail.find("/training/curriculum") != std::string::npos,
+        "a missing native curriculum identifies its configured path: " + scenario.CurriculumProblem().Text());
     {
         studio::ProjectWindow partial(into, {});
         partial.Show(studio::ProjectWindow::Section::Environment);
@@ -881,7 +1003,7 @@ void ProgramSettingsProject(std::filesystem::path const& into)
     }
     window.Show(Section::Overview);
     Frame(window);
-    Click(window, window.Overview().BoxCenter(studio::OverviewView::Box::Curriculum));
+    Click(window, window.NavigationEntryCenter(Section::NativeCurriculum));
     std::string curriculum;
     Frame(window, &curriculum);
     Check(curriculum.find("/training/curriculum") != std::string::npos
@@ -1172,9 +1294,8 @@ int Run()
         studio::ProjectWindow window(folder, programs);
         Sections(window);
         TopBarAndMenu(window);
-        NarrowOverview(window);
-        OverviewTooltips(window);
-        OverviewClicks(window);
+        OverviewOfANewProject(window);
+        CurriculumFromTheMenu(window);
         Launches(window);
     }
     LaunchChoices();
@@ -1190,6 +1311,8 @@ int Run()
     CommonCurriculumPage(root / "common_curriculum_page");
     ActionKindEditing(root / "action_kind");
     SectionIssues(root / "section_issues");
+    OverviewFigures();
+    OverviewAfterTraining(root / "overview");
 #if defined(PPOKIT_FLIGHT_ENVIRONMENT)
     FlightScenarioEditing(root / "flight_editor");
 #endif

@@ -1,123 +1,102 @@
 /**
  * @file PPOKit/studio/overview_view.hpp
- * @brief The whole agent on one screen: how the task, the actor, the critic, GAE and the
- *        PPO update connect. Every box opens what it summarizes.
- * @details
- * @verbatim
- *   Environment --> Observation --> Actor   --> Actions       +------------+
- *        ^               |                                    |            |
- *        |               +--------> Critic  --> Value V(s)    | PPO update |
- *        |                                          |         |            |
- *   Curriculum        (story)       Rewards --> GAE --------> |            |
- *                                                             +------------+
- * @endverbatim
- * The actor and the critic are two networks reading the same observation (the critic may
- * read more, for MAPPO): GAE turns the critic's values and the rewards into advantages, and
- * the PPO update trains both from them. Every arrow joins two neighbouring boxes; the two
- * loops (the actions go back to the environment, the update trains both networks) are
- * said in a line of their box rather than drawn across the diagram. Needs a current ImGui
- * context.
+ * @brief The Overview answers one question: where does my project stand?
+ * @details One block, "Last training": when it ran and for how long, the curve of the mean
+ * episode reward, then three figures (BEST, LATEST, the last evaluation) and, only for a
+ * project that has a curriculum, one line saying the stage it stands at. A project that was
+ * never trained shows nothing: Train is in the top bar.
+ *
+ * The figures are built by the functions below from what the project folder holds; drawing
+ * needs current ImGui and ImPlot contexts.
  */
 #pragma once
 
-#include "ppokit/core/ppo_parameters.hpp"
-#include "ppokit/editor/curriculum_editing.hpp"
-#include "ppokit/schema/task_schema.hpp"
+#include "ppokit/editor/run_series.hpp"
+#include "ppokit/editor/train_start.hpp"
+#include "ppokit/eval/best_store.hpp"
+#include "ppokit/runtime/run_log.hpp"
 
-#include <imgui.h>
+#include <nlohmann/json.hpp>
 
-#include <array>
-#include <cstddef>
+#include <ctime>
 #include <optional>
 #include <string>
-#include <vector>
 
 namespace ppokit::studio {
 
-/** @brief What a click on a box of the overview opens. */
-enum class OverviewTarget
+/** @brief One figure of the Overview: a value, and a line that says what it means. */
+struct OverviewFigure final
 {
-    Task,
-    Environment,
-    Actor,
-    Critic,
-    Training,
-    Curriculum,
-    Rewards,
+    /** @brief The figure ("0.95", "4210", "passed"), or a dash when there is none yet. */
+    std::string value;
+    /** @brief What the figure means ("success_rate · update 4200", "Train resumes here"). */
+    std::string note;
 };
 
-/** @brief What the overview summarizes, read from the project's documents. */
+/** @brief Where the curriculum of the project stands, on one line. */
+struct OverviewCurriculum final
+{
+    /** @brief "stage 3 / 6 · downwind", followed by "· completed" once the last stage is passed. */
+    std::string stage;
+    /** @brief Share of the last episodes that succeeded (0 to 1), when the curriculum counts them. */
+    std::optional<float> progress;
+    /** @brief The same share and the one that promotes ("78 % / 92 %"); empty without them. */
+    std::string figures;
+};
+
+/** @brief What the Overview shows. */
 struct OverviewModel final
 {
-    std::optional<schema::TaskSchema> task;
-    /** @brief Whether network.json exists and opens. */
-    bool hasNetwork = false;
-    std::size_t actorBlocks = 0;
-    std::size_t criticBlocks = 0;
-    /** @brief False when the program compiles its network (shown read-only). */
-    bool networkEditable = true;
-    core::PpoParameterValues ppo;
-    bool hasTraining = false;
-    /** @brief The program's own settings file (project.json "settings"): PPO and curriculum live there. */
-    std::string settings;
-    /** @brief Separate native learner settings, when declared by the project. */
-    std::string learnerSettings;
-    std::string environment;
-    std::vector<std::string> nativeCurriculum;
-    std::optional<editor::EditableCurriculum> curriculum;
-    std::size_t probeEvery = 0;
+    /** @brief False for a project that was never trained: nothing is drawn. */
+    bool trained = false;
+    /** @brief When the last training wrote its journal ("today 06:10"). */
+    std::string when;
+    /** @brief How long the training ran ("2 h 04 min"). */
+    std::string duration;
+    /** @brief Mean episode return, update by update. */
+    editor::Series meanReturn;
+    OverviewFigure best;
+    OverviewFigure latest;
+    OverviewFigure evaluation;
+    /** @brief Absent for a project without curriculum, or with its curriculum switched off. */
+    std::optional<OverviewCurriculum> curriculum;
 };
 
-class OverviewView final
-{
-public:
-    /** @brief Boxes of the diagram, in drawing order. */
-    enum class Box : std::size_t
-    {
-        Curriculum,
-        Environment,
-        Observation,
-        Actor,
-        Actions,
-        Critic,
-        Value,
-        Rewards,
-        Gae,
-        Update,
-        Count
-    };
+/**
+ * @brief When a file was written, for a reader: "today 06:10", "yesterday 18:42", else the
+ *        date and the time ("2026-11-30 09:15"). Local time.
+ * @param written When the file was written.
+ * @param now The current time.
+ */
+std::string WhenText(std::time_t written, std::time_t now);
 
-    /** @brief Draws the diagram in the remaining space of the current window. */
-    void Draw(OverviewModel const& model);
+/**
+ * @brief The BEST figure: the value of the metric that ranks the BEST, and its update.
+ * @param best The BEST of the suite, if a campaign promoted one.
+ * @param rankedBy First metric of the suite's ranking; empty ranks by the success rate.
+ */
+OverviewFigure BestFigure(std::optional<eval::BestRecord> const& best, std::string const& rankedBy);
 
-    /** @brief What was clicked since the last call. */
-    std::optional<OverviewTarget> TakeChoice();
+/**
+ * @brief The LATEST figure: the update of the training checkpoint, and what Train does with it.
+ * @param checkpoint The checkpoint on disk, if there is one.
+ * @param start What the launch settings ask of it.
+ */
+OverviewFigure LatestFigure(std::optional<editor::TrainCheckpoint> const& checkpoint, editor::TrainStart start);
 
-    /** @brief Screen center of a box in the last Draw (for tests: where to click). */
-    ImVec2 BoxCenter(Box box) const noexcept;
+/** @brief The last evaluation of the run: "passed" or "failed", its suite and its update. */
+OverviewFigure EvaluationFigure(runtime::RunLog const& log);
 
-private:
-    struct Shape final
-    {
-        ImVec2 minimum{};
-        ImVec2 maximum{};
-    };
+/**
+ * @brief The curriculum line, from the status ppokit-run publishes ("ppokit.curriculum-status/1").
+ * @return Nothing when `status` is not such a document.
+ */
+std::optional<OverviewCurriculum> CurriculumLine(nlohmann::ordered_json const& status);
 
-    Shape const& ShapeOf(Box box) const noexcept;
-    static float MiddleX(Shape const& shape) noexcept;
-    static float MiddleY(Shape const& shape) noexcept;
-    /// @brief Places the boxes for a diagram of the given width.
-    void Layout(ImVec2 origin, float width);
-    void DrawArrows(ImDrawList& drawList) const;
-    void ArrowRight(ImDrawList& drawList, Box from, Box to, ImU32 color) const;
-    void ArrowVertical(ImDrawList& drawList, Box from, Box to, ImU32 color) const;
-    void DrawStory(ImDrawList& drawList) const;
-    void DrawBox(ImDrawList& drawList, Box box, OverviewModel const& model);
-
-    std::array<Shape, static_cast<std::size_t>(Box::Count)> shapes_{};
-    /** @brief Free cell of the grid that holds the two-sentence explanation. */
-    Shape story_{};
-    std::optional<OverviewTarget> choice_;
-};
+/**
+ * @brief Draws the Overview in the current ImGui window; nothing for a project never trained.
+ * @return True when "Open run" was clicked.
+ */
+bool DrawOverview(OverviewModel const& model);
 
 } // namespace ppokit::studio

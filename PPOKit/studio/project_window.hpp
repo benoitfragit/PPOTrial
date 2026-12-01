@@ -143,7 +143,8 @@ public:
     std::string IssueText(Section section) const;
     /** @brief Middle of the menu entry of `section` in the last Draw, for headless input tests. */
     ImVec2 NavigationEntryCenter(Section section) const noexcept;
-    OverviewView& Overview() noexcept { return overview_; }
+    /** @brief What the Overview shows now, read from the journal and the checkpoints of the project. */
+    OverviewModel Overview() const;
     /** @brief Location of the visible stop button for headless input tests. */
     ImVec2 StopButtonCenter() const noexcept { return stopButtonCenter_; }
     GraphEditorView* Network() noexcept { return network_.get(); }
@@ -224,8 +225,10 @@ private:
     void DrawActionKindConfirmation();
     void DrawRun();
     void DrawConsole();
-    /** @brief Follows a click on the overview. */
-    void Follow(OverviewTarget target);
+    /** @brief Opens Curriculum, on the curriculum as it is on disk. */
+    void OpenCurriculum();
+    /** @brief The BEST figure of the Overview: the BEST of the first suite that keeps one. */
+    OverviewFigure BestOfProject() const;
     /** @brief New console lines, and the end of the program. */
     void Poll();
     /** @brief Whether a local or attached active run owns the persisted configuration. */
@@ -235,7 +238,6 @@ private:
     /** @brief Refuses a selected graph artifact incompatible with the current semantic graph. */
     void VerifyLaunchCompatibility(schema::ProjectCommand command,
         std::vector<std::string> const& arguments) const;
-    OverviewModel Model() const;
     void Report(std::string message, bool error);
     /**
      * @brief Reads again where the next Train starts from: the checkpoint on disk and the
@@ -261,7 +263,11 @@ private:
     /** @brief The suites of eval/, once task.json reads (their metrics come from it). */
     std::unique_ptr<EvaluationView> evaluation_;
     std::unique_ptr<TrainingDashboardView> dashboard_;
-    OverviewView overview_;
+    /** @brief The Overview as last read, and when: it is read again after OverviewPeriod. */
+    OverviewModel overview_;
+    std::optional<std::chrono::steady_clock::time_point> overviewReadAt_;
+    /** @brief What the launch settings ask of the training checkpoint, as of the last RefreshTrainStart. */
+    editor::TrainStart trainStartMode_ = editor::TrainStart::Default;
     std::unique_ptr<ipc::Supervisor> control_;
     std::chrono::steady_clock::time_point stopAt_{};
     std::optional<std::chrono::steady_clock::time_point> savingAt_;
