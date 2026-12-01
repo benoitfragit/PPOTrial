@@ -358,7 +358,7 @@ bool IconLabelButton(char const* label, StudioIcon icon, char const* tooltip, bo
     }
     if (enabled && (hovered || active))
     {
-        fill = primary ? SecondaryAccent : ImGui::GetStyleColorVec4(active ? ImGuiCol_ButtonActive : ImGuiCol_ButtonHovered);
+        fill = primary ? PrimaryAccent : ImGui::GetStyleColorVec4(active ? ImGuiCol_ButtonActive : ImGuiCol_ButtonHovered);
     }
     if (!enabled)
     {
@@ -366,7 +366,11 @@ bool IconLabelButton(char const* label, StudioIcon icon, char const* tooltip, bo
     }
     ImDrawList& drawList = *ImGui::GetWindowDrawList();
     ImVec2 const bottomRight(topLeft.x + width, topLeft.y + height);
-    drawList.AddRectFilled(topLeft, bottomRight, Color(fill), height * 0.5F);
+    drawList.AddRectFilled(topLeft, bottomRight, Color(fill), style.FrameRounding);
+    if (!primary)
+    {
+        drawList.AddRect(topLeft, bottomRight, Color(FrameOutline), style.FrameRounding);
+    }
     ImVec2 const iconCorner(topLeft.x + style.FramePadding.x, topLeft.y + (height - iconSize) * 0.5F);
     PaintIcon(drawList, icon, iconCorner, iconSize, Color(ink));
     drawList.AddText(ImVec2(iconCorner.x + iconSize + style.ItemInnerSpacing.x, topLeft.y + (height - text.y) * 0.5F),

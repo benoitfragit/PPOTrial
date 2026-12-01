@@ -696,7 +696,7 @@ void ProjectWindow::DrawStatusLine()
     ImGui::TextColored(MutedText, "%s", project_.root.string().c_str());
     if (running_)
     {
-        ImGui::TextColored(SecondaryAccent, "%s for %s", Verb(*running_), Elapsed(started_).c_str());
+        ImGui::TextColored(MutedText, "%s for %s", Verb(*running_), Elapsed(started_).c_str());
         ImGui::SameLine();
     }
     if (!status_.empty())
@@ -710,7 +710,7 @@ void ProjectWindow::DrawStatusLine()
     if (std::optional<editor::LoadedModel> const& model = loadedModel_.Model())
     {
         // What the program itself reported: the model really loaded, not the one selected.
-        ImGui::TextColored(SecondaryAccent, "Model loaded: %s", editor::DescribeLoadedModel(*model).c_str());
+        ImGui::TextColored(MutedText, "Model loaded: %s", editor::DescribeLoadedModel(*model).c_str());
         std::string const details = "Role " + model->role + "\nFile " + model->file + "\nCheckpoint update " + model->update
             + "\nSHA-256 " + model->sha256 + "\n\nReported by the program after it verified the file.";
         ItemTooltip(details.c_str());
@@ -1454,7 +1454,7 @@ void ProjectWindow::DrawConsole()
             bool const command = !text.empty() && (text[0] == '>' || text[0] == '<');
             if (command)
             {
-                ImGui::TextColored(SecondaryAccent, "%s", text.c_str());
+                ImGui::TextColored(HealthColor(editor::Health::Good), "%s", text.c_str());
             }
             else
             {

@@ -139,7 +139,7 @@ ImVec4 AccentOf(Box box) noexcept
     case Box::Count:
         break;
     }
-    return SecondaryAccent;
+    return PrimaryAccent;
 }
 
 char const* TitleOf(Box box) noexcept

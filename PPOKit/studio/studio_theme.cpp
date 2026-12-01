@@ -1,6 +1,6 @@
 /**
  * @file PPOKit/studio/studio_theme.cpp
- * @brief Studio fonts, colors and shared widgets (the MFDStudio editor look).
+ * @brief Studio fonts, colors and shared widgets.
  */
 #include "studio_theme.hpp"
 
@@ -32,7 +32,11 @@ constexpr float HeadingScale = 1.12F;
 /** @brief Tooltips wrap after this many font sizes. */
 constexpr float TooltipWidthInFonts = 32.F;
 
+/** @brief Rounding of frames, buttons, panels and popups, in pixels. */
+constexpr float SmallRounding = 4.F;
+
 ImFont* headingFont = nullptr;
+ImFont* monoFont = nullptr;
 
 /** @brief Path of a font in the Windows font folder, empty elsewhere or when missing. */
 std::filesystem::path WindowsFont([[maybe_unused]] wchar_t const* fileName)
@@ -90,6 +94,18 @@ std::filesystem::path HeadingFont()
         "/usr/share/fonts/truetype/inter/Inter-SemiBold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"});
 }
 
+/** @brief Monospace font: Consolas on Windows, DejaVu or Liberation Mono elsewhere. */
+std::filesystem::path MonoFont()
+{
+    std::filesystem::path const windows = WindowsFont(L"consola.ttf");
+    if (!windows.empty())
+    {
+        return windows;
+    }
+    return FirstFont({"/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf", "/System/Library/Fonts/Menlo.ttc"});
+}
+
 ImFont* AddFont(std::filesystem::path const& path, float size, ImFontConfig const& configuration)
 {
     ImGuiIO& io = ImGui::GetIO();
@@ -120,7 +136,7 @@ void StyleImPlot()
     plot.Colors[ImPlotCol_FrameBg] = PanelSurface;
     plot.Colors[ImPlotCol_LegendBg] = ImVec4(PanelSurface.x, PanelSurface.y, PanelSurface.z, 0.92F);
     plot.Colors[ImPlotCol_LegendBorder] = ImVec4(0.F, 0.F, 0.F, 0.F);
-    plot.Colors[ImPlotCol_AxisGrid] = ImVec4(0.337F, 0.4F, 0.494F, 0.18F);
+    plot.Colors[ImPlotCol_AxisGrid] = Hairline;
 }
 
 void StyleImNodes()
@@ -130,7 +146,7 @@ void StyleImNodes()
         return;
     }
     ImNodesStyle& nodes = ImNodes::GetStyle();
-    nodes.NodeCornerRounding = 9.F;
+    nodes.NodeCornerRounding = SmallRounding;
     nodes.NodePadding = ImVec2(10.F, 7.F);
     nodes.NodeBorderThickness = 1.F;
     nodes.LinkThickness = 2.4F;
@@ -150,8 +166,8 @@ void StyleImNodes()
     colors[ImNodesCol_Link] = ImGui::ColorConvertFloat4ToU32(
         ImVec4(PrimaryAccent.x, PrimaryAccent.y, PrimaryAccent.z, 0.75F));
     colors[ImNodesCol_LinkHovered] = ImGui::ColorConvertFloat4ToU32(PrimaryAccent);
-    colors[ImNodesCol_LinkSelected] = ImGui::ColorConvertFloat4ToU32(SecondaryAccent);
-    colors[ImNodesCol_Pin] = ImGui::ColorConvertFloat4ToU32(SecondaryAccent);
+    colors[ImNodesCol_LinkSelected] = IM_COL32(255, 255, 255, 255);
+    colors[ImNodesCol_Pin] = ImGui::ColorConvertFloat4ToU32(PrimaryAccent);
     colors[ImNodesCol_PinHovered] = IM_COL32(255, 255, 255, 255);
     colors[ImNodesCol_BoxSelector] = IM_COL32(109, 183, 255, 40);
     colors[ImNodesCol_BoxSelectorOutline] = IM_COL32(109, 183, 255, 160);
@@ -172,18 +188,20 @@ void LoadStudioFonts(float displayScale)
     ImGui::GetIO().FontDefault = body;
     std::filesystem::path const semibold = HeadingFont();
     headingFont = semibold.empty() ? body : AddFont(semibold, std::ceil(size * HeadingScale), configuration);
+    std::filesystem::path const mono = MonoFont();
+    monoFont = mono.empty() ? body : AddFont(mono, size, configuration);
 }
 
 void ApplyStudioTheme()
 {
     ImGuiStyle& style = ImGui::GetStyle();
-    style.WindowRounding = 12.F;
-    style.ChildRounding = 12.F;
-    style.FrameRounding = 9.F;
-    style.PopupRounding = 12.F;
-    style.ScrollbarRounding = 10.F;
-    style.GrabRounding = 9.F;
-    style.TabRounding = 9.F;
+    style.WindowRounding = SmallRounding;
+    style.ChildRounding = SmallRounding;
+    style.FrameRounding = SmallRounding;
+    style.PopupRounding = SmallRounding;
+    style.ScrollbarRounding = SmallRounding;
+    style.GrabRounding = SmallRounding;
+    style.TabRounding = SmallRounding;
     style.WindowPadding = ImVec2(14.F, 14.F);
     style.FramePadding = ImVec2(10.F, 7.F);
     style.ItemSpacing = ImVec2(10.F, 8.F);
@@ -194,25 +212,24 @@ void ApplyStudioTheme()
     style.DisabledAlpha = 0.62F;
     style.WindowBorderSize = 0.F;
     style.ChildBorderSize = 0.F;
-    style.FrameBorderSize = 0.F;
+    style.FrameBorderSize = 1.F;
     style.PopupBorderSize = 1.F;
     style.TabBorderSize = 0.F;
-    style.TabBarBorderSize = 0.F;
+    style.TabBarBorderSize = 1.F;
     style.SeparatorTextBorderSize = 1.F;
 
-    // Hierarchy comes from tone and elevation, not outlines.
-    ImVec4 const border(0.337F, 0.4F, 0.494F, 0.28F);
+    // Areas are separated by one-pixel lines; the accent marks what is selected or primary.
     ImVec4 const primary = PrimaryAccent;
-    ImVec4 const secondary = SecondaryAccent;
+    ImVec4 const transparent(0.F, 0.F, 0.F, 0.F);
     ImVec4* colors = style.Colors;
     colors[ImGuiCol_Text] = ImVec4(0.925F, 0.953F, 0.992F, 1.F);
     colors[ImGuiCol_TextDisabled] = MutedText;
     colors[ImGuiCol_WindowBg] = BackgroundSurface;
     colors[ImGuiCol_ChildBg] = PanelSurface;
     colors[ImGuiCol_PopupBg] = ImVec4(PanelSurface.x, PanelSurface.y, PanelSurface.z, 0.98F);
-    colors[ImGuiCol_Border] = border;
-    colors[ImGuiCol_BorderShadow] = ImVec4(0.F, 0.F, 0.F, 0.F);
-    colors[ImGuiCol_FrameBg] = RaisedSurface;
+    colors[ImGuiCol_Border] = FrameOutline;
+    colors[ImGuiCol_BorderShadow] = transparent;
+    colors[ImGuiCol_FrameBg] = BackgroundSurface;
     colors[ImGuiCol_FrameBgHovered] = ImVec4(primary.x, primary.y, primary.z, 0.18F);
     colors[ImGuiCol_FrameBgActive] = ImVec4(primary.x, primary.y, primary.z, 0.27F);
     colors[ImGuiCol_TitleBg] = BackgroundSurface;
@@ -222,34 +239,38 @@ void ApplyStudioTheme()
     colors[ImGuiCol_ScrollbarGrab] = ImVec4(0.337F, 0.4F, 0.494F, 0.42F);
     colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(primary.x, primary.y, primary.z, 0.5F);
     colors[ImGuiCol_ScrollbarGrabActive] = primary;
-    colors[ImGuiCol_CheckMark] = secondary;
+    colors[ImGuiCol_CheckMark] = primary;
     colors[ImGuiCol_SliderGrab] = primary;
-    colors[ImGuiCol_SliderGrabActive] = secondary;
-    colors[ImGuiCol_Button] = RaisedSurface;
-    colors[ImGuiCol_ButtonHovered] = ImVec4(primary.x, primary.y, primary.z, 0.2F);
-    colors[ImGuiCol_ButtonActive] = ImVec4(primary.x, primary.y, primary.z, 0.3F);
+    colors[ImGuiCol_SliderGrabActive] = primary;
+    // An ordinary button is an outline; only the main action of a bar is filled (AccentButton).
+    colors[ImGuiCol_Button] = transparent;
+    colors[ImGuiCol_ButtonHovered] = RaisedSurface;
+    colors[ImGuiCol_ButtonActive] = ImVec4(primary.x, primary.y, primary.z, 0.2F);
     colors[ImGuiCol_Header] = ImVec4(primary.x, primary.y, primary.z, 0.2F);
     colors[ImGuiCol_HeaderHovered] = ImVec4(primary.x, primary.y, primary.z, 0.26F);
     colors[ImGuiCol_HeaderActive] = ImVec4(primary.x, primary.y, primary.z, 0.34F);
-    colors[ImGuiCol_Separator] = border;
+    colors[ImGuiCol_Separator] = Hairline;
     colors[ImGuiCol_SeparatorHovered] = primary;
-    colors[ImGuiCol_SeparatorActive] = secondary;
+    colors[ImGuiCol_SeparatorActive] = primary;
     colors[ImGuiCol_ResizeGrip] = ImVec4(primary.x, primary.y, primary.z, 0.24F);
     colors[ImGuiCol_ResizeGripHovered] = ImVec4(primary.x, primary.y, primary.z, 0.62F);
     colors[ImGuiCol_ResizeGripActive] = primary;
-    colors[ImGuiCol_Tab] = PanelSurface;
-    colors[ImGuiCol_TabHovered] = ImVec4(primary.x, primary.y, primary.z, 0.34F);
-    colors[ImGuiCol_TabSelected] = RaisedSurface;
+    // Tabs are plain words on the page; the selected one carries the accent line.
+    colors[ImGuiCol_Tab] = transparent;
+    colors[ImGuiCol_TabHovered] = RaisedSurface;
+    colors[ImGuiCol_TabSelected] = transparent;
     colors[ImGuiCol_TabSelectedOverline] = primary;
-    colors[ImGuiCol_TabDimmed] = PanelSurface;
-    colors[ImGuiCol_TabDimmedSelected] = RaisedSurface;
-    colors[ImGuiCol_TableHeaderBg] = RaisedSurface;
-    colors[ImGuiCol_TableRowBgAlt] = ImVec4(1.F, 1.F, 1.F, 0.025F);
-    colors[ImGuiCol_TableBorderLight] = ImVec4(0.F, 0.F, 0.F, 0.F);
-    colors[ImGuiCol_TableBorderStrong] = ImVec4(0.F, 0.F, 0.F, 0.F);
+    colors[ImGuiCol_TabDimmed] = transparent;
+    colors[ImGuiCol_TabDimmedSelected] = transparent;
+    colors[ImGuiCol_TableHeaderBg] = transparent;
+    colors[ImGuiCol_TableRowBg] = transparent;
+    colors[ImGuiCol_TableRowBgAlt] = transparent;
+    colors[ImGuiCol_TableBorderLight] = Hairline;
+    colors[ImGuiCol_TableBorderStrong] = Hairline;
+    colors[ImGuiCol_TextLink] = primary;
     colors[ImGuiCol_TextSelectedBg] = ImVec4(primary.x, primary.y, primary.z, 0.3F);
     colors[ImGuiCol_NavCursor] = primary;
-    colors[ImGuiCol_DragDropTarget] = ImVec4(0.957F, 0.765F, 0.42F, 0.92F);
+    colors[ImGuiCol_DragDropTarget] = primary;
     colors[ImGuiCol_ModalWindowDimBg] = ImVec4(0.F, 0.F, 0.F, 0.58F);
     StyleImPlot();
     StyleImNodes();
@@ -260,28 +281,46 @@ ImVec4 HealthColor(editor::Health health) noexcept
     switch (health)
     {
     case editor::Health::Good:
-        return ImVec4(0.51F, 0.75F, 0.61F, 1.F);
+        return ImVec4(0.533F, 0.722F, 0.678F, 1.F);
     case editor::Health::Watch:
-        return ImVec4(0.84F, 0.72F, 0.49F, 1.F);
     case editor::Health::Problem:
-        return ImVec4(0.86F, 0.53F, 0.56F, 1.F);
+        return ImVec4(0.84F, 0.72F, 0.49F, 1.F);
     case editor::Health::Unknown:
         break;
     }
     return MutedText;
 }
 
+void PushMonoFont()
+{
+    // The size stays the current one. Without a loaded font (headless tests) ImGui keeps the
+    // current font, and PopMonoFont stays balanced.
+    ImGui::PushFont(monoFont, 0.F);
+}
+
+void PopMonoFont()
+{
+    ImGui::PopFont();
+}
+
+void MonoText(char const* text, ImVec4 color)
+{
+    PushMonoFont();
+    ImGui::TextColored(color, "%s", text);
+    PopMonoFont();
+}
+
+void TitleText(char const* text, float scale)
+{
+    // Without a loaded heading font (headless tests) ImGui keeps the current font.
+    ImGui::PushFont(headingFont, ImGui::GetStyle().FontSizeBase * scale);
+    ImGui::TextUnformatted(text);
+    ImGui::PopFont();
+}
+
 void Heading(char const* title, char const* description)
 {
-    if (headingFont != nullptr)
-    {
-        ImGui::PushFont(headingFont);
-    }
-    ImGui::TextUnformatted(title);
-    if (headingFont != nullptr)
-    {
-        ImGui::PopFont();
-    }
+    TitleText(title, HeadingScale);
     if (description != nullptr && description[0] != '\0')
     {
         MutedWrapped(description);
@@ -334,9 +373,7 @@ bool ToggleChip(char const* label, bool selected, char const* tooltip)
     ImVec4 const fill = selected ? ImVec4(PrimaryAccent.x, PrimaryAccent.y, PrimaryAccent.z, 0.22F) : PanelSurface;
     ImGui::PushStyleColor(ImGuiCol_Button, fill);
     ImGui::PushStyleColor(ImGuiCol_Text, selected ? PrimaryAccent : MutedText);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ImGui::GetFrameHeight() * 0.5F);
     bool const pressed = ImGui::Button(label);
-    ImGui::PopStyleVar();
     ImGui::PopStyleColor(2);
     ItemTooltip(tooltip);
     return pressed;
