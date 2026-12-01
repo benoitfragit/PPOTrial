@@ -28,6 +28,8 @@
 
 #include "ppokit/editor/run_health.hpp"
 
+#include <imgui.h>
+
 #include <cstddef>
 #include <initializer_list>
 #include <optional>
@@ -79,6 +81,13 @@ std::optional<std::size_t> ViewHeader(char const* title, char const* purpose,
  * @param title Name of the section.
  * @param subtitle Short precision, or nullptr.
  */
+/**
+ * @brief Where the header drawn last put one of its actions: the tests click there.
+ * @param index Position of the action in the list given to ViewHeader.
+ * @return The middle of its button, in screen coordinates; (0, 0) for an action it did not have.
+ */
+ImVec2 ViewActionCenter(std::size_t index);
+
 void SectionHeader(char const* title, char const* subtitle = nullptr);
 
 /** @brief A problem in plain words, as a status line shows it. */
@@ -232,6 +241,25 @@ public:
      * @return True when the choice changed in this frame.
      */
     bool Choice(char const* id, int& index, char const* const* labels, int count, float widthInEms);
+    /**
+     * @brief A box to check, with its label, in the flow of the sentence.
+     * @param label Words after the box (also the ImGui identifier).
+     * @param value State edited in place.
+     * @return True when the state changed in this frame.
+     */
+    bool Checkbox(char const* label, bool& value);
+    /**
+     * @brief A small button in the flow of the sentence ("x" to remove a condition).
+     * @param label Visible text and "##identifier".
+     * @return True when clicked.
+     */
+    bool Button(char const* label);
+    /**
+     * @brief A link in the flow of the sentence ("+ condition").
+     * @param label Visible text and "##identifier".
+     * @return True when clicked.
+     */
+    bool Link(char const* label);
 
 private:
     /** @brief Puts the next piece after the previous one, or on a new line when it does not fit. */

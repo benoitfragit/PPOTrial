@@ -102,7 +102,12 @@ Dans un projet :
     et les stages restent en tableau.
   - Curriculum de l'environnement (`nativeCurriculum`) : sa section du scénario en
     formulaire, puis le dernier état publié ; il ne se coupe pas depuis le Studio.
-- **Evaluation** : les suites d'évaluation, leurs seuils et le choix du BEST.
+- **Evaluation** : un onglet par suite et « + Add suite ». Les résultats d'abord (le BEST,
+  la dernière évaluation à la demande, puis les campagnes du journal, la plus récente en
+  tête : valeurs de chaque condition, « passed » ou la condition manquée en clair), puis
+  les règles en phrases à compléter : scénarios joués et graine, conditions de réussite
+  (« + condition »), fréquence pendant l'entraînement, condition de fin, critères du BEST
+  dans l'ordre (« Change »). **Evaluate now**, **Revert** et **Save** sont dans l'en-tête.
 - **Run** : santé de l'entraînement et courbes, suivies en direct.
 - **Console** : la sortie du programme lancé.
 

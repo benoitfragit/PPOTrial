@@ -110,6 +110,8 @@ public:
      * @return False, with the reason in Status(), when it cannot start.
      */
     bool Launch(schema::ProjectCommand command);
+    /** @brief Whether a command of the project may start now: it exists, nothing runs, no viewer is closing. */
+    bool CanLaunch(schema::ProjectCommand command) const;
     /** @brief Asks the program to save and stop after its current update. */
     void RequestStop();
     /** @brief Starts graceful training shutdown. False while a checkpoint is still pending. */
