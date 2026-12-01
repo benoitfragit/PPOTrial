@@ -62,6 +62,8 @@ public:
 
     /** @brief Draws the whole form of `value`, found at `pointer` in its file. */
     void Draw(SettingsJson const& value, Pointer const& pointer);
+    /** @brief Draws the widget of one setting alone: a plain value or a short list. */
+    void DrawSetting(SettingsJson const& value, Pointer const& pointer) { DrawValue(value, pointer, false); }
 
 private:
     /** @brief Draws a container: its plain members as rows, then its tables and groups. */
@@ -505,6 +507,101 @@ void DrawSettingsForm(SettingsJson const& value, SettingsJson::json_pointer cons
     ImGui::PushID(pointer.to_string().c_str());
     drawer.Draw(value, pointer);
     ImGui::PopID();
+}
+
+namespace {
+
+/** @brief True when a value at or under `pointer` may be edited. */
+bool HoldsEditable(SettingsJson const& value, Pointer const& pointer, SettingsFormAccess const& access)
+{
+    if (!value.is_structured())
+    {
+        return access.CanEdit(pointer.to_string());
+    }
+    for (auto const& item : value.items())
+    {
+        if (HoldsEditable(item.value(), pointer / item.key(), access))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** @brief True for a short list of plain values, shown and edited on one row. */
+bool IsInlineList(SettingsJson const& value)
+{
+    if (!value.is_array() || value.empty() || value.size() > editor::MaximumInlineValues)
+    {
+        return false;
+    }
+    for (SettingsJson const& element : value)
+    {
+        if (!editor::IsPlainValue(element))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Collects the editable values of the object at `pointer`, then of the objects it holds.
+ * @param title Name of the object as shown.
+ * @param path Names of the objects that hold it, outermost first.
+ */
+void CollectEditable(SettingsJson const& object, Pointer const& pointer, std::string const& title, std::string const& path,
+    SettingsFormAccess const& access, EditableLayout& layout)
+{
+    EditableGroup group{title, path, {}};
+    for (auto const& item : object.items())
+    {
+        Pointer const member = pointer / item.key();
+        bool const row = editor::IsPlainValue(item.value()) || IsInlineList(item.value());
+        if (row && HoldsEditable(item.value(), member, access))
+        {
+            group.settings.push_back({member.to_string(), editor::FieldCaption(item.key())});
+        }
+    }
+    if (!group.settings.empty())
+    {
+        layout.groups.push_back(std::move(group));
+    }
+    // The objects it holds follow, each a group of its own; a table of records keeps its form.
+    std::string const inner = path.empty() ? title : path + " / " + title;
+    for (auto const& item : object.items())
+    {
+        Pointer const member = pointer / item.key();
+        if (item.value().is_object())
+        {
+            CollectEditable(item.value(), member, editor::FieldCaption(item.key()), pointer.empty() ? std::string() : inner,
+                access, layout);
+        }
+        else if (item.value().is_array() && !IsInlineList(item.value()) && HoldsEditable(item.value(), member, access))
+        {
+            layout.tables.push_back({member.to_string(), editor::FieldCaption(item.key())});
+        }
+    }
+}
+
+} // namespace
+
+EditableLayout LayOutEditable(SettingsJson const& document, SettingsFormAccess const& access)
+{
+    EditableLayout layout;
+    if (document.is_object())
+    {
+        CollectEditable(document, Pointer{}, "General", {}, access, layout);
+    }
+    return layout;
+}
+
+void DrawEditableSetting(SettingsJson const& document, std::string const& pointer, SettingsFormAccess& access)
+{
+    Pointer const where(pointer);
+    std::string const noCurrentRecord;
+    FormDrawer drawer(&access, noCurrentRecord);
+    drawer.DrawSetting(document.at(where), where);
 }
 
 } // namespace ppokit::studio

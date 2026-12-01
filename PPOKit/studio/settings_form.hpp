@@ -20,6 +20,7 @@
 #include "ppokit/editor/settings_layout.hpp"
 
 #include <string>
+#include <vector>
 
 namespace ppokit::studio {
 
@@ -51,5 +52,49 @@ public:
  */
 void DrawSettingsForm(editor::SettingsJson const& value, editor::SettingsJson::json_pointer const& pointer,
     SettingsFormAccess* access, std::string const& currentRecord = {});
+
+/** @brief One value of a settings document that may be edited: a number, a switch, or a short list of them. */
+struct EditableSetting final
+{
+    /** @brief JSON pointer of the value in the document ("/mission/maxSeconds"). */
+    std::string pointer;
+    /** @brief Its name as shown ("Max seconds"). */
+    std::string label;
+};
+
+/** @brief The editable values of one object of a settings document. */
+struct EditableGroup final
+{
+    /** @brief Name of the object as shown ("Mission"); "General" for the values at the root. */
+    std::string title;
+    /** @brief Names of the objects that hold it, outermost first ("Training / Curriculum"); empty at the first level. */
+    std::string path;
+    std::vector<EditableSetting> settings;
+};
+
+/** @brief What may be edited in a settings document, laid out for a page of settings. */
+struct EditableLayout final
+{
+    /** @brief The editable values, grouped by the object that holds them, in the order of the file. */
+    std::vector<EditableGroup> groups;
+    /** @brief Tables of records (stages, gates) that hold editable values: each is drawn as a form of its own. */
+    std::vector<EditableSetting> tables;
+};
+
+/**
+ * @brief Finds what `access` lets a user edit in `document`.
+ * @param document A settings document, as read from its file.
+ * @param access Says, value by value, what may be edited.
+ * @return The editable values grouped by object, and the tables that hold editable values.
+ */
+EditableLayout LayOutEditable(editor::SettingsJson const& document, SettingsFormAccess const& access);
+
+/**
+ * @brief Draws the widget of one editable setting: a field, a switch, or the fields of a short list.
+ * @param document The settings document.
+ * @param pointer JSON pointer of the setting, as LayOutEditable gave it.
+ * @param access Receives the new value.
+ */
+void DrawEditableSetting(editor::SettingsJson const& document, std::string const& pointer, SettingsFormAccess& access);
 
 } // namespace ppokit::studio

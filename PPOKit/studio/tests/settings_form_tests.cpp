@@ -208,6 +208,80 @@ void RootsOfEveryShape()
     Check(Has(Frame(host), "-"), "an empty root is a dash");
 }
 
+/** @brief What may be edited is laid out by group, in the order of the file; tables keep their form. */
+void EditableSettingsAreGrouped()
+{
+    SettingsJson document = SettingsJson::parse(R"({
+        "formatVersion": 2,
+        "seed": 7,
+        "mission": {"maxSeconds": 300.0, "name": "approach", "start": {"range": [1000.0, 3000.0], "enabled": true}},
+        "stages": [{"name": "near", "gate": 0.8}, {"name": "far", "gate": 0.9}],
+        "notes": {"author": "nobody"}
+    })");
+    RecordingAccess access(document,
+        {"/seed", "/mission/maxSeconds", "/mission/start/range/0", "/mission/start/range/1", "/mission/start/enabled",
+            "/stages/0/gate", "/stages/1/gate"});
+    ppokit::studio::EditableLayout const layout = ppokit::studio::LayOutEditable(document, access);
+    Check(layout.groups.size() == 3, "one group per object that holds an editable value");
+    if (layout.groups.size() == 3)
+    {
+        Check(layout.groups[0].title == "General" && layout.groups[0].path.empty() && layout.groups[0].settings.size() == 1
+                && layout.groups[0].settings[0].pointer == "/seed",
+            "the editable values at the root form the General group; the others are left out");
+        Check(layout.groups[1].title == ppokit::editor::FieldCaption("mission") && layout.groups[1].path.empty()
+                && layout.groups[1].settings.size() == 1 && layout.groups[1].settings[0].pointer == "/mission/maxSeconds"
+                && layout.groups[1].settings[0].label == ppokit::editor::FieldCaption("maxSeconds"),
+            "an object is a group named after its key; a text the owner keeps is left out");
+        Check(layout.groups[2].title == ppokit::editor::FieldCaption("start")
+                && layout.groups[2].path == ppokit::editor::FieldCaption("mission") && layout.groups[2].settings.size() == 2
+                && layout.groups[2].settings[0].pointer == "/mission/start/range",
+            "a nested object says what holds it, and a short list is one setting");
+    }
+    Check(layout.tables.size() == 1 && layout.tables[0].pointer == "/stages", "a table that holds editable values keeps its form");
+    RecordingAccess none(document, {});
+    ppokit::studio::EditableLayout const nothing = ppokit::studio::LayOutEditable(document, none);
+    Check(nothing.groups.empty() && nothing.tables.empty(), "nothing editable: no group and no table");
+
+    // The widget of one setting applies its edit through the owner.
+    struct SettingHost final
+    {
+        SettingsJson const* document;
+        RecordingAccess* access;
+        void Draw() const { ppokit::studio::DrawEditableSetting(*document, "/mission/start/enabled", *access); }
+    };
+    SettingHost const host{&document, &access};
+    ImGui::NewFrame();
+    ImGui::Begin("setting", nullptr, ImGuiWindowFlags_NoDecoration);
+    host.Draw();
+    ImVec2 const minimum = ImGui::GetItemRectMin();
+    ImVec2 const maximum = ImGui::GetItemRectMax();
+    ImGui::End();
+    ImGui::Render();
+    ImVec2 const center((minimum.x + maximum.x) * 0.5F, (minimum.y + maximum.y) * 0.5F);
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(center.x, center.y);
+    for (int step = 0; step < 4; ++step)
+    {
+        if (step == 1)
+        {
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        }
+        if (step == 2)
+        {
+            io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        }
+        ImGui::NewFrame();
+        ImGui::Begin("setting", nullptr, ImGuiWindowFlags_NoDecoration);
+        host.Draw();
+        ImGui::End();
+        ImGui::Render();
+    }
+    io.AddMousePosEvent(-1.F, -1.F);
+    Check(!access.edits.empty() && access.edits.back().first == "/mission/start/enabled"
+            && document["mission"]["start"]["enabled"] == false,
+        "a click on the switch of a setting reaches its owner");
+}
+
 int Run()
 {
     ImGui::CreateContext();
@@ -224,6 +298,7 @@ int Run()
     WidgetsOnlyWhereAllowed();
     AClickReachesTheOwner();
     RootsOfEveryShape();
+    EditableSettingsAreGrouped();
 
     ImGui::DestroyContext();
     return failures;

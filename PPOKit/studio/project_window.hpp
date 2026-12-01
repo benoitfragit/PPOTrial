@@ -161,6 +161,8 @@ public:
     /** @brief Location of the visible stop button for headless input tests. */
     ImVec2 StopButtonCenter() const noexcept { return stopButtonCenter_; }
     GraphEditorView* Network() noexcept { return network_.get(); }
+    /** @brief The view of the scenario and of the curriculum the environment declares. */
+    ScenarioView& Scenario() noexcept { return scenario_; }
     TrainSettingsView* Training() noexcept { return training_.get(); }
     EvaluationView* Evaluation() noexcept { return evaluation_.get(); }
 

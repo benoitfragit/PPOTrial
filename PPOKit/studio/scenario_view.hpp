@@ -3,13 +3,17 @@
  */
 #pragma once
 
+#include "settings_form.hpp"
 #include "view_layout.hpp"
 
 #include "ppokit/schema/project.hpp"
 #include "ppokit/environment/environment_library.hpp"
 #include <nlohmann/json.hpp>
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
@@ -26,6 +30,12 @@ public:
     /** @brief The provider authorizes this scalar path, and editing is currently enabled. */
     bool CanEdit(std::string const& pointer) const noexcept;
     bool Dirty() const noexcept { return dirty_ || externalDirty_; }
+    /** @brief Number of values of the scenario that differ from the file. */
+    std::size_t UnsavedScenarioChanges() const;
+    /** @brief Text typed in "Find a setting": only the settings whose name or place contains it are listed. */
+    void SetFind(std::string const& text);
+    /** @brief Shows or hides the whole file under the editable settings, as its link would. */
+    void SetWholeFileShown(bool shown) noexcept { wholeFileShown_ = shown; }
     void SetEditingAllowed(bool allowed) noexcept { editingAllowed_ = allowed; }
     /** @brief Change an existing scalar in an editable section; no structural or contract changes. */
     bool SetScalar(std::string const& pointer, nlohmann::ordered_json value);
@@ -79,7 +89,17 @@ private:
     void DrawCommonCurriculum();
     /** @brief Stage, promotion rule and last decision of the common curriculum, in sentences. */
     void DrawCurriculumProgress() const;
+    /** @brief On the curriculum page of a native environment: whether it may be edited, and the save controls. */
     void DrawEditStatus();
+    /** @brief Under the header of Environment: the search, the editable settings by group, then the whole file. */
+    void DrawEnvironmentSettings();
+    /**
+     * @brief One group of editable settings: a section with a row per setting that matches the search.
+     * @return True when the group has a setting to show.
+     */
+    bool DrawEnvironmentGroup(EditableGroup const& group, std::string const& wanted, SettingsFormAccess& access);
+    /** @brief The scenario file as it is, read only, with its path and its module. */
+    void DrawWholeScenario(std::filesystem::path const& path);
     bool SaveScenario();
     bool SaveExternal();
     void RevertExternal();
@@ -92,6 +112,11 @@ private:
     bool dirty_ = false;
     bool editingAllowed_ = true;
     std::string status_;
+    /** @brief True when status_ is a refusal of the last Save. */
+    bool statusIsError_ = false;
+    /** @brief Text of "Find a setting", and whether the whole file is shown. */
+    std::array<char, 64> find_{};
+    bool wholeFileShown_ = false;
     nlohmann::ordered_json learnerSettings_;
     std::string scenarioError_;
     std::string learnerError_;
