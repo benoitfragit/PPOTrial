@@ -2,11 +2,10 @@
  * @file PPOKit/include/ppokit/editor/live_weights.hpp
  * @brief Reward weights edited in the studio and sent to a running training (no GUI).
  * @details The weights in force come from the journal (start weights, then each
- * `weights` event). The user edits a draft; Send writes a request beside the journal
- * (ppokit/runtime/weight_request.hpp) and the state stays Pending until the run answers
+ * `weights` event). The user edits a draft; SendLive builds the request
+ * (ppokit/runtime/weight_request.hpp) the studio sends on the control channel of the run
+ * it supervises, and the state stays Pending until Receive takes the run's answer, given
  * at its next update. A channel the user did not touch follows the weights in force.
- * When the studio is attached live to the run, SendLive builds the same request for the
- * live channel and Receive takes the run's answer from it.
  */
 #pragma once
 
@@ -14,7 +13,6 @@
 #include "ppokit/runtime/weight_request.hpp"
 
 #include <cstdint>
-#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
@@ -39,12 +37,8 @@ public:
         Refused,
     };
 
-    explicit LiveWeights(std::filesystem::path journal);
-
-    /** @brief Follows the journal: new weights in force, channel names. */
+    /** @brief Follows the journal: new weights in force. */
     void Sync(runtime::RunLog const& log);
-    /** @brief Reads the run's answer to a pending request. */
-    void Poll();
 
     std::size_t Channels() const noexcept { return current_.size(); }
     double Current(std::size_t channel) const { return current_.at(channel); }
@@ -56,25 +50,18 @@ public:
     /** @brief Back to the weights in force. */
     void Discard();
     /**
-     * @brief Sends the edited channels to the run.
-     * @return False (with Message()) when the request cannot be written.
-     */
-    bool Send();
-    /**
-     * @brief The edited channels as a request for the live channel (channel indices), and
+     * @brief The edited channels as a request for the control channel (channel indices), and
      *        Pending until Receive gets its answer. Nothing when no channel is edited.
      */
     std::optional<runtime::WeightRequest> SendLive();
-    /** @brief The run's answer, received live. */
+    /** @brief The run's answer to the pending request; any other answer is ignored. */
     void Receive(runtime::WeightAnswer const& answer);
 
     State Status() const noexcept { return state_; }
-    /** @brief The run's answer, or why sending failed. */
+    /** @brief The run's answer, or that the request is on its way. */
     std::string const& Message() const noexcept { return message_; }
 
 private:
-    std::filesystem::path journal_;
-    std::vector<std::string> names_;
     std::vector<double> current_;
     std::vector<double> draft_;
     std::vector<bool> edited_;

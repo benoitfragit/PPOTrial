@@ -989,6 +989,9 @@ void FreshAfterSuiteEdits(fs::path const& root)
     std::string const digits = current.at("sha256").get<std::string>().substr(0, 16);
     formerStore("approach_wind", "approach_wind_1_" + digits + ".ppokit");
     Json const retired = formerStore("retired", "retired_1_" + digits + ".policy");
+    // An older generation of the removed suite, and a file that only looks like one (no digest).
+    std::string const olderGeneration = "retired_0_" + digits + ".policy";
+    fs::copy_file(best / "policy.ppokit", best / olderGeneration);
     fs::copy_file(best / "policy.ppokit", best / "retired_0.policy");
     // Older, externally managed gate winners and unrelated files share the parent directory.
     fs::create_directories(best / "2v2");
@@ -1009,7 +1012,7 @@ void FreshAfterSuiteEdits(fs::path const& root)
             "each former BEST is archived with the exact file its manifest names");
     }
     Check(fs::is_regular_file(archived / "training.ppokit"), "the training checkpoint of the BEST is archived with it");
-    Check(fs::is_regular_file(archived / "retired_0.policy"), "older generations retain their historical extension");
+    Check(fs::is_regular_file(archived / olderGeneration), "older generations retain their historical extension");
     Check(ReadJson(archived / "retired.json") == retired && !fs::exists(best / "retired.json")
             && !fs::exists(best / retired.at("policy").get<std::string>()),
         "a removed suite cannot bring the previous run's BEST back when it is reintroduced");
@@ -1017,8 +1020,9 @@ void FreshAfterSuiteEdits(fs::path const& root)
             && ppokit::artifacts::Sha256OfFile(best / "policy.ppokit") == ReadJson(best / "approach.json").at("sha256"),
         "the fresh run has its own BEST under the fixed names");
     Check(fs::is_regular_file(best / "2v2/champion.json") && fs::is_regular_file(best / "approach_notes.txt")
-            && fs::is_regular_file(best / "operator.json") && fs::is_regular_file(best / "approach_1.txt"),
-        "native champions and operator notes remain in place even if their name contains an update");
+            && fs::is_regular_file(best / "operator.json") && fs::is_regular_file(best / "approach_1.txt")
+            && fs::is_regular_file(best / "retired_0.policy"),
+        "native champions, operator notes and files without a digest remain in place even if their name contains an update");
 }
 
 /**
@@ -1626,7 +1630,7 @@ void SeveralEnvironmentsObservers(fs::path const& root)
     Check(third.code == 0 && Contains(third.output, "The observers now watch environment 2."),
         "the run follows the chosen environment: " + third.output);
     if (third.code != 0) return;
-    // The journal of a supervised run says that it takes weight requests: the learner tells the rest.
+    // The learner and the published state tell whether watching changed the training.
     bool sameLearner = true;
     for (char const* file : {"latest.ppokit", "policy.ppokit"})
     {
@@ -1986,9 +1990,8 @@ int main()
         Check(ppokit::artifacts::ReadArtifactHeader(project / "checkpoints" / "latest.ppokit").updates == 3,
             "the training checkpoint holds 3 updates");
         ppokit::runtime::RunLog const log = ppokit::runtime::LoadRunLog(project / "checkpoints" / "metrics.jsonl");
-        Check(log.updates.size() == 3 && log.header.channels.size() == 3 && !log.header.acceptsWeightRequests,
+        Check(log.updates.size() == 3 && log.header.channels.size() == 3,
             "the journal has the updates and the task's channels");
-        Check(!fs::exists(project / "checkpoints" / "live.json"), "the live announcement goes with the run");
 
         Outcome const resumed = Run("train --resume --updates 1" + at);
         Check(resumed.code == 0 && Contains(resumed.output, "Resuming from") && Contains(resumed.output, "update 4/4"),

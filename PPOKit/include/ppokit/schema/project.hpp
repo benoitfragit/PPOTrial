@@ -107,7 +107,7 @@ struct Project final
     std::string networkLibrary;
     /** @brief The environment supplies the versioned native training and inference profile. */
     bool environmentRunProfile = false;
-    /** @brief Optional process supervision for a custom executable: udp/1 or legacy-files. */
+    /** @brief Optional process supervision of a custom executable by the studio: "udp/1", or empty. */
     std::string controlProtocol;
     /** @brief The curriculum ppokit-run executes ("externalCurriculum"), relative to the project; empty without one. */
     std::string externalCurriculum;
@@ -156,8 +156,6 @@ struct Project final
         return journal.empty() ? Checkpoints() / "metrics.jsonl" : root / journal;
     }
     std::filesystem::path TrainingPolicy() const { return trainingPolicy.empty() ? Policy() : root / trainingPolicy; }
-    /** @brief checkpoints/stop.request: the program saves a checkpoint and stops when it appears. */
-    std::filesystem::path StopRequest() const { return Checkpoints() / "stop.request"; }
     /** @brief The program's own settings file, or nothing. */
     std::optional<std::filesystem::path> SettingsFile() const;
     /** @brief The project declares a curriculum (externalCurriculum), switched on or off. */

@@ -131,6 +131,15 @@ void Header()
         "the header reads back, hashes exact");
     Check(Contains(ErrorOf([] { artifacts::ParseHeaderLine("hello", "x.txt"); }), "not a PPOKit artifact"),
         "a foreign file is named as such");
+    Check(artifacts::IsArtifactHeaderLine(artifacts::HeaderLine(header))
+            && artifacts::IsArtifactHeaderLine(R"({"schema":"ppokit.artifact/1"})"),
+        "a line with the artifact schema announces an artifact, complete or not");
+    Check(!artifacts::IsArtifactHeaderLine("hello") && !artifacts::IsArtifactHeaderLine("")
+            && !artifacts::IsArtifactHeaderLine("[1, 2]") && !artifacts::IsArtifactHeaderLine(R"({"schema":5})")
+            && !artifacts::IsArtifactHeaderLine(R"({"schema":"ppokit.artifact/2"})"),
+        "text, an empty line, another JSON value, another schema: not an artifact");
+    Check(Contains(ErrorOf([] { artifacts::ParseHeaderLine(R"({"schema":5})", "x.txt"); }), "not a PPOKit artifact"),
+        "a schema that is not a string is foreign too");
 
     auto remapped = header.identity;
     remapped.semanticHash = *remapped.semanticHash ^ 1;
@@ -139,7 +148,7 @@ void Header()
     auto historical = header.identity;
     historical.semanticHash.reset();
     Check(Contains(ErrorOf([&] { artifacts::RequireCompatible(historical, header.identity, "policy"); }),
-              "migrate"), "ambiguous historical graph headers require the original contract");
+              "missing semantic_v1"), "a graph header that records no policy semantics is refused");
     auto const wider = CorridorNetworks(32);
     std::string const widthMessage =
         ErrorOf([&] { artifacts::RequireCompatible(networks.identity, wider.identity, "latest.ppokit"); });

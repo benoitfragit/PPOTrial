@@ -134,6 +134,17 @@ ArtifactIdentity ReadIdentity(Json const& json)
     return identity;
 }
 
+/** @brief True when `json` is an object whose "schema" is the artifact schema. */
+bool HasArtifactSchema(Json const& json)
+{
+    if (!json.is_object())
+    {
+        return false;
+    }
+    auto const schema = json.find("schema");
+    return schema != json.end() && schema->is_string() && schema->get<std::string>() == ArtifactSchema;
+}
+
 } // namespace
 
 char const* ArtifactKindName(ArtifactKind kind) noexcept
@@ -153,10 +164,15 @@ std::string HeaderLine(ArtifactHeader const& header)
     return json.dump() + "\n";
 }
 
+bool IsArtifactHeaderLine(std::string_view line)
+{
+    return HasArtifactSchema(Json::parse(line, nullptr, false));
+}
+
 ArtifactHeader ParseHeaderLine(std::string_view line, std::string const& source)
 {
     Json const json = Json::parse(line, nullptr, false);
-    if (!json.is_object() || json.value("schema", std::string()) != ArtifactSchema)
+    if (!HasArtifactSchema(json))
     {
         throw std::runtime_error(source + ": not a PPOKit artifact (expected a first line with \"schema\": \""
             + ArtifactSchema + "\")");
@@ -247,7 +263,7 @@ void RequireCompatible(ArtifactIdentity const& saved, ArtifactIdentity const& cu
     }
     if (current.backend == "graph" && current.semanticHash && !saved.semanticHash)
     {
-        reasons.emplace_back("missing semantic_v1: migrate the legacy header with its original task and graph");
+        reasons.emplace_back("missing semantic_v1: the checkpoint does not record the policy semantics it was trained for");
     }
     if (saved.semanticHash && current.semanticHash && saved.semanticHash != current.semanticHash)
     {

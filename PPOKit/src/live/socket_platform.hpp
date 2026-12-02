@@ -16,10 +16,8 @@
 #include <ws2tcpip.h>
 #else
 #include <arpa/inet.h>
-#include <cerrno>
 #include <fcntl.h>
 #include <netinet/in.h>
-#include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
@@ -61,23 +59,6 @@ inline bool SetNonBlocking(std::intptr_t socket) noexcept
     u_long enabled = 1;
     return ioctlsocket(Native(socket), FIONBIO, &enabled) == 0;
 }
-
-/** @brief True when the last call failed only because it would have blocked. */
-inline bool WouldBlock() noexcept
-{
-    int const error = WSAGetLastError();
-    return error == WSAEWOULDBLOCK || error == WSAEINPROGRESS;
-}
-
-inline int SendBytes(std::intptr_t socket, char const* data, std::size_t size) noexcept
-{
-    return send(Native(socket), data, static_cast<int>(size), 0);
-}
-
-inline int ReceiveBytes(std::intptr_t socket, char* data, std::size_t size) noexcept
-{
-    return recv(Native(socket), data, static_cast<int>(size), 0);
-}
 #else
 inline constexpr std::intptr_t NoSocket = -1;
 
@@ -97,26 +78,6 @@ inline bool SetNonBlocking(std::intptr_t socket) noexcept
 {
     int const flags = fcntl(Native(socket), F_GETFL, 0);
     return flags >= 0 && fcntl(Native(socket), F_SETFL, flags | O_NONBLOCK) == 0;
-}
-
-inline bool WouldBlock() noexcept
-{
-    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINPROGRESS || errno == EINTR;
-}
-
-inline int SendBytes(std::intptr_t socket, char const* data, std::size_t size) noexcept
-{
-#if defined(MSG_NOSIGNAL)
-    int const flags = MSG_NOSIGNAL; // A closed peer must not kill the run with SIGPIPE.
-#else
-    int const flags = 0;
-#endif
-    return static_cast<int>(send(Native(socket), data, size, flags));
-}
-
-inline int ReceiveBytes(std::intptr_t socket, char* data, std::size_t size) noexcept
-{
-    return static_cast<int>(recv(Native(socket), data, size, 0));
 }
 #endif
 

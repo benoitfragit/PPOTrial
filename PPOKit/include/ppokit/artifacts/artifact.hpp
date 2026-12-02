@@ -86,6 +86,15 @@ char const* ArtifactKindName(ArtifactKind kind) noexcept;
 std::string HeaderLine(ArtifactHeader const& header);
 
 /**
+ * @brief Whether `line` announces a PPOKit artifact: a JSON object with the artifact schema.
+ * @details Only the schema is read. A checkpoint in another format answers false; a PPOKit
+ *          header that is damaged answers true, and ParseHeaderLine says what is wrong.
+ * @param line First line of a file, with or without its newline.
+ * @return True when ParseHeaderLine would not refuse the line as foreign.
+ */
+bool IsArtifactHeaderLine(std::string_view line);
+
+/**
  * @brief Reads the header line.
  * @throws std::runtime_error naming `source` when the line is not a PPOKit artifact header.
  */

@@ -13,7 +13,7 @@ import blue_checkpoint
 def artifact(kind: str, updates: int = 0, blue: int = 4, red: int = 4,
              observation_version: str = blue_checkpoint.OBSERVATION_VERSION,
              body: str = "actor 0\n") -> str:
-    """A PPOKit artifact (`latest.ppokit` or `policy.ppokit`) of the Blue patrol."""
+    """A PPOKit artifact (`training.ppokit` or `policy.ppokit`) of the Blue patrol."""
     header = {
         "schema": blue_checkpoint.SCHEMA, "kind": kind,
         "identity": {"task": blue_checkpoint.TASK, "task_hash": "c622113e7b80cdce",

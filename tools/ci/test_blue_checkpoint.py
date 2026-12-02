@@ -22,7 +22,7 @@ class BlueCheckpointTests(unittest.TestCase):
         return path
 
     def test_common_graph_header(self) -> None:
-        training = self.write("graph/latest.ppokit", fixtures.graph_artifact("training", 5250))
+        training = self.write("graph/training.ppokit", fixtures.graph_artifact("training", 5250))
         actor = self.write("graph/policy.ppokit", fixtures.graph_artifact("policy", 5250))
         self.assertEqual(blue_checkpoint.read_graph(training, "training"), 5250)
         self.assertEqual(blue_checkpoint.read_graph(actor, "policy"), 5250)
@@ -34,7 +34,7 @@ class BlueCheckpointTests(unittest.TestCase):
                 blue_checkpoint.read_graph(legacy, "policy")
 
     def test_training_artifact(self) -> None:
-        path = self.write("latest.ppokit", fixtures.training(5250, 2, 1))
+        path = self.write("training.ppokit", fixtures.training(5250, 2, 1))
         checkpoint = blue_checkpoint.read(path, "training")
         self.assertEqual(checkpoint, blue_checkpoint.BlueCheckpoint(
             "training", False, 2, 1, 5250))
@@ -117,7 +117,7 @@ class BlueCheckpointTests(unittest.TestCase):
             blue_checkpoint.read(self.write("empty.ppokit", ""))
 
     def test_command_line_check(self) -> None:
-        training = self.write("latest.ppokit", fixtures.training(7))
+        training = self.write("training.ppokit", fixtures.training(7))
         former = self.write("former.txt", fixtures.former_training(8))
         self.assertEqual(blue_checkpoint.main(
             ["check", "--kind", "training", str(training), str(former)]), 0)

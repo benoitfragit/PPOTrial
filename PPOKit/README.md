@@ -151,7 +151,7 @@ la progression publiée ; le réactiver reprend au même stage, et les updates e
 sans lui ne comptent pour aucun stage. Si le plan a été modifié pendant ce temps, il
 repart de son premier stage et le dit.
 
-Pour superviser une commande lancée dans un terminal, ouvrir **Run → Connect a command-line run**, copier l’argument privé `--control` et le joindre à la commande. Le terminal reste propriétaire du processus. Les projets générés par le SDK déclarent `"controlProtocol": "udp/1"`. Le runner d’exemple et FlightControlHeadless acceptent `--control`. Un client historique qui dépend des fichiers ou de l’annonce TCP peut activer `--legacy-control` en ligne de commande. Pour un ancien exécutable externe, la déclaration explicite `"controlProtocol": "legacy-files"` réactive le comportement antérieur du Studio.
+Pour superviser une commande lancée dans un terminal, ouvrir **Run → Connect a command-line run**, copier l’argument privé `--control` et le joindre à la commande. Le terminal reste propriétaire du processus. Les projets générés par le SDK déclarent `"controlProtocol": "udp/1"`, le seul protocole de contrôle : `ppokit-run` accepte `--control`, et un exécutable externe qui ne le parle pas est simplement lancé puis arrêté par le Studio, sans supervision.
 
 #### Protocole de contrôle UDP v1
 
@@ -602,24 +602,11 @@ journal.WriteUpdate({update, elapsedSeconds, ppokit::runtime::PpoMetrics(statist
 journal.WriteWeights({update + 1, previous, weights});
 ```
 
-La colonne « Weight » de l’onglet **Rewards** envoie les changements au prochain point de publication de l’entraînement. Avec `ppokit-run`, le transport est la session UDP. Le worker valide les poids, les applique à la frontière d’update et retourne l’update d’application. Le journal conserve l’historique et le manifeste de génération conserve le vecteur effectif. Pour un ancien client utilisant la boîte aux lettres sur disque, l’API de transition reste disponible.
+La colonne « Weight » de l’onglet **Rewards** envoie les changements au prochain point de publication de l’entraînement. Avec `ppokit-run`, le transport est la session UDP. Le worker valide les poids, les applique à la frontière d’update et retourne l’update d’application. Le journal conserve l’historique et le manifeste de génération conserve le vecteur effectif.
 
 Pour BluePatrol, chaque poids modifié doit rester entre 0 et 10, comme dans
 l'interface historique. Un poids configuré supérieur à 10, notamment `OwnLoss`
 à 24 par défaut, est conservé lorsqu'un autre canal est modifié.
-
-```cpp
-#include "ppokit/runtime/weight_request.hpp"
-header.acceptsWeightRequests = true;                       // le studio propose l'édition
-ppokit::runtime::WeightRequestInbox inbox("run/metrics.jsonl", channelNames);
-// après chaque update, buffer vide :
-if (auto request = inbox.Take()) { /* valider, appliquer, journal.WriteWeights(...) */
-    inbox.Answer({request->id, true, "Applied from update 13."}); }
-```
-
-Flight le fait quand il est lancé avec un fichier de scénario (les poids
-sont aussi enregistrés dans ce fichier, comme avec les curseurs du bureau).
-Blue garde son réglage en direct existant ; il ne lit pas ces requêtes.
 
 Sondes du réseau : avec `"probes": { "every": 10 }` dans `train.json` (ou la
 case « Probe the network blocks » des réglages du studio), une update sur

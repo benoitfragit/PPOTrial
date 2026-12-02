@@ -16,7 +16,7 @@ on:
         required: true
         type: string
       model_gate:
-        description: "Read-only BEST policy: common validation suite or an archived gate"
+        description: "Read-only BEST policy: BEST of the furthest gate (validation) or BEST kept for one gate"
         required: true
         type: choice
         default: "validation"
@@ -134,7 +134,7 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/blue-source
 
-      - name: Verify BEST champion provenance, then stage actor locally
+      - name: Verify BEST provenance, then stage actor locally
         env:
           MODEL_GATE: ${{ inputs.model_gate }}
         run: |
@@ -142,45 +142,51 @@ jobs:
           if (Test-Path (Join-Path $root "shared") -PathType Container) {
             $root = Join-Path $root "shared"
           }
-          if ($env:MODEL_GATE -eq "validation") {
-            $best = Join-Path $root "best"
+          # best/ holds the BEST of the furthest gate the run reached; the BEST of each gate
+          # it has left is kept whole in best/stages/<gate>/.
+          $best = Join-Path $root "best"
+          $metadataFile = Join-Path $best "validation.json"
+          if (-not (Test-Path -LiteralPath $metadataFile -PathType Leaf)) {
+            throw "Selected run has no common validation BEST manifest"
+          }
+          $manifest = Get-Content -LiteralPath $metadataFile -Raw | ConvertFrom-Json
+          $gateSelected = $env:MODEL_GATE -ne "validation"
+          if ($gateSelected -and $manifest.report.curriculum.name -ne $env:MODEL_GATE) {
+            $best = Join-Path $root "best/stages/$env:MODEL_GATE"
             $metadataFile = Join-Path $best "validation.json"
             if (-not (Test-Path -LiteralPath $metadataFile -PathType Leaf)) {
-              throw "Selected run has no common validation BEST manifest"
+              throw "Selected run has no BEST for the requested gate; select validation for the BEST of the furthest gate"
             }
             $manifest = Get-Content -LiteralPath $metadataFile -Raw | ConvertFrom-Json
-            if ($manifest.schema -ne "ppokit.best/2" -or $manifest.suite -ne "validation" -or
-                $manifest.report.suite -ne "validation" -or $manifest.update -lt 1 -or
-                [string]::IsNullOrWhiteSpace($manifest.policy) -or
-                [IO.Path]::GetFileName($manifest.policy) -ne $manifest.policy) {
-              throw "Invalid common validation BEST manifest"
+            # Gate-specific selection is never substituted by the BEST of another gate.
+            if ($manifest.report.curriculum.name -ne $env:MODEL_GATE) {
+              throw "The BEST kept for the requested gate was evaluated at another gate"
             }
-            $actor = Join-Path $best $manifest.policy
-            $expected = $manifest.sha256
-          } else {
-            # Gate-specific selection is never substituted by an unrelated suite BEST.
-            $best = Join-Path $root "best/$env:MODEL_GATE"
-            $metadataFile = Join-Path $best "champion.json"
-            if (-not (Test-Path -LiteralPath $metadataFile -PathType Leaf)) {
-              throw "Selected run has no certified BEST for the requested gate; select validation for common suite BEST"
+          }
+          if ($manifest.schema -ne "ppokit.best/2" -or $manifest.suite -ne "validation" -or
+              $manifest.report.suite -ne "validation" -or $manifest.update -lt 1 -or
+              [string]::IsNullOrWhiteSpace($manifest.policy) -or
+              [IO.Path]::GetFileName($manifest.policy) -ne $manifest.policy) {
+            throw "Invalid common validation BEST manifest"
+          }
+          $actor = Join-Path $best $manifest.policy
+          $expected = $manifest.sha256
+          if ($gateSelected) {
+            # A gate BEST is certified with the training checkpoint of its update.
+            if ([string]::IsNullOrWhiteSpace($manifest.training) -or
+                [IO.Path]::GetFileName($manifest.training) -ne $manifest.training) {
+              throw "Missing certified gate training checkpoint"
             }
-            $manifest = Get-Content -LiteralPath $metadataFile -Raw | ConvertFrom-Json
-            if ($manifest.version -ne 1 -or $manifest.gate -ne $env:MODEL_GATE -or
-                $manifest.evaluatedForGate -ne $true -or $manifest.updates -lt 1) {
-              throw "Source run's selected BEST checkpoint is not evaluated/compatible"
-            }
-            $actor = Join-Path $best "policy.ppokit"
-            $expected = $manifest.sha256.PSObject.Properties["policy.ppokit"].Value
-            $training = Join-Path $best "latest.ppokit"
+            $training = Join-Path $best $manifest.training
             if (-not (Test-Path -LiteralPath $training -PathType Leaf)) {
               throw "Missing certified gate training checkpoint"
             }
             $trainingHash = (Get-FileHash -LiteralPath $training -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($trainingHash -ne $manifest.sha256.PSObject.Properties["latest.ppokit"].Value) {
+            if ($trainingHash -ne $manifest.training_sha256) {
               throw "Invalid gate BEST training checksum"
             }
             python tools/ci/blue_checkpoint.py check --graph-only --kind training $training
-            if ($LASTEXITCODE -ne 0) { throw "Legacy gate checkpoint requires explicit conversion" }
+            if ($LASTEXITCODE -ne 0) { throw "The gate BEST training checkpoint is not a common graph artifact" }
           }
           if (-not (Test-Path -LiteralPath $actor -PathType Leaf) -or
               [string]::IsNullOrWhiteSpace($expected) -or

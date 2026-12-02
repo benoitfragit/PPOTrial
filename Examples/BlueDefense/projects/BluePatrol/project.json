@@ -35,7 +35,7 @@
   },
   "checkpoints": {
     "root": "checkpoints/shared",
-    "training": "checkpoints/shared/latest/latest.ppokit",
+    "training": "checkpoints/shared/latest/training.ppokit",
     "policy": "checkpoints/shared/latest/policy.ppokit"
   }
 }

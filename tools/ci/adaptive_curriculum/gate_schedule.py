@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The canonical gate schedule of the BlueAgent MAPPO curriculum (gates.json).
+"""The canonical gate schedule of the BlueDefense MAPPO curriculum (gates.json).
 
 validate_gates checks the schedule; select_curriculum takes the prefix a team size trains.
 common_plan.py turns that selection into the curriculum ppokit-run executes: nothing here

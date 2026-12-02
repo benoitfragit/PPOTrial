@@ -14,10 +14,10 @@ evaluation, EnTT world, renderer, or the Play/Pause/Stop flow.
   (`rlmission_network`, built from the agent's `task.json`) learns. The agent
   reads only `rolloutSteps`, the reward clamp and the reward weights from
   `settings/Training/<agent>.json`.
-- Production and evaluation load `policy.ppokit` (a PPOKit-trained policy) or,
-  failing that, `policy.txt`, the weights converted from the former LibTorch
-  `model.pt` and computed by `AirspacePolicies` with the same results
-  (`LegacyPolicyTests`; LibTorch parity was checked in CI before LibTorch left).
+- Production and evaluation load `policy.ppokit`, the PPOKit policy artifact of
+  the agent's project: `checkpoints/best/` for the production agents,
+  `checkpoints/latest/` for the entity under evaluation. Without that file the
+  agent has no policy.
 - No existing JSON field or scenario key is introduced, renamed or removed.
 - No feature order, normalization, action meaning or reward value is modified.
 
@@ -42,7 +42,7 @@ centralizes compile-time validation for both `TrainingAgent` and `ProdAgent`.
 semantic layout IDs and dimensions to match exactly. Matching dimensions
 **alone** never establish checkpoint compatibility.
 
-The types only depend on C++17. There is no EnTT, LibTorch or graphics
+The types only depend on C++17. There is no EnTT, learner backend or graphics
 dependency. Semantic layout IDs are application-owned; the core never
 enumerates specific agent types. Contracts are **descriptive**, not a runtime
 file format or an implicit migration tool.

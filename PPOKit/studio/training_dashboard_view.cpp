@@ -31,14 +31,6 @@ namespace {
 
 /** @brief Frames between two checks of the journal on disk while following (~0.5 s at 60 Hz). */
 constexpr int FollowInterval = 30;
-/** @brief Frames between two attempts to attach to a run's live channel. */
-constexpr int AttachInterval = 60;
-
-/** @brief Number of events of a journal, to see whether a live one grew. */
-std::size_t EventCount(runtime::RunLog const& log) noexcept
-{
-    return log.updates.size() + log.weightChanges.size() + log.probes.size();
-}
 constexpr float RewardPlotHeight = 240.F;
 constexpr float MetricPlotHeight = 150.F;
 /** @brief A run with no new update for this long (and three update intervals) looks stopped. */
@@ -127,8 +119,7 @@ void PlotSeries(editor::Series const& series)
 
 } // namespace
 
-TrainingDashboardView::TrainingDashboardView(std::filesystem::path journal, bool legacyControl)
-    : path_(std::move(journal)), weights_(path_), legacyControl_(legacyControl)
+TrainingDashboardView::TrainingDashboardView(std::filesystem::path journal) : path_(std::move(journal))
 {
     Refresh();
 }
@@ -172,7 +163,6 @@ void TrainingDashboardView::ShowLog(runtime::RunLog log)
 {
     log_ = std::move(log);
     error_.clear();
-    shownEvents_ = EventCount(*log_);
     if (visible_.size() != log_->header.channels.size())
     {
         visible_.assign(log_->header.channels.size(), true);
@@ -184,38 +174,15 @@ void TrainingDashboardView::ShowLog(runtime::RunLog log)
 void TrainingDashboardView::SetSupervisor(ipc::Supervisor* supervisor) noexcept
 {
     supervisor_ = supervisor;
-    live_.reset();
 }
 
-void TrainingDashboardView::PollLive()
+void TrainingDashboardView::PollSupervisor()
 {
-    if (supervisor_)
+    if (!supervisor_)
     {
-        if (auto answer = supervisor_->TakeAnswer()) weights_.Receive(*answer);
         return;
     }
-    if (!legacyControl_) return;
-    if (!Live())
-    {
-        live_.reset();
-        if (++framesSinceAttach_ < AttachInterval)
-        {
-            return;
-        }
-        framesSinceAttach_ = 0;
-        live_ = live::LiveClient::Attach(path_.parent_path());
-        if (!live_)
-        {
-            return;
-        }
-    }
-    live_->Poll();
-    if (live_->HasLog() && (!log_ || EventCount(live_->Log()) != shownEvents_
-                               || live_->Log().header.task != log_->header.task))
-    {
-        ShowLog(live_->Log());
-    }
-    while (std::optional<runtime::WeightAnswer> const answer = live_->TakeAnswer())
+    if (std::optional<runtime::WeightAnswer> const answer = supervisor_->TakeAnswer())
     {
         weights_.Receive(*answer);
     }
@@ -265,12 +232,11 @@ std::optional<std::string> TrainingDashboardView::TakeSettingRequest()
 
 void TrainingDashboardView::Draw()
 {
-    PollLive();
-    if (!Live() && follow_ && ++framesSinceRefresh_ >= FollowInterval)
+    PollSupervisor();
+    if (follow_ && ++framesSinceRefresh_ >= FollowInterval)
     {
         framesSinceRefresh_ = 0;
         Refresh();
-        if (!supervisor_ && legacyControl_) weights_.Poll();
     }
     DrawRunLine();
     if (!log_)
@@ -323,15 +289,8 @@ void TrainingDashboardView::DrawRunLine()
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(MutedText, "%s", log_->header.task.c_str());
         ImGui::SameLine();
-        if (Live())
-        {
-            DrawLiveState();
-        }
-        else
-        {
-            std::size_t const updates = log_->updates.size();
-            DrawRunState(updates, updates == 0 ? 0.0 : log_->updates.back().elapsedSeconds);
-        }
+        std::size_t const updates = log_->updates.size();
+        DrawRunState(updates, updates == 0 ? 0.0 : log_->updates.back().elapsedSeconds);
     }
     else
     {
@@ -361,7 +320,6 @@ void TrainingDashboardView::DrawRunLine()
             MutedWrapped(error_.c_str());
         }
     }
-    DrawWindowRewards();
 }
 
 void TrainingDashboardView::DrawRunState(std::size_t updates, double elapsed)
@@ -382,69 +340,9 @@ void TrainingDashboardView::DrawRunState(std::size_t updates, double elapsed)
     }
 }
 
-void TrainingDashboardView::DrawLiveState()
-{
-    std::optional<live::RunStatus> const& status = live_->Status();
-    ImGui::AlignTextToFramePadding();
-    if (!status)
-    {
-        ImGui::TextColored(MutedText, "\xC2\xB7 live, waiting for the run's status");
-        return;
-    }
-    bool const running = status->state == live::RunState::Running;
-    ImGui::TextColored(running ? HealthColor(editor::Health::Good) : HealthColor(editor::Health::Watch),
-        "\xC2\xB7 live: %s, %llu steps, %llu episodes", live::RunStateName(status->state),
-        static_cast<unsigned long long>(status->steps), static_cast<unsigned long long>(status->episodes));
-    bool const ended = status->state == live::RunState::Stopping || status->state == live::RunState::Finished;
-    ImGui::SameLine();
-    ImGui::BeginDisabled(ended);
-    if (running)
-    {
-        if (ImGui::Button("Pause##live"))
-        {
-            live_->Pause();
-        }
-        ItemTooltip("Hold the run between two steps; nothing is lost");
-    }
-    else if (ImGui::Button("Play##live"))
-    {
-        live_->Play();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Stop##live"))
-    {
-        live_->Stop();
-    }
-    ItemTooltip("Save the training, then end the run");
-    ImGui::EndDisabled();
-}
-
-void TrainingDashboardView::DrawWindowRewards() const
-{
-    if (!Live() || !log_)
-    {
-        return;
-    }
-    std::optional<live::RunStatus> const& status = live_->Status();
-    if (!status || status->windowSteps == 0 || log_->header.channels.size() != status->windowRewards.size())
-    {
-        return;
-    }
-    // The rewards of the window being collected, before the update that will summarize them.
-    std::string window = "Collecting: " + std::to_string(status->windowSteps) + " steps, mean reward per step";
-    for (std::size_t channel = 0; channel < status->windowRewards.size(); ++channel)
-    {
-        char value[64];
-        std::snprintf(value, sizeof(value), "  %s %.4g", log_->header.channels[channel].label.c_str(),
-            status->windowRewards[channel] / static_cast<double>(status->windowSteps));
-        window += value;
-    }
-    MutedWrapped(window.c_str());
-}
-
 bool TrainingDashboardView::WeightsEditable() const
 {
-    return supervisor_ ? supervisor_->Connected() : (legacyControl_ && log_->header.acceptsWeightRequests);
+    return supervisor_ != nullptr && supervisor_->Connected();
 }
 
 void TrainingDashboardView::DrawRewards()
@@ -510,11 +408,11 @@ void TrainingDashboardView::DrawBreakdown()
     bool const editable = WeightsEditable();
     SectionHeader("Where the return comes from",
         editable ? "per episode \xC2\xB7 change a weight and it applies to the running training" : "per episode");
-    if (!editable && !(supervisor_ || (legacyControl_ && log_->header.acceptsWeightRequests)))
+    if (!editable && !supervisor_)
     {
-        MutedWrapped("This run does not take weight changes while it trains (it was started without a "
-                     "settings file it can update, or its trainer does not support it). The weights in "
-                     "force are shown below; change them in the run's settings and restart it.");
+        MutedWrapped("Weights can be changed while a training started from the studio is running. The "
+                     "weights in force are shown below; otherwise, change them in the run's settings "
+                     "and restart it.");
     }
     if (breakdown_.empty())
     {
@@ -635,21 +533,16 @@ void TrainingDashboardView::DrawWeightActions()
 
 void TrainingDashboardView::SendWeights()
 {
-    if (supervisor_)
+    if (!supervisor_)
     {
-        if (auto request = weights_.SendLive())
-            if (!supervisor_->SetRewards(*request))
-                weights_.Receive({request->id, false, "Another command is pending or the request is too large"});
-        return;
-    }
-    if (!Live())
-    {
-        if (legacyControl_) weights_.Send();
         return;
     }
     if (std::optional<runtime::WeightRequest> const request = weights_.SendLive())
     {
-        live_->SendWeights(*request);
+        if (!supervisor_->SetRewards(*request))
+        {
+            weights_.Receive({request->id, false, "Another command is pending or the request is too large"});
+        }
     }
 }
 

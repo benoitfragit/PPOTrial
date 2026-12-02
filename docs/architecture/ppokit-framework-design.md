@@ -1,21 +1,23 @@
-# PPOKit — framework commun PPO/MAPPO, backends rl_tools et libtorch, codegen et studio
+# PPOKit — framework commun PPO/MAPPO, codegen et studio (document de conception historique)
 
-> **État réalisé au 27 novembre 2026.** La partie ci-dessous est le document de
-> conception historique. L’architecture de production actuelle possède un seul
-> backend learner dynamique (`ppokit_graph_network`), un seul runner
-> (`ppokit-run`), un seul Studio et un seul moteur de curriculum
-> (`CurriculumEngine`). Chaque projet fournit un environnement, un contrat de
-> tâche et un graphe ; l’orchestration ne réside ni dans l’environnement ni dans
-> les workflows. RLMission, RLSNA, BluePatrol, T6 et PC7 suivent ce chemin.
-> Les anciens learners Blue/Flight sont isolés en `EXCLUDE_FROM_ALL` pour la
-> conversion et les parités numériques. Voir
-> [`ppokit-mutualization-final-2026-11-27.md`](../audits/ppokit-mutualization-final-2026-11-27.md)
-> pour l’inventaire des appelants et suppressions.
-
-> **LibTorch removed (November 2026).** The red agents' production weights are now
-> `policy.txt` (converted from `model.pt`, same actions, `AirspacePolicies`) and their
-> training uses PPOKit graph learners (`Examples/Airspace/Agents/Bindings`). The LibTorch classes
-> described below no longer exist; this page is kept for history.
+> **État réalisé au 2 décembre 2026.** Ce qui suit, à partir du § 0, est le document de
+> conception d'origine (octobre – novembre 2026), conservé comme historique daté : il
+> décrit les choix au moment où ils ont été faits, y compris des éléments retirés depuis
+> (le second backend prévu pour Airspace, l'ancien rangement des modèles en deux rôles,
+> les exécutables propres à chaque exemple, le contrôle par fichiers). Il ne décrit pas
+> l'état du dépôt.
+>
+> L'architecture actuelle possède un seul backend learner dynamique
+> (`ppokit_graph_network`), un seul runner (`ppokit-run`), un seul Studio, un seul moteur
+> de curriculum (`CurriculumEngine`) et un seul protocole de contrôle (session UDP).
+> Chaque projet fournit un environnement, un contrat de tâche et un graphe ;
+> l'orchestration ne réside ni dans l'environnement ni dans les workflows. RLMission,
+> RLSNA, BluePatrol, T6 et PC7 suivent ce chemin. Les politiques des agents rouges sont
+> les `policy.ppokit` du BEST de leur projet. Voir
+> [`PPOKit/PROGRESS.md`](../../PPOKit/PROGRESS.md) pour l'état courant,
+> [`docs/models-and-projects.md`](../models-and-projects.md) pour le rangement des modèles
+> et [`ppokit-mutualization-final-2026-11-27.md`](../audits/ppokit-mutualization-final-2026-11-27.md)
+> pour l'inventaire des appelants et des suppressions.
 
 > Statut : **document de conception**, aucune modification de code.
 > Nom de travail : `PPOKit` (bibliothèque `ppokit`, namespace `ppokit`).
@@ -1285,8 +1287,7 @@ Socket local entre le studio et `ppokit-run`. Messages versionnés :
 - de `ppokit-run` : état, mesures par pas et par mise à jour (récompenses par
   canal, pertes, entropie, KL, sondes), fin de bloc, erreurs.
 
-Le journal sur disque reste l'historique ; `stop.request` reste valide pour
-la CI.
+Le journal sur disque reste l'historique.
 
 ### 18.7 Ce qui disparaît
 

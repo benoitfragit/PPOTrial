@@ -25,10 +25,9 @@
  * @endcode
  *
  * "training" is absent when a BEST was promoted without its training checkpoint (a policy
- * converted from an archive, a manifest written before the BEST kept it). Such manifests
- * name their policy by content (`<suite>_<update>_<digest>`), and "ppokit.best/1" ones by
- * suite and update without a digest; both are still read, and the file they name is removed
- * when a promotion replaces it.
+ * converted from an archive, a manifest written before the BEST kept it). Manifests written
+ * before the fixed names call their policy by its content (`<suite>_<update>_<digest>`); they
+ * are still read, and the file they name is removed when a promotion replaces it.
  *
  * A project keeps one BEST: the fixed names belong to the suite that declares "best".
  *
@@ -56,7 +55,7 @@ struct BestRecord final
     std::uint64_t update = 0;
     /** @brief Absolute path of its policy file. */
     std::filesystem::path policy;
-    /** @brief SHA-256 of the policy file (empty for a former "ppokit.best/1" manifest). */
+    /** @brief SHA-256 of the policy file. */
     std::string sha256;
     /** @brief Absolute path of the training checkpoint of the same update; empty when the BEST has none. */
     std::filesystem::path training;

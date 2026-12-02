@@ -68,20 +68,15 @@ jobs:
         if: ${{ inputs.resume_run_id != '' }}
         run: |
           $source = Join-Path $env:RUNNER_TEMP "blue-resume"
-          # Older common-engine artifacts retained the shared/ directory.
-          if (Test-Path (Join-Path $source "shared/latest/latest.ppokit") -PathType Leaf) {
-            $source = Join-Path $source "shared"
-          }
-          $training = Join-Path $source "latest/latest.ppokit"
+          $training = Join-Path $source "latest/training.ppokit"
           $actor = Join-Path $source "latest/policy.ppokit"
           python tools/ci/blue_checkpoint.py check --graph-only --kind training $training
           if ($LASTEXITCODE -ne 0) { throw "Selected run has no common graph training checkpoint; convert legacy archives explicitly" }
           python tools/ci/blue_checkpoint.py check --graph-only --kind policy $actor
           if ($LASTEXITCODE -ne 0) { throw "Selected run has no matching common graph policy" }
           $destination = "Examples/BlueDefense/projects/BluePatrol/checkpoints/shared"
-          # Resume the run: its LATEST, its BEST and their state. Artifacts of earlier runs also
-          # hold a prod/ folder, a role that no longer exists: it is not restored.
-          Get-ChildItem -LiteralPath $source | Where-Object { $_.Name -ne "prod" } | ForEach-Object {
+          # Resume the run: its LATEST, its BEST and their state.
+          Get-ChildItem -LiteralPath $source | ForEach-Object {
             Copy-Item -LiteralPath $_.FullName -Destination $destination -Recurse -Force
           }
 
@@ -248,7 +243,7 @@ jobs:
           RESUME_RUN_ID: ${{ inputs.resume_run_id }}
         run: |
           $root = "Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/latest"
-          $training = Join-Path $root "latest.ppokit"
+          $training = Join-Path $root "training.ppokit"
           $actor = Join-Path $root "policy.ppokit"
           $start = (Get-Item ".mappo-training-start").LastWriteTimeUtc
           $progressive = $env:SCENARIO -eq "progressive-blue-defense"

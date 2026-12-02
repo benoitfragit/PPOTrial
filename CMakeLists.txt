@@ -74,7 +74,7 @@ if (NOT PPO_BUILD_DESKTOP)
     return()
 endif()
 
-# For Visual Studio 2019 x64 (legacy setting retained for desktop).
+# The desktop build targets x64 (Visual Studio 2022).
 set(CMAKE_GENERATOR_PLATFORM x64)
 
 include(${CMAKE_SOURCE_DIR}/dependencies.cmake)

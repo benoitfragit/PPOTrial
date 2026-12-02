@@ -189,6 +189,14 @@ int main()
         R"({"schema":"ppokit.project/1","name":"invalid","checkpoints":{"root":"/outside"}})");
     Check(LoadError(folder / "rooted.json").find("root") != std::string::npos,
         "a rooted checkpoint path cannot escape its project");
+    WriteText(folder / "supervised.json",
+        R"({"schema":"ppokit.project/1","name":"supervised","controlProtocol":"udp/1"})");
+    Check(schema::LoadProject(folder / "supervised.json").controlProtocol == "udp/1",
+        "a custom executable declares the studio's control protocol");
+    WriteText(folder / "control-files.json",
+        R"({"schema":"ppokit.project/1","name":"invalid","controlProtocol":"files/1"})");
+    Check(LoadError(folder / "control-files.json").find("controlProtocol") != std::string::npos,
+        "udp/1 is the only control protocol: control by request files is refused");
 #if defined(_WIN32)
     WriteText(folder / "drive-root.json",
         R"({"schema":"ppokit.project/1","name":"invalid","checkpoints":{"root":"C:outside"}})");

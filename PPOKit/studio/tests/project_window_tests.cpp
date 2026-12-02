@@ -290,9 +290,7 @@ void SupervisedProject(std::filesystem::path const& folder)
     WaitForProgram(window);
     Check(!window.Running() && ConsoleHas(window, "Stopped on request") && ConsoleHas(window, "< exit code 0"),
         "UDP stop is confirmed by a successful process exit: " + ConsoleText(window));
-    Check(!ConsoleHas(window, "--control") && !std::filesystem::exists(project.StopRequest()) &&
-        !std::filesystem::exists(project.Checkpoints() / "live.json"),
-        "launch and shutdown use a private session without control files");
+    Check(!ConsoleHas(window, "--control"), "the private session endpoint stays out of the console");
 
     project.program.train = schema::ProjectCommandLine{{}, {"train", "--project", "{project}", "--updates", "1"}};
     project.program.inference = schema::ProjectCommandLine{{}, {"play", "--project", "{project}", "--episodes", "1000000",

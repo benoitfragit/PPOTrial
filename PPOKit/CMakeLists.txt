@@ -78,7 +78,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PPOKitTask.cmake")
 
 # --- ppokit::runtime : curriculum (stages, promotion, persistence) -----------
 add_library(ppokit_training STATIC src/runtime/curriculum.cpp src/runtime/run_log.cpp src/runtime/run_state.cpp src/runtime/writer_lock.cpp
-    src/runtime/weight_request.cpp src/runtime/observers.cpp src/runtime/publication.cpp src/runtime/step_pool.cpp)
+    src/runtime/observers.cpp src/runtime/publication.cpp src/runtime/step_pool.cpp)
 add_library(PPOKit::Training ALIAS ppokit_training)
 target_link_libraries(ppokit_training PUBLIC PPOKit::Schema PPOKit::Core
     PRIVATE PPOKit::Artifacts nlohmann_json::nlohmann_json Threads::Threads)
@@ -99,8 +99,7 @@ set_target_properties(ppokit_graph_network PROPERTIES CXX_VISIBILITY_PRESET hidd
 ppokit_register_program(ppokit_graph_network)
 
 # --- ppokit::live : the studio watches and commands a run (loopback socket) ---
-add_library(ppokit_live STATIC src/ipc/control.cpp src/live/connection.cpp src/live/datagram.cpp src/live/live_channel.cpp
-    src/live/live_control.cpp)
+add_library(ppokit_live STATIC src/ipc/control.cpp src/live/datagram.cpp)
 add_library(PPOKit::Live ALIAS ppokit_live)
 target_include_directories(ppokit_live PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(ppokit_live PUBLIC cxx_std_17)
@@ -283,9 +282,9 @@ if (PPO_BUILD_CORE_TESTS)
     add_executable(PPOKitRecentProjectsTests tests/recent_projects_tests.cpp)
     target_link_libraries(PPOKitRecentProjectsTests PRIVATE PPOKit::Editor)
     add_test(NAME PPOKitRecentProjectsTests COMMAND PPOKitRecentProjectsTests)
-    add_executable(PPOKitWeightRequestTests tests/weight_request_tests.cpp)
-    target_link_libraries(PPOKitWeightRequestTests PRIVATE PPOKit::Editor)
-    add_test(NAME PPOKitWeightRequestTests COMMAND PPOKitWeightRequestTests)
+    add_executable(PPOKitLiveWeightsTests tests/live_weights_tests.cpp)
+    target_link_libraries(PPOKitLiveWeightsTests PRIVATE PPOKit::Editor)
+    add_test(NAME PPOKitLiveWeightsTests COMMAND PPOKitLiveWeightsTests)
     add_executable(PPOKitTrainSettingsTests tests/train_settings_tests.cpp)
     target_link_libraries(PPOKitTrainSettingsTests PRIVATE PPOKit::Editor)
     add_test(NAME PPOKitTrainSettingsTests COMMAND PPOKitTrainSettingsTests)
@@ -358,10 +357,6 @@ if (PPO_BUILD_CORE_TESTS)
     target_compile_definitions(PPOKitViewTests PRIVATE PPOKIT_TEST_VIEW="$<TARGET_FILE:ppokit_test_view>")
     add_test(NAME PPOKitViewTests COMMAND PPOKitViewTests)
 
-    add_executable(PPOKitLiveChannelTests tests/live_channel_tests.cpp)
-    target_link_libraries(PPOKitLiveChannelTests PRIVATE PPOKit::Live)
-    add_test(NAME PPOKitLiveChannelTests COMMAND PPOKitLiveChannelTests)
-
     add_executable(PPOKitArtifactTests tests/artifact_tests.cpp)
     target_link_libraries(PPOKitArtifactTests PRIVATE PPOKit::Schema PPOKit::Core)
     set(_ppokit_corridor "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/corridor")
@@ -374,9 +369,6 @@ if (PPO_BUILD_CORE_TESTS)
     target_include_directories(PPOKitRandomStateTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
     add_test(NAME PPOKitRandomStateTests COMMAND PPOKitRandomStateTests)
     # The command line tool on the committed checkpoint.
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    add_test(NAME PPOKitLegacyContract COMMAND ${Python3_EXECUTABLE}
-        "${PROJECT_SOURCE_DIR}/tools/ppokit/test_legacy_contract.py" $<TARGET_FILE:ppokit-artifact> "${_ppokit_corridor}")
     add_test(NAME PPOKitArtifactInspect COMMAND ppokit-artifact inspect "${_ppokit_corridor}/training.ppokit")
     set_tests_properties(PPOKitArtifactInspect PROPERTIES PASS_REGULAR_EXPRESSION "training checkpoint")
     add_test(NAME PPOKitArtifactCheck

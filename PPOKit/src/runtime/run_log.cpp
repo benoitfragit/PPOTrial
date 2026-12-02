@@ -118,7 +118,6 @@ void ReadEvent(Json const& event, RunLog& log, bool first)
                 channel.at("label").get<std::string>(), ReadNumber(channel.at("weight"))});
         }
         log.header.settings = ReadValues(event.at("settings"));
-        log.header.acceptsWeightRequests = event.value("weight_requests", false);
         return;
     }
     if (kind == "update")
@@ -254,10 +253,6 @@ RunLogWriter::RunLogWriter(std::filesystem::path path, RunHeader const& header) 
     event["task"] = header.task;
     event["channels"] = std::move(channels);
     event["settings"] = Values(header.settings);
-    if (header.acceptsWeightRequests)
-    {
-        event["weight_requests"] = true;
-    }
     WriteLine(event.dump());
     channelNames_.reserve(header.channels.size());
     for (RunChannel const& channel : header.channels)
@@ -521,10 +516,6 @@ void RunLogWriter::WriteLine(std::string const& line)
     if (!stream)
     {
         throw std::runtime_error("PPOKit run journal: write failed on " + path_.string());
-    }
-    if (sink_ != nullptr)
-    {
-        sink_->JournalLine(line);
     }
 }
 

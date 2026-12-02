@@ -244,7 +244,7 @@ void PoolGradients()
 }
 
 /**
- * @brief LibTorch masking by fill value: encoders that encode absent entities, a maximum
+ * @brief Masking by fill value: encoders that encode absent entities, a maximum
  *        that counts them as the fill, an attention that adds the fill to their scores.
  */
 void MaskFillBlocks()
@@ -340,7 +340,7 @@ void MaskFillBlocks()
             expected[d] += scores[entity] / total * set[entity * 3 + d];
         }
     }
-    Check(none == expected, "a filled attention over an empty set computes LibTorch's softmax in float");
+    Check(none == expected, "a filled attention over an empty set computes the softmax of the filled scores in float");
 
     // Gradients through the filled softmax, with a fill small enough to keep absent weights.
     MaskedAttention soft(4, 3, -1.5F);

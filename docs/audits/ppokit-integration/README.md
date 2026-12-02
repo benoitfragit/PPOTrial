@@ -3,6 +3,14 @@
 > Cet audit conserve l’état et les limites observés le 25 novembre. L’inventaire
 > d’appelants et la finalisation architecturale du 27 novembre sont dans
 > [`ppokit-mutualization-final-2026-11-27.md`](../ppokit-mutualization-final-2026-11-27.md).
+>
+> **Mise à jour du 2 décembre 2026.** La migration est terminée : les oracles qui ont servi
+> à la vérifier (exécutables et scripts de comparaison, convertisseurs, traces de
+> référence) et leurs données brutes (CSV par tenseur, par update et par épisode, détail
+> des artefacts Airspace, intégrité du BEST BlueDefense) ont été retirés du dépôt. Les
+> chiffres ci-dessous restent le constat daté de l’audit ; les commandes de reproduction
+> qui citent ces outils ne s’exécutent plus sur `master`. Les données brutes se relisent
+> dans l’historique git, au commit `8cf9cd7`.
 
 L’inférence et les campagnes d’atterrissage ont été comparées sur les archives réelles du T‑6 et du PC‑7. La sauvegarde des tenseurs est exacte pour les trois checkpoints. La parité comportementale globale de la branche reste ouverte, en particulier pour les modèles Airspace et BlueDefense.
 
@@ -48,9 +56,9 @@ La récupération PC‑7 a utilisé l’artefact GitHub `14960752977`, SHA‑256
 
 | Génération | Tenseurs avant update | Une update PPO figée | Épisodes indépendants |
 |---|---|---|---|
-| T‑6 340 | [Par tenseur](t6-tensors.csv) | [Par tenseur](t6-update.csv) | [40 résultats](t6-episodes.csv) |
-| T‑6 870 | [Par tenseur](t6-870-tensors.csv) | [Par tenseur](t6-870-update.csv) | [40 résultats](t6-870-episodes.csv) |
-| PC‑7 610 | [Par tenseur](pc7-tensors.csv) | [Par tenseur](pc7-update.csv) | [40 historiques](pc7-episodes.csv) · [40 sur master actuel](pc7-610-current-master-episodes.csv) |
+| T‑6 340 | Par tenseur | Par tenseur | 40 résultats |
+| T‑6 870 | Par tenseur | Par tenseur | 40 résultats |
+| PC‑7 610 | Par tenseur | Par tenseur | 40 historiques · 40 sur master actuel |
 
 ## Audit mathématique
 
@@ -114,11 +122,11 @@ Les chemins commençant par `src/`, `include/`, `studio/` ou `tools/ppokit_run` 
 | FlightControl3D PC‑7 610 | Exacte | Exacts | Sondes, acteur et critique sur le profil historique | Comparées après `ToControls` sur le profil historique | Retours identiques sur les campagnes, décomposition par canal ouverte | 40 paires historiques et 40 sous le nouveau profil | Même contrat que le T‑6 | Exact à l’import et sur l’update figé testé | Learner vérifié, ancien flux environnement incomplet |
 | BlueDefense MAPPO 4v4 | V10/V7 et artefacts PPOKit rapprochés | Acteur et critique exacts | Parité sur le BEST en exécution ouverte | Ouvert | Ouvert | Évaluation indépendante ouverte | État sérialisé vérifié, reprise déroulée ouverte | Paramètres, âges et deux moments exacts | 624 mots identiques dans les deux archives |
 
-Les comparaisons Airspace ont lu directement les quatre `model.pt` du master actuel et les fichiers PPOKit du dépôt. Pour chaque version, la policy d’inférence correspond à son acteur. Chaque agent possède un seul artefact d’entraînement, issu de sa variante eval. Les nombres de pas différents indiquent précisément pourquoi il ne peut pas représenter aussi l’optimiseur prod. [Détail Airspace](airspace-artifacts.csv)
+Les comparaisons Airspace ont lu directement les quatre `model.pt` du master actuel et les fichiers PPOKit du dépôt. Pour chaque version, la policy d’inférence correspond à son acteur. Chaque agent possède un seul artefact d’entraînement, issu de sa variante eval. Les nombres de pas différents indiquent précisément pourquoi il ne peut pas représenter aussi l’optimiseur prod.
 
 ### BEST BlueDefense
 
-Le véritable BEST 4v4 de production a été retrouvé dans le **run 101**, artefact `13699304800`, dossier `best/4v4`, update **5250**. Le manifeste historique rapporte 100 % et un score de 80,1073. Ces deux valeurs proviennent de l’archive. Les SHA‑256 bruts sont `cfd2f2c1b221cc61a6bfd2d5a7085da0fe9a33d67ca946c4cf96ce9494afb931` pour l’acteur et `24d84192d0e3f3468d174466cf741bd0ffb1a2238445abe26ff802f7dc3a524e` pour le checkpoint. Les deux fichiers correspondent intégralement à master après normalisation CRLF/LF. Les 15 tenseurs de la policy prod PPOKit représentent 37 152 scalaires identiques. Le checkpoint latest PPOKit conserve l’acteur, les six tenseurs du critique, les deux moments de chaque tenseur, les réglages Adam, les deux âges 99361, l’update et le flux MT enregistré. [Run 101](https://github.com/benoitfragit/PPOTrial/actions/runs/42639806607) · [Comparaison de l’état](blue-production-integrity.csv)
+Le véritable BEST 4v4 de production a été retrouvé dans le **run 101**, artefact `13699304800`, dossier `best/4v4`, update **5250**. Le manifeste historique rapporte 100 % et un score de 80,1073. Ces deux valeurs proviennent de l’archive. Les SHA‑256 bruts sont `cfd2f2c1b221cc61a6bfd2d5a7085da0fe9a33d67ca946c4cf96ce9494afb931` pour l’acteur et `24d84192d0e3f3468d174466cf741bd0ffb1a2238445abe26ff802f7dc3a524e` pour le checkpoint. Les deux fichiers correspondent intégralement à master après normalisation CRLF/LF. Les 15 tenseurs de la policy prod PPOKit représentent 37 152 scalaires identiques. Le checkpoint latest PPOKit conserve l’acteur, les six tenseurs du critique, les deux moments de chaque tenseur, les réglages Adam, les deux âges 99361, l’update et le flux MT enregistré. [Run 101](https://github.com/benoitfragit/PPOTrial/actions/runs/42639806607) · Comparaison de l’état
 
 Le workflow de validation historique de master utilise aussi, par défaut, le **run 73**, artefact `13384201451`, dossier `best/2v2`, update **1140**. L’acteur porte l’empreinte `bae468f5ab9f36c60b9c6b895cd7e6693675bdc0c441f3a36f46fc8df9f70cc3`. Ses paramètres diffèrent de ceux du 4v4 de production. La campagne indépendante multi-agent demandée, y compris les transitions de rôles, collisions et engagements, reste ouverte. Aucune mesure de succès, de perte ou de collision PPOKit n’est déduite des scores historiques. [Run 73](https://github.com/benoitfragit/PPOTrial/actions/runs/41948019589)
 
@@ -144,7 +152,7 @@ La suite Debug GCC 14 a également exécuté 95 tests avec succès. Son test lon
 
 Les suites Python ont exécuté 11 tests Flight, 80 tests CI et 110 tests de curriculum adaptatif, tous réussis. Le vérificateur d’artefacts legacy et la migration V3 sont également exercés depuis CTest. Les journaux des jobs déjà présents sur la PR ont été lus. Le job Blue de validation comportementale était **skipped**. Les jobs qui ont lancé CTest ou les tests Python n’apportent aucune mesure comportementale Blue supplémentaire.
 
-Pour reproduire le contrôle de migration T‑6, `ctest --test-dir build/release -R FlightControl_v3_migration --output-on-failure` importe le 870, compare toutes ses valeurs, rejoue une update, refuse un contrat incompatible et rejoue aussi le 340 avec son scénario. Les tests de publication et de processus sont `PPOKitPublicationTests` et `PPOKitProcessTests`. La campagne indépendante est reproductible avec le petit exécutable d’audit compilé contre les bibliothèques de chaque master, puis en confrontant son CSV au JSON de `ppokit-run eval`. [Pilote de référence](../../../tools/ppokit/flight_master_campaign.cpp) · [Comparateur d’épisodes](../../../tools/ppokit/compare_flight_campaign.py) · [Comparateur de tenseurs](../../../tools/ppokit/compare_flight_checkpoint.py)
+Pour reproduire le contrôle de migration T‑6, `ctest --test-dir build/release -R FlightControl_v3_migration --output-on-failure` importe le 870, compare toutes ses valeurs, rejoue une update, refuse un contrat incompatible et rejoue aussi le 340 avec son scénario. Les tests de publication et de processus sont `PPOKitPublicationTests` et `PPOKitProcessTests`. La campagne indépendante est reproductible avec le petit exécutable d’audit compilé contre les bibliothèques de chaque master, puis en confrontant son CSV au JSON de `ppokit-run eval`. Pilote de référence · Comparateur d’épisodes · Comparateur de tenseurs
 
 La discipline de rewards, les architectures réseau et les références de production ont été préservées pendant la comparaison. La reprise JSBSim intra-épisode, la qualification comportementale d’Airspace et BlueDefense, les essais manuels du Studio, l’examen complet des extensions ABI et les lignes ouvertes du registre empêchent une déclaration de non-régression globale.
 

@@ -11,9 +11,7 @@
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/project.hpp"
-#include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/component/native_module.hpp"
-#include <fstream>
 
 #include <iomanip>
 #include <iostream>
@@ -73,32 +71,6 @@ int Check(std::filesystem::path const& path, std::filesystem::path const& taskPa
     return 0;
 }
 
-/** @brief Bind legacy weights to their original contract, without changing the payload. */
-int Migrate(std::filesystem::path const& input, std::filesystem::path const& taskPath,
-    std::filesystem::path const& graphPath, std::filesystem::path const& output)
-{
-    auto header = ppokit::artifacts::ReadArtifactHeader(input);
-    if (header.identity.semanticHash || std::filesystem::exists(output))
-    {
-        throw std::runtime_error("migration requires a legacy source and a new output file");
-    }
-    auto const task = ppokit::schema::LoadTaskSchema(taskPath);
-    auto const graphs = ppokit::schema::LoadBlockGraph(graphPath, task);
-    auto const identity = ppokit::schema::ArtifactIdentityOf(task, graphs, header.identity.backend);
-    // The caller supplies the archived training definitions. Dimensions alone cannot recover them.
-    header.identity.semanticHash = identity.semanticHash;
-    ppokit::artifacts::RequireCompatible(header.identity, identity, input.string());
-    if (header.identity.contract.empty()) header.identity.contract = identity.contract;
-    std::ifstream source(input, std::ios::binary);
-    std::string oldHeader;
-    if (!std::getline(source, oldHeader)) throw std::runtime_error("missing source header");
-    ppokit::artifacts::WriteFileAtomically(output, [&](std::ostream& out) {
-        out << ppokit::artifacts::HeaderLine(header) << source.rdbuf();
-        if (source.bad() || !out) throw std::runtime_error("could not copy the checkpoint payload");
-    }, ppokit::artifacts::AtomicWriteOptions::Binary(), "legacy contract migration");
-    return 0;
-}
-
 } // namespace
 
 int main(int argc, char** argv)
@@ -115,13 +87,8 @@ int main(int argc, char** argv)
         {
             return Check(argv[2], argv[3], argv[4]);
         }
-        if (command == "migrate" && argc == 6)
-        {
-            return Migrate(argv[2], argv[3], argv[4], argv[5]);
-        }
         std::cerr << "usage: ppokit-artifact inspect <checkpoint>\n"
-                     "       ppokit-artifact check <checkpoint> <task.json> <graph.json>\n"
-                     "       ppokit-artifact migrate <legacy> <original-task.json> <original-graph.json> <new-file>\n";
+                     "       ppokit-artifact check <checkpoint> <task.json> <graph.json>\n";
         return 2;
     }
     catch (std::exception const& error)

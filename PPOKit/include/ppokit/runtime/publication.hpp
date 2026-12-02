@@ -19,8 +19,8 @@ struct PublishedGeneration final
     std::string trainingDigest;
     std::string policyDigest;
     std::string state;
-    /** @brief Empty only for generation/1, whose weights were recorded in the journal. */
-    std::optional<std::vector<double>> rewardWeights;
+    /** @brief Reward weights in force from the next collection of this generation; never empty. */
+    std::vector<double> rewardWeights;
 };
 
 /** @brief Requires ownership of the training outputs. A prepared generation is replayable after process exit. */

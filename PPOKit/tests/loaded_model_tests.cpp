@@ -57,13 +57,13 @@ void ReadsTheReportedIdentity()
 void NeverShowsAStaleOrPartialModel()
 {
     LoadedModelTracker tracker;
-    tracker.Read("Model PROD  /models/prod/policy.ppokit");
+    tracker.Read("Model BEST  /models/best/policy.ppokit");
     tracker.Read("SHA-256 1111  update 5  contract x");
-    Check(tracker.Model() && tracker.Model()->role == "PROD", "first run reports PROD");
+    Check(tracker.Model() && tracker.Model()->role == "BEST", "first run reports BEST");
     tracker.StartRun();
     Check(!tracker.Model(), "a new run forgets the model of the previous one");
-    tracker.Read("Model EVAL  /models/eval/policy.ppokit");
-    tracker.Read("resolved policy SHA-256 mismatch at /models/eval/policy.ppokit");
+    tracker.Read("Model LATEST  /models/latest/policy.ppokit");
+    tracker.Read("resolved policy SHA-256 mismatch at /models/latest/policy.ppokit");
     Check(!tracker.Model(), "a model whose digest line never came is not shown");
     tracker.Read("SHA-256 2222  update 6  contract x");
     Check(!tracker.Model(), "a digest line without its model line is ignored");

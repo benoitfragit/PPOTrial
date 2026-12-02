@@ -78,7 +78,7 @@ quitté. Le LATEST versionné du T-6 est une génération publiée
 `checkpoints/curriculum-status.json`) : c'est elle qui dit que l'entraînement reprend
 au dernier stage.
 [Run CI 53](https://github.com/benoitfragit/PPOTrial/actions/runs/45572775396) ·
-[Comparaisons par tenseur et par épisode](docs/audits/ppokit-integration/README.md)
+[Audit d'intégration (comparaisons par tenseur et par épisode)](docs/audits/ppokit-integration/README.md)
 
 La suite `eval/validation.json` est la validation du projet : 20 épisodes
 indépendants toutes les 10 updates, 92 % d'arrêts
@@ -199,7 +199,7 @@ change son empreinte et peut imposer un nouveau bootstrap des progrès CI.
 
 Les modèles du projet partagé se trouvent sous
 `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared` :
-`latest/policy.ppokit` pour l'acteur, `latest/latest.ppokit` pour l'état
+`latest/policy.ppokit` pour l'acteur, `latest/training.ppokit` pour l'état
 complet d'apprentissage ; `best/policy.ppokit` et `best/training.ppokit` pour le BEST
 (politique évaluée et checkpoint d'entraînement du même update, décrits par `best/validation.json`).
 Les anciens fichiers `blue_patrol_generalized_v10.txt`

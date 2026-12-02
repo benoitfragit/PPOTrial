@@ -465,9 +465,10 @@ individuelle restent autoritaires.
 
 | Artefact | Rôle |
 | --- | --- |
-| `Examples/BlueDefense/projects/BluePatrol/checkpoints/latest/policy.ppokit` | acteur courant pour reprise et évaluation |
-| `Examples/BlueDefense/projects/BluePatrol/checkpoints/latest/latest.ppokit` | acteur, critic, Adam, RNG et compteurs |
-| `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/prod/policy.ppokit` | acteur de production du projet partagé |
+| `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/latest/policy.ppokit` | acteur du LATEST, pour la reprise et l'évaluation |
+| `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/latest/training.ppokit` | LATEST complet : acteur, critic, Adam, RNG et compteurs |
+| `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/best/policy.ppokit` | acteur du BEST, joué en inférence |
+| `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/best/training.ppokit` | checkpoint d'entraînement du BEST (même update) |
 
 Le checkpoint acteur enregistre la version de politique et la version
 d'observation. L'état complet enregistre aussi l'architecture du critic et les

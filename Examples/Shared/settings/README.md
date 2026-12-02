@@ -42,10 +42,11 @@ les récompenses et les réglages d'épisode de l'environnement. La suite
 livré est de 1024 et le rollout de 2048 pas d'équipe.
 
 Après une mise à jour PPO, `checkpoints/shared/latest/` du projet BluePatrol contient l'acteur
-`policy.ppokit` et `latest.ppokit` (état d'entraînement complet, artefact PPOKit). Ce dernier permet
+`policy.ppokit` et `training.ppokit` (état d'entraînement complet, artefact PPOKit). Ce dernier permet
 une vraie reprise de l'acteur,
 du critique, d'Adam, du compteur et du RNG ; le buffer de rollout repart vide.
-`checkpoints/shared/prod/` contient la politique de production déclarée dans `models.json`.
+`checkpoints/shared/best/` contient le BEST du projet : la politique jouée en inférence et
+le checkpoint d'entraînement du même update, décrits par `best/validation.json`.
 
 `rewards.noThreatPatrol` configure aussi le ralliement puis le suivi des dix
 waypoints : `rallyEnterDistanceMeters`, `rallyExitDistanceMeters` et

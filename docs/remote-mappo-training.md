@@ -58,11 +58,11 @@ The learner writes these files at completed PPO-update boundaries:
 
 - `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/latest/policy.ppokit`:
   inference actor (PPOKit artifact, kind `policy`).
-- `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/latest/latest.ppokit`:
+- `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/latest/training.ppokit`:
   **full training state** (PPOKit artifact, kind `training`).
-- `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/prod/policy.ppokit`:
-  promoted actor only after successful evaluation, when present (score in
-  `policy.ppokit.score`).
+- `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/best/policy.ppokit` and `best/training.ppokit`:
+  the BEST, replaced only by a validation campaign that ranks above it
+  (manifest `best/validation.json`).
 
 Archived V7/V10 or former backend models require explicit offline conversion
 before a current workflow can use them. New runs restore common graph artifacts
@@ -139,10 +139,10 @@ Branch mode starts a fresh curriculum from the exact selected commit:
 
 - `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/latest/policy.ppokit`:
   the LATEST actor corresponding to the full training state.
-- `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/latest/latest.ppokit`:
+- `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/latest/training.ppokit`:
   critic, Adam, RNG and PPO update counter; this is the actual training seed.
-- `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/prod/policy.ppokit`:
-  separate production inference incumbent, preserved without treating its
+- `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/best/policy.ppokit`:
+  the BEST played in inference, preserved without treating its
   score as a curriculum-gate certification.
 
 All three files must be committed to the selected branch. The bootstrap checks

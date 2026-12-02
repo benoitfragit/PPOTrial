@@ -1,7 +1,7 @@
 /**
  * @file Examples/Airspace/tests/policy_checkpoint_tests.cpp
  * @brief The red agents' production policies and training networks load from the repository.
- * @details Read-only: the policies of prod/ and eval/ run through the same helpers as the
+ * @details Read-only: the policies of best/ and latest/ run through the same helpers as the
  * production agents (MakeMissionPolicy, MakeInterceptionPolicy), and the training networks
  * of task.json and graph.json build and decide one action. Nothing is trained or saved.
  */

@@ -101,7 +101,7 @@ est neutralisé au même pas qu'une sortie de limite avec objectif et Bleu survi
 
 - observation : version 10 ;
 - acteur : artefact PPOKit `policy.ppokit` (contrat de politique 10) ;
-- état complet : artefact PPOKit `latest.ppokit`.
+- état complet : artefact PPOKit `training.ppokit`.
 
 Les anciens fichiers `blue_patrol_generalized_v10.txt` (`BLUE_TEAM_MAPPO_V10`)
 et `blue_patrol_generalized_training_v7.txt` (`BLUE_TEAM_TRAINING_V7`) restent

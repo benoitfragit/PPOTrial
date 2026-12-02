@@ -85,8 +85,8 @@ bit ; ce serait une option, jamais le comportement par défaut.
 | `conv2d` | `vector[canaux × hauteur × largeur]` | `vector[filters × hauteur de sortie × largeur de sortie]` | `height`, `width`, `filters`, `kernel` (carré) ; `channels` (défaut 1), `stride` (défaut 1), `padding` (`none` par défaut, `zero`, `circular_width`), `activation` ; voir « Convolution » |
 | `gru` | `vector[n]` | `vector[width]` | `width` : taille de la mémoire, qui est aussi la sortie ; voir « Mémoire » |
 
-`encode_absent` et `mask_fill` reproduisent les réseaux LibTorch qui masquaient par
-`masked_fill` (les agents rouges RLMission : −1e9) : sans aucune entité présente, la
+`encode_absent` et `mask_fill` reproduisent les réseaux qui masquaient par valeur de
+remplissage (`masked_fill` ; les agents rouges RLMission : −1e9) : sans aucune entité présente, la
 valeur se propage comme dans l'ancien réseau au lieu de donner des zéros ; avec une
 entité présente, les absentes ne pèsent rien. Ils font partie de l'identité du réseau.
 | `concat` | `in1 … inK: vector` | `vector[Σ]` | — |

@@ -16,11 +16,11 @@
  * every accumulated parameter gradient is the same, bit for bit. Dense::ForwardRows is the
  * one kernel a faster, reordered product (BLAS) would replace.
  *
- * Masking by fill value (LibTorch's `masked_fill` networks, e.g. the red RLMission agents):
- * an entity encoder that encodes absent entities too, a maximum that counts them as the fill
- * value, an attention that adds the fill value to their scores and softmaxes over every
- * entity. With no present entity these networks output what LibTorch computed (the fill
- * value propagates), where the default masking outputs zeros.
+ * Masking by fill value (the `masked_fill` networks the red RLMission weights were trained
+ * with): an entity encoder that encodes absent entities too, a maximum that counts them as
+ * the fill value, an attention that adds the fill value to their scores and softmaxes over
+ * every entity. With no present entity these networks output what those weights expect
+ * (the fill value propagates), where the default masking outputs zeros.
  * Design: docs/architecture/ppokit-graph-blocks.md.
  */
 #pragma once
@@ -323,7 +323,7 @@ private:
  * @brief Encodes every present entity of a set with the same dense layer.
  * @details Output set [capacity x width]; absent entities give zero rows and no gradient,
  * unless `encodeAbsent`: then every entity is encoded and receives its gradient, as a
- * LibTorch network without masking did (the mask still travels with the set).
+ * network without masking does (the mask still travels with the set).
  */
 class EntityEncoder final
 {
@@ -414,10 +414,10 @@ private:
  * An empty set outputs zeros. The values v_i are the entity embeddings; the keys k_i are
  * the same embeddings, or a separate set of the same shape (e.g. a projection of them).
  *
- * With a fill value f (LibTorch's masked_fill): s_i = q . k_i / sqrt(d) + (absent ? f : 0),
+ * With a fill value f (masked_fill): s_i = q . k_i / sqrt(d) + (absent ? f : 0),
  * in float, and the softmax runs over every entity. Absent entities then weigh nothing
- * beside a present one (exp underflows), and with no present entity the output is what
- * LibTorch computed rather than zeros.
+ * beside a present one (exp underflows), and with no present entity the output is the
+ * softmax of the filled scores rather than zeros.
  */
 class MaskedAttention final
 {
@@ -582,7 +582,7 @@ private:
     std::size_t ForwardFilledRow(float const* query, float const* keys, float const* set, std::uint8_t const* mask,
         float* probabilities, float* output) const noexcept
     {
-        // q . k / sqrt(d) as LibTorch divides, then the fill in float.
+        // q . k divided by sqrt(d) in float, then the fill in float: the order the weights were trained with.
         float const root = std::sqrt(static_cast<float>(width_));
         float largest = -std::numeric_limits<float>::infinity();
         for (std::size_t entity = 0; entity < capacity_; ++entity)
@@ -684,8 +684,8 @@ enum class PoolMode : std::uint8_t
 
 /**
  * @brief Mean or maximum over the present entities, per feature; zeros for an empty set.
- * @details A maximum with a fill value counts absent entities as that value (LibTorch's
- * masked_fill before the max): the maximum of the present ones, or the fill for an empty set.
+ * @details A maximum with a fill value counts absent entities as that value (masked_fill
+ * before the max): the maximum of the present ones, or the fill for an empty set.
  */
 class MaskedPool final
 {
