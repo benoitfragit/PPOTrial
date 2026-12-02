@@ -126,7 +126,6 @@ public:
      *        is not wired."); empty when it validates.
      */
     std::string ValidationText() const;
-    editor::Network CurrentNetwork() const noexcept { return network_; }
     void SelectNetwork(editor::Network network) { ShowNetwork(network); }
     /** @brief Selects a block alone, as a click on it would. */
     void SelectNode(std::string name);

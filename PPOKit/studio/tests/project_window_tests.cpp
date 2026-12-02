@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <map>
 #include <sstream>
 #include <iostream>
 #include <stdexcept>
@@ -1315,6 +1316,59 @@ void ProgramSettingsProject(std::filesystem::path const& into)
 /** @brief All shipped projects must open non-empty Task, Environment and Curriculum pages.
  * This test only reads manifests and settings; it never trains or runs the models.
  */
+/** @brief Every regular file under a folder, by relative path, with its bytes. */
+std::map<std::string, std::string> FilesOf(std::filesystem::path const& folder)
+{
+    std::map<std::string, std::string> files;
+    for (auto const& entry : std::filesystem::recursive_directory_iterator(folder))
+    {
+        if (entry.is_regular_file())
+        {
+            std::ifstream stream(entry.path(), std::ios::binary);
+            std::ostringstream bytes;
+            bytes << stream.rdbuf();
+            files[std::filesystem::relative(entry.path(), folder).generic_string()] = bytes.str();
+        }
+    }
+    return files;
+}
+
+/**
+ * @brief Opening a project, looking at every page and closing it writes nothing: no file of
+ *        the project changes, none appears, none disappears.
+ */
+void OpeningChangesNoFile(std::filesystem::path const& into)
+{
+    using Section = studio::ProjectWindow::Section;
+    std::filesystem::path const root = PPOKIT_REPOSITORY_ROOT;
+    auto const programs = schema::ReadProgramRegistry(PPOKIT_STUDIO_REGISTRY);
+    std::vector<std::filesystem::path> folders = {CopyReach(into)};
+    for (char const* relative : {"Examples/FlightControl3D/projects/PC7", "Examples/BlueDefense/projects/BluePatrol"})
+    {
+        folders.push_back(root / relative);
+    }
+    for (std::filesystem::path const& folder : folders)
+    {
+        std::map<std::string, std::string> const before = FilesOf(folder);
+        {
+            studio::ProjectWindow window(folder, programs);
+            for (Section const section : {Section::Overview, Section::Environment, Section::Task, Section::Network,
+                     Section::Training, Section::NativeCurriculum, Section::Evaluation, Section::Run, Section::Console})
+            {
+                window.Show(section);
+                Frame(window);
+                Frame(window);
+            }
+            window.Scenario().SetWholeFileShown(true);
+            window.Show(Section::Environment);
+            Frame(window);
+            Check(!window.Unsaved(), folder.filename().string() + ": looking at every page leaves nothing to save");
+        }
+        Check(FilesOf(folder) == before,
+            folder.filename().string() + ": opening, looking at every page and closing changes no file of the project");
+    }
+}
+
 void ShippedProjectNavigation()
 {
     using Section = studio::ProjectWindow::Section;
@@ -1643,6 +1697,7 @@ int Run()
     MissingProgram(folder);
     ProgramSettingsProject(root / "own_program");
     ShippedProjectNavigation();
+    OpeningChangesNoFile(root / "untouched");
     NativeSettingsSource(root / "native_settings");
     ExternalCurriculumEditing(root / "external_curriculum_editor");
     CommonCurriculumPage(root / "common_curriculum_page");

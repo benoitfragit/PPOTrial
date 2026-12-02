@@ -68,8 +68,6 @@ public:
     /** @brief Reread the last completed evaluation and the verified BEST on the next frame. */
     void RefreshResults() noexcept;
     std::string const& Status() const noexcept { return status_; }
-    std::size_t Selected() const noexcept { return selected_; }
-    void Select(std::size_t suite) noexcept { selected_ = suite; }
     /** @brief Shows every campaign of the journal, or the latest ones only. */
     void SetAllCampaignsShown(bool shown) noexcept { allCampaignsShown_ = shown; }
     /** @brief Shows or hides the editor of the BEST criteria, as the link "Change" does. */

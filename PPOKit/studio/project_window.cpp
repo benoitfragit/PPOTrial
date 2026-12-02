@@ -1495,25 +1495,34 @@ void ProjectWindow::DrawTraining()
         training_->Draw();
         return;
     }
-    Heading("Training", "PPO and GAE parameters, probes and curriculum.");
-    if (!project_.learnerSettings.empty())
+    // A program that keeps its own training configuration: the page shows it, read only.
+    if (BeginViewColumn("training"))
     {
-        if (ImGui::Button("Reload settings")) scenario_.Reload();
-        scenario_.DrawLearnerSettings();
-        return;
-    }
-    if (!project_.settings.empty())
-    {
-        MutedWrapped("This program owns its training configuration. The scenario source is shown below.");
-        if (ImGui::Button("Open environment settings")) section_ = Section::Environment;
-        if (project_.HasDeclaredCurriculum())
+        bool const learner = !project_.learnerSettings.empty();
+        std::optional<std::size_t> const action = ViewHeader("Training",
+            "How the program learns. This project keeps its training configuration itself: it is shown read only.",
+            {{"Read again", "Read the configuration files again.", learner || !project_.settings.empty()}});
+        if (action)
         {
-            ImGui::SameLine();
-            if (ImGui::Button("Open curriculum")) section_ = Section::NativeCurriculum;
+            scenario_.Reload();
         }
-        scenario_.DrawLearnerSettings();
+        if (!learner && !project_.settings.empty())
+        {
+            MutedWrapped("This program owns its training configuration. The scenario source is shown below.");
+            if (ImGui::TextLink("Open environment settings")) section_ = Section::Environment;
+            if (project_.HasDeclaredCurriculum())
+            {
+                ImGui::SameLine();
+                if (ImGui::TextLink("Open curriculum")) section_ = Section::NativeCurriculum;
+            }
+        }
+        if (learner || !project_.settings.empty())
+        {
+            scenario_.DrawLearnerSettings();
+        }
+        // Else training.json does not read: the first line of the view says why (DrawSectionIssues).
     }
-    // Else training.json does not read: the first line of the view says why (DrawSectionIssues).
+    EndViewColumn();
 }
 
 void ProjectWindow::DrawTask()
