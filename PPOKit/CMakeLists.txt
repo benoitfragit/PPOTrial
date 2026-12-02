@@ -50,7 +50,8 @@ add_library(ppokit_editor STATIC src/editor/graph_document.cpp src/editor/ppo_he
     src/editor/train_settings_document.cpp src/editor/live_weights.cpp src/editor/probe_series.cpp
     src/editor/curriculum_editing.cpp src/editor/run_health.cpp src/editor/recent_projects.cpp
     src/editor/process.cpp src/editor/evaluation_document.cpp src/editor/loaded_model.cpp
-    src/editor/settings_layout.cpp src/editor/train_start.cpp src/editor/task_actions.cpp)
+    src/editor/settings_layout.cpp src/editor/train_start.cpp src/editor/task_actions.cpp
+    src/editor/console_lines.cpp)
 add_library(PPOKit::Editor ALIAS ppokit_editor)
 find_package(Threads REQUIRED)
 target_link_libraries(ppokit_editor PUBLIC PPOKit::Schema PPOKit::Training PPOKit::Artifacts nlohmann_json::nlohmann_json
@@ -271,6 +272,9 @@ if (PPO_BUILD_CORE_TESTS)
     add_executable(PPOKitRunHealthTests tests/run_health_tests.cpp)
     target_link_libraries(PPOKitRunHealthTests PRIVATE PPOKit::Editor)
     add_test(NAME PPOKitRunHealthTests COMMAND PPOKitRunHealthTests)
+    add_executable(PPOKitConsoleLinesTests tests/console_lines_tests.cpp)
+    target_link_libraries(PPOKitConsoleLinesTests PRIVATE PPOKit::Editor)
+    add_test(NAME PPOKitConsoleLinesTests COMMAND PPOKitConsoleLinesTests)
     add_executable(PPOKitLoadedModelTests tests/loaded_model_tests.cpp)
     target_link_libraries(PPOKitLoadedModelTests PRIVATE PPOKit::Editor)
     add_test(NAME PPOKitLoadedModelTests COMMAND PPOKitLoadedModelTests)

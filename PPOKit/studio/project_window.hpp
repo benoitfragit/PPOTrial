@@ -146,6 +146,22 @@ public:
      */
     std::string const& TrainStart() const noexcept { return trainStart_; }
     std::vector<std::string> const& ConsoleLines() const noexcept { return console_; }
+    /** @brief What the Console page lists: every line, those about evaluations, or the warnings. */
+    enum class ConsoleFilter
+    {
+        All,
+        Evaluations,
+        Warnings,
+    };
+    /**
+     * @brief The lines the Console page shows for a filter and a search.
+     * @param filter The tab chosen.
+     * @param search Text of the search field; empty for none. The case is ignored.
+     * @return Positions in ConsoleLines(), in order.
+     */
+    std::vector<std::size_t> ConsoleShown(ConsoleFilter filter, std::string const& search) const;
+    /** @brief Chooses the tab of the Console page and fills its search field, as the user would. */
+    void FilterConsole(ConsoleFilter filter, std::string const& search);
     /** @brief Model the last evaluation or inference reported loading, if it did. */
     std::optional<editor::LoadedModel> const& LoadedModel() const noexcept { return loadedModel_.Model(); }
     /**
@@ -266,6 +282,14 @@ private:
     void DrawActionKindConfirmation();
     void DrawRun();
     void DrawConsole();
+    /** @brief The tabs All, Evaluations and Warnings with their counts, the search field and "Follow the end". */
+    void DrawConsoleFilters();
+    /**
+     * @brief The lines in a monospaced font: good news in green, warnings in amber.
+     * @param shown Positions of the lines to list.
+     * @param height Height of the list, in pixels.
+     */
+    void DrawConsoleLines(std::vector<std::size_t> const& shown, float height);
     /** @brief Opens Curriculum, on the curriculum as it is on disk. */
     void OpenCurriculum();
     /** @brief The BEST figure of the Overview: the BEST of the first suite that keeps one. */
@@ -331,6 +355,8 @@ private:
     std::chrono::steady_clock::time_point started_{};
     bool stopRequested_ = false;
     bool followConsole_ = true;
+    ConsoleFilter consoleFilter_ = ConsoleFilter::All;
+    std::array<char, 96> consoleSearch_{};
     std::vector<std::string> console_;
     /** @brief Model the running evaluation or inference reported loading (shown in the header). */
     editor::LoadedModelTracker loadedModel_;
