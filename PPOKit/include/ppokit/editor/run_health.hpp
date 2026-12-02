@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -63,5 +64,63 @@ std::string FormatDuration(double seconds);
 
 /** @brief The worst verdict of `cards` (Good for none). */
 Health OverallHealth(std::vector<HealthCard> const& cards) noexcept;
+
+/** @brief The whole run in one line: how it goes, and what the cards say about it. */
+struct RunSummary final
+{
+    Health health = Health::Unknown;
+    /** @brief "Going well.", "Worth a look: policy change.", "Needs attention: critic accuracy.", "Too early to say." */
+    std::string headline;
+    /** @brief One or two sentences: what holds, or what to look at first. */
+    std::string sentence;
+};
+
+/**
+ * @brief Sums the cards of a run up in one line.
+ * @param cards The cards of RunHealth.
+ * @return Green when every card is, amber with the titles of the cards to look at otherwise,
+ *         and "too early" while the return has no trend yet.
+ */
+RunSummary SummariseRun(std::vector<HealthCard> const& cards);
+
+/** @brief One statistic behind a learning question: its latest value and what it means. */
+struct LearningFigure final
+{
+    /** @brief Journal metric ("approx_kl"): the key of its curve and of its help entry. */
+    std::string metric;
+    /** @brief The value with its meaning: "0.009 · within target 0.02". */
+    std::string text;
+    /** @brief A level the curve is compared with (the target KL, zero for the critic), if any. */
+    std::optional<double> reference;
+    /** @brief Name of that level on the curve ("target KL"). */
+    std::string referenceLabel;
+};
+
+/** @brief One question a training statistic answers, with its verdict. */
+struct LearningQuestion final
+{
+    /** @brief "Is the policy changing at a safe pace?" */
+    std::string question;
+    /** @brief The technical name of what answers it: "approximate KL, clip fraction". */
+    std::string technical;
+    Health health = Health::Unknown;
+    /** @brief The answer first: "Within target.", "Too large: lower the learning rate." */
+    std::string verdict;
+    /** @brief PPO parameter the verdict says to change ("actor_learning_rate"); empty when there is none. */
+    std::string setting;
+    /** @brief The statistics of the journal behind the answer, in display order. */
+    std::vector<LearningFigure> figures;
+};
+
+/**
+ * @brief The questions the PPO statistics of a run answer, at most three: the pace of the
+ *        policy (approximate KL, clip fraction), exploration (entropy) and the critic
+ *        (explained variance, value loss).
+ * @details Same rules of thumb as the cards: values are means over the last HealthWindow
+ * updates, trends compare with TrendDistance updates earlier.
+ * @param log A run journal.
+ * @return The questions whose statistics the run journals, in display order.
+ */
+std::vector<LearningQuestion> LearningQuestions(runtime::RunLog const& log);
 
 } // namespace ppokit::editor

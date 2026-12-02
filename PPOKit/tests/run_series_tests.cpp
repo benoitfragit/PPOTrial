@@ -70,6 +70,31 @@ void Series()
         "series: a metric missing in early updates is a gap; its label comes from the help");
 }
 
+/** @brief Where the return comes from: rewards per episode of the latest update that ended one, and shares. */
+void Breakdown()
+{
+    runtime::RunLog log = MakeLog();
+    auto const shares = editor::ReturnBreakdown(log);
+    Check(shares.size() == 2 && shares[0].label == "Progress" && shares[0].reward == 5.0 && shares[1].reward == -1.0,
+        "breakdown: one entry per channel, with its reward per episode");
+    Check(std::abs(shares[0].share - 5.0 / 6.0) < 1e-12 && std::abs(shares[1].share - 1.0 / 6.0) < 1e-12,
+        "breakdown: a penalty takes its share like a bonus of the same size");
+    log.updates.back().rewards.episodes = 0;
+    log.updates.front().rewards.channels[0].episodeMean = 3.0;
+    Check(editor::ReturnBreakdown(log)[0].reward == 3.0, "breakdown: the latest update that completed an episode speaks");
+    for (runtime::UpdateRecord& record : log.updates)
+    {
+        record.rewards.episodes = 0;
+    }
+    Check(editor::ReturnBreakdown(log).empty(), "breakdown: nothing while no episode ended");
+    runtime::RunLog flat = MakeLog();
+    for (runtime::ChannelSummary& channel : flat.updates.back().rewards.channels)
+    {
+        channel.episodeMean = 0.0;
+    }
+    Check(editor::ReturnBreakdown(flat)[0].share == 0.0, "breakdown: channels that bring nothing share nothing");
+}
+
 void Help()
 {
     bool documented = true;
@@ -108,6 +133,7 @@ void Help()
 int main()
 {
     Series();
+    Breakdown();
     Help();
     if (failures != 0)
     {

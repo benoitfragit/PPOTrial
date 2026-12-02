@@ -923,6 +923,36 @@ void OverviewAfterTraining(std::filesystem::path const& into)
         Check(view.find("Last training") != std::string::npos && view.find("LATEST") != std::string::npos
                 && view.find("Curriculum") != std::string::npos,
             "the Overview draws the last training and the curriculum line: " + view);
+
+        // Run: the run in one sentence, the viewer, the health line, four tabs, the last console line.
+        window.Show(Section::Run);
+        Frame(window);
+        Frame(window, &text);
+        std::string const run = ViewText(text);
+        Check(run.find("Update 3 \xC2\xB7 trained") != std::string::npos
+                && run.find("curriculum stage 1 of 2 (near)") != std::string::npos && run.find("[ Open viewer ]") != std::string::npos,
+            "the header of Run sums the run up and offers the viewer: " + run);
+        Check(run.find("Rewards") != std::string::npos && run.find("Learning") != std::string::npos
+                && run.find("Probes") != std::string::npos && run.find("Settings") != std::string::npos
+                && run.find("Reward weights") == std::string::npos && run.find("PPO \\") == std::string::npos,
+            "Run has four tabs: Rewards, Learning, Probes, Settings: " + run);
+        Check(run.find("Return per episode") != std::string::npos && run.find("Where the return comes from") != std::string::npos,
+            "Rewards opens on the return and where it comes from");
+        Check(!window.ConsoleLines().empty() && run.find(window.ConsoleLines().back()) != std::string::npos
+                && run.find("Open console") != std::string::npos,
+            "the last line of the console closes the page, with the link that opens it: " + run);
+        window.Dashboard().SelectTab(studio::TrainingDashboardView::Tab::Learning);
+        Frame(window);
+        Frame(window, &text);
+        Check(ViewText(text).find("Is the policy changing at a safe pace?") != std::string::npos,
+            "Learning asks its questions on the journal of the project: " + ViewText(text));
+        window.Dashboard().SelectTab(studio::TrainingDashboardView::Tab::Rewards);
+        window.OpenTrainingSetting("critic_learning_rate");
+        Check(window.Shown() == Section::Training && window.Training() != nullptr && window.Training()->AdvancedShown()
+                && window.Training()->Focused() == std::optional<core::PpoParameter>(core::PpoParameter::CriticLearningRate),
+            "a verdict link opens Training on its setting, advanced settings open");
+        Frame(window);
+        window.Training()->SetAdvancedShown(false);
     }
     {
         schema::Project project = schema::LoadProject(folder);

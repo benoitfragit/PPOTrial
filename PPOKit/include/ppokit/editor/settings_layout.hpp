@@ -139,6 +139,12 @@ struct CurriculumProgress final
     std::string window;
     /** @brief Last decision of the curriculum engine, as it worded it. */
     std::string reason;
+    /**
+     * @brief The standing in a few words, for a subtitle:
+     *        "curriculum stage 3 of 6 (downwind) · 78 % success, next stage at 92 %",
+     *        "curriculum completed (6 stages)".
+     */
+    std::string summary;
 };
 
 /**

@@ -165,6 +165,8 @@ void ProgressIsSaidInSentences()
     Check(progress && progress->rule == "Moves on when 80 % of 50 episodes succeed."
             && progress->window == "Current window: 22 successes in 31 episodes."
             && progress->reason.find("Maintained: 22/31") == 0, "an episode rule, its window and the last decision");
+    Check(progress && progress->summary == "curriculum stage 1 of 2 (near) \xC2\xB7 71 % success, next stage at 80 %",
+        "the standing in a few words, with the success of the window and the threshold");
 
     status["stage"] = "2v1";
     status["active_stage"] = "1v0";
@@ -174,6 +176,7 @@ void ProgressIsSaidInSentences()
         "suite": "validation", "metric": "mission_success.rate", "auto_advance": false, "max_seconds": 14400.0})");
     progress = ReadCurriculumProgress(status);
     Check(progress && progress->position == "Stage 4 of 14: 2v1 (now rehearsing 1v0)", "a rehearsed stage is named");
+    Check(progress && progress->summary == "curriculum stage 4 of 14 (2v1)", "without an episode window the summary keeps the stage");
     Check(progress && progress->rule == "Moves on when mission_success.rate reaches 0.75 in the 'validation' "
             "evaluation. Automatic promotion is off: the stage is held. Time limit: 4 h." && progress->window.empty(),
         "an evaluation rule, a held stage and a time limit; no episode window");
@@ -185,7 +188,8 @@ void ProgressIsSaidInSentences()
     status["completed"] = true;
     progress = ReadCurriculumProgress(status);
     Check(progress && progress->completed && progress->position == "Completed: all 14 stages validated"
-            && progress->rule.empty(), "a completed curriculum has no rule left");
+            && progress->rule.empty() && progress->summary == "curriculum completed (14 stages)",
+        "a completed curriculum has no rule left");
 
     Check(!ReadCurriculumProgress(SettingsJson::parse(R"({"schema": "ppokit.curriculum-state/1"})"))
             && !ReadCurriculumProgress(SettingsJson::array()) && !ReadCurriculumProgress(nullptr),

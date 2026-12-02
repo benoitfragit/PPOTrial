@@ -108,7 +108,22 @@ Dans un projet :
   les règles en phrases à compléter : scénarios joués et graine, conditions de réussite
   (« + condition »), fréquence pendant l'entraînement, condition de fin, critères du BEST
   dans l'ordre (« Change »). **Evaluate now**, **Revert** et **Save** sont dans l'en-tête.
-- **Run** : santé de l'entraînement et courbes, suivies en direct.
+- **Run** : le sous-titre résume le run (update, durée, stage du curriculum, succès et
+  seuil), **Open viewer** est dans l'en-tête, une ligne dit si le run va bien, et la
+  dernière ligne de la console ferme la page (« Open console »). Quatre onglets :
+  - **Rewards** : le retour par épisode et ce que dit sa tendance ; « Where the return
+    comes from » (une ligne par canal : part, récompense par épisode, poids modifiable
+    pendant l'entraînement) ; l'historique des poids et les courbes par canal derrière
+    des liens.
+  - **Learning** : trois questions, le verdict d'abord puis les courbes avec leur seuil :
+    « Is the policy changing at a safe pace? » (KL approché, clip fraction), « Is it still
+    exploring? » (entropie), « Does the critic predict the return? » (variance expliquée,
+    value loss). Chaque nombre porte son sens (« 0.009 · within target 0.02 ») ; un
+    verdict qui demande de changer un réglage ouvre Training sur ce réglage. La policy
+    loss et les autres statistiques sont derrière « Show policy loss ».
+  - **Probes** : le réseau et la statistique en choix segmentés, une ligne d'état ou une
+    remarque par bloc, une courbe par bloc.
+  - **Settings** : les réglages du run, en lecture seule.
 - **Console** : la sortie du programme lancé.
 
 Le menu suit les étapes du travail en trois groupes (« Set up », « Train », « Follow ») et
@@ -146,12 +161,13 @@ Les types 1 à 12 sont HELLO, HELLO_ACK, HEARTBEAT, STATUS, PAUSE, RESUME, STOP,
 
 Un run montre d'abord s'il va bien : son état (« training, last update 12 s
 ago » ou « stopped »), son temps d'entraînement total (reprises comprises) et
-des cartes de santé colorées avec une phrase claire chacune : retour par
-épisode et sa tendance, précision du critic (variance expliquée), changement
-de politique comparé à la cible KL, échantillons clippés, pas d'acteur sautés.
-Ce sont des repères pour savoir où regarder, pas des preuves : seule une
-évaluation sur des seeds indépendants dit qu'une politique a appris
-(`editor/run_health.hpp`).
+une ligne de santé en clair (« Going well. », ou ce qu'il faut regarder en
+premier). Les verdicts viennent de fonctions pures et testées
+(`editor/run_health.hpp`) : retour par épisode et sa tendance, précision du
+critic (variance expliquée), changement de politique comparé à la cible KL,
+échantillons clippés, pas d'acteur sautés. Ce sont des repères pour savoir où
+regarder, pas des preuves : seule une évaluation sur des seeds indépendants
+dit qu'une politique a appris.
 
 Les sondes marchent pour les trois : FlightControl3D et Blue MAPPO sondent
 leurs réseaux toutes les 10 updates (Blue : blocs du graphe acteur, attention
@@ -599,7 +615,7 @@ journal.WriteUpdate({update, elapsedSeconds, ppokit::runtime::PpoMetrics(statist
 journal.WriteWeights({update + 1, previous, weights});
 ```
 
-L’onglet **Reward weights** envoie les changements au prochain point de publication de l’entraînement. Avec `ppokit-run`, le transport est la session UDP. Le worker valide les poids, les applique à la frontière d’update et retourne l’update d’application. Le journal conserve l’historique et le manifeste de génération conserve le vecteur effectif. Pour un ancien client utilisant la boîte aux lettres sur disque, l’API de transition reste disponible.
+La colonne « Weight » de l’onglet **Rewards** envoie les changements au prochain point de publication de l’entraînement. Avec `ppokit-run`, le transport est la session UDP. Le worker valide les poids, les applique à la frontière d’update et retourne l’update d’application. Le journal conserve l’historique et le manifeste de génération conserve le vecteur effectif. Pour un ancien client utilisant la boîte aux lettres sur disque, l’API de transition reste disponible.
 
 Pour BluePatrol, chaque poids modifié doit rester entre 0 et 10, comme dans
 l'interface historique. Un poids configuré supérieur à 10, notamment `OwnLoss`

@@ -7,6 +7,7 @@
 #include "ppokit/editor/ppo_help.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 namespace ppokit::editor {
@@ -85,6 +86,31 @@ Series ReturnSeries(runtime::RunLog const& log)
         curve.values.push_back(record.rewards.episodes != 0 ? record.rewards.episodeReturnMean : Missing);
     }
     return curve;
+}
+
+std::vector<ChannelShare> ReturnBreakdown(runtime::RunLog const& log)
+{
+    auto const latest = std::find_if(log.updates.rbegin(), log.updates.rend(),
+        [](runtime::UpdateRecord const& record) { return record.rewards.episodes != 0; });
+    std::vector<ChannelShare> shares;
+    if (latest == log.updates.rend())
+    {
+        return shares;
+    }
+    double total = 0.0;
+    for (std::size_t channel = 0; channel < log.header.channels.size(); ++channel)
+    {
+        ChannelShare share;
+        share.label = log.header.channels[channel].label;
+        share.reward = channel < latest->rewards.channels.size() ? latest->rewards.channels[channel].episodeMean : 0.0;
+        total += std::abs(share.reward);
+        shares.push_back(std::move(share));
+    }
+    for (ChannelShare& share : shares)
+    {
+        share.share = total > 0.0 ? std::abs(share.reward) / total : 0.0;
+    }
+    return shares;
 }
 
 std::vector<std::string> MetricNames(runtime::RunLog const& log)

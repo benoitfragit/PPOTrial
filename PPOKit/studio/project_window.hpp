@@ -166,6 +166,14 @@ public:
     /** @brief The view of the scenario and of the curriculum the environment declares. */
     ScenarioView& Scenario() noexcept { return scenario_; }
     TrainSettingsView* Training() noexcept { return training_.get(); }
+    /** @brief The dashboard of the Run page: its tabs, its journal. */
+    TrainingDashboardView& Dashboard() noexcept { return *dashboard_; }
+    /**
+     * @brief Opens Training on a setting a verdict of Run says to change: the page is shown,
+     *        the setting is brought into view and its row marked.
+     * @param setting Name of a PPO parameter ("actor_learning_rate"); another name only opens the page.
+     */
+    void OpenTrainingSetting(std::string const& setting);
     EvaluationView* Evaluation() noexcept { return evaluation_.get(); }
 
 private:
@@ -201,18 +209,22 @@ private:
     bool Pausable() const noexcept;
     /** @brief Under the top bar: the last message, a control error, the model the program loaded. */
     void DrawMessages();
-    /** @brief "Open viewer" or "Close viewer", and the environment the viewer watches. */
-    void DrawViewerControls();
     /** @brief "Stop" until a stop was asked, then "Kill". */
     char const* StopLabel() const noexcept;
     void StopOrKill();
     /** @brief Stop the viewer independently, with a short forced-termination deadline. */
     void RequestViewerStop();
     /**
-     * @brief Next to the viewer button, for a training that steps several environments: the
+     * @brief Under the header of Run, for a training that steps several environments: the
      *        environment its observers (the viewer) watch.
      */
     void DrawWatchedEnvironment();
+    /** @brief The run in one sentence: its update, how long it trained, where its curriculum stands. */
+    std::string RunSubtitle() const;
+    /** @brief Connecting, steering and disconnecting a ppokit-run started from a terminal. */
+    void DrawCommandLineRun();
+    /** @brief At the bottom of Run: the last line of the console, and the link that opens it. */
+    void DrawLastConsoleLine();
     /**
      * @brief Whether the training in progress has several environments to choose from, and
      *        observers to show the chosen one to.

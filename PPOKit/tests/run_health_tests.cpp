@@ -1,6 +1,7 @@
 /**
  * @file PPOKit/tests/run_health_tests.cpp
- * @brief Health cards of a run journal: verdicts, trends, missing data, durations.
+ * @brief Health cards of a run journal: verdicts, trends, missing data, durations; the
+ *        summary line of a run and the questions its PPO statistics answer.
  */
 #include "ppokit/editor/run_health.hpp"
 
@@ -122,6 +123,161 @@ void EdgeCases()
         "without a target, 0.05 is the reference");
 }
 
+editor::LearningQuestion const* Question(std::vector<editor::LearningQuestion> const& questions, std::string const& start)
+{
+    for (editor::LearningQuestion const& question : questions)
+    {
+        if (question.question.find(start) == 0)
+        {
+            return &question;
+        }
+    }
+    return nullptr;
+}
+
+/** @brief The summary line: green with nothing to do, the cards to look at, or too early. */
+void Summaries()
+{
+    auto const healthy = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodeReturnMean = static_cast<double>(update);
+        record.ppo = {{"explained_variance", 0.8}, {"approx_kl", 0.01}, {"clip_fraction", 0.1}};
+    });
+    editor::RunSummary const good = editor::SummariseRun(editor::RunHealth(healthy));
+    Check(good.health == editor::Health::Good && good.headline == "Going well."
+            && good.sentence == "The return keeps rising and every check is green. Nothing to change.",
+        "a healthy run goes well, with nothing to change: " + good.headline + " " + good.sentence);
+
+    auto const plateau = Journal(30, [](std::size_t, runtime::UpdateRecord& record) {
+        record.rewards.episodeReturnMean = 12.0;
+        record.ppo = {{"approx_kl", 0.01}};
+    });
+    editor::RunSummary const flat = editor::SummariseRun(editor::RunHealth(plateau));
+    Check(flat.health == editor::Health::Good && flat.sentence.find("The return is stable") == 0,
+        "a stable return goes well too, and the sentence says it is a plateau");
+
+    auto const troubled = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodeReturnMean = static_cast<double>(update);
+        record.ppo = {{"explained_variance", -0.5}, {"approx_kl", 0.09}, {"clip_fraction", 0.45}};
+    });
+    auto const cards = editor::RunHealth(troubled);
+    editor::RunSummary const bad = editor::SummariseRun(cards);
+    Check(bad.health == editor::Health::Problem && bad.headline == "Needs attention: critic accuracy, policy change."
+            && bad.sentence == Card(cards, "Critic accuracy")->message,
+        "the worst cards are named and the first one speaks: " + bad.headline);
+
+    auto const clipped = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodeReturnMean = static_cast<double>(update);
+        record.ppo = {{"approx_kl", 0.01}, {"clip_fraction", 0.45}};
+    });
+    editor::RunSummary const watch = editor::SummariseRun(editor::RunHealth(clipped));
+    Check(watch.health == editor::Health::Watch && watch.headline == "Worth a look: clipped samples.",
+        "a card worth a look is named: " + watch.headline);
+
+    auto const young = Journal(4, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodeReturnMean = static_cast<double>(update);
+    });
+    editor::RunSummary const early = editor::SummariseRun(editor::RunHealth(young));
+    Check(early.health == editor::Health::Unknown && early.headline == "Too early to say."
+            && early.sentence.find("15 updates") != std::string::npos,
+        "a run without a trend yet says it is too early");
+    editor::RunSummary const none = editor::SummariseRun({});
+    Check(none.health == editor::Health::Unknown && none.headline == "Too early to say.", "no card: too early");
+}
+
+/** @brief The three questions of Learning: verdict first, the value with its meaning, the setting to change. */
+void Questions()
+{
+    auto const healthy = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodeReturnMean = static_cast<double>(update);
+        record.ppo = {{"explained_variance", 0.82}, {"approx_kl", 0.009}, {"clip_fraction", 0.12}, {"entropy", 1.4},
+            {"value_loss", 0.5}, {"policy_loss", -0.01}};
+    });
+    auto const questions = editor::LearningQuestions(healthy);
+    Check(questions.size() == 3, "a run with every statistic answers three questions");
+    editor::LearningQuestion const* const pace = Question(questions, "Is the policy changing");
+    Check(pace != nullptr && pace->health == editor::Health::Good && pace->verdict == "Within target."
+            && pace->setting.empty() && pace->technical == "approximate KL, clip fraction",
+        "a KL under the target is within target, with nothing to change");
+    Check(pace != nullptr && pace->figures.size() == 2 && pace->figures[0].metric == "approx_kl"
+            && pace->figures[0].text == "0.009 \xC2\xB7 within target 0.02" && pace->figures[0].reference == 0.02
+            && pace->figures[0].referenceLabel == "target KL"
+            && pace->figures[1].text == "12 % \xC2\xB7 under 30 %" && pace->figures[1].reference == 0.3,
+        "every number comes with its meaning and its threshold");
+    editor::LearningQuestion const* const exploring = Question(questions, "Is it still exploring");
+    Check(exploring != nullptr && exploring->health == editor::Health::Good
+            && exploring->verdict == "Yes: exploration is steady."
+            && exploring->figures[0].text == "1.4 \xC2\xB7 steady over the last 10 updates",
+        "a steady entropy still explores");
+    editor::LearningQuestion const* const critic = Question(questions, "Does the critic");
+    Check(critic != nullptr && critic->health == editor::Health::Good && critic->verdict == "Yes."
+            && critic->figures.size() == 2
+            && critic->figures[0].text == "0.82 \xC2\xB7 explains 82 % of the return" && critic->figures[0].reference == 0.0
+            && critic->figures[1].metric == "value_loss",
+        "a critic that explains the return answers yes");
+
+    auto const troubled = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodeReturnMean = 50.0;
+        record.ppo = {{"explained_variance", -0.5}, {"approx_kl", 0.09}, {"clip_fraction", 0.45},
+            {"entropy", 3.0 - 0.1 * static_cast<double>(update)}};
+    });
+    auto const bad = editor::LearningQuestions(troubled);
+    Check(Question(bad, "Is the policy changing")->health == editor::Health::Problem
+            && Question(bad, "Is the policy changing")->verdict == "Too large: lower the learning rate."
+            && Question(bad, "Is the policy changing")->setting == "actor_learning_rate"
+            && Question(bad, "Is the policy changing")->figures[0].text == "0.09 \xC2\xB7 above target 0.02",
+        "a KL above twice the target is too large, and the verdict names the setting to lower");
+    Check(Question(bad, "Is it still exploring")->health == editor::Health::Watch
+            && Question(bad, "Is it still exploring")->setting == "entropy_coefficient",
+        "entropy falling while the return does not rise points at the exploration setting");
+    Check(Question(bad, "Does the critic")->health == editor::Health::Problem
+            && Question(bad, "Does the critic")->setting == "critic_learning_rate"
+            && Question(bad, "Does the critic")->figures[0].text == "-0.5 \xC2\xB7 worse than a constant",
+        "a critic worse than a constant points at its learning rate");
+
+    auto const narrowing = Journal(30, [](std::size_t update, runtime::UpdateRecord& record) {
+        record.rewards.episodeReturnMean = static_cast<double>(update);
+        record.ppo = {{"entropy", 3.0 - 0.1 * static_cast<double>(update)}};
+    });
+    auto const sure = editor::LearningQuestions(narrowing);
+    Check(sure.size() == 1 && sure[0].health == editor::Health::Good && sure[0].setting.empty()
+            && sure[0].verdict.find("as the return rises") != std::string::npos,
+        "entropy falling as the return rises is the normal course; only the journaled statistics get a question");
+
+    auto const slightly = Journal(30, [](std::size_t, runtime::UpdateRecord& record) {
+        record.ppo = {{"max_approx_kl", 0.03}, {"clip_fraction", 0.1}};
+    });
+    auto const little = editor::LearningQuestions(slightly);
+    Check(little.size() == 1 && little[0].health == editor::Health::Watch && little[0].figures[0].metric == "max_approx_kl"
+            && little[0].verdict == "A little large: lower the learning rate if it lasts.",
+        "a KL a little above the target is worth a look; Flight's largest KL stands in for the mean");
+
+    auto const clipped = Journal(30, [](std::size_t, runtime::UpdateRecord& record) {
+        record.ppo = {{"approx_kl", 0.04}, {"clip_fraction", 0.45}};
+    }, 0.0);
+    auto const many = editor::LearningQuestions(clipped);
+    Check(many[0].health == editor::Health::Watch && many[0].verdict == "Many samples are clipped: lower the learning rate."
+            && many[0].figures[0].text == "0.04 \xC2\xB7 within the usual limit 0.05"
+            && many[0].figures[1].text == "45 % \xC2\xB7 above 30 %",
+        "without a target 0.05 is the limit, and heavy clipping alone is worth a look");
+
+    auto const young = Journal(4, [](std::size_t, runtime::UpdateRecord& record) {
+        record.ppo = {{"entropy", 1.0}, {"explained_variance", 0.1}};
+    });
+    auto const early = editor::LearningQuestions(young);
+    Check(Question(early, "Is it still exploring")->health == editor::Health::Unknown
+            && Question(early, "Does the critic")->health == editor::Health::Watch
+            && Question(early, "Does the critic")->verdict == "Not yet: normal early on, a concern if it stays.",
+        "a young run: no trend for the entropy yet, a critic still learning");
+
+    auto const diverged = Journal(6, [](std::size_t, runtime::UpdateRecord& record) {
+        record.ppo = {{"approx_kl", std::numeric_limits<double>::quiet_NaN()}};
+    });
+    Check(editor::LearningQuestions(diverged)[0].health == editor::Health::Problem
+            && editor::LearningQuestions(diverged)[0].verdict.find("Diverged") == 0,
+        "a non-finite statistic says the training diverged");
+    Check(editor::LearningQuestions(runtime::RunLog{}).empty(), "no update: no question");
+}
+
 void Durations()
 {
     Check(editor::FormatDuration(42.4) == "42 s", "seconds");
@@ -138,6 +294,8 @@ int main()
     HealthyRun();
     ProblemRun();
     EdgeCases();
+    Summaries();
+    Questions();
     Durations();
     if (failures != 0)
     {
