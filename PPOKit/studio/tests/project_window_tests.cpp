@@ -953,6 +953,54 @@ void OverviewAfterTraining(std::filesystem::path const& into)
             "a verdict link opens Training on its setting, advanced settings open");
         Frame(window);
         window.Training()->SetAdvancedShown(false);
+
+        // Console: every line, those about evaluations, the warnings; a search; Clear.
+        using Filter = studio::ProjectWindow::ConsoleFilter;
+        Check(window.Launch(schema::ProjectCommand::Evaluate), "Evaluate starts the program: " + window.Status());
+        WaitForProgram(window);
+        std::vector<std::string> const lines = window.ConsoleLines();
+        std::vector<std::size_t> const evaluations = window.ConsoleShown(Filter::Evaluations, "");
+        Check(window.ConsoleShown(Filter::All, "").size() == lines.size() && !evaluations.empty()
+                && evaluations.size() < lines.size(),
+            "the console has the lines of the training and of the evaluation; some are about evaluations");
+        bool about = true;
+        for (std::size_t const line : evaluations)
+        {
+            about = about && (lines[line].find("evaluation") != std::string::npos || lines[line].find("BEST") != std::string::npos);
+        }
+        Check(about, "the Evaluations tab keeps the lines about campaigns and the BEST");
+        std::vector<std::size_t> const exits = window.ConsoleShown(Filter::All, "EXIT CODE");
+        Check(exits.size() == 2 && lines[exits.front()].find("< exit code") == 0,
+            "the search keeps the lines that hold the text, whatever the case");
+        window.Show(Section::Console);
+        Frame(window);
+        Frame(window, &text);
+        std::string const console = ViewText(text);
+        Check(console.find("Everything the program writes while it trains, evaluates or plays.") != std::string::npos
+                && console.find("[ Copy ]") != std::string::npos && console.find("[ Clear ]") != std::string::npos
+                && console.find("[x] Follow the end") != std::string::npos
+                && console.find("All \xC2\xB7 " + std::to_string(lines.size())) != std::string::npos
+                && console.find("Evaluations \xC2\xB7 " + std::to_string(evaluations.size())) != std::string::npos
+                && console.find("Warnings \xC2\xB7 " + std::to_string(window.ConsoleShown(Filter::Warnings, "").size()))
+                    != std::string::npos,
+            "the Console page has its actions and its three tabs with their counts: " + console);
+        Check(console.find(lines[evaluations.front()]) != std::string::npos && console.find(lines.front()) != std::string::npos,
+            "All lists every line");
+        window.FilterConsole(Filter::Evaluations, "");
+        Frame(window, &text);
+        Check(ViewText(text).find(lines[evaluations.front()]) != std::string::npos
+                && ViewText(text).find(lines.front()) == std::string::npos,
+            "Evaluations leaves the other lines out: " + ViewText(text));
+        window.FilterConsole(Filter::All, "no such text anywhere");
+        Frame(window, &text);
+        Check(ViewText(text).find("No line matches this filter and this search.") != std::string::npos,
+            "a search without match says so");
+        window.FilterConsole(Filter::All, "");
+        Frame(window);
+        Click(window, studio::ViewActionCenter(1));
+        Frame(window, &text);
+        Check(window.ConsoleLines().empty() && ViewText(text).find("Nothing yet") != std::string::npos,
+            "Clear empties the console");
     }
     {
         schema::Project project = schema::LoadProject(folder);

@@ -124,7 +124,11 @@ Dans un projet :
   - **Probes** : le réseau et la statistique en choix segmentés, une ligne d'état ou une
     remarque par bloc, une courbe par bloc.
   - **Settings** : les réglages du run, en lecture seule.
-- **Console** : la sortie du programme lancé.
+- **Console** : la sortie du programme lancé, en police à chasse fixe. Les onglets All,
+  Evaluations et Warnings portent leur compte, un champ cherche dans les lignes,
+  « Follow the end » garde la dernière ligne en vue, **Copy** copie les lignes affichées
+  et **Clear** vide la console. Une évaluation réussie ou un BEST promu s'affiche en
+  vert, un avertissement en ambre (`editor/console_lines.hpp`).
 
 Le menu suit les étapes du travail en trois groupes (« Set up », « Train », « Follow ») et
 chaque page s'ouvre sur le même bloc de titre. Une section dont la configuration pose
