@@ -440,8 +440,7 @@ void ProjectWindow::RefreshTrainStart()
     trainStartMode_ = editor::TrainStart::Default;
     std::optional<std::vector<std::string>> const arguments =
         schema::CommandArguments(project_, schema::ProjectCommand::Train);
-    bool const runner =
-        std::filesystem::path(schema::CommandExecutable(project_, schema::ProjectCommand::Train)).stem() == "ppokit-run";
+    bool const runner = TrainsWithRunner();
     if (!arguments || !runner)
     {
         return;
@@ -989,8 +988,7 @@ void ProjectWindow::DrawLaunchActions()
         }
         ImGui::SameLine();
     }
-    launchSettings_.Draw(project_, references_,
-        std::filesystem::path(schema::CommandExecutable(project_, schema::ProjectCommand::Train)).stem() == "ppokit-run");
+    launchSettings_.Draw(project_, references_, TrainsWithRunner());
 }
 
 float ProjectWindow::RunningActionsWidth() const
@@ -1416,31 +1414,56 @@ void ProjectWindow::DrawEvaluation()
     EndViewColumn();
 }
 
+bool ProjectWindow::TrainsWithRunner() const
+{
+    return std::filesystem::path(schema::CommandExecutable(project_, schema::ProjectCommand::Train)).stem() == "ppokit-run";
+}
+
 void ProjectWindow::DrawCurriculum()
 {
-    if (!project_.HasDeclaredCurriculum() && training_)
+    if (!project_.HasDeclaredCurriculum() && training_ && !TrainsWithRunner())
     {
-        // The stages of training.json: the editor has its own switch.
+        // A program of its own may run the stages of training.json: the editor has its own switch.
         training_->DrawCurriculum();
         return;
     }
     if (BeginViewColumn("curriculum"))
     {
-        if (!project_.HasDeclaredCurriculum())
-        {
-            ViewHeader("Curriculum", "Optional. Train on easy scenarios first and move on once the agent succeeds.");
-            MutedWrapped("This project declares no native curriculum and no PPOKit training.json. "
-                "External CI curricula are not configured by this Studio.");
-            if (!project_.learnerSettings.empty() && ImGui::Button("Open native training settings"))
-                section_ = Section::Training;
-        }
-        else
+        if (project_.HasDeclaredCurriculum())
         {
             scenario_.DrawCurriculumHeader();
             if (DrawCurriculumSwitch()) scenario_.DrawCurriculum();
         }
+        else
+        {
+            ViewHeader("Curriculum", "Optional. Train on easy scenarios first and move on once the agent succeeds.");
+            DrawNoCurriculum();
+        }
     }
     EndViewColumn();
+}
+
+void ProjectWindow::DrawNoCurriculum()
+{
+    if (!TrainsWithRunner())
+    {
+        MutedWrapped("This project declares no native curriculum and no PPOKit training.json. "
+            "External CI curricula are not configured by this Studio.");
+        if (!project_.learnerSettings.empty() && ImGui::Button("Open native training settings"))
+            section_ = Section::Training;
+        return;
+    }
+    if (training_ && training_->Document().Curriculum())
+    {
+        // Stages nobody runs must not look like a curriculum in use.
+        StatusLine(editor::Health::Watch, "training.json holds curriculum stages that ppokit-run does not run.",
+            "ppokit-run runs the curriculum file project.json declares. The stages of training.json are kept as they are.");
+        ImGui::Spacing();
+    }
+    MutedWrapped("This project has no curriculum: every episode uses the environment as configured.");
+    MutedWrapped("ppokit-run runs the curriculum a project declares in project.json: \"externalCurriculum\": "
+        "\"curriculum.json\", a file of stages with what each one sets and when training moves on. A project "
+        "created with ppokit-new or with the Studio has both; \"curriculumEnabled\" switches it on and off.");
 }
 
 bool ProjectWindow::DrawCurriculumSwitch()
@@ -1862,9 +1885,7 @@ void ProjectWindow::DrawRun()
 
 void ProjectWindow::DrawCommandLineRun()
 {
-    bool const native = std::filesystem::path(schema::CommandExecutable(project_, schema::ProjectCommand::Train)).stem()
-        == "ppokit-run";
-    if (running_ || !native)
+    if (running_ || !TrainsWithRunner())
     {
         return;
     }

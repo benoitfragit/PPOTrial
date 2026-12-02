@@ -188,11 +188,15 @@ ViewProblem ScenarioView::CurriculumProblem() const
 {
     if (!project_.externalCurriculum.empty())
     {
-        if (externalCurriculumError_.empty())
+        if (!externalCurriculumError_.empty())
         {
-            return {};
+            return {"The curriculum cannot be read.", externalCurriculumError_ + ". Fix the file, then open this section again."};
         }
-        return {"The curriculum cannot be read.", externalCurriculumError_ + ". Fix the file, then open this section again."};
+        if (!externalPlanError_.empty())
+        {
+            return {"ppokit-run would refuse this curriculum.", externalPlanError_ + ". Fix the file, then open this section again."};
+        }
+        return {};
     }
     // A scenario that does not read is the problem of Environment; its curriculum follows from it.
     if (project_.curriculumPointer.empty() || !scenarioError_.empty() || curriculumError_.empty())
@@ -352,6 +356,7 @@ bool ScenarioView::SaveExternal()
             artifacts::AtomicWriteOptions{}, "external curriculum");
         savedExternalCurriculum_ = externalCurriculum_;
         externalDirty_ = false;
+        ReloadCurriculumPlan();
         status_ = "Curriculum saved; resume will refuse state from the previous plan, so start a fresh run.";
         statusIsError_ = false;
         return true;
@@ -376,6 +381,25 @@ void ScenarioView::RevertExternal()
     externalDirty_ = false;
     status_.clear();
     Reload();
+}
+
+void ScenarioView::ReloadCurriculumPlan()
+{
+    externalPlan_.reset();
+    externalPlanError_.clear();
+    if (!externalCurriculumError_.empty())
+    {
+        return; // The file does not read: that is said first.
+    }
+    try
+    {
+        // The reader ppokit-run uses: the stages are the ones training goes through.
+        externalPlan_ = runtime::LoadOrchestrationPlan(project_.root / project_.externalCurriculum);
+    }
+    catch (std::exception const& error)
+    {
+        externalPlanError_ = error.what();
+    }
 }
 
 void ScenarioView::Reload()
@@ -403,6 +427,7 @@ void ScenarioView::Reload()
         {
             externalCurriculum_ = Read(project_.root / project_.externalCurriculum, externalCurriculumError_);
             savedExternalCurriculum_ = externalCurriculum_;
+            ReloadCurriculumPlan();
         }
         ReloadCurriculumStatus();
     }
@@ -705,28 +730,173 @@ void ScenarioView::DrawCurriculumSaveStatus() const
     }
 }
 
+void ScenarioView::SelectCurriculumStage(std::size_t stage) noexcept
+{
+    selectedStage_ = stage;
+}
+
+void ScenarioView::DrawCurriculumStages(std::optional<editor::CurriculumProgress> const& progress)
+{
+    std::vector<runtime::OrchestrationStage> const& stages = externalPlan_->stages;
+    // The stage training is at; none once the curriculum is completed or before any progress.
+    std::optional<std::size_t> const current = progress && !progress->completed && progress->index < stages.size()
+        ? std::optional<std::size_t>(progress->index) : std::nullopt;
+    std::size_t const selected = std::min(selectedStage_.value_or(current.value_or(0)), stages.size() - 1);
+    ImGuiStyle const& style = ImGui::GetStyle();
+    char const* const arrow = "\xE2\x86\x92";
+    float const arrowWidth = ImGui::CalcTextSize(arrow).x;
+    for (std::size_t stage = 0; stage < stages.size(); ++stage)
+    {
+        std::string const shown = std::to_string(stage + 1) + "  " + stages[stage].name
+            + (current == std::optional<std::size_t>(stage) ? " \xC2\xB7 now" : "");
+        std::string const label = shown + "###stage-" + std::to_string(stage);
+        float const width = ImGui::CalcTextSize(shown.c_str()).x + style.FramePadding.x * 2.F;
+        if (stage > 0)
+        {
+            // The arrow stays with the stage it leads to: both go to the next line together.
+            float const lineEnd = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+            if (ImGui::GetItemRectMax().x + style.ItemSpacing.x * 3.F + arrowWidth + width <= lineEnd)
+            {
+                ImGui::SameLine();
+            }
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(FaintText, "%s", arrow);
+            ImGui::SameLine();
+        }
+        if (ToggleChip(label.c_str(), stage == selected,
+                current == std::optional<std::size_t>(stage) ? "Training is at this stage." : nullptr))
+        {
+            selectedStage_ = stage;
+        }
+    }
+    ImGui::Spacing();
+    DrawCurriculumStage(selected, current == std::optional<std::size_t>(selected));
+}
+
+void ScenarioView::DrawCurriculumStage(std::size_t stage, bool current)
+{
+    runtime::OrchestrationStage const& planned = externalPlan_->stages[stage];
+    std::string const title = "Stage " + std::to_string(stage + 1) + " \xC2\xB7 " + planned.name;
+    SectionHeader(title.c_str(), current ? "training is at this stage" : nullptr);
+    // The rule is the one of the file as saved: an edit shows in it after Save.
+    ImGui::PushTextWrapPos(0.F);
+    ImGui::TextUnformatted(editor::PromotionRule(planned).c_str());
+    ImGui::PopTextWrapPos();
+    if (externalDirty_)
+    {
+        ImGui::SameLine();
+        ImGui::TextColored(FaintText, "(as saved)");
+    }
+    // The stages are the entries of one list of the file ("stages", "gates"): the entry of
+    // this stage holds what it sets, with the fields the Studio may change.
+    for (auto const& member : externalCurriculum_.items())
+    {
+        bool const list = member.value().is_array() && member.value().size() == externalPlan_->stages.size();
+        if (!list || !member.value()[stage].is_object())
+        {
+            continue;
+        }
+        Json::json_pointer const pointer = Json::json_pointer("/" + member.key()) / stage;
+        ImGui::PushID(static_cast<int>(stage));
+        DrawStageEntry(member.value()[stage], pointer);
+        ImGui::PopID();
+        return;
+    }
+}
+
+void ScenarioView::DrawStageEntry(Json const& entry, Json::json_pointer const& pointer)
+{
+    CurriculumAccess access(*this);
+    auto const payload = entry.find("payload");
+    if (payload == entry.end() || !payload->is_object())
+    {
+        // A list of gates: the entry is the stage, with the fields the Studio may change.
+        DrawSettingsForm(entry, pointer, &access);
+        return;
+    }
+    // The common format: the payload is what the stage sets in the environment. Its name is
+    // the title above and its promotion the sentence above; other fields follow.
+    if (payload->empty())
+    {
+        MutedWrapped("This stage sets nothing: the environment runs as configured.");
+    }
+    else
+    {
+        ImGui::TextColored(MutedText, "This stage sets");
+        ImGui::PushID("payload");
+        DrawSettingsForm(*payload, pointer / "payload", &access);
+        ImGui::PopID();
+    }
+    Json others = Json::object();
+    for (auto const& member : entry.items())
+    {
+        if (member.key() != "name" && member.key() != "payload" && member.key() != "promotion")
+        {
+            others[member.key()] = member.value();
+        }
+    }
+    if (!others.empty())
+    {
+        ImGui::PushID("others");
+        DrawSettingsForm(others, pointer, &access);
+        ImGui::PopID();
+    }
+}
+
+void ScenarioView::DrawCurriculumRest()
+{
+    // What the file says for every stage: its values other than the list of stages.
+    Json rest = Json::object();
+    for (auto const& member : externalCurriculum_.items())
+    {
+        bool const stages = member.value().is_array() && externalPlan_
+            && member.value().size() == externalPlan_->stages.size() && !member.value().empty()
+            && member.value().front().is_object();
+        if (!stages)
+        {
+            rest[member.key()] = member.value();
+        }
+    }
+    if (rest.empty())
+    {
+        return;
+    }
+    SectionHeader("For every stage");
+    CurriculumAccess access(*this);
+    ImGui::PushID("every-stage");
+    DrawSettingsForm(rest, Json::json_pointer{}, &access);
+    ImGui::PopID();
+}
+
 void ScenarioView::DrawCommonCurriculum()
 {
     auto const source = project_.root / project_.externalCurriculum;
+    auto const progress = editor::ReadCurriculumProgress(externalProgress_);
     if (!project_.externalCurriculumProgress.empty()) DrawCurriculumProgress();
     DrawCurriculumSaveStatus();
-    SectionHeader("Stages", source.filename().string().c_str());
     if (!externalCurriculumError_.empty())
     {
         StatusLine(editor::Health::Watch, "The curriculum file cannot be read.", externalCurriculumError_.c_str());
     }
+    else if (!externalPlan_)
+    {
+        // The file reads but ppokit-run would refuse it: its values are shown as written.
+        StatusLine(editor::Health::Watch, "ppokit-run would refuse this curriculum.", externalPlanError_.c_str());
+        SectionHeader("The file as written", source.filename().string().c_str());
+        DrawSettingsForm(externalCurriculum_, Json::json_pointer{}, nullptr);
+    }
     else
     {
+        ImGui::Spacing();
         if (!editingAllowed_) MutedWrapped("Read-only while a process is running.");
         else if (CurriculumEditable())
             MutedWrapped("Thresholds, durations, zone and advance options, and the rehearsal period can be changed here. "
                 "Gate order and team sizes follow the project contract.");
         else MutedWrapped("The stages are read-only here: edit the file to change them.");
-        CurriculumAccess access(*this);
-        auto const progress = editor::ReadCurriculumProgress(externalProgress_);
-        // The stage being validated is marked in the table of stages.
-        DrawSettingsForm(externalCurriculum_, Json::json_pointer{}, &access,
-            progress && !progress->completed ? progress->stage : std::string());
+        ImGui::BeginDisabled(!editingAllowed_);
+        DrawCurriculumStages(progress);
+        DrawCurriculumRest();
+        ImGui::EndDisabled();
     }
     SectionHeader("File");
     MutedWrapped("Studio, CLI and CI execute this schedule through ppokit-run. Progress belongs to the "

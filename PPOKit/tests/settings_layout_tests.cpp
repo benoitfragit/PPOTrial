@@ -196,6 +196,29 @@ void ProgressIsSaidInSentences()
         "another document is not a status");
     Check(!ReadCurriculumProgress(SettingsJson::parse(R"({"schema": "ppokit.curriculum-status/1", "index": "two"})")),
         "a status with a field of another type is refused, not guessed");
+
+    // The rule of a stage of a plan, with the words of the rule of a status.
+    ppokit::runtime::OrchestrationStage stage;
+    stage.name = "near";
+    stage.promotion.source = ppokit::runtime::PromotionSource::Episode;
+    stage.promotion.window = 50;
+    stage.promotion.threshold = 0.8;
+    Check(ppokit::editor::PromotionRule(stage) == "Moves on when 80 % of 50 episodes succeed.",
+        "the rule of a stage that counts episodes");
+    stage.promotion.source = ppokit::runtime::PromotionSource::Evaluation;
+    stage.promotion.suite = "validation";
+    stage.promotion.metric = "mission_success.rate";
+    stage.promotion.threshold = 0.75;
+    stage.autoAdvance = false;
+    stage.maximumSeconds = 14400.0;
+    Check(ppokit::editor::PromotionRule(stage) == "Moves on when mission_success.rate reaches 0.75 in the 'validation' "
+            "evaluation. Automatic promotion is off: the stage is held. Time limit: 4 h.",
+        "the rule of a stage validated by an evaluation, held, with a time limit");
+    stage.promotion.source = ppokit::runtime::PromotionSource::Updates;
+    stage.promotion.updates = 200;
+    stage.autoAdvance = true;
+    stage.maximumSeconds = 0.0;
+    Check(ppokit::editor::PromotionRule(stage) == "Moves on after 200 updates.", "the rule of a stage with an update budget");
 }
 
 } // namespace

@@ -479,4 +479,22 @@ std::optional<CurriculumProgress> ReadCurriculumProgress(SettingsJson const& sta
     }
 }
 
+std::string PromotionRule(runtime::OrchestrationStage const& stage)
+{
+    // The criterion as a status writes it, so that a plan and a status are worded alike.
+    char const* source = "episode";
+    if (stage.promotion.source == runtime::PromotionSource::Evaluation)
+    {
+        source = "evaluation";
+    }
+    else if (stage.promotion.source == runtime::PromotionSource::Updates)
+    {
+        source = "updates";
+    }
+    SettingsJson const criterion{{"source", source}, {"threshold", stage.promotion.threshold},
+        {"window", stage.promotion.window}, {"updates", stage.promotion.updates}, {"suite", stage.promotion.suite},
+        {"metric", stage.promotion.metric}, {"auto_advance", stage.autoAdvance}, {"max_seconds", stage.maximumSeconds}};
+    return RuleOf(criterion);
+}
+
 } // namespace ppokit::editor
