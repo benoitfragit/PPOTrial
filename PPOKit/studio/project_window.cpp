@@ -66,7 +66,7 @@ constexpr SectionInfo Sections[] = {
         nullptr},
     {ProjectWindow::Section::Network, "Network", "Actor and critic block graphs (network.json).", nullptr},
     {ProjectWindow::Section::Training, "Training", "PPO and GAE parameters (training.json).", "Train"},
-    {ProjectWindow::Section::NativeCurriculum, "Curriculum",
+    {ProjectWindow::Section::Curriculum, "Curriculum",
         "Stages from easy to hard and their progress. Optional: a curriculum run by ppokit-run is switched on or "
         "off here.",
         nullptr},
@@ -167,7 +167,7 @@ ProjectWindow::Section SectionOf(schema::ProjectPart part) noexcept
     case schema::ProjectPart::Settings:
         return ProjectWindow::Section::Environment;
     case schema::ProjectPart::Curriculum:
-        return ProjectWindow::Section::NativeCurriculum;
+        return ProjectWindow::Section::Curriculum;
     case schema::ProjectPart::Training:
         return ProjectWindow::Section::Training;
     case schema::ProjectPart::Evaluation:
@@ -294,7 +294,7 @@ void ProjectWindow::Open()
         {
             bool const separateTeamNetworks = task_ && task_->maximumAgents > 1
                 && std::filesystem::path(project_.networkLibrary).stem() == "ppokit_graph_network";
-            training_ = std::make_unique<TrainSettingsView>(project_.Training(), task_, separateTeamNetworks);
+            training_ = std::make_unique<TrainSettingsView>(project_.Training(), separateTeamNetworks);
         }
     }
     catch (std::exception const& error)
@@ -783,9 +783,9 @@ std::vector<ProjectWindow::SectionIssue> ProjectWindow::Issues() const
         issues.push_back({Section::Environment, std::move(environment)});
     }
     ViewProblem curriculum = scenario_.CurriculumProblem();
-    if (curriculum.Any() && !HasIssue(issues, Section::NativeCurriculum))
+    if (curriculum.Any() && !HasIssue(issues, Section::Curriculum))
     {
-        issues.push_back({Section::NativeCurriculum, std::move(curriculum)});
+        issues.push_back({Section::Curriculum, std::move(curriculum)});
     }
     return issues;
 }
@@ -1207,7 +1207,7 @@ void ProjectWindow::DrawNavigationEntry(Section section, char const* label, char
     ImVec2 const topLeft = ImGui::GetCursorScreenPos();
     if (ImGui::InvisibleButton(label, ImVec2(width, height)))
     {
-        if (section == Section::NativeCurriculum) scenario_.Reload();
+        if (section == Section::Curriculum) scenario_.Reload();
         section_ = section;
     }
     bool const selected = section_ == section;
@@ -1282,8 +1282,8 @@ bool ProjectWindow::SectionUnsaved(Section section) const
 {
     if (section == Section::Environment)
         return scenario_.Dirty();
-    if (section == Section::NativeCurriculum)
-        return scenario_.Dirty() || (!project_.HasDeclaredCurriculum() && training_ && training_->Dirty());
+    if (section == Section::Curriculum)
+        return scenario_.Dirty();
     if (section == Section::Network)
     {
         return network_ && network_->Dirty();
@@ -1334,7 +1334,7 @@ void ProjectWindow::DrawSection()
     case Section::Training:
         DrawTraining();
         break;
-    case Section::NativeCurriculum:
+    case Section::Curriculum:
         DrawCurriculum();
         break;
     case Section::Evaluation:
@@ -1377,7 +1377,7 @@ void ProjectWindow::DrawOverview()
 void ProjectWindow::OpenCurriculum()
 {
     if (project_.HasDeclaredCurriculum()) scenario_.Reload();
-    section_ = Section::NativeCurriculum;
+    section_ = Section::Curriculum;
 }
 
 void ProjectWindow::DrawNetwork()
@@ -1421,12 +1421,6 @@ bool ProjectWindow::TrainsWithRunner() const
 
 void ProjectWindow::DrawCurriculum()
 {
-    if (!project_.HasDeclaredCurriculum() && training_ && !TrainsWithRunner())
-    {
-        // A program of its own may run the stages of training.json: the editor has its own switch.
-        training_->DrawCurriculum();
-        return;
-    }
     if (BeginViewColumn("curriculum"))
     {
         if (project_.HasDeclaredCurriculum())
@@ -1447,18 +1441,12 @@ void ProjectWindow::DrawNoCurriculum()
 {
     if (!TrainsWithRunner())
     {
-        MutedWrapped("This project declares no native curriculum and no PPOKit training.json. "
-            "External CI curricula are not configured by this Studio.");
+        // Only ppokit-run runs a curriculum file: a program of its own trains as it sees fit.
+        MutedWrapped("This project declares no curriculum, and its Train command runs a program of its own: "
+            "a curriculum file is run by ppokit-run only.");
         if (!project_.learnerSettings.empty() && ImGui::Button("Open native training settings"))
             section_ = Section::Training;
         return;
-    }
-    if (training_ && training_->Document().Curriculum())
-    {
-        // Stages nobody runs must not look like a curriculum in use.
-        StatusLine(editor::Health::Watch, "training.json holds curriculum stages that ppokit-run does not run.",
-            "ppokit-run runs the curriculum file project.json declares. The stages of training.json are kept as they are.");
-        ImGui::Spacing();
     }
     MutedWrapped("This project has no curriculum: every episode uses the environment as configured.");
     MutedWrapped("ppokit-run runs the curriculum a project declares in project.json: \"externalCurriculum\": "
@@ -1468,13 +1456,6 @@ void ProjectWindow::DrawNoCurriculum()
 
 bool ProjectWindow::DrawCurriculumSwitch()
 {
-    if (project_.externalCurriculum.empty())
-    {
-        // A curriculum owned by the environment is not run by ppokit-run: nothing to switch here.
-        MutedWrapped("This curriculum belongs to the environment: it is part of its scenario and cannot be "
-            "switched off here.");
-        return true;
-    }
     bool enabled = project_.curriculumEnabled;
     bool const running = Running();
     ImGui::BeginDisabled(running);
@@ -1536,7 +1517,7 @@ void ProjectWindow::DrawTraining()
             if (project_.HasDeclaredCurriculum())
             {
                 ImGui::SameLine();
-                if (ImGui::TextLink("Open curriculum")) section_ = Section::NativeCurriculum;
+                if (ImGui::TextLink("Open curriculum")) section_ = Section::Curriculum;
             }
         }
         if (learner || !project_.settings.empty())
@@ -1669,7 +1650,7 @@ void ProjectWindow::DrawTaskDetails()
     }
     if (!task_->scenario.empty())
     {
-        SectionHeader("Scenario parameters", "the curriculum chooses their values, stage by stage");
+        SectionHeader("Scenario parameters", "what the environment lets a curriculum stage set");
         for (schema::ScenarioParameter const& parameter : task_->scenario)
         {
             MonoText(parameter.name.c_str(), MutedText);

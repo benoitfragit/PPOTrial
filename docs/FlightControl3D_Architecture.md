@@ -11,8 +11,11 @@ Les choix de récompense et la procédure CI sont décrits dans
 
 ## Carte des modules
 
-La chaîne est : **JSBSim → mission → récompense → observation → PPO → session → rendu**.
-Chaque dossier est une bibliothèque CMake ; une flèche signifie « dépend de ».
+La chaîne est : **JSBSim → mission → récompense → observation → DLL d'environnement →
+`ppokit-run`**. L'exemple fournit la simulation ; PPOKit fournit le réseau
+(`network.json`), PPO (`training.json`), le curriculum (`curriculum.json`), les
+validations (`eval/`) et les checkpoints. Chaque dossier est une cible CMake ; une
+flèche signifie « dépend de ».
 
 ```mermaid
 flowchart LR
@@ -27,43 +30,40 @@ flowchart LR
         geometry --> spawn[flight_spawn]
         landing --> mission[flight_mission]
         reward --> mission
+        config --> policy[flight_policy]
+        config --> tuning[flight_reward_tuning]
     end
     subgraph Simulator["FlightControlSimulator (Simulator/)"]
         jsbsim[jsbsim_aircraft] --> environment[flight_environment]
+        jsbsim --> trim[flight_trim]
     end
-    subgraph Training["FlightControlLearner (Training/)"]
-        policy[flight_policy] --> learner[flight_learner]
-        rng[flight_rng_checkpoint] --> learner
-        atomic[PPOKit artifacts] --> learner
-        learner --> store[flight_model_store]
-        atomic --> store
-        curriculum[flight_curriculum]
+    subgraph Environment["flight_environment (Environment/, DLL)"]
+        library[flight_environment_library]
     end
-    subgraph Runtime["FlightControlRuntime (Runtime/)"]
-        tuning[flight_reward_tuning] --> session[flight_session]
-        session --> headless[flight_headless]
+    subgraph Tools["flight_trim (Tools/)"]
+        trimtool[flight_trim_tool]
     end
     subgraph Visualiser["flight_visualiser (Visualiser/, ppokit-viewer)"]
         view[scène 3D / profil / panneaux]
     end
     JSBSimLib[(libJSBSim 1.3.3)] --> jsbsim
-    RLtools[(RLtools)] --> learner
     mission --> environment
     observation --> environment
     spawn --> environment
-    environment --> session
-    learner --> session
-    store --> session
-    curriculum --> session
-    environment -. ligne de monde, UDP .-> view
+    environment --> library
+    policy --> library
+    tuning --> library
+    trim --> trimtool
+    library --> run[(ppokit-run)]
+    library -. ligne de monde, UDP .-> view
 ```
 
 | Module | Fichiers | Ne fait pas |
 |---|---|---|
-| Core | types, configuration, géométrie, guidage, contact, récompenses, observation, départs, mission | aucun appel JSBSim, aucun réseau |
-| Simulator | adaptateur JSBSim, filtre de commande, boucle d'action, resets | aucune politique, aucune statistique |
-| Training | politique gaussienne, PPO + GAE (RLtools), checkpoints, BEST, curriculum | aucune physique, aucun ECS |
-| Runtime | session (entraînement, validation, inférence), runner headless | aucune formule de récompense |
+| Core | types, configuration, géométrie, guidage, contact, récompenses, observation, départs, mission, action de la politique vers les commandes, réglage des poids | aucun appel JSBSim, aucun réseau |
+| Simulator | adaptateur JSBSim, filtre de commande, boucle d'action, resets, trim par vol simulé | aucune politique, aucune statistique |
+| Environment | la DLL que `ppokit-run` charge : pas, resets, métriques d'épisode, ligne de monde, niveau de l'échelle de départs, état d'entraînement | aucun réseau, aucun PPO, aucune promotion de curriculum |
+| Tools | `flight_trim` : trim JSBSim de l'approche nominale d'un scénario | n'entraîne rien |
 | Visualiser | vue de ppokit-viewer : scène 3D, profil d'approche et panneaux, à partir de la ligne de monde (`Core/flight_world.hpp`) envoyée après chaque pas | ne modifie jamais la simulation |
 
 ## Flux d'un pas d'action
@@ -72,15 +72,15 @@ Un pas d'action dure `actionSubsteps × physicsDt` = **10 × 0,01 s = 0,1 s**.
 
 ```mermaid
 sequenceDiagram
-    participant S as FlightSession::Tick
-    participant L as FlightLearner
-    participant E as FlightEnvironment::Step
+    participant S as ppokit-run (collecte)
+    participant L as réseau (ppokit_graph_network)
+    participant E as flight_environment (DLL)
     participant J as JsbsimAircraft
     participant M as AdvanceMission
-    S->>E: ObservationNow()
-    S->>L: Choose(observation) (stochastique en entraînement)
-    S->>S: ToControls (trim, gaz par morceaux, frein si roulage)
-    S->>E: Step(controls)
+    E-->>S: observation
+    S->>L: décision (stochastique en entraînement)
+    S->>E: step(action)
+    E->>E: ToControls (trim, gaz par morceaux, frein si roulage)
     E->>E: ApplyPhaseControls, BoundedControls (autorité de direction en vol)
     loop 10 sous-pas (arrêt à la première frontière d'épisode)
         E->>E: filtre du 1er ordre, alpha = 1 - exp(-dt / tau)
@@ -90,8 +90,8 @@ sequenceDiagram
         E->>E: potentiels × gamma_sub^k, autres canaux tels quels
     end
     E->>E: correction de timeout partiel
-    E-->>S: StepResult (7 canaux, somme, drapeaux)
-    S->>L: Record(observation, action, résultat, observation suivante)
+    E-->>S: observation suivante, 7 canaux de récompense, fin d'épisode
+    S->>L: transition enregistrée
 ```
 
 Un sous-pas (`AdvanceMission`) suit toujours le même ordre :
@@ -128,54 +128,63 @@ Deux chemins de reset :
 
 ## Cycle d'une update PPO
 
-1. Collecte de `rolloutSteps` transitions (`Record` évalue V(s) et V(s'), V(s') = 0 si terminé).
-2. GAE à rebours : `A_t = δ_t + γλ A_{t+1}`, remise à zéro à chaque frontière d'épisode ;
-   `δ_t` garde le bootstrap γV(s') d'une troncature.
-3. Normalisation des avantages (moyenne nulle, variance unité, ε = 1e-8).
-4. Pour chaque époque : mélange de l'ordre avec le RNG du learner, puis pour chaque minibatch :
-   gradient acteur (perte PPO clippée, bonus d'entropie sur les log-std), KL échantillonnée
-   et approchée, gradient critique sur (V − cible)² ;
-   garde KL : pas d'étape acteur si KL échantillonnée ≥ 1,5 × `targetKl` ; le critique fait
-   toujours son étape ; log-std ramenés dans [−3,5 ; −1] ; vérification de finitude.
-5. Statistiques de rollout, journal `[FLIGHT_UPDATE]`, fenêtre de diagnostics, réglage de
-   récompense en attente appliqué, sauvegarde `latest`, validation si prévue.
+PPO appartient à PPOKit : `ppokit-run` collecte `rollout_steps` transitions avec la
+DLL d'environnement, puis le réseau du projet (`network.json`) fait l'update avec les
+réglages de `training.json` (GAE, clipping, garde KL, entropie, bornes des log-std).
+Voir `PPOKit/README.md`. L'exemple ne contient ni réseau ni optimiseur.
+
+Après chaque update, `ppokit-run` écrit le journal du run (`checkpoints/metrics.jsonl`),
+applique un réglage de poids demandé par le Studio, publie le checkpoint (`latest/`,
+avec l'état de la DLL et la progression du curriculum) et lance la validation si elle
+est due.
 
 ## Cycle d'une validation
 
-```mermaid
-flowchart TD
-    A[update multiple de everyUpdates ou dernière update] --> B[SaveLatest]
-    B --> C[StartValidation : learner gelé, nouvel environnement graine evaluation.seed]
-    C --> D[épisode i : graine evaluation.seed + i, EvaluationStart à la difficulté du curriculum]
-    D --> E{episodes atteints ?}
-    E -- non --> D
-    E -- oui --> F[Promote : Validated puis Better]
-    F --> G[best/flight_update_checksum.txt + best/current.json atomique]
-    G --> H{budget d'updates épuisé ?}
-    H -- oui --> I[Finished]
-    H -- non --> J[reprise de l'entraînement]
-```
+La validation est la suite `eval/validation.json` du projet, jouée par `ppokit-run`
+toutes les `every_updates` updates : 20 épisodes sur 20 graines indépendantes, dans un
+environnement à part. L'entraînement n'en est pas modifié : aucune transition n'est
+enregistrée et son flux de départs n'est pas consommé.
 
-Pendant une validation, aucune transition n'est enregistrée et le RNG du learner n'est pas
-consommé (actions déterministes) : l'entraînement reprend exactement là où il s'était arrêté.
+- Une campagne passe quand `stopped.rate` atteint 0,92 ; elle atteint son but quand,
+  en plus, `difficulty.mean` vaut 1 (la tâche complète).
+- Le BEST (`checkpoints/best/`) est la meilleure campagne : stage du curriculum, puis
+  difficulté, taux d'arrêt et distance d'arrêt. Le BEST du stage que l'on quitte est
+  conservé dans `best/stages/<stage>/`.
 
 Le plan d'évaluation est stratifié : les `round(rolloutStartShare × N)` premiers épisodes
 (au plus N − 1) partent au roulage ; l'épisode en vol k sur n utilise la difficulté
-`max × (k + 1) / n`, de sorte que la campagne atteint toujours la frontière du curriculum.
+`max × (k + 1) / n`, de sorte que la campagne atteint toujours la frontière du niveau en
+cours. L'inférence (`play`) joue toujours le mélange de la tâche complète.
 
 ## Curriculum
 
-- Niveau 0 = finale courte alignée (difficulté 0), dernier niveau = enveloppe complète
-  (difficulté 1) ; difficulté = niveau / (levels − 1).
-- Seuls les épisodes d'entraînement **partis en vol** alimentent la fenêtre.
-- Après `windowEpisodes` épisodes, promotion si le taux de Stop ≥ `promotionSuccessRate` ;
-  la fenêtre repart vide dans tous les cas.
-- Le niveau est sauvegardé dans `latest/curriculum_level.txt` à côté du checkpoint.
-- Seule une validation à difficulté 1 peut passer la porte `[FLIGHT_GATE]`.
-- `curriculum.stages` prolonge l'échelle après les niveaux d'approche (un niveau par
-  étape) : `offset`, `high-far`, `downwind`, `holding`, puis `swell`, `moving-deck` et `runway-heading-offset`.
-  Ajouter des étapes en fin de liste garde la signification d'un `curriculum_level.txt`
-  existant ; `training` n'entre pas dans la signature, un checkpoint reste donc reprenable.
+Le curriculum d'un projet de vol est son `curriculum.json`, exécuté par `ppokit-run`
+(`CurriculumEngine`), comme celui de tout projet PPOKit. Le scénario ne décrit que
+l'**échelle de départs** : ce que sont les départs de chaque niveau.
+
+- `scenario.json`, `training.startScale` : `levels` niveaux d'approche (niveau 0 = finale
+  courte alignée dans `firstDistanceMeters`, dernier niveau d'approche = enveloppe
+  complète de `initial`), puis un niveau par étape de `stages` : `offset`, `high-far`,
+  `downwind`, `holding`, `swell`, `moving-deck` et `runway-heading-offset`.
+  Difficulté = niveau / (niveaux − 1) ; le dernier niveau est la tâche complète.
+- `curriculum.json` : un stage par niveau, dans l'ordre, de charge utile `{"level": n}` ;
+  les stages après les niveaux d'approche portent le nom de l'étape du scénario.
+  `ppokit-run` donne le stage à la DLL (`ApplyCurriculumStage`) entre deux épisodes.
+- Promotion : `"source": "episode"`, métrique `airborne_stopped`, fenêtre de 30 épisodes,
+  seuil 0,92 (T-6) ou 0,6 (PC-7). Seuls les épisodes d'entraînement **partis en vol**
+  comptent : pour un départ au roulage la métrique n'a pas de valeur. La fenêtre repart
+  vide après chaque décision.
+- Le dernier stage porte `"auto_advance": false` : la tâche complète n'est jamais
+  quittée, l'entraînement continue jusqu'à une validation qui atteint son but.
+- La progression (stage, fenêtre) est publiée avec chaque checkpoint
+  (`checkpoints/generation.json`) et reprise avec lui ; `checkpoints/curriculum-status.json`
+  est ce que le Studio affiche. Avec plusieurs environnements en parallèle, la
+  progression est unique : tous reçoivent le même stage.
+- Sans curriculum (`"curriculumEnabled": false`, ou `--no-curriculum`), la DLL
+  s'entraîne sur la tâche complète.
+- Ajouter des étapes en fin de `stages` demande d'ajouter leurs stages à
+  `curriculum.json` ; `training` n'entre pas dans la signature, un checkpoint reste donc
+  reprenable, mais un plan de curriculum modifié en cours de run est refusé à la reprise.
 - `runway-heading-offset` (gate 13) : départ sur l'axe prolongé à 3–7 km, sur le plan de descente,
   avec un écart initial de route de 0 à 10° de part et d'autre de l'axe. Le guidage reste celui de la piste.
 - Chaque étape peut porter un objet optionnel `deckMotion` : `speedMps` (avance du pont
@@ -203,14 +212,15 @@ Le plan d'évaluation est stratifié : les `round(rolloutStartShare × N)` premi
 | threshold (seuil) | Début de la piste, origine du repère piste (`along = 0`) |
 | aim point | Point d'aboutissement du plan de descente : `thresholdHeightMeters / tan(glideDegrees)` ≈ 286 m |
 | glide path | Plan de descente à `glideDegrees` passant à `thresholdHeightMeters` au-dessus du seuil |
-| difficulty | Fraction [0, 1] de l'enveloppe de départ en vol (distance interpolée, écarts mis à l'échelle) |
+| difficulty | Position [0, 1] sur l'échelle de départs (`training.startScale`) : niveaux d'approche, puis étapes ; 1 = la tâche complète |
 | potential | Fonction Φ(s) d'un canal de shaping ; récompense γΦ(s') − Φ(s) |
 | substep | Pas d'intégration JSBSim de `physicsDt` = 0,01 s |
 | rollout | (1) phase au sol après le toucher ; (2) lot de `rolloutSteps` transitions PPO |
 | termination | Fin absorbante (Stopped, Crash) : V(s') = 0 |
 | truncation | Fin par limite (Timeout) : le critique bootstrappe sur V(s') |
-| BEST | Génération de checkpoint validée et immuable pointée par `best/current.json` |
-| gate | Verdict final `[FLIGHT_GATE]` : validation à difficulté 1 avec au moins `ceil(minimumSuccessRate × épisodes)` Stops |
+| BEST | Politique (et checkpoint d'entraînement) de la meilleure campagne de validation, dans `checkpoints/best/` |
+| gate | Condition de réussite d'une suite d'évaluation (`stopped.rate >= 0.92`) ; le but de la suite ajoute la tâche complète (`difficulty.mean >= 1`) |
+| stage | Étape de `curriculum.json` : un niveau de l'échelle de départs et sa règle de promotion |
 
 ## Table des constantes
 
@@ -246,15 +256,7 @@ Les valeurs ci-dessous sont dans le code ; le scénario JSON fournit le reste.
 | `StrutCompressionMeters` | 0,001 | m | Simulator/flight_environment.cpp | Évite la frontière ambiguë hauteur = 0 |
 | `KnotsToMetersPerSecond` | 1852/3600 | (m/s)/kt | Simulator/jsbsim_aircraft.cpp | Nœud international |
 | `EarthSemiMajor` / `EarthSemiMinor` | 6378137 / 6356752,314245179 | m | Simulator/jsbsim_aircraft.cpp | Ellipsoïde WGS84 |
-| `MinimumLogStandardDeviation` | −3,5 | — | Training/flight_policy.hpp | σ ≈ 0,03 : exploration minimale |
-| `InitialLogStandardDeviation` | −2 | — | Training/flight_policy.hpp | σ ≈ 0,14 autour de l'approche trimée |
-| `MaximumLogStandardDeviation` | −1 | — | Training/flight_policy.hpp | σ ≈ 0,37 : évite la saturation des commandes |
-| `MaximumAbsoluteLogRatio` | 20 | — | Training/flight_policy.hpp | exp(20) reste fini ; garde-fou numérique |
-| `KlSkipFactor` | 1,5 | — | Training/flight_learner.cpp | Garde KL alignée sur RLMission |
-| `AdvantageEpsilon` | 1e-8 | — | Training/flight_learner.cpp | Stabilité de la normalisation des avantages |
-| `CheckpointMagic` | `PPO_FLIGHT_POLICY_V3` | — | Training/flight_learner.cpp | Format de checkpoint (contrat) |
-| `ContractVersion` | 7 | — | Core/flight_config.cpp | Version de la sémantique observation/action/récompense |
-| `EvaluationProtocolVersion` | 3 | — | Training/flight_model_store.cpp | Protocole de validation stratifié |
+| `ContractVersion` | 8 | — | Core/flight_config.cpp | Version de la sémantique observation/action/récompense |
 
 Les échelles d'observation sont listées dans la table des observations ci-dessous.
 
@@ -312,9 +314,10 @@ Toutes les valeurs sont dans [−1, 1]. `SignedLog(x, r, M) = sign(x)·log(1 + |
 | Ajouter/retirer une observation | `Core/flight_observation.*` | **Change le contrat** : `ObservationSize`, checkpoint, `ContractVersion`, `core_tests` |
 | Modifier le guidage | `Core/flight_guidance.cpp` | `core_tests` (AimPointOnRunway, ApproachDirection, FlareTrajectory), signature (mission) |
 | Modifier les critères de crash | `Core/flight_landing.cpp`, `Core/flight_mission.cpp` (`Crashed`) | `core_tests` (Landing, CrashDiagnostics), `simulator_tests` |
-| Modifier les départs ou le curriculum | `Core/flight_spawn.cpp`, `Training/flight_curriculum.cpp` | ordre des tirages aléatoires, `core_tests` (Spawns, CurriculumSpawns, EvaluationStratification), `session_tests` |
+| Modifier les départs | `Core/flight_spawn.cpp`, `training.startScale` du scénario | ordre des tirages aléatoires, `core_tests` (Spawns, CurriculumSpawns, EvaluationStratification) |
+| Modifier le curriculum | `projects/<avion>/curriculum.json` | `PPOKitRepositoryProjectsTests` (un stage par niveau, promotion), `visualiser_tests` (stage appliqué, état), génération versionnée du T-6 à republier |
 | Toucher à l'adaptateur JSBSim | `Simulator/jsbsim_aircraft.cpp` | conventions d'unités/repères/signes, `simulator_tests` |
-| Modifier PPO | `Training/flight_policy.hpp`, `Training/flight_learner.cpp` | `learner_tests` (gradients par différences finies, KL), format de checkpoint |
-| Changer un journal ou un CSV | `Runtime/flight_session.cpp`, `Runtime/flight_headless.cpp` | journaux historiques ; les workflows actuels utilisent `ppokit-run` |
+| Modifier PPO ou le réseau | `projects/<avion>/training.json`, `network.json` | tests de PPOKit ; un réseau modifié ne reprend plus les checkpoints |
+| Changer la correspondance action → commandes | `Core/flight_policy.hpp` | **Change le contrat** : `simulator_tests`, `task_layout_tests` |
 | Changer l'affichage | `Visualiser/flight_visualiser.cpp` | lecture seule de la ligne de monde ; `visualiser_tests` (build desktop) |
 

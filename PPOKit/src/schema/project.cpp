@@ -248,8 +248,7 @@ Project LoadProject(std::filesystem::path const& input)
     Json const document = detail::ParseRootObject(detail::ReadTextFile(manifest), errors);
     detail::RequireKnownKeys(
         document, {"schema", "name", "program", "settings", "networkEditable", "journal", "libraries", "checkpoints", "runProfile",
-            "nativeCurriculum", "learnerSettings", "controlProtocol", "externalCurriculum", "externalCurriculumProgress",
-            "curriculumEnabled"},
+            "learnerSettings", "controlProtocol", "externalCurriculum", "externalCurriculumProgress", "curriculumEnabled"},
         "", errors);
     if (document.value("schema", std::string()) != ProjectSchema)
     {
@@ -323,25 +322,13 @@ Project LoadProject(std::filesystem::path const& input)
     project.externalCurriculumProgress = RelativeFile(document, "externalCurriculumProgress", "checkpoints/progress.json", errors);
     if (!project.externalCurriculumProgress.empty() && project.externalCurriculum.empty())
         errors.Fail("externalCurriculumProgress", "requires externalCurriculum");
-    if (!project.externalCurriculum.empty() && document.contains("nativeCurriculum"))
-        errors.Fail("externalCurriculum", "cannot also declare nativeCurriculum");
     if (document.contains("curriculumEnabled"))
     {
         if (!document.at("curriculumEnabled").is_boolean())
             errors.Fail("curriculumEnabled", "must be true or false");
-        // A curriculum owned by the environment (nativeCurriculum) is not run by ppokit-run:
-        // only the common one can be switched here.
         if (project.externalCurriculum.empty())
             errors.Fail("curriculumEnabled", "requires externalCurriculum, the curriculum ppokit-run executes");
         project.curriculumEnabled = document.at("curriculumEnabled").get<bool>();
-    }
-    if (document.contains("nativeCurriculum"))
-    {
-        project.curriculumPointer = document.at("nativeCurriculum").get<std::string>();
-        if (project.settings.empty() || project.curriculumPointer.empty())
-            errors.Fail("nativeCurriculum", "requires a settings file and a nonempty JSON pointer");
-        try { (void)Json::json_pointer(project.curriculumPointer); }
-        catch (Json::exception const& error) { errors.Fail("nativeCurriculum", error.what()); }
     }
     project.journal = RelativeFile(document, "journal", "checkpoints/latest/metrics.jsonl", errors);
     if (document.contains("networkEditable"))
@@ -360,7 +347,6 @@ void SaveProject(Project const& project)
     Json document;
     document["schema"] = ProjectSchema;
     document["name"] = project.name;
-    if (!project.curriculumPointer.empty()) document["nativeCurriculum"] = project.curriculumPointer;
     if (!project.externalCurriculum.empty()) document["externalCurriculum"] = project.externalCurriculum;
     if (!project.externalCurriculumProgress.empty()) document["externalCurriculumProgress"] = project.externalCurriculumProgress;
     if (!project.curriculumEnabled && !project.externalCurriculum.empty()) document["curriculumEnabled"] = false;

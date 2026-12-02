@@ -10,7 +10,7 @@
  * field is an error, so a scenario can never silently change meaning.
  *
  * Read next: flight_config.hpp (field meanings and units), flight_reward_tuning.cpp
- * (runtime edits of reward weights), Training/flight_model_store.cpp (signature checks).
+ * (runtime edits of reward weights).
  */
 #include "flight_config.hpp"
 #include "flight_aircraft_performance.hpp"
@@ -43,9 +43,8 @@ constexpr std::array<char const*, 9> WarmStartSpawnFields{"distanceMeters", "bea
 // Upper bounds of the integer fields. They only reject absurd values; the
 // physical and numerical rules live in the Validate* functions below.
 constexpr std::size_t MaximumActionSubsteps = 100;
-constexpr std::size_t MaximumCurriculumLevels = 100;
-constexpr std::size_t MaximumCurriculumStages = 16;
-constexpr std::size_t MaximumCurriculumWindowEpisodes = 100000;
+constexpr std::size_t MaximumStartLevels = 100;
+constexpr std::size_t MaximumStartStages = 16;
 constexpr std::size_t MaximumRolloutSteps = 65536;
 constexpr std::size_t MaximumMinibatch = 65536;
 constexpr std::size_t MaximumEpochs = 100;
@@ -91,8 +90,8 @@ constexpr double MaximumSwellAmplitudeMeters = 3.0;
 /** @brief Accepted swell periods, in seconds (wind sea to long ocean swell). */
 constexpr double MinimumSwellPeriodSeconds = 4.0;
 constexpr double MaximumSwellPeriodSeconds = 30.0;
-/** @brief Shortest first curriculum start distance, in metres. */
-constexpr double MinimumFirstCurriculumDistanceMeters = 1000.0;
+/** @brief Shortest start distance of the first level of the start scale, in metres. */
+constexpr double MinimumFirstStartDistanceMeters = 1000.0;
 /** @brief Accepted saturation threshold range of the diagnostics. */
 constexpr double MinimumSaturationThreshold = 0.5;
 constexpr double MaximumSaturationThreshold = 1.0;
@@ -262,7 +261,7 @@ RewardSettings ReadReward(Json const& section)
 StageKind ReadStageKind(Json const& stage)
 {
     auto const& value = stage.at("kind");
-    Require(value.is_string(), "curriculum stage kind");
+    Require(value.is_string(), "start stage kind");
     auto const kind = value.get<std::string>();
     if (kind == "approach")
     {
@@ -272,7 +271,7 @@ StageKind ReadStageKind(Json const& stage)
     {
         return StageKind::Pattern;
     }
-    Require(kind == "holding", "curriculum stage kind must be approach, pattern or holding");
+    Require(kind == "holding", "start stage kind must be approach, pattern or holding");
     return StageKind::Holding;
 }
 
@@ -288,14 +287,14 @@ DeckMotionSettings ReadDeckMotion(Json const& section)
 }
 
 /**
- * @brief Reads one curriculum stage; each kind has its own exact set of fields.
+ * @brief Reads one stage of the start scale; each kind has its own exact set of fields.
  *
  * Every kind also accepts an optional "deckMotion" object; without it the deck is static.
  */
 StageSettings ReadStage(Json const& section)
 {
     Require(section.is_object() && section.contains("kind") && section.contains("name")
-        && section.at("name").is_string(), "curriculum stage name and kind");
+        && section.at("name").is_string(), "start stage name and kind");
     StageSettings stage{};
     stage.name = section.at("name").get<std::string>();
     stage.kind = ReadStageKind(section);
@@ -338,21 +337,18 @@ StageSettings ReadStage(Json const& section)
     return stage;
 }
 
-CurriculumSettings ReadCurriculum(Json const& section)
+StartScaleSettings ReadStartScale(Json const& section)
 {
-    Keys(section, {"firstDistanceMeters", "levels", "promotionSuccessRate", "windowEpisodes",
-        "rolloutStartShare", "stages"});
-    CurriculumSettings curriculum{Bounds(section, "firstDistanceMeters"),
-        Integer(section, "levels", MaximumCurriculumLevels), Number(section, "promotionSuccessRate"),
-        Integer(section, "windowEpisodes", MaximumCurriculumWindowEpisodes),
-        Number(section, "rolloutStartShare"), {}};
+    Keys(section, {"firstDistanceMeters", "levels", "rolloutStartShare", "stages"});
+    StartScaleSettings scale{Bounds(section, "firstDistanceMeters"),
+        Integer(section, "levels", MaximumStartLevels), Number(section, "rolloutStartShare"), {}};
     auto const& stages = section.at("stages");
-    Require(stages.is_array() && stages.size() <= MaximumCurriculumStages, "curriculum stages");
+    Require(stages.is_array() && stages.size() <= MaximumStartStages, "start scale stages");
     for (auto const& stage : stages)
     {
-        curriculum.stages.push_back(ReadStage(stage));
+        scale.stages.push_back(ReadStage(stage));
     }
-    return curriculum;
+    return scale;
 }
 
 TrainingSettings ReadTraining(Json const& section)
@@ -360,7 +356,7 @@ TrainingSettings ReadTraining(Json const& section)
     Keys(section, {"seed", "randomizeEnvironmentSeed", "rolloutSteps", "minibatch", "epochs", "maxUpdates",
         "checkpointEvery", "hiddenWidth", "actorRate", "criticRate", "gamma", "lambda", "clip", "entropy",
         "targetKl", "adamBeta1", "adamBeta2", "adamEpsilon", "resume", "checkpointDirectory",
-        "curriculum"});
+        "startScale"});
     TrainingSettings training{};
     training.seed = static_cast<std::uint32_t>(Integer(section, "seed", UINT32_MAX));
     training.randomizeEnvironmentSeed = Boolean(section, "randomizeEnvironmentSeed");
@@ -383,7 +379,7 @@ TrainingSettings ReadTraining(Json const& section)
     training.resume = Boolean(section, "resume");
     Require(section.at("checkpointDirectory").is_string(), "checkpointDirectory");
     training.checkpointDirectory = section.at("checkpointDirectory").get<std::string>();
-    training.curriculum = ReadCurriculum(section.at("curriculum"));
+    training.startScale = ReadStartScale(section.at("startScale"));
     return training;
 }
 
@@ -617,7 +613,7 @@ void ValidateDeckMotion(Config const& config, DeckMotionSettings const& motion)
 }
 
 /**
- * @brief Checks one curriculum stage: starts inside the envelope and the observation ranges,
+ * @brief Checks one stage of the start scale: starts inside the envelope and the observation ranges,
  *        above the flare height, and route gates far enough apart to be passed one by one.
  */
 void ValidateStage(Config const& config, StageSettings const& stage)
@@ -625,12 +621,12 @@ void ValidateStage(Config const& config, StageSettings const& stage)
     auto const& mission = config.mission;
     Require(!stage.name.empty() && stage.gearUpShare >= 0 && stage.gearUpShare <= 1
         && MaximumMagnitude(stage.headingOffsetDegrees) <= HalfTurnDegrees,
-        "curriculum stage name, gear or heading");
+        "start stage name, gear or heading");
     ValidateDeckMotion(config, stage.deckMotion);
     if (stage.kind == StageKind::Approach)
     {
         double const largestBearing = MaximumMagnitude(stage.bearingDegrees);
-        Require(stage.distanceMeters.minimum >= MinimumFirstCurriculumDistanceMeters
+        Require(stage.distanceMeters.minimum >= MinimumFirstStartDistanceMeters
             && stage.distanceMeters.maximum < mission.maxDistanceMeters && largestBearing < QuarterTurnDegrees
             && stage.distanceMeters.maximum * std::sin(largestBearing * DegreesToRadians) < MaximumStageCrossMeters,
             "approach stage distance or bearing");
@@ -663,19 +659,18 @@ void ValidateStage(Config const& config, StageSettings const& stage)
         && stage.holdingWidthMeters < MaximumStageCrossMeters, "holding stage geometry");
 }
 
-void ValidateCurriculum(Config const& config)
+void ValidateStartScale(Config const& config)
 {
-    auto const& curriculum = config.training.curriculum;
-    Require(curriculum.firstDistanceMeters.minimum >= MinimumFirstCurriculumDistanceMeters
-        && curriculum.firstDistanceMeters.maximum <= config.initial.distanceMeters.minimum
-        && curriculum.levels >= 1 && curriculum.windowEpisodes >= 1
-        && curriculum.promotionSuccessRate > 0 && curriculum.promotionSuccessRate <= 1
-        && curriculum.rolloutStartShare >= 0 && curriculum.rolloutStartShare < 1, "training curriculum");
+    auto const& scale = config.training.startScale;
+    Require(scale.firstDistanceMeters.minimum >= MinimumFirstStartDistanceMeters
+        && scale.firstDistanceMeters.maximum <= config.initial.distanceMeters.minimum
+        && scale.levels >= 1 && scale.rolloutStartShare >= 0 && scale.rolloutStartShare < 1,
+        "training start scale");
     double const firstHeight = config.runway.thresholdHeightMeters
-        + curriculum.firstDistanceMeters.minimum * std::tan(config.mission.glideDegrees * DegreesToRadians);
+        + scale.firstDistanceMeters.minimum * std::tan(config.mission.glideDegrees * DegreesToRadians);
     Require(firstHeight > config.mission.flareHeightMeters,
-        "the first curriculum starts must remain above the flare height");
-    for (auto const& stage : curriculum.stages)
+        "the first starts of the scale must remain above the flare height");
+    for (auto const& stage : scale.stages)
     {
         ValidateStage(config, stage);
     }
@@ -718,7 +713,7 @@ void ValidateLearning(Config const& config)
 {
     ValidateReward(config);
     ValidateTraining(config);
-    ValidateCurriculum(config);
+    ValidateStartScale(config);
     ValidateEvaluation(config);
     ValidateDiagnosticsAndPaths(config);
 }

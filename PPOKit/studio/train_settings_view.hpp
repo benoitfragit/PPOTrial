@@ -1,7 +1,6 @@
 /**
  * @file PPOKit/studio/train_settings_view.hpp
- * @brief ImGui editor of a train.json: PPO parameters and probes on the Training page, and
- *        its curriculum (when the task is known) on the Curriculum page.
+ * @brief ImGui editor of a train.json: PPO parameters and probes on the Training page.
  * @details The Training page reads from top to bottom in one column. A status line says
  * whether the values work together, or what to change. Then the five settings that matter
  * most (learning rate, horizon, data per update, exploration, parallel environments), each
@@ -14,8 +13,6 @@
  * Needs a current ImGui context, nothing else (the tests run it headless).
  */
 #pragma once
-
-#include "curriculum_view.hpp"
 
 #include "ppokit/editor/train_settings_document.hpp"
 
@@ -32,21 +29,15 @@ class TrainSettingsView final
 public:
     /**
      * @brief Edits `path`; a missing file is created by the first save.
-     * @param task The task of the run: with it, DrawCurriculum edits the stages.
      * @param separateTeamNetworks True when the team backend optimizes actor and critic separately.
      * @throws schema::SchemaError for an invalid file (reported before the window opens).
      */
-    explicit TrainSettingsView(std::filesystem::path path, std::optional<schema::TaskSchema> task = std::nullopt,
-        bool separateTeamNetworks = false);
+    explicit TrainSettingsView(std::filesystem::path path, bool separateTeamNetworks = false);
     TrainSettingsView(TrainSettingsView const&) = delete;
     TrainSettingsView& operator=(TrainSettingsView const&) = delete;
 
     /** @brief Draws the Training page (PPO and GAE parameters, probes, remarks) in the current ImGui window. */
     void Draw();
-    /** @brief Draws the Curriculum page: the curriculum editor of the same document, with Revert and Save. */
-    void DrawCurriculum();
-    /** @brief The curriculum editor of the page, for tests and for opening a stage. */
-    CurriculumView& Curriculum() noexcept { return curriculum_; }
     /** @brief Prevent edits, including keyboard shortcuts, while a process is active. */
     void SetEditingAllowed(bool allowed) noexcept { editingAllowed_ = allowed; }
 
@@ -77,8 +68,6 @@ private:
     void DrawVerdict();
     /** @brief The values of the advanced settings on one line ("lambda 0.95 · epochs 10"). */
     std::string AdvancedSummary() const;
-    /** @brief Title, purpose, Revert and Save of the Curriculum page. */
-    void DrawCurriculumHeader();
     /** @brief State of the file for a header: a new file, unsaved changes, or the last save. */
     std::string HeaderNote() const;
     /** @brief Under a header: the refusal of the last Save, and why the page is read-only. */
@@ -110,7 +99,6 @@ private:
     bool scrollToFocused_ = false;
     /** @brief Screen position of the row of the focused setting in the frame being drawn. */
     std::optional<float> focusedRowY_;
-    CurriculumView curriculum_;
 };
 
 } // namespace ppokit::studio

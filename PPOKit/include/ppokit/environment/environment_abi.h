@@ -128,7 +128,8 @@ PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_begin_step(PpokitEnvironment* e
     uint8_t* available, float* world);
 /**
  * @brief Metrics of the episode that just ended (metricCount values, task.json order): 0 or
- *        1 for a flag, a number or NaN (does not apply) for a number.
+ *        1 for a flag, a number for a number; NaN when the metric does not apply to the episode
+ *        (a distance of an event that did not happen, a flag the episode does not measure).
  */
 PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_episode_metrics(const PpokitEnvironment* environment,
     double* metrics);

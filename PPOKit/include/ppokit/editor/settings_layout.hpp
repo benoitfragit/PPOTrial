@@ -8,8 +8,8 @@
  * it shows each object as a form, the way the Training page shows PPO parameters:
  *
  * @verbatim
- *   { "levels": 6, "windowEpisodes": 30,                 Levels            6
- *     "stages": [ { "name": "offset", "gearUpShare": 0 },    Window episodes   30
+ *   { "levels": 6, "rolloutStartShare": 0.15,            Levels                6
+ *     "stages": [ { "name": "offset", "gearUpShare": 0 },    Rollout start share   0.15
  *                 { "name": "high-far", "gearUpShare": 0.5 } ] }
  *                                                        Stages (2)
  *                                                        Name       Gear up share

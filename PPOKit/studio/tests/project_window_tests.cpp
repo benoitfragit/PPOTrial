@@ -12,7 +12,6 @@
 #include "studio_theme.hpp"
 #include "view_layout.hpp"
 
-#include "ppokit/runtime/publication.hpp"
 #include "ppokit/schema/project.hpp"
 
 #include <imgui.h>
@@ -465,7 +464,7 @@ void TopBarAndMenu(studio::ProjectWindow& window)
     std::size_t const follow = PositionOfLine(text, "Follow");
     Check(setUp < train && train < follow && follow < text.size(), "the menu has three groups: Set up, Train, Follow");
     for (Section const section : {Section::Overview, Section::Environment, Section::Task, Section::Network, Section::Training,
-             Section::NativeCurriculum, Section::Evaluation, Section::Run, Section::Console})
+             Section::Curriculum, Section::Evaluation, Section::Run, Section::Console})
     {
         Click(window, window.NavigationEntryCenter(section));
         Check(window.Shown() == section, "a click on a menu entry opens its section");
@@ -885,8 +884,8 @@ void CurriculumFromTheMenu(studio::ProjectWindow& window)
     using Section = studio::ProjectWindow::Section;
     window.Show(Section::Overview);
     Frame(window);
-    Click(window, window.NavigationEntryCenter(Section::NativeCurriculum));
-    Check(window.Shown() == Section::NativeCurriculum, "the Curriculum entry opens the curriculum");
+    Click(window, window.NavigationEntryCenter(Section::Curriculum));
+    Check(window.Shown() == Section::Curriculum, "the Curriculum entry opens the curriculum");
     std::string rendered;
     Frame(window, &rendered);
     Check(rendered.find("near") != std::string::npos && rendered.find("far") != std::string::npos,
@@ -1020,7 +1019,7 @@ void OverviewAfterTraining(std::filesystem::path const& into)
 std::string CurriculumPage(std::filesystem::path const& folder)
 {
     studio::ProjectWindow window(folder, {RunnerProgram()});
-    window.Show(studio::ProjectWindow::Section::NativeCurriculum);
+    window.Show(studio::ProjectWindow::Section::Curriculum);
     Frame(window);
     std::string rendered;
     Frame(window, &rendered);
@@ -1141,7 +1140,7 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
         "the stage training is at is marked in the row and shown first: " + page);
     {
         studio::ProjectWindow window(folder, {RunnerProgram()});
-        window.Show(studio::ProjectWindow::Section::NativeCurriculum);
+        window.Show(studio::ProjectWindow::Section::Curriculum);
         Frame(window);
         window.Scenario().SelectCurriculumStage(0);
         std::string chosen;
@@ -1166,7 +1165,7 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
     WriteOrderedJson(folder / "curriculum.json", refused);
     {
         studio::ProjectWindow window(folder, {RunnerProgram()});
-        window.Show(studio::ProjectWindow::Section::NativeCurriculum);
+        window.Show(studio::ProjectWindow::Section::Curriculum);
         Frame(window);
         std::string text;
         Frame(window, &text);
@@ -1174,14 +1173,15 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
                 && text.find("invalid episode criterion of stage 'near'") != std::string::npos
                 && text.find("[ 1  near ]") == std::string::npos,
             "a curriculum ppokit-run would refuse is reported with its message: " + text);
-        Check(window.IssueText(studio::ProjectWindow::Section::NativeCurriculum).find("ppokit-run would refuse this curriculum.") == 0,
+        Check(window.IssueText(studio::ProjectWindow::Section::Curriculum).find("ppokit-run would refuse this curriculum.") == 0,
             "and the Curriculum entry of the menu carries the problem");
     }
 }
 
 /**
  * @brief ppokit-run runs the curriculum file project.json declares and no other: without one
- *        the page says so, and stages left in training.json are reported, not offered for editing.
+ *        the page says so, and a training.json that holds stages is refused as ppokit-run
+ *        refuses it, with where they go.
  */
 void NoCurriculumUnderTheRunner(std::filesystem::path const& folder)
 {
@@ -1202,10 +1202,14 @@ void NoCurriculumUnderTheRunner(std::filesystem::path const& folder)
     training["curriculum"] = nlohmann::ordered_json::parse(R"({"window": 4, "promote_at": 0.5,
         "stages": [{"name": "near", "sample": {"start_distance": 0.2}}, {"name": "far", "sample": {"start_distance": 1.5}}]})");
     WriteOrderedJson(folder / "training.json", training);
-    page = CurriculumPage(folder);
-    Check(page.find("training.json holds curriculum stages that ppokit-run does not run.") != std::string::npos
-            && page.find("Add stage") == std::string::npos && page.find("This project has no curriculum") != std::string::npos,
-        "stages in training.json are reported as not run by ppokit-run: " + page);
+    {
+        studio::ProjectWindow window(folder, {});
+        std::string const problem = window.IssueText(studio::ProjectWindow::Section::Training);
+        Check(problem.find("curriculum: a curriculum is not declared in this file") != std::string::npos
+                && problem.find("\"externalCurriculum\": \"curriculum.json\"") != std::string::npos,
+            "a training.json that holds stages is reported in Training, with where they go: " + problem);
+        Check(window.Training() == nullptr, "and the file ppokit-run would refuse is not offered for editing");
+    }
     Check(ReadOrderedJson(folder / "training.json") == training, "and they are left as they are in the file");
 }
 
@@ -1310,41 +1314,15 @@ void ProgramSettingsProject(std::filesystem::path const& into)
     project["program"] = {{"executable", "flight_own_program"}, {"train", {"--project", "{project}"}},
         {"evaluate", {"--project", "{project}", "--evaluate"}}, {"inference", {"--project", "{project}"}}};
     project["networkEditable"] = false;
+    // A curriculum file is run by ppokit-run only: a program of its own declares none.
+    project.erase("externalCurriculum");
+    project.erase("externalCurriculumProgress");
     WriteOrderedJson(into / "project.json", project);
     nlohmann::ordered_json network = ReadOrderedJson(into / "network.json");
     network.erase("components");
     network.erase("observers");
     WriteOrderedJson(into / "network.json", network);
 
-    auto const native = schema::LoadProject(into);
-    studio::ScenarioView scenario(native);
-    Check(!scenario.CurriculumProblem().Any() && !scenario.EnvironmentProblem().Any(),
-        "the native scenario reads its curriculum without a training.json");
-    auto const savedScenario = ReadOrderedJson(into / "scenario.json");
-    WriteOrderedJson(into / "scenario.json", {{"aircraft", "PC7-visible-scenario"}});
-    scenario.Reload();
-    Check(scenario.CurriculumProblem().detail.find("/training/curriculum") != std::string::npos,
-        "a missing native curriculum identifies its configured path: " + scenario.CurriculumProblem().Text());
-    {
-        studio::ProjectWindow partial(into, {});
-        partial.Show(studio::ProjectWindow::Section::Environment);
-        std::string text;
-        Frame(partial, &text);
-        Check(text.find("PC7-visible-scenario") != std::string::npos,
-            "a missing curriculum pointer preserves the other readable scenario settings");
-        partial.Show(studio::ProjectWindow::Section::NativeCurriculum);
-        Frame(partial, &text);
-        Check(text.find("Missing curriculum at /training/curriculum") != std::string::npos
-                && text.find("no PPOKit generation manifest") != std::string::npos,
-            "an untrained project reports the missing curriculum source and checkpoint independently");
-    }
-    WriteOrderedJson(into / "scenario.json", savedScenario);
-
-    runtime::PublishGeneration(native, 23, R"({"level":4,"window":{"episodes":7,"stops":5}})", {1.0},
-        [](auto const& training, auto const& policy) {
-            std::ofstream(training) << "fixture learner";
-            std::ofstream(policy) << "fixture actor";
-        });
     studio::ProjectWindow window(into, {});
     Check(window.Issues().empty(), "the own-program project is complete");
     using Section = studio::ProjectWindow::Section;
@@ -1357,19 +1335,20 @@ void ProgramSettingsProject(std::filesystem::path const& into)
     }
     window.Show(Section::Overview);
     Frame(window);
-    Click(window, window.NavigationEntryCenter(Section::NativeCurriculum));
+    Click(window, window.NavigationEntryCenter(Section::Curriculum));
     std::string curriculum;
     Frame(window, &curriculum);
-    Check(curriculum.find("/training/curriculum") != std::string::npos
-            && curriculum.find("runway-heading-offset") != std::string::npos,
-        "the native curriculum card opens the configured PC-7 stages without a training.json");
-    Check(curriculum.find("update 23") != std::string::npos && curriculum.find("| Level | 4 |") != std::string::npos
-            && curriculum.find("| Stops | 5 |") != std::string::npos,
-        "the curriculum shows the update, level and window from the published training state");
-    Check(curriculum.find("| Name | Gear up share | Heading offset degrees | Kind | Other settings |") != std::string::npos
-            && curriculum.find("| runway-heading-offset | 0 | [0, 10] | approach | Bearing degrees [0, 0]") != std::string::npos
-            && curriculum.find("| Promotion success rate | 0.6 |") != std::string::npos,
-        "the stages are a table: the fields they all have in columns, the others on the same row");
+    Check(curriculum.find("its Train command runs a program of its own") != std::string::npos
+            && curriculum.find("Use a curriculum") == std::string::npos,
+        "the Curriculum page of an own-program project says that only ppokit-run runs a curriculum file: " + curriculum);
+    window.Show(Section::Environment);
+    window.Scenario().SetWholeFileShown(true);
+    std::string environment;
+    Frame(window, &environment);
+    Check(environment.find("| Name | Gear up share | Heading offset degrees | Kind | Other settings |") != std::string::npos
+            && environment.find("| runway-heading-offset | 0 | [0, 10] | approach | Bearing degrees [0, 0]") != std::string::npos,
+        "the stages of the start scale are a table: the fields they all have in columns, the others on the same row: "
+            + environment);
     Check(window.Network() != nullptr && window.Network()->ReadOnly(), "a compiled network opens read-only");
     Check(window.Training() == nullptr, "a project with its own settings file has no PPOKit training view");
     Check(!window.Unsaved(), "reading the own-program project changes nothing");
@@ -1419,7 +1398,7 @@ void OpeningChangesNoFile(std::filesystem::path const& into)
         {
             studio::ProjectWindow window(folder, programs);
             for (Section const section : {Section::Overview, Section::Environment, Section::Task, Section::Network,
-                     Section::Training, Section::NativeCurriculum, Section::Evaluation, Section::Run, Section::Console})
+                     Section::Training, Section::Curriculum, Section::Evaluation, Section::Run, Section::Console})
             {
                 window.Show(section);
                 Frame(window);
@@ -1460,22 +1439,16 @@ void ShippedProjectNavigation()
         Check(rendered.find("Environment module") != std::string::npos
             && project.SettingsFile() && rendered.find(project.SettingsFile()->filename().string()) != std::string::npos,
             project.name + ": real environment settings source is visible");
-        window.Show(Section::NativeCurriculum);
+        window.Show(Section::Curriculum);
         Frame(window, &rendered);
-        if (!project.curriculumPointer.empty())
-            Check(rendered.find("Stages and rules") != std::string::npos
-                && rendered.find(project.curriculumPointer) != std::string::npos
-                && rendered.find("This curriculum belongs to the environment") != std::string::npos,
-                project.name + ": native curriculum is visible");
-        else if (!project.externalCurriculum.empty())
+        if (!project.externalCurriculum.empty())
             Check(rendered.find("Use a curriculum") != std::string::npos && rendered.find("[ 1  ") != std::string::npos
                 && rendered.find("Moves on when") != std::string::npos
                 && rendered.find(std::filesystem::path(project.externalCurriculum).filename().string()) != std::string::npos
                 && rendered.find("Studio, CLI and CI execute this schedule") != std::string::npos,
                 project.name + ": common external curriculum source is visible and executable");
         else
-            Check(rendered.find("Without a curriculum, every episode uses the defaults") != std::string::npos
-                || rendered.find("no native curriculum") != std::string::npos
+            Check(rendered.find("This project declares no curriculum") != std::string::npos
                 || rendered.find("This project has no curriculum") != std::string::npos,
                 project.name + ": curriculum availability is explicit: " + rendered);
         Check(!window.Unsaved(), project.name + ": inspection does not change settings");
@@ -1517,25 +1490,26 @@ void FlightScenarioEditing(std::filesystem::path const& into)
 {
     std::filesystem::create_directories(into);
     std::filesystem::path const source = PPOKIT_FLIGHT_PC7_PROJECT;
-    for (char const* file : {"project.json", "task.json", "scenario.json"})
+    for (char const* file : {"project.json", "task.json", "scenario.json", "curriculum.json"})
         std::filesystem::copy_file(source / file, into / file, std::filesystem::copy_options::overwrite_existing);
     auto const project = schema::LoadProject(into);
     studio::ScenarioView scenario(project, {PPOKIT_FLIGHT_ENVIRONMENT});
+    // A setting of the start scale: the share of rolling starts, in [0, 1).
+    std::string const share = "/training/startScale/rolloutStartShare";
     Check(scenario.Editable(), "native flight environment exposes a validated editor");
     auto const before = ReadOrderedJson(into / "scenario.json");
     Check(!scenario.SetScalar("/aircraft", "t6texan2"), "scenario editor cannot modify model contract");
-    Check(scenario.SetScalar("/training/curriculum/windowEpisodes", std::uint64_t{0}) && scenario.Dirty(),
-        "a native curriculum setting becomes an unsaved draft");
+    Check(scenario.SetScalar(share, 1.0) && scenario.Dirty(), "a setting of the start scale becomes an unsaved draft");
     Check(!scenario.Save() && scenario.Dirty() && ReadOrderedJson(into / "scenario.json") == before,
-        "provider rejects invalid curriculum without modifying scenario.json: " + scenario.Status());
+        "provider rejects an invalid start scale without modifying scenario.json: " + scenario.Status());
     scenario.Reload();
     Check(scenario.Dirty(), "refresh does not discard a pending draft");
-    Check(scenario.SetScalar("/training/curriculum/windowEpisodes", std::uint64_t{31}) && scenario.Save(),
-        "the real provider validates and saves a corrected curriculum: " + scenario.Status());
+    Check(scenario.SetScalar(share, 0.2) && scenario.Save(),
+        "the real provider validates and saves a corrected start scale: " + scenario.Status());
     auto expected = before;
-    expected["training"]["curriculum"]["windowEpisodes"] = 31U;
+    expected["training"]["startScale"]["rolloutStartShare"] = 0.2;
     Check(!scenario.Dirty() && ReadOrderedJson(into / "scenario.json") == expected,
-        "only the edited curriculum scalar changes on disk");
+        "only the edited scalar changes on disk");
     auto const oldSeconds = before["mission"]["maxSeconds"];
     nlohmann::ordered_json seconds = oldSeconds.is_number_float() ? nlohmann::ordered_json(901.0)
         : nlohmann::ordered_json(std::uint64_t{901});
@@ -1544,18 +1518,17 @@ void FlightScenarioEditing(std::filesystem::path const& into)
     expected["mission"]["maxSeconds"] = seconds;
     Check(ReadOrderedJson(into / "scenario.json") == expected, "environment save preserves the remaining settings");
     // An external edit must survive a conflicting Studio draft.
-    Check(scenario.SetScalar("/training/curriculum/windowEpisodes", std::uint64_t{32}), "create conflicting draft");
+    Check(scenario.SetScalar(share, 0.25), "create conflicting draft");
     auto external = expected;
-    external["training"]["curriculum"]["windowEpisodes"] = 33U;
+    external["training"]["startScale"]["rolloutStartShare"] = 0.3;
     WriteOrderedJson(into / "scenario.json", external);
     Check(!scenario.Save() && scenario.Dirty() && ReadOrderedJson(into / "scenario.json") == external,
         "save refuses to overwrite externally modified settings");
     scenario.Revert();
-    Check(!scenario.Dirty() && scenario.SetScalar("/training/curriculum/windowEpisodes", std::uint64_t{33})
-            && !scenario.Dirty(), "discard reloads the actual on-disk value");
+    Check(!scenario.Dirty() && scenario.SetScalar(share, 0.3) && !scenario.Dirty(),
+        "discard reloads the actual on-disk value");
     scenario.SetEditingAllowed(false);
-    Check(!scenario.SetScalar("/training/curriculum/windowEpisodes", std::uint64_t{32}),
-        "scenario editing is disabled during a run");
+    Check(!scenario.SetScalar(share, 0.25), "scenario editing is disabled during a run");
 }
 #endif
 

@@ -851,6 +851,43 @@ orchestrateur n'a été créé.
   (run mono-scénario explicite) ne transporte rien, comme avant. Une génération sans état
   de curriculum donne exactement la même enveloppe qu'avant.
 
+### Lot 10 — un seul curriculum, oracles de migration retirés (2 décembre)
+
+Un projet avait trois façons de décrire un curriculum : le fichier déclaré par
+`project.json` (exécuté par `ppokit-run`), une section du scénario portée par
+l'environnement (`nativeCurriculum`, T6 et PC7) et la section `"curriculum"` de
+`training.json` (qu'aucun projet livré n'utilisait et que `ppokit-run` n'exécutait
+pas). Il n'en reste qu'une : le fichier de curriculum du projet.
+
+- T6 et PC7 : `curriculum.json` (13 stages, un par niveau de l'échelle de départs du
+  scénario, charge utile `{"level": n}`), promotion sur une fenêtre de 30 épisodes
+  partis en vol (métrique `airborne_stopped`, sans valeur pour un départ au roulage),
+  mêmes seuils qu'avant (0,92 et 0,6), dernier stage jamais quitté
+  (`"auto_advance": false`). La DLL `flight_environment` ne porte plus de curriculum :
+  elle reçoit le stage (`ApplyCurriculumStage`) et s'entraîne sur la tâche complète
+  sans stage. Le scénario garde l'échelle de départs (`training.startScale`), sans les
+  réglages de promotion.
+- Le LATEST versionné du T6 est une génération publiée (update 870, dernier stage),
+  produite par `PublishGeneration` sur des poids inchangés ; elle remplace
+  `checkpoints/ppokit_curriculum_level.txt`. Les BEST versionnés du T6 et du PC7
+  nomment le dernier stage dans leur manifeste.
+- Avec plusieurs environnements en parallèle, la progression est désormais unique
+  (elle était tenue par chaque environnement).
+- Retirés : la clé `nativeCurriculum` ; la section `"curriculum"` de `training.json`
+  (refusée avec l'endroit où déclarer les stages), `runtime::Curriculum`, l'éditeur de
+  stages du Studio (`curriculum_editing`, `curriculum_view`) ; la ligne de commande en
+  processus `tools/command_line.hpp`, gardée comme oracle.
+- Oracles de migration retirés : l'ancien pipeline rl_tools de FlightControl3D
+  (`FlightLearner`, `FlightSession`, `FlightControlHeadless`, magasin de modèles) et
+  ses tests, le test de parité Adam/rl_tools, le `graph.json` compilé du T6 et les deux
+  convertisseurs Blue (`blue_checkpoint_import`, `blue_shared_backend_import`). Le
+  calcul de trim reste accessible par l'outil `flight_trim`.
+- Le taux d'un drapeau d'épisode ignore les épisodes qui ne le mesurent pas (NaN),
+  comme la promotion par épisodes le faisait déjà.
+- Limite : un artefact CI d'un entraînement T6 ou PC7 antérieur à ce lot ne porte pas
+  de progression de curriculum ; repris, il attache le curriculum à son premier stage
+  (ou à celui donné par `--curriculum-stage`).
+
 ## État fonctionnel
 
 - Le moteur `CurriculumEngine` est l’unique machine d’état de curriculum pour
@@ -903,10 +940,9 @@ la compatibilité de checkpoints, les projets du dépôt et le scaffold `reach`.
 ## Compatibilité conservée
 
 - L’ancien projet BluePatrol, sa DLL `blue_network` et ses trois checkpoints
-  historiques ont été retirés. Les convertisseurs Blue restent disponibles
-  hors build par défaut pour importer explicitement les archives.
+  historiques ont été retirés, puis les convertisseurs Blue (lot 10).
 - `FlightControlLearner`, `FlightControlRuntime` et `FlightControlHeadless`
-  restent hors des chemins de production.
+  ont été retirés (lot 10).
 - Les anciens modèles Airspace au format texte et les outils de qualification et
   de conversion Flight ont été retirés. Les modèles PPOKit livrés n’ont pas été
   modifiés. Les chemins Blue historiques encore utilisés par la CI et les

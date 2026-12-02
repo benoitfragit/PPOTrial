@@ -39,8 +39,7 @@
                              "glide_degrees"] },
     "mission": { "fields": ["mission_phase", "mission_outcome", "elapsed_seconds", "maximum_seconds", "last_outcome",
                             "last_seconds", "weight_on_wheels_now", "aircraft_type", "run_mode", "started_airborne",
-                            "curriculum_level", "curriculum_levels", "window_stops", "window_episodes",
-                            "curriculum_difficulty", "applied_elevator", "applied_aileron", "applied_rudder",
+                            "curriculum_level", "curriculum_levels", "curriculum_difficulty", "applied_elevator", "applied_aileron", "applied_rudder",
                             "applied_throttle", "applied_brake", "applied_flap", "applied_gear",
                             "episodes_finished", "touchdowns", "stops", "crashes", "timeouts"] },
     "landing": { "fields": ["landing_from_current", "landing_touched_down", "touchdown_from_threshold",
@@ -146,6 +145,7 @@
     "timed_out": { "kind": "flag", "label": "Timed out" },
     "stop_m": { "kind": "number", "label": "Stop past the threshold", "unit": "m" },
     "touchdown_m": { "kind": "number", "label": "Touchdown past the threshold", "unit": "m" },
-    "difficulty": { "kind": "number", "label": "Curriculum difficulty of the campaign" }
+    "difficulty": { "kind": "number", "label": "Curriculum difficulty of the campaign" },
+    "airborne_stopped": { "kind": "flag", "label": "Stopped after an airborne start (the curriculum's measure)" }
   }
 }

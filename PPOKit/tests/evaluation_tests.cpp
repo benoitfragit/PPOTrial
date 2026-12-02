@@ -246,6 +246,14 @@ void EpisodeMetrics()
     Check(!Campaign(suite, 2, 400.0).Passed(), "and fails below its threshold");
     auto const none = Campaign(suite, 0, 0.0);
     Check(std::isnan(none.Metric("stop_m.mean")), "a mean with no value is NaN");
+    // A flag an episode does not measure (NaN) leaves the rate to the episodes that do.
+    auto partly = Campaign(suite, 3, 400.0);
+    partly.episodes.back().metrics[0] = std::numeric_limits<double>::quiet_NaN();
+    ppokit::eval::Summarize(suite, partly);
+    Check(partly.Metric("stopped.rate") == 1.0, "a rate counts the episodes that measured the flag");
+    for (auto& episode : partly.episodes) episode.metrics[0] = std::numeric_limits<double>::quiet_NaN();
+    ppokit::eval::Summarize(suite, partly);
+    Check(std::isnan(partly.Metric("stopped.rate")), "a rate no episode measured is NaN");
 
     Check(ppokit::eval::RanksAbove(Campaign(suite, 4, 500.0), good, suite.best), "a higher stop rate wins");
     Check(ppokit::eval::RanksAbove(Campaign(suite, 3, 300.0), good, suite.best),

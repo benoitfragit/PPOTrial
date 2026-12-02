@@ -48,7 +48,7 @@ target_link_libraries(ppokit_schema PUBLIC PPOKit::Component PPOKit::Artifacts P
 # --- ppokit::editor : editable block graphs behind the network editor (no GUI) ---
 add_library(ppokit_editor STATIC src/editor/graph_document.cpp src/editor/ppo_help.cpp src/editor/run_series.cpp
     src/editor/train_settings_document.cpp src/editor/live_weights.cpp src/editor/probe_series.cpp
-    src/editor/curriculum_editing.cpp src/editor/run_health.cpp src/editor/recent_projects.cpp
+    src/editor/run_health.cpp src/editor/recent_projects.cpp
     src/editor/process.cpp src/editor/evaluation_document.cpp src/editor/loaded_model.cpp
     src/editor/settings_layout.cpp src/editor/train_start.cpp src/editor/task_actions.cpp
     src/editor/console_lines.cpp)
@@ -220,17 +220,10 @@ if (PPO_BUILD_CORE_TESTS)
         GRAPH tests/fixtures/corridor/graph.json HEADER corridor_networks.hpp)
     add_test(NAME PPOKitBackendLearnerTests COMMAND PPOKitBackendLearnerTests)
 
-    add_executable(PPOKitAdamRlToolsParityTests tests/adam_rltools_parity_tests.cpp)
-    target_link_libraries(PPOKitAdamRlToolsParityTests PRIVATE PPOKit::BackendRltools PPOKit::Training)
-    target_compile_definitions(PPOKitAdamRlToolsParityTests PRIVATE
-        PPOKIT_SAMPLE_TASK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/sample_task.json")
-    add_test(NAME PPOKitAdamRlToolsParityTests COMMAND PPOKitAdamRlToolsParityTests)
-
     add_executable(PPOKitCurriculumTests tests/curriculum_tests.cpp)
     target_link_libraries(PPOKitCurriculumTests PRIVATE PPOKit::Training)
     target_compile_definitions(PPOKitCurriculumTests PRIVATE
-        PPOKIT_SAMPLE_TASK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/sample_task.json"
-        PPOKIT_SAMPLE_TRAIN="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/sample_train.json")
+        PPOKIT_SAMPLE_TASK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/sample_task.json")
     ppokit_generate_task_layout(TARGET PPOKitCurriculumTests
         TASK tests/fixtures/sample_task.json HEADER sample_task_layout.hpp)
     add_test(NAME PPOKitCurriculumTests COMMAND PPOKitCurriculumTests)
@@ -391,13 +384,6 @@ if (PPO_BUILD_CORE_TESTS)
             "${_ppokit_corridor}/graph_blocks.json")
     set_tests_properties(PPOKitArtifactCheck PROPERTIES PASS_REGULAR_EXPRESSION "fits task.json and graph_blocks.json")
 
-    add_executable(PPOKitCurriculumEditingTests tests/curriculum_editing_tests.cpp)
-    target_link_libraries(PPOKitCurriculumEditingTests PRIVATE PPOKit::Editor)
-    target_compile_definitions(PPOKitCurriculumEditingTests PRIVATE
-        PPOKIT_SAMPLE_TASK="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/sample_task.json"
-        PPOKIT_SAMPLE_TRAIN="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/sample_train.json")
-    add_test(NAME PPOKitCurriculumEditingTests COMMAND PPOKitCurriculumEditingTests)
-
     add_executable(PPOKitProbesTests tests/probes_tests.cpp)
     target_link_libraries(PPOKitProbesTests PRIVATE PPOKit::Editor)
     target_compile_definitions(PPOKitProbesTests PRIVATE
@@ -428,15 +414,6 @@ if (PPO_BUILD_CORE_TESTS)
         COMMAND "${CMAKE_COMMAND}" -DGENERATOR=$<TARGET_FILE:ppokit-new>
             -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/scaffold -DEXPECTED=${_ppokit_reach}
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CompareScaffold.cmake")
-    # check, train, resume, live weights, curriculum stage and eval, in process.
-    add_executable(PPOKitCommandLineTests tests/command_line_tests.cpp)
-    target_link_libraries(PPOKitCommandLineTests PRIVATE PPOKit::Core PPOKit::Schema PPOKit::Training PPOKit::Live)
-    target_include_directories(PPOKitCommandLineTests PRIVATE "${_ppokit_reach}")
-    target_compile_definitions(PPOKitCommandLineTests PRIVATE PPOKIT_REACH_DIR="${_ppokit_reach}")
-    ppokit_generate_task_layout(TARGET PPOKitCommandLineTests TASK "${_ppokit_reach}/task.json"
-        HEADER reach_layout.hpp)
-    add_test(NAME PPOKitCommandLineTests COMMAND PPOKitCommandLineTests)
-
     # The reach project's network DLL against the in-process learner.
     ppokit_add_network_library(TARGET reach_network TASK "${_ppokit_reach}/task.json")
     add_executable(PPOKitNetworkLibraryTests tests/network_library_tests.cpp)

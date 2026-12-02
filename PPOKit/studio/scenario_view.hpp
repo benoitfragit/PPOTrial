@@ -1,5 +1,6 @@
 /** @file scenario_view.hpp
- * @brief Inspection and validated editing of a project's native scenario and curriculum.
+ * @brief Inspection and validated editing of a project's scenario, and the page of the
+ *        curriculum ppokit-run executes.
  */
 #pragma once
 
@@ -91,9 +92,6 @@ public:
     nlohmann::ordered_json const& CurriculumStatus() const noexcept { return externalProgress_; }
 
 private:
-    /** @brief Snapshot the committed metadata when opening or refreshing the native curriculum. */
-    void ReloadPublishedState();
-    void DrawPublishedState() const;
     /** @brief The curriculum ppokit-run executes: where it stands, its stages in a row, the selected stage, its file. */
     void DrawCommonCurriculum();
     /** @brief Reads the plan of the common curriculum the way ppokit-run does, keeping its refusal for display. */
@@ -115,8 +113,6 @@ private:
     void DrawStageEntry(nlohmann::ordered_json const& entry, nlohmann::ordered_json::json_pointer const& pointer);
     /** @brief The values of the curriculum file that hold for every stage. */
     void DrawCurriculumRest();
-    /** @brief The curriculum an environment keeps in its scenario: its section as a form, then the published state. */
-    void DrawNativeCurriculum();
     /** @brief What the last Save of the curriculum answered. */
     void DrawCurriculumSaveStatus() const;
     /** @brief Stage, promotion rule and last decision of the common curriculum, in sentences. */
@@ -152,7 +148,6 @@ private:
     nlohmann::ordered_json learnerSettings_;
     std::string scenarioError_;
     std::string learnerError_;
-    std::string curriculumError_;
     nlohmann::ordered_json externalCurriculum_;
     nlohmann::ordered_json savedExternalCurriculum_;
     bool externalDirty_ = false;
@@ -164,8 +159,5 @@ private:
     /** @brief Stage shown on the page; the stage training is at until one is chosen. */
     std::optional<std::size_t> selectedStage_;
     std::string externalProgressError_;
-    std::optional<std::uint64_t> stateUpdate_;
-    nlohmann::ordered_json publishedState_;
-    std::string stateError_;
 };
 } // namespace ppokit::studio

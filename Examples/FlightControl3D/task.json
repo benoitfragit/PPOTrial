@@ -39,6 +39,7 @@
     "timed_out": { "kind": "flag", "label": "Timed out" },
     "stop_m": { "kind": "number", "label": "Stop past the threshold", "unit": "m" },
     "touchdown_m": { "kind": "number", "label": "Touchdown past the threshold", "unit": "m" },
-    "difficulty": { "kind": "number", "label": "Curriculum difficulty of the campaign" }
+    "difficulty": { "kind": "number", "label": "Curriculum difficulty of the campaign" },
+    "airborne_stopped": { "kind": "flag", "label": "Stopped after an airborne start (the curriculum's measure)" }
   }
 }

@@ -1,7 +1,7 @@
 /**
  * @file PPOKit/studio/tests/train_settings_view_tests.cpp
  * @brief The PPO settings editor, run headless: every group drawn, with and without
- *        warnings, a save that keeps the curriculum, a revert, a new file and an invalid one.
+ *        warnings, a save that keeps the other sections, a revert, a new file and an invalid one.
  */
 #include "train_settings_view.hpp"
 
@@ -77,7 +77,7 @@ int Run()
     std::filesystem::create_directories(folder);
     std::filesystem::path const path = folder / "train.json";
     WriteFile(path, R"({ "schema": "ppokit.train/1", "ppo": { "epochs": 8 },
-  "curriculum": { "stages": [ { "name": "calm", "sample": {} } ] } })");
+  "optimizer": { "adam": "rltools" } })");
 
     {
         ppokit::studio::TrainSettingsView view(path);
@@ -91,8 +91,8 @@ int Run()
         Check(view.Dirty(), "an edit makes the document dirty");
         Check(view.Save() && !view.Dirty(), "save");
         std::string const saved = ReadFile(path);
-        Check(saved.find("\"minibatch\": 8192") != std::string::npos && saved.find("\"calm\"") != std::string::npos,
-            "the file holds the new value and still the curriculum");
+        Check(saved.find("\"minibatch\": 8192") != std::string::npos && saved.find("\"rltools\"") != std::string::npos,
+            "the file holds the new value and still the optimizer section");
         view.Document().Set(PpoParameter::Gamma, 0.9);
         view.Revert();
         Frame(view);
@@ -181,9 +181,7 @@ int Run()
         view.SetAdvancedShown(false);
     }
     {
-        ppokit::schema::TaskSchema team;
-        team.maximumAgents = 3;
-        ppokit::studio::TrainSettingsView view(created, team, true);
+        ppokit::studio::TrainSettingsView view(created, true);
         view.SetAdvancedShown(true);
         Frame(view);
         std::string rendered;

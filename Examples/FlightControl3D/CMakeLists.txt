@@ -4,18 +4,6 @@ if (NOT TARGET nlohmann_json::nlohmann_json)
     FetchContent_Declare(json GIT_REPOSITORY https://github.com/nlohmann/json.git GIT_TAG v3.12.0)
     FetchContent_MakeAvailable(json)
 endif()
-if (NOT TARGET RLtools::Core)
-    set(RL_TOOLS_ENABLE_TARGETS OFF CACHE BOOL "" FORCE)
-    set(RL_TOOLS_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
-    set(RL_TOOLS_ENABLE_HDF5 OFF CACHE BOOL "" FORCE)
-    set(RL_TOOLS_ENABLE_TENSORBOARD OFF CACHE BOOL "" FORCE)
-    set(RL_TOOLS_BACKEND_ENABLE_CUDA OFF CACHE BOOL "" FORCE)
-    FetchContent_Declare(rltools
-        GIT_REPOSITORY https://github.com/rl-tools/rl-tools.git
-        GIT_TAG 63a7520b2d0d967920ff14c7336ce4f7d682c21c
-        GIT_SUBMODULES "" GIT_SUBMODULES_RECURSE FALSE)
-    FetchContent_MakeAvailable(rltools)
-endif()
 
 # JSBSim 1.3.3, immutable release commit and native T-6 and PC-7 data.
 set(BUILD_PYTHON_MODULE OFF CACHE BOOL "" FORCE)
@@ -40,9 +28,9 @@ file(COPY "${jsbsim_SOURCE_DIR}/COPYING" DESTINATION "${PPO_JSBSIM_DATA_ROOT}")
 
 add_library(FlightControlCore STATIC Core/flight_config.cpp Core/runway_geometry.cpp Core/flight_spawn.cpp
     Core/flight_guidance.cpp Core/flight_landing.cpp Core/flight_reward.cpp Core/flight_observation.cpp
-    Core/flight_mission.cpp)
+    Core/flight_mission.cpp Core/flight_reward_tuning.cpp)
 target_compile_features(FlightControlCore PUBLIC cxx_std_17)
-target_include_directories(FlightControlCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Core" "${CMAKE_CURRENT_SOURCE_DIR}/Training")
+target_include_directories(FlightControlCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Core")
 target_link_libraries(FlightControlCore PUBLIC nlohmann_json::nlohmann_json)
 
 add_library(FlightControlSimulator STATIC Simulator/jsbsim_aircraft.cpp Simulator/flight_environment.cpp
@@ -51,28 +39,13 @@ target_include_directories(FlightControlSimulator PUBLIC "${CMAKE_CURRENT_SOURCE
 target_compile_definitions(FlightControlSimulator PRIVATE PPO_JSBSIM_DATA_ROOT="${PPO_JSBSIM_DATA_ROOT}")
 target_link_libraries(FlightControlSimulator PUBLIC FlightControlCore PRIVATE libJSBSim)
 
-add_library(FlightControlCurriculum STATIC Training/flight_curriculum.cpp Runtime/flight_reward_tuning.cpp)
-target_include_directories(FlightControlCurriculum PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/Training" "${CMAKE_CURRENT_SOURCE_DIR}/Runtime")
-target_link_libraries(FlightControlCurriculum PUBLIC FlightControlCore PPOKit::Core PRIVATE PPOKit::Artifacts)
-
-# Historical learner retained for converters and numerical qualification only.
-add_library(FlightControlLearner STATIC EXCLUDE_FROM_ALL Training/flight_learner.cpp Training/flight_model_store.cpp)
-target_link_libraries(FlightControlLearner PUBLIC FlightControlCore PPOKit::Core PRIVATE RLtools::Core PPOKit::Artifacts)
-# Actor and critic types come from graph.json (PPOKit code generation).
-ppokit_generate_networks(TARGET FlightControlLearner TASK task.json GRAPH graph.json HEADER flight_networks.hpp)
-
-add_library(FlightControlRuntime STATIC EXCLUDE_FROM_ALL Runtime/flight_session.cpp)
-target_include_directories(FlightControlRuntime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Runtime")
-target_link_libraries(FlightControlRuntime PUBLIC FlightControlSimulator FlightControlCurriculum FlightControlLearner PPOKit::Training)
-# Reward channel labels of the run journal come from the task file.
-ppokit_generate_task_layout(TARGET FlightControlRuntime TASK task.json HEADER flight_task_layout.hpp)
-add_executable(FlightControlHeadless EXCLUDE_FROM_ALL Runtime/flight_headless.cpp)
-target_link_libraries(FlightControlHeadless PRIVATE FlightControlRuntime PPOKit::Live)
+# JSBSim trim of the nominal approach: the action reference of a new aircraft's scenario.
+add_executable(flight_trim Tools/flight_trim_tool.cpp)
+target_link_libraries(flight_trim PRIVATE FlightControlSimulator)
 
 # The example provides the simulation; ppokit_graph_network reads the project topology.
 add_library(flight_environment SHARED Environment/flight_environment_library.cpp)
-target_link_libraries(flight_environment PRIVATE FlightControlSimulator FlightControlCurriculum PPOKit::Training)
+target_link_libraries(flight_environment PRIVATE FlightControlSimulator PPOKit::Training)
 set_target_properties(flight_environment PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON PREFIX "")
 ppokit_bind_task_contract(TARGET flight_environment TASK task.json)
 ppokit_register_program(flight_environment)
@@ -95,27 +68,29 @@ if (TARGET PPOKitPublishedModelsTests)
     add_test(NAME PPOKitPublishedModels_PC7 COMMAND PPOKitPublishedModelsTests
         "${CMAKE_CURRENT_SOURCE_DIR}/projects/PC7" "${CMAKE_CURRENT_BINARY_DIR}/published_models_PC7" scratch)
 endif()
-target_compile_definitions(FlightControlHeadless PRIVATE
-    PPO_FLIGHT_BUILD_CONFIGURATION="$<CONFIG>"
-    PPO_FLIGHT_CONFIG="${CMAKE_SOURCE_DIR}/Examples/FlightControl3D/projects/T6/scenario.json")
 
 if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     enable_testing()
-    foreach(test_name IN ITEMS core reward simulator learner session)
+    foreach(test_name IN ITEMS core reward simulator)
         add_executable(FlightControl_${test_name}_tests tests/${test_name}_tests.cpp)
-        target_link_libraries(FlightControl_${test_name}_tests PRIVATE FlightControlRuntime)
+        target_link_libraries(FlightControl_${test_name}_tests PRIVATE FlightControlSimulator)
         set(test_scenario "${CMAKE_CURRENT_SOURCE_DIR}/projects/T6/scenario.json")
         target_compile_definitions(FlightControl_${test_name}_tests PRIVATE
             PPO_FLIGHT_CONFIG="${test_scenario}"
             PPO_FLIGHT_PC7_CONFIG="${CMAKE_SOURCE_DIR}/Examples/FlightControl3D/projects/PC7/scenario.json")
         add_test(NAME FlightControl_${test_name}_tests COMMAND FlightControl_${test_name}_tests)
     endforeach()
+    # The trim tool flies the PC-7 to its action reference (JSBSim's FGTrim cannot trim a turboprop).
+    add_test(NAME FlightControl_trim_tool COMMAND flight_trim --config
+        "${CMAKE_SOURCE_DIR}/Examples/FlightControl3D/projects/PC7/scenario.json")
+    set_tests_properties(FlightControl_trim_tool PROPERTIES PASS_REGULAR_EXPRESSION
+        "aircraft=pc7 method=flight path_deg=-3 [^\n]*converged=true")
     # task.json (PPOKit) must describe the same observation, actions and rewards as the code.
     add_executable(FlightControl_task_layout_tests tests/task_layout_tests.cpp)
-    target_link_libraries(FlightControl_task_layout_tests PRIVATE FlightControlRuntime)
+    target_link_libraries(FlightControl_task_layout_tests PRIVATE FlightControlCore PPOKit::Core)
     ppokit_generate_task_layout(TARGET FlightControl_task_layout_tests TASK task.json HEADER flight_task_layout.hpp)
     add_test(NAME FlightControl_task_layout_tests COMMAND FlightControl_task_layout_tests)
-    # ppokit-run evaluates projects/T6 as master's BEST record of the same checkpoint; the PC-7
+    # ppokit-run evaluates projects/T6 as the BEST record of the same checkpoint; the PC-7
     # project refuses the T-6 policy.
     add_test(NAME FlightControl_t6_evaluation_smoke
         COMMAND ${CMAKE_COMMAND} -DRUN=$<TARGET_FILE:ppokit-run>
@@ -124,8 +99,8 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/t6_evaluation_smoke
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/t6_evaluation_smoke.cmake)
     set_tests_properties(FlightControl_t6_evaluation_smoke PROPERTIES TIMEOUT 600)
-    # The Visualiseur end to end: ppokit-run plays T6, FlightView draws its frames; and only
-    # training moves the curriculum of the environment DLL.
+    # The Visualiseur end to end: ppokit-run plays T6, FlightView draws its frames; and the
+    # environment DLL starts its episodes up to the level a curriculum stage sets.
     add_executable(FlightControl_visualiser_tests tests/visualiser_tests.cpp)
     target_link_libraries(FlightControl_visualiser_tests PRIVATE FlightControlCore PPOKit::View PPOKit::Network
         nlohmann_json::nlohmann_json)
@@ -137,6 +112,4 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
         FLIGHT_NETWORK_LIBRARY="$<TARGET_FILE:ppokit_graph_network>"
         FLIGHT_VISUALISER_LIBRARY="$<TARGET_FILE:flight_visualiser>")
     add_test(NAME FlightControl_visualiser_tests COMMAND FlightControl_visualiser_tests)
-    target_sources(FlightControl_learner_tests PRIVATE tests/other_rltools_backend.cpp)
-    target_link_libraries(FlightControl_learner_tests PRIVATE RLtools::Core)
 endif()

@@ -2,7 +2,7 @@
  * @file flight_trim.hpp
  * @brief Trim by simulated flight, for aircraft whose engine JSBSim's FGTrim cannot trim.
  *
- * Role in the chain: configuration tooling only (FlightControlHeadless --trim). It finds the
+ * Role in the chain: configuration tooling only (the flight_trim tool). It finds the
  * action reference of a new aircraft ("elevatorTrim" and "throttle"); it never runs during
  * training or inference, where the policy alone flies the aircraft.
  *
@@ -13,7 +13,7 @@
  * both with proportional and integral terms, the ailerons keep the wings level, and the
  * commands are averaged once settled. On the T-6 it agrees with FGTrim within 0.005.
  *
- * Read next: jsbsim_aircraft.hpp (FGTrim), Runtime/flight_headless.cpp (--trim).
+ * Read next: jsbsim_aircraft.hpp (FGTrim), Tools/flight_trim_tool.cpp.
  */
 #pragma once
 

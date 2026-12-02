@@ -101,13 +101,9 @@ Dans un projet :
     durées et options restent modifiables ici, avec Revert et Save dans l'en-tête.
   - Un fichier que `ppokit-run` refuserait est signalé avec son message, dans la page et
     dans le menu.
-  - Sans curriculum déclaré, la page dit où en déclarer un. Des stages restés dans
-    `training.json` y sont signalés : `ppokit-run` ne les exécute pas.
-  - Curriculum de l'environnement (`nativeCurriculum`, T-6 et PC-7) : sa section du
-    scénario en formulaire, puis le dernier état publié ; il ne se coupe pas depuis le
-    Studio.
-  - Un programme propre (autre que `ppokit-run`) qui exécute les stages de `training.json`
-    garde leur éditeur : voir « Éditer le curriculum de train.json ».
+  - Sans curriculum déclaré, la page dit où en déclarer un. Un projet n'a qu'un
+    curriculum, ce fichier : un `training.json` qui contiendrait des stages est refusé
+    par `ppokit-run` et signalé dans Training, avec l'endroit où les déclarer.
 - **Evaluation** : un onglet par suite et « + Add suite ». Les résultats d'abord (le BEST,
   la dernière évaluation à la demande, puis les campagnes du journal, la plus récente en
   tête : valeurs de chaque condition, « passed » ou la condition manquée en clair), puis
@@ -221,17 +217,22 @@ Le T-6 et le PC-7 (`Examples/FlightControl3D/projects/T6`, `PC7`) sont des proje
 `ppokit-run` : DLL d'environnement `flight_environment`, DLL réseau `ppokit_graph_network`,
 Visualiseur `flight_visualiser` (la scène 3D, le profil et les panneaux de
 FlightControl3D dans ppokit-viewer), suite `eval/validation.json` (validation et BEST).
-Le projet T-6 embarque le BEST 870 de master `c8282b8` au niveau 12.
+Le projet T-6 embarque le BEST 870 de master `c8282b8`, au dernier stage de son curriculum.
 Son contrat `t6texan2@8-centreline1200` conserve le guidage de cette génération.
 Les scénarios historiques du T-6 340 et du PC-7 610 utilisent l'interception à 2 000 m et le
 niveau 11. L’entraînement du PC‑7 démarre vierge. Le Studio peut immédiatement jouer le BEST 610 issu du run 45460292649. Le fichier de référence pour le scénario actuel porte explicitement le contrat à 1 200 m. Les octets des tenseurs correspondent au paquet historique à 2 000 m.
-Seul
-`train` fait avancer leur curriculum (API d'environnement 5, `set_learning`). Son
-état (niveau, fenêtre de promotion, flux aléatoire des départs) est sauvegardé avec
-chaque checkpoint (`checkpoints/environment_state/<update>.json`, API
-`training_state` / `restore_training_state`) et repris avec lui ; `train --fresh`
-(ou un entraînement sans checkpoint) archive l'ancien run dans
-`checkpoints/archive/run-<date>/` et repart du niveau 0.
+Leur curriculum est le `curriculum.json` du projet, exécuté par `ppokit-run` : un stage
+par niveau de l'échelle de départs du scénario (`training.startScale`), que la DLL
+reçoit par `apply_curriculum_stage` (`{"level": n}`). Un stage est franchi sur une
+fenêtre d'épisodes commencés en vol (métrique `airborne_stopped`, sans valeur pour un
+départ au roulage) ; le dernier stage, la tâche complète, n'est jamais quitté
+(`"auto_advance": false`). L'état de la DLL (niveau, flux aléatoire des départs) et
+la progression du curriculum sont sauvegardés avec chaque checkpoint
+(`checkpoints/generation.json`, `checkpoints/environment_state/<update>.json`) et
+repris avec lui ; `train --fresh` (ou un entraînement sans checkpoint) archive l'ancien
+run dans `checkpoints/archive/run-<date>/` et repart du premier stage. Le LATEST
+versionné du T-6 est une telle génération, au dernier stage. Sans curriculum
+(`"curriculumEnabled": false`), la DLL s'entraîne sur la tâche complète.
 
 ```
 ppokit-run train --project Examples/FlightControl3D/projects/T6            # reprend le T-6
@@ -251,7 +252,7 @@ publication. `--updates N` ajoute N mises à jour, `--until-update N` fixe une
 cible absolue et `--save-every N` remplace la fréquence. `--resume` exige le
 checkpoint du projet. `--fresh` archive le run précédent. En inférence, le
 profil choisit les seeds, la taille de la campagne et les départs sur toute la
-difficulté. L'évaluation conserve la frontière du curriculum enregistré.
+difficulté. L'évaluation joue jusqu'au niveau du stage en cours.
 
 L'extension optionnelle est décrite dans
 `include/ppokit/environment/run_profile.h`. Un projet qui la déclare exige
@@ -400,9 +401,7 @@ using Actor = ppokit::tasks::my_task::networks::Actor::Network<Index, BatchSize>
 ```
 
 Les types générés sont exactement ceux que les exemples écrivaient à la main :
-le MLP de FlightControl3D chargé depuis un checkpoint de `FlightLearner` donne
-les mêmes sorties au bit près, et le critique de BlueDefense est le même type
-rl_tools.
+le critique de BlueDefense est le même type rl_tools.
 
 Équipe (MAPPO) : le backend commun `ppokit_graph_network` entraîne aussi une
 tâche d'équipe (`"agents": {"max": N}` avec N > 1). La section `team_critic`
@@ -465,7 +464,7 @@ paramètre absent garde sa valeur par défaut :
 
 ```cpp
 #include "ppokit/schema/train_schema.hpp"
-auto const plan = ppokit::schema::LoadTrainingPlan("train.json", task);
+auto const plan = ppokit::schema::LoadTrainingPlan("train.json");
 Learner learner(plan.ppo.Settings());            // PpoSettings
 Learner::Buffer buffer(plan.ppo.RolloutSteps());
 ```
@@ -530,8 +529,8 @@ annuler/rétablir (Ctrl+Z / Ctrl+Y), Ctrl+S. Sous les paramètres, des
 remarques en clair : horizon impliqué par gamma, travail d'une update,
 minibatch plus grand que le rollout, learning rate très grand… ; un
 paramètre concerné par un avertissement est surligné. Le reste du fichier
-(curriculum) est conservé tel quel ; seuls les paramètres choisis sont
-écrits.
+(la section `optimizer`) est conservé tel quel ; seuls les paramètres choisis
+sont écrits.
 
 ### Composants DLL boîte noire
 
@@ -582,36 +581,6 @@ composant à état (leurs sorties devraient être stockées dans le rollout).
 Studio : famille « Custom » du panneau Blocks. Les bibliothèques de
 `components/` y sont listées (« Use »), « Add a DLL... » en copie une dans le
 projet ; réglages du manifeste dans le panneau du bloc (double-clic).
-
-### Éditer le curriculum de train.json
-
-La section `"curriculum"` de `train.json` (voir « Scénarios et curriculum ») est
-exécutée par un programme qui embarque `ppokit::runtime::Curriculum`.
-**`ppokit-run` ne l'exécute pas** : il n'exécute que le fichier de curriculum
-déclaré par `project.json`. Le Studio ne propose donc cet éditeur que pour un
-projet dont la commande Train lance un autre programme que `ppokit-run`, sur
-la page Curriculum :
-
-- la case « Use a curriculum » ; décochée, les étapes quittent le fichier au
-  prochain Save (Ctrl+Z, ou la recocher dans la même session, les rend) ;
-- les étapes en ligne, reliées par des flèches, et « + Add stage » ;
-- la règle de promotion en phrase à compléter : seuil (en % de succès),
-  fenêtre et part de répétition des étapes précédentes, avec une infobulle
-  chacun ;
-- l'étape choisie : nom, fenêtre et seuil propres si besoin, et une ligne par
-  paramètre de scénario du `task.json` qu'elle change, avec son tirage
-  (default, fixed, between, around, one of), les champs de ce tirage (case
-  pour un booléen, liste pour une énumération, bornes du paramètre
-  respectées) et une barre qui situe la plage dans ses bornes ; les autres
-  paramètres sont comptés sur une ligne et affichés par « Show all » ;
-- Preview (2000 scénarios tirés de l'étape par le moteur de curriculum
-  lui-même, un histogramme par paramètre), Duplicate stage, Move earlier,
-  Move later, Remove ;
-- une ligne d'état avec le message exact que donnerait l'entraînement
-  (`curriculum.stages[1].name: ...`) quand il refuserait le curriculum.
-
-Save, Undo (Ctrl+Z) et Redo (Ctrl+Y) valent pour tout le fichier ; un
-glisser compte pour un seul changement.
 
 ### Suivre un run : `metrics.jsonl` et le studio
 
@@ -744,39 +713,44 @@ l'entraînement. CMake : `PPOKit::Evaluation`.
 }
 ```
 
-Pour un programme qui embarque la bibliothèque (pas pour `ppokit-run`, qui
-exécute le `curriculum.json` du projet), `train.json` décrit le curriculum, du
-plus facile au plus difficile. Un paramètre non mentionné par une étape prend
-sa valeur par défaut :
+Le code généré donne un `Scenario` typé (`Layout::Scenario::From(values)`) à la
+tâche qui lit ces valeurs.
+
+Le curriculum d'un projet est un seul fichier, `curriculum.json`, déclaré par
+`project.json` (`"externalCurriculum": "curriculum.json"`) et exécuté par
+`ppokit-run`, du plus facile au plus difficile :
 
 ```json
 {
-  "schema": "ppokit.train/1",
-  "curriculum": {
-    "window": 200, "promote_at": 0.8, "rehearse": 0.1,
-    "stages": [
-      { "name": "calm",  "sample": { "opponents": 0, "start": "rolling" } },
-      { "name": "windy", "sample": { "opponents": { "uniform": [1, 3] }, "wind_kt": { "uniform": [5, 15] },
-                                     "start": { "choice": { "rolling": 1, "airborne": 3 } } } },
-      { "name": "full",  "window": 400, "sample": { "opponents": { "normal": { "mean": 8, "std": 4 } } } }
-    ]
-  }
+  "schema": "ppokit.curriculum/1",
+  "id": "reach-distance",
+  "stages": [
+    { "name": "near", "payload": { "start_distance": [0.2, 0.5] },
+      "promotion": { "source": "episode", "metric": "success", "window": 50, "threshold": 0.8 } },
+    { "name": "far", "payload": { "start_distance": [0.5, 1.5] },
+      "promotion": { "source": "episode", "metric": "success", "window": 50, "threshold": 0.8 } }
+  ]
 }
 ```
 
-Une étape est promue quand le taux de succès sur une fenêtre d'épisodes de
-cette étape atteint `promote_at`. La fenêtre repart à zéro après chaque
-décision. Une part `rehearse` des épisodes rejoue une étape précédente sans
-compter pour la promotion.
+- `payload` : ce que le stage règle dans l'environnement. Le moteur ne le lit pas : la
+  DLL d'environnement le reçoit (`ApplyCurriculumStage` du SDK) entre deux épisodes.
+- `promotion` : ce qui fait passer au stage suivant.
+  - `"source": "episode"` : le taux de succès d'une fenêtre d'épisodes d'entraînement
+    atteint `threshold`. `metric` est un drapeau de `task.json` ; un épisode où il n'a
+    pas de valeur (NaN) ne compte pas. La fenêtre repart à zéro après chaque décision.
+  - `"source": "evaluation"` : une campagne de la suite `suite` passe, ou sa métrique
+    atteint `threshold`.
+  - `"source": "updates"` : un budget d'`updates`.
+- `"auto_advance": false` garde un stage : le dernier stage d'un curriculum qui doit
+  continuer à s'entraîner (la tâche complète) l'utilise ; sinon, franchir le dernier
+  stage termine l'entraînement.
+- `rehearsal_weights`, `rehearsal_every_blocks` et `block_updates` font rejouer des
+  stages précédents à intervalles fixes.
 
-```cpp
-ppokit::runtime::Curriculum curriculum(*ppokit::schema::LoadTrainingPlan("train.json", task).curriculum);
-ppokit::runtime::LoadCurriculumStage("latest/stage.txt", curriculum);   // reprise
-auto const draw = curriculum.Sample(rng, values);
-auto const scenario = Layout::Scenario::From(values);                  // champs typés générés
-// ... épisode ...
-if (curriculum.Record(draw, success)) { ppokit::runtime::SaveCurriculumStage("latest/stage.txt", curriculum); }
-```
+La progression (stage, fenêtre, dernière décision) est publiée avec chaque checkpoint
+et reprise avec lui ; un plan modifié en cours de run est refusé à la reprise.
+`"curriculumEnabled": false` coupe le curriculum sans perdre sa progression.
 
 ## Organisation
 

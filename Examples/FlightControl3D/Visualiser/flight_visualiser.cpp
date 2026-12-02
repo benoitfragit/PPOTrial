@@ -58,7 +58,7 @@ class FlightWatch final : public ppokit::sdk::Component
 public:
     static Manifest Describe()
     {
-        Manifest manifest("flight_watch", 2);
+        Manifest manifest("flight_watch", 3);
         manifest.Input("aircraft", {world::AircraftSize})
             .Input("airfield", {world::AirfieldSize})
             .Input("deck", {world::DeckSize})
@@ -93,7 +93,7 @@ private:
 // What a frame holds, decoded into the example's own types.
 // ---------------------------------------------------------------------------------------
 
-/** @brief Run mode, phase and clock of the episode, the last episode and the curriculum. */
+/** @brief Run mode, phase and clock of the episode, the last episode and the level of the start scale. */
 struct MissionView final
 {
     flight::Phase phase{flight::Phase::Approach};
@@ -106,8 +106,6 @@ struct MissionView final
     world::RunMode mode{world::PlayMode};
     std::size_t curriculumLevel{};
     std::size_t curriculumLevels{};
-    std::size_t windowStops{};
-    std::size_t windowEpisodes{};
     double difficulty{};
     /** @brief Filtered physical controls of the last action. */
     flight::Controls applied{};
@@ -320,8 +318,6 @@ void ReadMission(PortReader const& values, Scene& scene) noexcept
     mission.mode = RunModeOf(values.Count(world::Mode));
     mission.curriculumLevel = values.Count(world::CurriculumLevel);
     mission.curriculumLevels = values.Count(world::CurriculumLevels);
-    mission.windowStops = values.Count(world::WindowStops);
-    mission.windowEpisodes = values.Count(world::WindowEpisodes);
     mission.difficulty = values(world::Difficulty);
     mission.applied.elevator = values(world::AppliedElevator);
     mission.applied.aileron = values(world::AppliedAileron);
@@ -415,7 +411,7 @@ void ReadDiagnostics(PortReader const& values, DiagnosticsView& diagnostics) noe
     }
 }
 
-/** @brief Decodes a frame of flight_watch@2. */
+/** @brief Decodes a frame of flight_watch@3. */
 Scene Decode(ppokit::view::Frame const& frame)
 {
     Scene scene;
@@ -1331,8 +1327,8 @@ void DrawStatus(Column& column, Scene const& scene)
     switch (mission.mode)
     {
     case world::TrainMode:
-        column.Format(TextColor, "Training | level %zu / %zu | window %zu / %zu stops", mission.curriculumLevel,
-            lastLevel, mission.windowStops, mission.windowEpisodes);
+        column.Format(TextColor, "Training | level %zu / %zu | difficulty %.2f", mission.curriculumLevel, lastLevel,
+            mission.difficulty);
         break;
     case world::EvaluationMode:
         column.Format(TextColor, "Evaluation campaign | difficulty %.2f", mission.difficulty);
@@ -1983,7 +1979,7 @@ public:
         canvas.Clear(BackgroundColor);
         if (!received_)
         {
-            draw.Text("waiting for the FlightControl3D Visualiseur (flight_watch@2)", 20.F, 20.F, 22.F, TextColor);
+            draw.Text("waiting for the FlightControl3D Visualiseur (flight_watch@3)", 20.F, 20.F, 22.F, TextColor);
             return;
         }
         Layout const layout = LayoutOf(width_, height_);

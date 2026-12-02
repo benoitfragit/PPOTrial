@@ -52,7 +52,7 @@ public:
         Evaluation,
         Task,
         Environment,
-        NativeCurriculum,
+        Curriculum,
         Run,
         Console,
     };
@@ -179,7 +179,7 @@ public:
     /** @brief Location of the visible stop button for headless input tests. */
     ImVec2 StopButtonCenter() const noexcept { return stopButtonCenter_; }
     GraphEditorView* Network() noexcept { return network_.get(); }
-    /** @brief The view of the scenario and of the curriculum the environment declares. */
+    /** @brief The view of the scenario and of the curriculum the project declares. */
     ScenarioView& Scenario() noexcept { return scenario_; }
     TrainSettingsView* Training() noexcept { return training_.get(); }
     /** @brief The dashboard of the Run page: its tabs, its journal. */
@@ -262,8 +262,7 @@ private:
     void DrawTraining();
     /**
      * @brief The Curriculum page: the curriculum the project declares; without one, what a
-     *        curriculum is and where ppokit-run reads it, or the stages of training.json for a
-     *        program of its own that runs them.
+     *        curriculum is and where ppokit-run reads it.
      */
     void DrawCurriculum();
     /** @brief The page of a project without a declared curriculum. */
@@ -271,8 +270,7 @@ private:
     /** @brief Whether Train starts ppokit-run, which runs the curriculum file of project.json and no other. */
     bool TrainsWithRunner() const;
     /**
-     * @brief "Use a curriculum" of a project whose curriculum ppokit-run executes; a sentence
-     *        for a curriculum the environment owns.
+     * @brief "Use a curriculum" of a project that declares one.
      * @return True when the curriculum is used: its stages are then drawn under the switch.
      */
     bool DrawCurriculumSwitch();

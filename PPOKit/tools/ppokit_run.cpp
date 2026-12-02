@@ -536,7 +536,7 @@ RunSetup Prepare(Options& options)
     }
     if (fs::exists(setup.project.Training()))
     {
-        core::PpoParameterValues const ppo = schema::LoadTrainingPlan(setup.project.Training(), setup.task).ppo;
+        core::PpoParameterValues const ppo = schema::LoadTrainingPlan(setup.project.Training()).ppo;
         setup.settings = ppo.Settings();
         setup.environments = ppo.Environments();
     }

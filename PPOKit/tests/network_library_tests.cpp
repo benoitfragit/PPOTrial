@@ -8,8 +8,11 @@
 
 #include "ppokit/network/network_library.hpp"
 #include "ppokit/component/native_module.hpp"
+#include "ppokit/graph/graph_learner.hpp"
+#include "ppokit/runtime/collector.hpp"
+#include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/task_schema.hpp"
-#include "ppokit/tools/command_line.hpp"
+#include "ppokit/schema/train_schema.hpp"
 
 #include <cstdlib>
 #include <filesystem>
@@ -41,12 +44,30 @@ bool Contains(std::string const& text, std::string const& part)
     return text.find(part) != std::string::npos;
 }
 
-/** @brief The in-process learner the DLL must match, with the same seed. */
-graph::GraphLearner<ObservationSize, ActionSize> InProcess(tools::detail::Setup const& setup, std::uint64_t seed)
+/** @brief Task, networks and PPO parameters of a project, read as its network DLL reads them. */
+struct Setup final
 {
-    tools::detail::Setup seeded = setup;
-    seeded.plan.ppo.Set(core::PpoParameter::Seed, static_cast<double>(seed));
-    return tools::detail::MakeLearner<ObservationSize, ActionSize>(seeded);
+    schema::TaskSchema task;
+    schema::BlockGraphSchema graphs;
+    core::PpoParameterValues ppo;
+};
+
+Setup ReadSetup(std::filesystem::path const& project)
+{
+    Setup setup;
+    setup.task = schema::LoadTaskSchema(project / "task.json");
+    setup.graphs = schema::LoadBlockGraph(project / "network.json", setup.task);
+    setup.ppo = schema::LoadTrainingPlan(project / "training.json").ppo;
+    return setup;
+}
+
+/** @brief The in-process learner the DLL must match, with the same seed. */
+graph::GraphLearner<ObservationSize, ActionSize> InProcess(Setup setup, std::uint64_t seed)
+{
+    setup.ppo.Set(core::PpoParameter::Seed, static_cast<double>(seed));
+    return graph::GraphLearner<ObservationSize, ActionSize>(schema::BuildGraph(setup.graphs.actor),
+        schema::BuildGraph(setup.graphs.critic), schema::MakePolicyLayout(setup.graphs, setup.task),
+        setup.ppo.Settings());
 }
 
 /**
@@ -151,11 +172,7 @@ int main()
         catch (std::exception const& error) { refused = Contains(error.what(), "initial_log_std"); }
         Check(refused, "DLL reports inconsistent PPO settings");
 
-        tools::detail::Files files;
-        files.task = project / "task.json";
-        files.graph = project / "network.json";
-        files.train = project / "training.json";
-        tools::detail::Setup const setup = tools::detail::ReadSetup<ObservationSize, ActionSize>(files);
+        Setup const setup = ReadSetup(project);
         constexpr std::uint64_t Seed = 11;
 
         // Same seed, same decisions.
@@ -177,7 +194,7 @@ int main()
         CollectThroughDll(trained, task);
         PpokitUpdateStatistics const statistics = trained.Update();
         auto referenceTask = reach_example::MakeTask(3);
-        decltype(reference)::Buffer buffer(setup.plan.ppo.RolloutSteps());
+        decltype(reference)::Buffer buffer(setup.ppo.RolloutSteps());
         runtime::RolloutCollector<reach_example::ReachTask, decltype(reference), decltype(buffer)> collector(
             referenceTask, reference);
         collector.Collect(buffer);

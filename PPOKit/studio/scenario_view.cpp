@@ -4,7 +4,6 @@
 #include "scenario_view.hpp"
 #include "settings_form.hpp"
 #include "studio_theme.hpp"
-#include "ppokit/runtime/publication.hpp"
 #include "ppokit/artifacts/atomic_file.hpp"
 #include "ppokit/environment/environment_library.hpp"
 #include "ppokit/schema/task_schema.hpp"
@@ -196,14 +195,8 @@ ViewProblem ScenarioView::CurriculumProblem() const
         {
             return {"ppokit-run would refuse this curriculum.", externalPlanError_ + ". Fix the file, then open this section again."};
         }
-        return {};
     }
-    // A scenario that does not read is the problem of Environment; its curriculum follows from it.
-    if (project_.curriculumPointer.empty() || !scenarioError_.empty() || curriculumError_.empty())
-    {
-        return {};
-    }
-    return {"The curriculum cannot be read.", curriculumError_ + " in " + project_.settings + "."};
+    return {};
 }
 
 bool ScenarioView::Editable() const noexcept
@@ -411,13 +404,6 @@ void ScenarioView::Reload()
             scenario_ = Read(*file, scenarioError_);
             savedScenario_ = scenario_;
         }
-        curriculumError_ = scenarioError_;
-        if (!project_.curriculumPointer.empty())
-        {
-            if (curriculumError_.empty() && !scenario_.contains(Json::json_pointer(project_.curriculumPointer)))
-                curriculumError_ = "Missing curriculum at " + project_.curriculumPointer;
-            ReloadPublishedState();
-        }
     }
     if (!project_.learnerSettings.empty())
         learnerSettings_ = Read(project_.root / project_.learnerSettings, learnerError_);
@@ -446,36 +432,6 @@ void ScenarioView::ReloadCurriculumStatus()
     bool const exists = std::filesystem::exists(progress, error);
     if (error) externalProgressError_ = error.message();
     else if (exists) externalProgress_ = Read(progress, externalProgressError_);
-}
-
-void ScenarioView::ReloadPublishedState()
-{
-    stateUpdate_.reset();
-    publishedState_ = nullptr;
-    stateError_.clear();
-    try
-    {
-        auto const generation = runtime::ReadPublicationManifest(project_);
-        if (!generation) return;
-        stateUpdate_ = generation->update;
-        if (!generation->state.empty())
-        {
-            // The environment ABI also permits plain text.
-            publishedState_ = Json::parse(generation->state, nullptr, false);
-            if (publishedState_.is_discarded()) publishedState_ = generation->state;
-            else if (publishedState_.is_object()
-                && publishedState_.value("schema", std::string{}) == "ppokit.run-training-state/1")
-            {
-                for (char const* field : {"environment", "curriculum"})
-                {
-                    if (!publishedState_.contains(field) || !publishedState_.at(field).is_string()) continue;
-                    Json const nested = Json::parse(publishedState_.at(field).get<std::string>(), nullptr, false);
-                    if (!nested.is_discarded()) publishedState_[field] = nested;
-                }
-            }
-        }
-    }
-    catch (std::exception const& error) { stateError_ = error.what(); }
 }
 
 void ScenarioView::SetFind(std::string const& text)
@@ -661,20 +617,15 @@ void ScenarioView::DrawWholeScenario(std::filesystem::path const& path)
 
 bool ScenarioView::CurriculumEditable() const noexcept
 {
-    if (!project_.externalCurriculum.empty())
-    {
-        // The gate schedule the Studio knows: its first threshold tells whether the file is one.
-        return CanEditExternal("/gates/0/thresholdPercent");
-    }
-    return !project_.curriculumPointer.empty() && Editable();
+    // The gate schedule the Studio knows: its first threshold tells whether the file is one.
+    return !project_.externalCurriculum.empty() && CanEditExternal("/gates/0/thresholdPercent");
 }
 
 void ScenarioView::DrawCurriculumHeader()
 {
     char const* const title = "Curriculum";
     char const* const purpose = "Optional. Train on easy scenarios first and move on once the agent succeeds.";
-    bool const external = !project_.externalCurriculum.empty();
-    bool const changed = external ? externalDirty_ : dirty_;
+    bool const changed = externalDirty_;
     if (!changed && !CurriculumEditable())
     {
         // Nothing can be changed here: the header offers no action.
@@ -683,18 +634,15 @@ void ScenarioView::DrawCurriculumHeader()
     }
     std::optional<std::size_t> const action = ViewHeader(title, purpose,
         {{"Revert", "Drop the unsaved changes and read the file again.", editingAllowed_ && changed},
-            {"Save", external ? "Write the curriculum file." : "The environment checks the scenario, then it is written.",
-                editingAllowed_ && changed, true}},
+            {"Save", "Write the curriculum file.", editingAllowed_ && changed, true}},
         changed ? "Unsaved changes" : nullptr);
     if (action == std::optional<std::size_t>(0))
     {
-        if (external) RevertExternal();
-        else Revert();
+        RevertExternal();
     }
     else if (action == std::optional<std::size_t>(1))
     {
-        if (external) SaveExternal();
-        else SaveScenario();
+        SaveExternal();
     }
 }
 
@@ -922,69 +870,12 @@ void ScenarioView::DrawCommonCurriculum()
     }
 }
 
-void ScenarioView::DrawNativeCurriculum()
-{
-    auto const file = *project_.SettingsFile();
-    DrawCurriculumSaveStatus();
-    // The curriculum is a section of the scenario file: say which one.
-    SectionHeader("Stages and rules", (file.filename().string() + "  " + project_.curriculumPointer).c_str());
-    if (!curriculumError_.empty())
-    {
-        StatusLine(editor::Health::Watch, "The curriculum of the scenario cannot be read.", curriculumError_.c_str());
-    }
-    else
-    {
-        if (!provider_)
-            MutedWrapped("Read-only: this environment exposes no validated editing of its scenario.");
-        else if (!editingAllowed_) MutedWrapped("Read-only while a process is running.");
-        else MutedWrapped("Save has the environment check the values. Changes apply at the next launch and may "
-            "affect learned behaviour.");
-        auto const pointer = Json::json_pointer(project_.curriculumPointer);
-        ScenarioAccess access(*this);
-        DrawSettingsForm(scenario_.at(pointer), pointer, provider_ ? &access : nullptr);
-    }
-    DrawPublishedState();
-    ImGui::Spacing();
-    DrawPath(file);
-    if (ImGui::TextLink("Read the files again")) Reload();
-}
-
 void ScenarioView::DrawCurriculum()
 {
     if (!project_.externalCurriculum.empty())
     {
         DrawCommonCurriculum();
     }
-    else if (!project_.curriculumPointer.empty())
-    {
-        DrawNativeCurriculum();
-    }
-}
-
-void ScenarioView::DrawPublishedState() const
-{
-    auto const file = project_.Checkpoints() / "generation.json";
-    std::string const subtitle = stateUpdate_ ? "checkpoint update " + std::to_string(*stateUpdate_) : std::string();
-    SectionHeader("Last published training state", subtitle.empty() ? nullptr : subtitle.c_str());
-    if (!stateError_.empty())
-    {
-        StatusLine(editor::Health::Watch, "The published state cannot be read.", stateError_.c_str());
-        DrawPath(file);
-        return;
-    }
-    if (!stateUpdate_)
-    {
-        MutedWrapped("Nothing has been published yet: this project has no PPOKit generation manifest.");
-        return;
-    }
-    if (publishedState_.is_null()) MutedWrapped("The environment supplied no state.");
-    else
-    {
-        ImGui::PushID("published-state");
-        DrawSettingsForm(publishedState_, Json::json_pointer{}, nullptr);
-        ImGui::PopID();
-    }
-    DrawPath(file);
 }
 
 void ScenarioView::DrawLearnerSettings() const

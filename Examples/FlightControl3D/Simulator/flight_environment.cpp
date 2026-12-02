@@ -12,7 +12,7 @@
  * 4. if a timeout cut the action short, correct the end potential so PPO's gamma bootstrap
  *    stays consistent.
  *
- * Read next: Core/flight_mission.cpp (substep rules), Training/flight_learner.cpp (GAE).
+ * Read next: Core/flight_mission.cpp (substep rules).
  */
 #include "flight_environment.hpp"
 #include "flight_landing.hpp"
@@ -157,11 +157,11 @@ AircraftState FlightEnvironment::ResetOnWheels(AircraftState initial)
 Observation FlightEnvironment::Reset()
 {
     // Training mixes rolling starts, to practise braking, with airborne starts
-    // whose difficulty is drawn up to the curriculum level. The density grows
+    // whose difficulty is drawn up to the level set by SetDifficulty. The density grows
     // linearly toward that level (two thirds on average), so the frontier is
     // practised most while easier cases keep being rehearsed: with u uniform
     // in [0, 1], difficulty = level * sqrt(u) has density 2x / level^2.
-    double const rollingShare = config_.training.curriculum.rolloutStartShare;
+    double const rollingShare = config_.training.startScale.rolloutStartShare;
     bool const rolling = std::bernoulli_distribution(rollingShare)(rng_);
     PrepareEpisode(rolling);
     if (rolling)
@@ -176,7 +176,7 @@ Observation FlightEnvironment::Reset()
 Observation FlightEnvironment::Reset(std::uint32_t episodeSeed, EpisodeStart start)
 {
     // A seeded episode is fully determined by its seed and its explicit start,
-    // whatever the training stream or curriculum did before.
+    // whatever the training stream did before.
     rng_.seed(episodeSeed);
     PrepareEpisode(start.rolling);
     if (start.rolling)
@@ -231,12 +231,12 @@ Observation FlightEnvironment::StartRolling()
 
 Observation FlightEnvironment::StartAirborne(ApproachSide side, double difficulty, bool gearUp)
 {
-    auto const& curriculum = config_.training.curriculum;
-    auto const position = ResolveCurriculum(curriculum, difficulty);
+    auto const& scale = config_.training.startScale;
+    auto const position = ResolveStartScale(scale, difficulty);
     StageStart start{};
     if (position.staged)
     {
-        auto const& stage = curriculum.stages[position.stage];
+        auto const& stage = scale.stages[position.stage];
         start = SampleStageStart(config_, episodeConfig_.runway, stage, side, rng_);
         // Drawn only for stages, so the approach levels keep their draw sequence.
         gearUp = std::bernoulli_distribution(stage.gearUpShare)(rng_) || gearUp;

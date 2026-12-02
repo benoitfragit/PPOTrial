@@ -14,6 +14,8 @@
 #include "ppokit/component/native_module.hpp"
 #include "ppokit/editor/graph_document.hpp"
 #include "ppokit/eval/evaluation.hpp"
+#include "ppokit/runtime/curriculum.hpp"
+#include "ppokit/runtime/publication.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/schema/task_schema.hpp"
@@ -26,6 +28,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -69,21 +72,6 @@ schema::Project CheckOpens(std::filesystem::path const& folder)
     schema::TaskSchema const task = schema::LoadTaskSchema(project.Task());
     schema::LoadBlockGraph(project.Network(), task);
     return project;
-}
-
-/** @brief The Flight block network has the trunk and heads of the compiled MLP (graph.json). */
-void CheckFlightNetwork(schema::Project const& project, std::filesystem::path const& compiledGraph)
-{
-    nlohmann::json const compiled = nlohmann::json::parse(ReadFile(compiledGraph));
-    nlohmann::json const blocks = nlohmann::json::parse(ReadFile(project.Network()));
-    for (char const* network : {"actor", "critic"})
-    {
-        nlohmann::json const& hidden = compiled.at(network).at("hidden");
-        nlohmann::json const& trunk = blocks.at(network).at("nodes").at("trunk");
-        Check(trunk.at("layers") == hidden.at("layers") && trunk.at("width") == hidden.at("width")
-                && trunk.at("activation") == compiled.at(network).at("activation"),
-            project.name + " " + network + " trunk matches " + compiledGraph.string());
-    }
 }
 
 /** @brief Whether the observers of network.json wire `source` to the port `port` of the watch. */
@@ -200,10 +188,96 @@ void CheckBluePatrol(schema::Project const& project)
 }
 
 /**
+ * @brief curriculum.json of a FlightControl3D project: one stage per level of the scenario's
+ *        start scale, in order, promoted on airborne stops; the last stage (the full task) is
+ *        never left. The stages after the approach levels carry the names of the scenario's.
+ */
+void CheckFlightCurriculum(schema::Project const& project, nlohmann::json const& scenario,
+    schema::TaskSchema const& task)
+{
+    Check(project.externalCurriculum == "curriculum.json" && project.curriculumEnabled
+            && project.externalCurriculumProgress == "checkpoints/curriculum-status.json",
+        project.name + " declares its curriculum file and where ppokit-run publishes its progress");
+    nlohmann::json const& scale = scenario.at("training").at("startScale");
+    Check(!scale.contains("promotionSuccessRate") && !scale.contains("windowEpisodes")
+            && !scenario.at("training").contains("curriculum"),
+        project.name + ": the scenario describes the starts of each level, not when training moves on");
+    std::size_t const approachLevels = scale.at("levels").get<std::size_t>();
+    ppokit::runtime::OrchestrationPlan const plan =
+        ppokit::runtime::LoadOrchestrationPlan(project.root / project.externalCurriculum);
+    Check(plan.stages.size() == approachLevels + scale.at("stages").size(),
+        project.name + "/curriculum.json has one stage per level of the scenario's start scale");
+    auto const metric = std::find_if(task.metrics.begin(), task.metrics.end(),
+        [](schema::EpisodeMetric const& candidate) { return candidate.name == "airborne_stopped"; });
+    Check(metric != task.metrics.end() && metric->kind == schema::MetricKind::Flag,
+        project.name + "/task.json declares the flag the curriculum promotes on");
+    bool ordered = true;
+    bool named = true;
+    bool promoted = true;
+    for (std::size_t level = 0; level < plan.stages.size(); ++level)
+    {
+        ppokit::runtime::OrchestrationStage const& stage = plan.stages[level];
+        ordered = ordered && nlohmann::json::parse(stage.payload) == nlohmann::json{{"level", level}};
+        if (level >= approachLevels)
+        {
+            named = named && stage.name == scale.at("stages").at(level - approachLevels).at("name");
+        }
+        bool const last = level + 1 == plan.stages.size();
+        promoted = promoted && stage.promotion.source == ppokit::runtime::PromotionSource::Episode
+            && stage.promotion.metric == "airborne_stopped" && stage.promotion.window == 30
+            && stage.promotion.threshold == plan.stages.front().promotion.threshold && stage.autoAdvance == !last;
+    }
+    Check(ordered, project.name + "/curriculum.json: stage n sets level n of the start scale");
+    Check(named, project.name + "/curriculum.json: a stage of the scenario keeps its name");
+    Check(promoted, project.name + "/curriculum.json: every stage is promoted on a window of 30 airborne "
+        "episodes at one threshold, and the last stage is never left");
+}
+
+/**
+ * @brief The versioned T-6 generation: its manifest names the versioned LATEST, and its
+ *        curriculum progress resumes on the project's curriculum at the last stage.
+ */
+void CheckFlightT6Generation(schema::Project const& project)
+{
+    std::optional<ppokit::runtime::PublishedGeneration> generation;
+    std::string refusal;
+    try
+    {
+        generation = ppokit::runtime::VerifyPublication(project);
+    }
+    catch (std::exception const& error)
+    {
+        refusal = error.what();
+    }
+    Check(generation && generation->update == 870, "T6 versions the generation of its LATEST (" + refusal + ")");
+    if (!generation)
+    {
+        return;
+    }
+    nlohmann::json const state = nlohmann::json::parse(generation->state);
+    ppokit::runtime::CurriculumEngine curriculum(
+        ppokit::runtime::LoadOrchestrationPlan(project.root / project.externalCurriculum));
+    std::string resumed;
+    try
+    {
+        curriculum.RestoreJson(state.at("curriculum").get<std::string>());
+    }
+    catch (std::exception const& error)
+    {
+        resumed = error.what();
+    }
+    Check(resumed.empty() && curriculum.AtFinalStage() && !curriculum.Completed(),
+        "the T6 generation resumes curriculum.json at its last stage, the full task (" + resumed + ")");
+    nlohmann::json const environment = nlohmann::json::parse(state.at("environment").get<std::string>());
+    Check(environment.at("level") == curriculum.Stages() - 1, "the T6 environment state is at the level of that stage");
+}
+
+/**
  * @brief A FlightControl3D project under ppokit-run: the FlightControl3D task (plus the world
- *        the Visualiseur reads), the compiled trunk sizes, the PPO values of its scenario in
- *        training.json, the validation of FlightControlHeadless as an evaluation suite, and an
- *        inference that flies at the historical desktop pace until the Studio stops it.
+ *        the Visualiseur reads), the PPO values of its scenario in training.json, the
+ *        validation of its scenario as an evaluation suite, its curriculum over the start
+ *        scale of the scenario, and an inference that flies at the desktop pace until the
+ *        Studio stops it.
  */
 schema::Project CheckFlightProject(std::filesystem::path const& flight, char const* name)
 {
@@ -227,8 +301,9 @@ schema::Project CheckFlightProject(std::filesystem::path const& flight, char con
     task.erase("contract");
     Check(task == nlohmann::json::parse(ReadFile(flight / "task.json")),
         project.name + "/task.json is the FlightControl3D task, plus its world and contract");
-    CheckFlightNetwork(project, flight / "graph.json");
-    CheckVisualiser(project, "flight_visualiser", "flight_watch@2");
+    schema::TaskSchema const parsed = schema::LoadTaskSchema(project.Task());
+    CheckVisualiser(project, "flight_visualiser", "flight_watch@3");
+    CheckFlightCurriculum(project, scenario, parsed);
     nlohmann::json const ppo = nlohmann::json::parse(ReadFile(project.Training())).at("ppo");
     nlohmann::json const& training = scenario.at("training");
     std::pair<char const*, char const*> const same[] = {{"gamma", "gamma"}, {"lambda", "lambda"},
@@ -240,8 +315,7 @@ schema::Project CheckFlightProject(std::filesystem::path const& flight, char con
         Check(ppo.at(ours) == training.at(theirs), project.name + " training.json " + ours + " is the scenario's");
     }
 
-    // The validation of FlightSession: episodes, seeds, success threshold and rhythm of the scenario.
-    schema::TaskSchema const parsed = schema::LoadTaskSchema(project.Task());
+    // The validation: episodes, seeds, success threshold and rhythm of the scenario.
     nlohmann::json const& evaluation = scenario.at("evaluation");
     ppokit::eval::EvaluationSuite const suite =
         ppokit::eval::LoadEvaluationSuite(project.Evaluations() / "validation.json", parsed.metrics);
@@ -257,7 +331,7 @@ schema::Project CheckFlightProject(std::filesystem::path const& flight, char con
         project.name + ": the training is finished on the full task only");
     Check(suite.best.size() == 3 && suite.best[0].metric == "difficulty.mean" && suite.best[2].metric == "stop_m.mean"
             && !suite.best[2].higher,
-        project.name + ": the BEST ranks as FlightModelStore: difficulty, stop rate, then shorter stops");
+        project.name + ": the BEST ranks by difficulty, stop rate, then shorter stops");
 
     // The desktop waited 2 ms after each action, which advances 0.1 s of simulated flight.
     nlohmann::json const& mission = scenario.at("mission");
@@ -273,8 +347,8 @@ schema::Project CheckFlightProject(std::filesystem::path const& flight, char con
 }
 
 /**
- * @brief The T-6 run continues from update 870 (master c8282b8, 1.2 km interception), ported once
- *        from FlightControlHeadless's checkpoint.
+ * @brief The T-6 run continues from update 870 (1.2 km interception): its versioned LATEST is a
+ *        published generation at the last stage of its curriculum.
  */
 void CheckFlightT6(std::filesystem::path const& flight)
 {
@@ -300,9 +374,9 @@ void CheckFlightT6(std::filesystem::path const& flight)
     }
     Check(resumable, "the T6 checkpoint resumes with these networks");
 #endif
-    Check(header.updates == 870 && std::filesystem::is_regular_file(project.Policy())
-            && std::filesystem::is_regular_file(project.root / "checkpoints" / "ppokit_curriculum_level.txt"),
-        "T6 continues its run at update 870 with its curriculum level");
+    Check(header.updates == 870 && std::filesystem::is_regular_file(project.Policy()),
+        "T6 continues its run at update 870");
+    CheckFlightT6Generation(project);
     CheckVersionedModels(project, "validation", true);
     // Its BEST is the policy of update 870 with the training checkpoint of that update: the LATEST.
     Check(ReadFile(project.Checkpoints() / "best" / "training.ppokit") == ReadFile(project.LatestCheckpoint())

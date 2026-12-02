@@ -2,12 +2,12 @@
  * @file task_layout_tests.cpp
  * @brief The PPOKit layout generated from task.json matches the hand-written FlightControl3D contract.
  *
- * task.json describes the observation, action and reward shapes for PPOKit. Until the example
- * reads its layout from the generated header, both descriptions coexist: this test fails as soon
- * as one of them changes without the other.
+ * task.json describes the observation, action and reward shapes for PPOKit; the environment
+ * code has its own constants. Both descriptions coexist: this test fails as soon as one of
+ * them changes without the other.
  */
-#include "flight_learner.hpp"
 #include "flight_observation.hpp"
+#include "flight_policy.hpp"
 #include "flight_task_layout.hpp"
 
 #include <cstring>

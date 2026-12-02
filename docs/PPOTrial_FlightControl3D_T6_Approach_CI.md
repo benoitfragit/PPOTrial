@@ -72,7 +72,7 @@ signal de distance ne contredit l'arrêt.
 L'acteur produit cinq actions gaussiennes : profondeur, ailerons, direction,
 gaz et frein. Une sortie nulle commande le **trim de la descente à 3°**
 (`initial.throttle` = 0,41 et `initial.elevatorTrim` = −0,194, trim JSBSim donné
-par `FlightControlHeadless --trim`, soit environ
+par `flight_trim --config`, soit environ
 −2,9 m/s à 55 m/s avec les volets d'approche) : une politique non entraînée
 suit déjà le plan au lieu de piquer. La profondeur ajoute l'action au trim avec
 un gain uniforme ; les gaz vont du trim au ralenti pour les actions négatives et
@@ -182,16 +182,26 @@ près du pont et sature au-delà des limites d'épisode.
 
 ## Curriculum d'entraînement
 
-La section `training.curriculum` règle une difficulté de départ adaptative :
+Le curriculum du projet est son `curriculum.json`, exécuté par `ppokit-run`. La
+section `training.startScale` du scénario décrit l'échelle de départs, c'est-à-dire
+ce que sont les départs de chaque niveau :
 
-| Réglage | Valeur | Effet |
+| Réglage (`scenario.json`) | Valeur | Effet |
 |---|---|---|
 | `firstDistanceMeters` | 1 500–3 000 m | départs du niveau 0 : finale courte, sur l'axe et le plan, cap aligné |
 | `levels` | 6 | niveaux d'approche ; le dernier est l'enveloppe complète (`initial`) |
-| `promotionSuccessRate` | 0,92 | taux d'arrêts sur la fenêtre qui fait passer au niveau suivant, aligné sur le seuil du BEST ; soit au moins 28 arrêts sur 30 épisodes en vol |
-| `windowEpisodes` | 30 | épisodes en vol par décision |
 | `rolloutStartShare` | 0,15 | part des départs déjà posés, pour apprendre le freinage |
-| `stages` | 7 étapes | niveaux suivants, un par étape (offset, high-far, downwind, holding, swell, moving-deck, runway-heading-offset) ; la dernière est la frontière du curriculum |
+| `stages` | 7 étapes | niveaux suivants, un par étape (offset, high-far, downwind, holding, swell, moving-deck, runway-heading-offset) ; la dernière est la tâche complète |
+
+`curriculum.json` a un stage par niveau (13 stages, de charge utile `{"level": n}`) et
+dit quand passer au suivant :
+
+| Réglage (`curriculum.json`, `promotion`) | Valeur | Effet |
+|---|---|---|
+| `metric` | `airborne_stopped` | arrêt d'un épisode parti en vol ; un départ au roulage ne compte pas |
+| `threshold` | 0,92 | taux d'arrêts sur la fenêtre qui fait passer au stage suivant, aligné sur le seuil du BEST ; soit au moins 28 arrêts sur 30 épisodes en vol |
+| `window` | 30 | épisodes en vol par décision |
+| `auto_advance` | `false` au dernier stage | la tâche complète n'est jamais quittée |
 
 Les étapes (`stages`) prolongent l'échelle après les niveaux d'approche :
 
@@ -205,19 +215,20 @@ Les étapes (`stages`) prolongent l'échelle après les niveaux d'approche :
 | `moving-deck` | `approach` | 7–9 km, pont avançant à 6 m/s avec houle | aucune | 50 % |
 | `runway-heading-offset` | `approach` | 3–7 km, sur l'axe et le plan, route initiale décalée de 0 à 10° à gauche ou à droite | aucune, guidage piste inchangé | 0 % |
 
-La difficulté reste un scalaire dans [0, 1] partout (session, BEST, CI) : ses
+La difficulté reste un scalaire dans [0, 1] partout (environnement, BEST, CI) : ses
 `levels − 1` premiers pas interpolent l'approche, chaque pas suivant est une étape
-(`ResolveCurriculum`). Les départs en vol démarrent sur le trim JSBSim de leur
+(`ResolveStartScale`). Les départs en vol démarrent sur le trim JSBSim de leur
 vitesse, pente et train, et non plus sur le point neutre de la descente à 3°.
 
 Entre les niveaux d'approche, la plage de distance est interpolée et les écarts de gisement,
 de cap et de hauteur sont mis à l'échelle de la difficulté. Chaque départ en vol
 tire sa difficulté entre 0 et le niveau courant, avec une densité croissante
 vers ce niveau : la frontière est la plus pratiquée, et les cas faciles restent
-révisés. Le niveau est enregistré avec `latest` (`latest/curriculum_level.txt`)
-et restauré à la reprise.
-Le nouveau seuil s'applique aux promotions futures : il ne rétrograde pas un niveau
-déjà sauvegardé. Le taux d'entraînement et celui de validation sont mesurés sur
+révisés. Le stage et sa fenêtre sont publiés avec chaque checkpoint
+(`checkpoints/generation.json`) et restaurés à la reprise ; le LATEST versionné du T-6
+est publié au dernier stage. Un `curriculum.json` modifié en cours de run est refusé à
+la reprise : un nouveau seuil demande un run neuf (`--fresh`) ou une génération
+republiée. Le taux d'entraînement et celui de validation sont mesurés sur
 des épisodes distincts ; atteindre un niveau ne garantit donc pas un BEST.
 
 Les validations suivent le même mélange que l'entraînement au niveau courant.
@@ -226,18 +237,19 @@ Une campagne de `evaluation.episodes` épisodes commence par la part
 restant), puis enchaîne des approches à difficultés régulièrement réparties
 jusqu'au niveau courant : finales courtes et alignées, puis départs plus
 lointains, déportés et très déportés. Chaque épisode a sa graine
-`evaluation.seed + i`. La difficulté est enregistrée dans le manifeste du BEST
-(protocole d'évaluation 3) : une campagne plus difficile l'emporte toujours, et
-à difficulté égale le taux d'arrêt puis la distance d'arrêt départagent. Seule
-une campagne sur la tâche complète (difficulté 1) peut réussir le
-`[FLIGHT_GATE]` : un niveau facile ne peut pas valider la CI. L'inférence
-(`--evaluate`) joue le même mélange à difficulté 1.
+`evaluation.seed + i`. Le stage et la difficulté sont enregistrés dans le manifeste du
+BEST : une campagne d'un stage plus avancé l'emporte toujours, et à stage égal le taux
+d'arrêt puis la distance d'arrêt départagent. Seule une campagne sur la tâche complète
+(difficulté 1) atteint le but de la suite `validation` : un niveau facile ne peut pas
+valider la CI. L'inférence (`ppokit-run play`) joue le même mélange à difficulté 1.
 
 ## Entraînement et reprise
 
-Les validations indépendantes utilisent la graine d'évaluation. Le checkpoint `latest/flight_policy.txt` (en-tête
-`PPO_FLIGHT_POLICY_V3`) contient l'acteur, le critique, Adam et le RNG ; le BEST
-validé est conservé séparément.
+Les validations indépendantes utilisent la graine d'évaluation. Le checkpoint
+`checkpoints/latest/training.ppokit` contient l'acteur, le critique, Adam et le RNG ;
+`checkpoints/generation.json` et `checkpoints/environment_state/` portent l'état de
+l'environnement et la progression du curriculum du même update. Le BEST validé est
+conservé séparément (`checkpoints/best/`).
 
 Un checkpoint peut redémarrer l'entraînement si seuls les poids des récompenses
 ou les plages de départ changent (le trim excepté) ; tout autre changement de la signature exige

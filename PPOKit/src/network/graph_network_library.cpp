@@ -93,7 +93,7 @@ ProjectNetworks ReadProject(std::filesystem::path const& folder, std::uint64_t e
     project.graphs = ppokit::schema::LoadBlockGraph(files.Network(), project.task);
     if (std::filesystem::exists(files.Training()))
     {
-        ppokit::schema::TrainingPlan const plan = ppokit::schema::LoadTrainingPlan(files.Training(), project.task);
+        ppokit::schema::TrainingPlan const plan = ppokit::schema::LoadTrainingPlan(files.Training());
         project.settings = plan.ppo.Settings();
         project.rolloutSteps = plan.ppo.RolloutSteps();
         project.environments = plan.ppo.Environments();

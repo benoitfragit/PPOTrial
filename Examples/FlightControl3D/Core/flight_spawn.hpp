@@ -4,15 +4,15 @@
  *
  * Role in the chain: first step of every episode, before JSBSim is reset. The samplers
  * draw from a std::mt19937 owned by the environment; the number and order of the draws are
- * part of the reproducibility contract (seeded validation episodes, golden trace).
+ * part of the reproducibility contract (seeded validation episodes).
  *
  * Difficulty d in [0, 1] interpolates the airborne envelope: the start distance range moves
- * linearly from curriculum.firstDistanceMeters (d = 0) to initial.distanceMeters (d = 1),
+ * linearly from startScale.firstDistanceMeters (d = 0) to initial.distanceMeters (d = 1),
  * while the bearing, heading and height offsets are scaled by d. The side of the extended
  * centreline is chosen by the caller.
  *
  * Not here: the training difficulty draw (sqrt density, FlightEnvironment::Reset) and the
- * curriculum promotion (Training/flight_curriculum.cpp).
+ * promotion from a level to the next (the project's curriculum.json, run by ppokit-run).
  *
  * Read next: flight_spawn.cpp, Simulator/flight_environment.cpp.
  */
@@ -46,7 +46,7 @@ inline constexpr double FullTaskDifficulty = 1.0;
 /**
  * @brief Start of one episode of a stratified evaluation campaign.
  *
- * The campaign mirrors the training mix at a given curriculum difficulty: the
+ * The campaign mirrors the training mix at a given start difficulty: the
  * rolling share of the episodes (rounded, at least one airborne episode left)
  * starts on the runway, then the airborne episodes use evenly spaced
  * difficulties up to the maximum, from a short aligned final to the most
@@ -73,7 +73,7 @@ Runway SampleRunway(Config const& config, std::mt19937& rng);
 /**
  * @brief Samples an airborne start around the glide plane.
  *
- * Difficulty 0 is a short, aligned final in the first curriculum distance
+ * Difficulty 0 is a short, aligned final in the first distance
  * range; difficulty 1 is the full configured cone. In between, the distance
  * range is interpolated and the bearing, heading and height offsets are scaled.
  * @param config Validated configuration.
@@ -86,8 +86,8 @@ Runway SampleRunway(Config const& config, std::mt19937& rng);
 AircraftState SampleApproachStart(Config const& config, Runway const& runway, ApproachSide side,
     double difficulty, std::mt19937& rng);
 
-/** @brief Position of a difficulty on the curriculum scale: an approach level or a stage. */
-struct CurriculumPosition final
+/** @brief Position of a difficulty on the start scale: an approach level or a stage. */
+struct StartScalePosition final
 {
     /** @brief True for a stage start, false for an approach start. */
     bool staged{};
@@ -98,18 +98,18 @@ struct CurriculumPosition final
 };
 
 /**
- * @brief Maps a curriculum difficulty to an approach difficulty or a stage.
+ * @brief Maps a difficulty of the start scale to an approach difficulty or a stage.
  *
- * The scale has CurriculumLevels() - 1 unit steps: the first levels - 1 steps interpolate
+ * The scale has StartLevels() - 1 unit steps: the first levels - 1 steps interpolate
  * the approach difficulty from 0 to 1, then each further step (k, k + 1] is stage k.
  * Difficulty 1 is therefore the last stage, or the full approach without stages.
- * @param settings Curriculum settings.
- * @param difficulty Curriculum difficulty in [0, 1].
+ * @param settings Start scale of the scenario.
+ * @param difficulty Difficulty on the scale, in [0, 1].
  * @return Approach difficulty or stage index.
  */
-CurriculumPosition ResolveCurriculum(CurriculumSettings const& settings, double difficulty) noexcept;
+StartScalePosition ResolveStartScale(StartScaleSettings const& settings, double difficulty) noexcept;
 
-/** @brief Airborne start of a curriculum stage: the aircraft and the route of gates to fly first. */
+/** @brief Airborne start of a stage of the start scale: the aircraft and the route of gates to fly first. */
 struct StageStart final
 {
     AircraftState aircraft{};
@@ -117,7 +117,7 @@ struct StageStart final
 };
 
 /**
- * @brief Samples the airborne start of a curriculum stage.
+ * @brief Samples the airborne start of a stage of the start scale.
  *
  * - approach: direct approach from the stage envelope (distance, bearing signed by the side,
  *   heading offset, height above the glide plane), no route;

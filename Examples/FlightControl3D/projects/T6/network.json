@@ -205,7 +205,7 @@
         "from": "reward"
       },
       "watch": {
-        "type": "component:flight_watch@2",
+        "type": "component:flight_watch@3",
         "config": {
           "port": 47000,
           "rate": 30

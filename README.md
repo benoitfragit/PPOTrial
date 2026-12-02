@@ -53,25 +53,35 @@ Examples/
 │   ├── projects/BluePatrol scenario.json, blue_patrol_training.json, checkpoints/
 │   └── curricula/          BluePatrolCurriculumV3.json
 └── FlightControl3D/
-    └── projects/T6, PC7    scenario.json, checkpoints/ (T6 : task, network, training, eval/)
+    └── projects/T6, PC7    scenario.json, curriculum.json, checkpoints/ (T6 : task, network, training, eval/)
 ~~~
 
 Le T-6 (`Examples/FlightControl3D/projects/T6`) s'entraîne avec `ppokit-run` : la
 simulation est la DLL `flight_environment` (scénario `scenario.json`), le réseau la
 DLL `ppokit_graph_network` (`network.json`, `training.json`), et le Visualiseur
 `flight_visualiser` envoie le vol à `ppokit-viewer`. Le checkpoint
-`checkpoints/latest/training.ppokit` reprend l'update 870 au niveau de curriculum 12 du
-run CI 53 : un entraînement en repart et l'écrase. `checkpoints/best/` garde le BEST
-(politique et checkpoint d'entraînement du même update), qu'une meilleure évaluation
-remplace. Les poids, les deux moments d'Adam et l'état aléatoire du learner
-proviennent de l'archive FlightControlHeadless. À difficulté maximale, les deux
-moteurs obtiennent 19 arrêts sur 20 avec les graines 4342–4361 et 20 sur 20 avec
-les graines 90001–90020. L'update 340 du niveau 11 reste une référence de test.
+`checkpoints/latest/training.ppokit` reprend l'update 870 du run CI 53, au dernier
+stage du curriculum (la tâche complète) : un entraînement en repart et l'écrase.
+`checkpoints/best/` garde le BEST (politique et checkpoint d'entraînement du même
+update), qu'une meilleure évaluation remplace. Les poids, les deux moments d'Adam et
+l'état aléatoire du learner proviennent de l'archive du run. À difficulté maximale,
+la politique obtient 19 arrêts sur 20 avec les graines 4342–4361 et 20 sur 20 avec
+les graines 90001–90020.
+
+Le curriculum d'un projet de vol est son `curriculum.json`, exécuté par `ppokit-run`
+comme celui de tout projet : 13 stages, un par niveau de l'échelle de départs du
+scénario (`training.startScale` de `scenario.json` : 6 niveaux d'approche, puis ses 7
+stages). Un stage est franchi quand, sur 30 épisodes commencés en vol, le taux d'arrêts
+atteint le seuil (92 % pour le T-6, 60 % pour le PC-7) ; le dernier stage n'est jamais
+quitté. Le LATEST versionné du T-6 est une génération publiée
+(`checkpoints/generation.json`, `checkpoints/environment_state/`,
+`checkpoints/curriculum-status.json`) : c'est elle qui dit que l'entraînement reprend
+au dernier stage.
 [Run CI 53](https://github.com/benoitfragit/PPOTrial/actions/runs/45572775396) ·
 [Comparaisons par tenseur et par épisode](docs/audits/ppokit-integration/README.md)
 
-La suite `eval/validation.json` reprend la validation de
-FlightControlHeadless : 20 épisodes indépendants toutes les 10 updates, 92 % d'arrêts
+La suite `eval/validation.json` est la validation du projet : 20 épisodes
+indépendants toutes les 10 updates, 92 % d'arrêts
 sur la piste, BEST classé par difficulté, taux d'arrêt puis distance d'arrêt
 (`checkpoints/best/`), entraînement fini quand une validation passe sur la tâche
 complète. `Lancer_FlightControl3D_Curriculum_Release.bat` ouvre le projet dans le
@@ -88,7 +98,7 @@ Le projet utilise les mêmes DLL et la même architecture de réseau que le T-6.
 Le premier entraînement du projet livré part de zéro. Son BEST historique,
 l'update 610, provient du [run PC-7](https://github.com/benoitfragit/PPOTrial/actions/runs/45460292649).
 Le lanceur `Lancer_FlightControl3D_PC7_Curriculum_Release.bat` ouvre le projet dans le Studio.
-Chaque avion a son propre modèle. `FlightControlHeadless --trim --config FICHIER` donne le point
+Chaque avion a son propre modèle. `flight_trim --config FICHIER` donne le point
 neutre des actions d'un avion (`initial.elevatorTrim` et `initial.throttle`) : trim
 JSBSim quand il fonctionne, sinon trim par vol simulé (cas du turbopropulseur du PC-7).
 

@@ -1,15 +1,13 @@
 /**
  * @file PPOKit/src/runtime/curriculum.cpp
- * @brief Promotion windows and persistence of the curriculum stage.
+ * @brief The curriculum engine: promotion, rehearsal, persistence, and the curriculum file formats.
  */
 #include "ppokit/runtime/curriculum.hpp"
 
-#include "ppokit/artifacts/atomic_file.hpp"
-
+#include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <iomanip>
-#include <iterator>
-#include <cmath>
 #include <limits>
 #include <nlohmann/json.hpp>
 #include <sstream>
@@ -435,105 +433,6 @@ OrchestrationPlan LoadOrchestrationPlan(std::filesystem::path const& path)
         throw std::invalid_argument("PPOKit curriculum: unsupported configuration '" + path.string() + "'");
     ValidatePlan(plan);
     return plan;
-}
-
-Curriculum::Curriculum(schema::CurriculumPlan plan)
-    : plan_(std::move(plan)), progress_([this]() {
-          OrchestrationPlan runtime;
-          runtime.id = "training.json";
-          for (schema::CurriculumStage const& stage : plan_.stages)
-          {
-              OrchestrationStage item;
-              item.name = stage.name;
-              item.promotion.source = PromotionSource::Episode;
-              item.promotion.window = stage.window;
-              item.promotion.threshold = stage.promotionRate;
-              runtime.stages.push_back(std::move(item));
-          }
-          return runtime;
-      }())
-{
-}
-
-bool Curriculum::Record(ScenarioDraw const& draw, bool success)
-{
-    // Rehearsals and episodes drawn before a promotion say nothing about the current stage.
-    if (draw.rehearsal || draw.stage != progress_.Stage() || AtFinalStage())
-    {
-        return false;
-    }
-    return progress_.RecordEpisode(true, success).changed;
-}
-
-void Curriculum::Restore(std::size_t stage) noexcept
-{
-    progress_.Restore(std::min(stage, plan_.stages.size() - 1), 0, 0);
-}
-
-void Curriculum::Restore(std::size_t stage, std::size_t episodes, std::size_t successes)
-{
-    progress_.Restore(std::min(stage, plan_.stages.size() - 1), episodes, successes);
-    if (AtFinalStage() && episodes != 0)
-    {
-        throw std::invalid_argument("PPOKit curriculum: the final stage cannot have a promotion window");
-    }
-}
-
-std::optional<std::size_t> Curriculum::StageIndex(std::string const& name) const
-{
-    return progress_.StageIndex(name);
-}
-
-void SaveCurriculumStage(std::filesystem::path const& path, Curriculum const& curriculum)
-{
-    Json const state{{"schema", "ppokit.curriculum-state/1"}, {"stage", curriculum.StageName()},
-        {"episodes", curriculum.WindowEpisodes()}, {"successes", curriculum.WindowSuccesses()}};
-    artifacts::WriteFileAtomically(path, [&state](std::ostream& stream) { stream << state.dump(2) << '\n'; },
-        artifacts::AtomicWriteOptions{}, "PPOKit curriculum state");
-}
-
-bool LoadCurriculumStage(std::filesystem::path const& path, Curriculum& curriculum)
-{
-    std::ifstream stream(path);
-    if (!stream)
-    {
-        return false;
-    }
-    std::string const text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
-    std::string name;
-    std::size_t episodes = 0;
-    std::size_t successes = 0;
-    Json const state = Json::parse(text, nullptr, false);
-    if (state.is_object())
-    {
-        if (state.value("schema", std::string()) != "ppokit.curriculum-state/1"
-            || !state.contains("stage") || !state.at("stage").is_string()
-            || !state.contains("episodes") || !state.at("episodes").is_number_unsigned()
-            || !state.contains("successes") || !state.at("successes").is_number_unsigned())
-        {
-            throw std::runtime_error("PPOKit curriculum: invalid state in '" + path.string() + "'");
-        }
-        name = state.at("stage").get<std::string>();
-        episodes = state.at("episodes").get<std::size_t>();
-        successes = state.at("successes").get<std::size_t>();
-    }
-    else
-    {
-        std::istringstream legacy(text);
-        std::string extra;
-        if (!(legacy >> name) || (legacy >> extra))
-        {
-            throw std::runtime_error("PPOKit curriculum: '" + path.string()
-                + "' must hold a curriculum state or exactly one legacy stage name");
-        }
-    }
-    auto const index = curriculum.StageIndex(name);
-    if (!index)
-    {
-        throw std::runtime_error("PPOKit curriculum: saved stage '" + name + "' is not in train.json");
-    }
-    curriculum.Restore(*index, episodes, successes);
-    return true;
 }
 
 } // namespace ppokit::runtime
