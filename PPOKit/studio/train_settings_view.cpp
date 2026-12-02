@@ -172,6 +172,24 @@ void TrainSettingsView::Draw()
         ImGui::EndDisabled();
     }
     EndViewColumn();
+    if (scrollToFocused_ && focusedRowY_)
+    {
+        // The column does not scroll: the window that holds it does.
+        ImGui::SetScrollFromPosY(*focusedRowY_ - ImGui::GetWindowPos().y, 0.3F);
+        scrollToFocused_ = false;
+        focusedRowY_.reset();
+    }
+}
+
+void TrainSettingsView::Focus(core::PpoParameter parameter)
+{
+    focused_ = parameter;
+    scrollToFocused_ = true;
+    focusedRowY_.reset();
+    if (FindMain(parameter) == nullptr)
+    {
+        advancedShown_ = true;
+    }
 }
 
 std::string TrainSettingsView::HeaderNote() const
@@ -372,7 +390,13 @@ void TrainSettingsView::DrawRow(PpoParameter parameter)
     {
         title = main->label;
     }
-    BeginSettingRow(title, warned_[static_cast<std::size_t>(parameter)]);
+    // A setting a link of Run asked to show is marked like one a warning is about.
+    bool const focused = focused_ == parameter;
+    BeginSettingRow(title, warned_[static_cast<std::size_t>(parameter)] || focused);
+    if (focused && scrollToFocused_)
+    {
+        focusedRowY_ = ImGui::GetItemRectMin().y;
+    }
     if (help != nullptr)
     {
         HelpTooltip(*help, Footer(spec, GestureHint(parameter)));
@@ -400,6 +424,10 @@ void TrainSettingsView::DrawRow(PpoParameter parameter)
     if (DrawValue(parameter, value))
     {
         document_.Set(parameter, value, ImGui::IsItemActive() && !ImGui::IsItemActivated());
+        if (focused)
+        {
+            focused_.reset(); // changed: the mark has done its work
+        }
     }
     if (main != nullptr && main->unit != nullptr)
     {

@@ -46,6 +46,26 @@ std::vector<Series> RewardSeries(runtime::RunLog const& log, RewardView view);
  */
 Series ReturnSeries(runtime::RunLog const& log);
 
+/** @brief What one reward channel brings to the return of an episode. */
+struct ChannelShare final
+{
+    /** @brief Label of the channel, as the journal header gives it. */
+    std::string label;
+    /** @brief Mean weighted reward per completed episode from this channel. */
+    double reward = 0.0;
+    /** @brief Its part of the sum of the absolute rewards of the channels, from 0 to 1. */
+    double share = 0.0;
+};
+
+/**
+ * @brief Where the return comes from: the reward of each channel per episode, and its share.
+ * @details Read from the latest update that completed an episode. The shares compare
+ * absolute values, so that a penalty weighs as much as a bonus of the same size.
+ * @param log A run journal.
+ * @return One entry per channel, in header order; empty while no update completed an episode.
+ */
+std::vector<ChannelShare> ReturnBreakdown(runtime::RunLog const& log);
+
 /** @brief Names of the PPO statistics found in the journal, in first-seen order. */
 std::vector<std::string> MetricNames(runtime::RunLog const& log);
 

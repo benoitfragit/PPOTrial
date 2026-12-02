@@ -1054,25 +1054,14 @@ void ProjectWindow::DrawMessages()
     }
 }
 
-void ProjectWindow::DrawViewerControls()
-{
-    ImGui::BeginDisabled(viewerStopAt_.has_value());
-    if (ImGui::Button(viewer_.Running() ? "Close viewer" : "Open viewer"))
-    {
-        if (viewer_.Running()) RequestViewerStop();
-        else OpenViewer();
-    }
-    ImGui::EndDisabled();
-    ItemTooltip(viewer_.Running() ? "Close the viewer process." : "Open ppokit-viewer on the run's world.");
-    DrawWatchedEnvironment();
-}
-
 void ProjectWindow::DrawWatchedEnvironment()
 {
     if (!ChoosesWatchedEnvironment())
     {
         return;
     }
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(MutedText, "The viewer shows");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * WatchedEnvironmentWidthInEms);
     std::string const current = "Env " + std::to_string(watchedEnvironment_);
@@ -1620,7 +1609,7 @@ void ProjectWindow::DrawTaskRewards()
     if (ImGui::TextLink("Run"))
     {
         section_ = Section::Run;
-        dashboard_->SelectTab(TrainingDashboardView::Tab::Weights);
+        dashboard_->SelectTab(TrainingDashboardView::Tab::Rewards);
     }
     ItemTooltip("Opens the reward weights of the run.");
 }
@@ -1812,32 +1801,120 @@ bool ProjectWindow::ChangeActionKind(std::string const& group, editor::ActionKin
     return true;
 }
 
+std::string ProjectWindow::RunSubtitle() const
+{
+    std::string subtitle = dashboard_->Subtitle();
+    if (subtitle.empty())
+    {
+        return subtitle;
+    }
+    if (project_.RunsCommonCurriculum())
+    {
+        if (auto const progress = editor::ReadCurriculumProgress(scenario_.CurriculumStatus()))
+        {
+            subtitle += " \xC2\xB7 " + progress->summary;
+        }
+    }
+    return subtitle + ".";
+}
+
 void ProjectWindow::DrawRun()
 {
-    Heading("Run", "The curves and the health of the training, live.");
-    DrawViewerControls();
-    if (!running_ && std::filesystem::path(schema::CommandExecutable(project_, schema::ProjectCommand::Train)).stem() == "ppokit-run")
+    if (BeginViewColumn("run"))
     {
-        if (!control_ && ImGui::Button("Connect a command-line run"))
+        std::string const subtitle = RunSubtitle();
+        bool const viewerOpen = viewer_.Running();
+        std::optional<std::size_t> const action = ViewHeader("Run",
+            subtitle.empty() ? "The curves and the health of the training, live." : subtitle.c_str(),
+            {{viewerOpen ? "Close viewer" : "Open viewer",
+                viewerOpen ? "Close the viewer process." : "Open ppokit-viewer on the run's world.",
+                !viewerStopAt_.has_value()}});
+        if (action)
+        {
+            if (viewerOpen) RequestViewerStop();
+            else OpenViewer();
+        }
+        DrawWatchedEnvironment();
+        DrawCommandLineRun();
+        dashboard_->Draw();
+        if (std::optional<std::string> const setting = dashboard_->TakeSettingRequest())
+        {
+            OpenTrainingSetting(*setting);
+        }
+        DrawLastConsoleLine();
+    }
+    EndViewColumn();
+}
+
+void ProjectWindow::DrawCommandLineRun()
+{
+    bool const native = std::filesystem::path(schema::CommandExecutable(project_, schema::ProjectCommand::Train)).stem()
+        == "ppokit-run";
+    if (running_ || !native)
+    {
+        return;
+    }
+    if (!control_)
+    {
+        if (ImGui::TextLink("Connect a command-line run"))
         {
             try { control_ = std::make_unique<ipc::Supervisor>(); dashboard_->SetSupervisor(control_.get()); }
             catch (std::exception const& error) { Report(error.what(), true); }
         }
-        if (control_)
+        ItemTooltip("Follow and steer a ppokit-run started from a terminal: it gives a private argument to add "
+                    "to its command line.");
+        return;
+    }
+    if (ImGui::Button("Copy --control argument"))
+        ImGui::SetClipboardText(("--control " + control_->Endpoint()).c_str());
+    ItemTooltip("Append this private argument when starting ppokit-run from a terminal.");
+    ImGui::SameLine();
+    if (ImGui::Button("Disconnect")) { dashboard_->SetSupervisor(nullptr); control_.reset(); }
+    if (control_ && control_->Connected())
+    {
+        ImGui::SameLine();
+        if (ImGui::Button("Stop attached run")) control_->Request(ipc::Command::Stop);
+    }
+}
+
+void ProjectWindow::OpenTrainingSetting(std::string const& setting)
+{
+    section_ = Section::Training;
+    if (!training_)
+    {
+        return; // Settings the Studio does not edit: the Training page says where they are.
+    }
+    for (std::size_t index = 0; index < core::PpoParameterCount; ++index)
+    {
+        core::PpoParameter const parameter = static_cast<core::PpoParameter>(index);
+        if (setting == core::SpecOf(parameter).name)
         {
-            if (ImGui::Button("Copy --control argument"))
-                ImGui::SetClipboardText(("--control " + control_->Endpoint()).c_str());
-            ItemTooltip("Append this private argument when starting ppokit-run from a terminal.");
-            ImGui::SameLine();
-            if (ImGui::Button("Disconnect")) { dashboard_->SetSupervisor(nullptr); control_.reset(); }
-            if (control_ && control_->Connected())
-            {
-                ImGui::SameLine();
-                if (ImGui::Button("Stop attached run")) control_->Request(ipc::Command::Stop);
-            }
+            training_->Focus(parameter);
         }
     }
-    dashboard_->Draw();
+}
+
+void ProjectWindow::DrawLastConsoleLine()
+{
+    if (console_.empty())
+    {
+        return;
+    }
+    ImGui::Spacing();
+    ImGui::Separator();
+    float const link = ImGui::CalcTextSize("Open console").x + ImGui::GetStyle().ItemSpacing.x;
+    float const available = ImGui::GetContentRegionAvail().x - link;
+    // A long line is cut, with room for the count of what is left out: the console has it whole.
+    PushMonoFont();
+    std::size_t const capacity = static_cast<std::size_t>(std::max(available / ImGui::CalcTextSize("0").x, 32.F));
+    PopMonoFont();
+    std::string const shown = editor::ShortenText(console_.back(), capacity - 24);
+    MonoText(shown.c_str(), FaintText);
+    ImGui::SameLine(ImGui::GetCursorPosX() + available + ImGui::GetStyle().ItemSpacing.x);
+    if (ImGui::TextLink("Open console"))
+    {
+        section_ = Section::Console;
+    }
 }
 
 void ProjectWindow::DrawConsole()

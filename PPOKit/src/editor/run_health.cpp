@@ -5,6 +5,7 @@
 #include "ppokit/editor/run_health.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <optional>
@@ -107,13 +108,19 @@ bool RejectNonFinite(HealthCard& card, double value)
     return true;
 }
 
+/** @brief Returns per update, for the updates that ended episodes. */
+std::vector<double> Returns(runtime::RunLog const& log)
+{
+    return Collect(log, [](runtime::UpdateRecord const& update) {
+        return update.rewards.episodes > 0 ? std::optional<double>(update.rewards.episodeReturnMean) : std::nullopt;
+    });
+}
+
 HealthCard ReturnCard(runtime::RunLog const& log)
 {
     HealthCard card;
     card.title = "Episode return";
-    std::vector<double> const returns = Collect(log, [](runtime::UpdateRecord const& update) {
-        return update.rewards.episodes > 0 ? std::optional<double>(update.rewards.episodeReturnMean) : std::nullopt;
-    });
+    std::vector<double> const returns = Returns(log);
     std::optional<double> const recent = WindowMean(returns, 0, HealthWindow);
     bool const recentEpisodes = std::any_of(
         log.updates.end() - static_cast<std::ptrdiff_t>(std::min(log.updates.size(), HealthWindow)),
@@ -301,6 +308,234 @@ std::optional<HealthCard> SkipCard(runtime::RunLog const& log)
     return card;
 }
 
+char const* TrendWords(Trend trend) noexcept
+{
+    switch (trend)
+    {
+    case Trend::Up:
+        return "rising over the last 10 updates";
+    case Trend::Flat:
+        return "steady over the last 10 updates";
+    case Trend::Down:
+        return "falling over the last 10 updates";
+    case Trend::Unknown:
+        break;
+    }
+    return "too early for a trend";
+}
+
+/** @brief A question whose statistic is not finite: training has diverged, whatever the question. */
+void SayDiverged(LearningQuestion& question)
+{
+    question.health = Health::Problem;
+    question.verdict = "Diverged: restart from the last good checkpoint with a lower learning rate.";
+    question.setting = "actor_learning_rate";
+}
+
+std::optional<LearningQuestion> PaceQuestion(runtime::RunLog const& log)
+{
+    std::string klName = "approx_kl";
+    std::vector<double> klValues = Metric(log, klName);
+    if (klValues.empty())
+    {
+        klName = "max_approx_kl";
+        klValues = Metric(log, klName);
+    }
+    std::optional<double> const kl = WindowMean(klValues, 0, HealthWindow);
+    std::optional<double> const clip = WindowMean(Metric(log, "clip_fraction"), 0, HealthWindow);
+    if (!kl && !clip)
+    {
+        return std::nullopt;
+    }
+    LearningQuestion question;
+    question.question = "Is the policy changing at a safe pace?";
+    question.technical = kl && clip ? "approximate KL, clip fraction" : kl ? "approximate KL" : "clip fraction";
+    double const target = Value(log.header.settings, "target_kl").value_or(0.0);
+    double const limit = target > 0.0 ? target : DefaultKlLimit;
+    char const* const limitName = target > 0.0 ? "target " : "the usual limit ";
+    if (kl)
+    {
+        LearningFigure figure;
+        figure.metric = klName;
+        figure.text = Format(*kl) + " \xC2\xB7 " + (*kl <= limit ? "within " : "above ") + limitName + Format(limit);
+        figure.reference = limit;
+        figure.referenceLabel = target > 0.0 ? "target KL" : "usual limit";
+        question.figures.push_back(std::move(figure));
+    }
+    if (clip)
+    {
+        char text[48];
+        std::snprintf(text, sizeof text, "%.0f %% \xC2\xB7 %s 30 %%", 100.0 * *clip, *clip <= HighClipFraction ? "under" : "above");
+        LearningFigure figure;
+        figure.metric = "clip_fraction";
+        figure.text = text;
+        figure.reference = HighClipFraction;
+        figure.referenceLabel = "30 %";
+        question.figures.push_back(std::move(figure));
+    }
+    bool const finite = (!kl || std::isfinite(*kl)) && (!clip || std::isfinite(*clip));
+    if (!finite)
+    {
+        SayDiverged(question);
+    }
+    else if (kl && *kl > 2.0 * limit)
+    {
+        question.health = Health::Problem;
+        question.verdict = "Too large: lower the learning rate.";
+        question.setting = "actor_learning_rate";
+    }
+    else if (kl && *kl > limit)
+    {
+        question.health = Health::Watch;
+        question.verdict = "A little large: lower the learning rate if it lasts.";
+        question.setting = "actor_learning_rate";
+    }
+    else if (clip && *clip > HighClipFraction)
+    {
+        question.health = Health::Watch;
+        question.verdict = "Many samples are clipped: lower the learning rate.";
+        question.setting = "actor_learning_rate";
+    }
+    else
+    {
+        question.health = Health::Good;
+        question.verdict = !kl ? "Few samples are clipped." : target > 0.0 ? "Within target." : "Within the usual limit.";
+    }
+    return question;
+}
+
+std::optional<LearningQuestion> ExplorationQuestion(runtime::RunLog const& log)
+{
+    std::vector<double> const values = Metric(log, "entropy");
+    std::optional<double> const entropy = WindowMean(values, 0, HealthWindow);
+    if (!entropy)
+    {
+        return std::nullopt;
+    }
+    LearningQuestion question;
+    question.question = "Is it still exploring?";
+    question.technical = "entropy";
+    Trend const trend = TrendOf(values);
+    LearningFigure figure;
+    figure.metric = "entropy";
+    figure.text = Format(*entropy) + " \xC2\xB7 " + TrendWords(trend);
+    question.figures.push_back(std::move(figure));
+    if (!std::isfinite(*entropy))
+    {
+        SayDiverged(question);
+        return question;
+    }
+    switch (trend)
+    {
+    case Trend::Up:
+        question.health = Health::Good;
+        question.verdict = "Yes: it explores more than ten updates ago.";
+        break;
+    case Trend::Flat:
+        question.health = Health::Good;
+        question.verdict = "Yes: exploration is steady.";
+        break;
+    case Trend::Down:
+        // Less exploration is the normal course of a policy that improves, and a concern for one that does not.
+        if (TrendOf(Returns(log)) == Trend::Up)
+        {
+            question.health = Health::Good;
+            question.verdict = "Less, as the return rises: the policy is getting sure of itself.";
+        }
+        else
+        {
+            question.health = Health::Watch;
+            question.verdict = "Less and less, while the return does not rise: raise the exploration.";
+            question.setting = "entropy_coefficient";
+        }
+        break;
+    case Trend::Unknown:
+        question.health = Health::Unknown;
+        question.verdict = "Too early to say: a trend needs about 15 updates.";
+        break;
+    }
+    return question;
+}
+
+std::optional<LearningQuestion> CriticQuestion(runtime::RunLog const& log)
+{
+    std::optional<double> const explained = WindowMean(Metric(log, "explained_variance"), 0, HealthWindow);
+    std::vector<double> const losses = Metric(log, "value_loss");
+    std::optional<double> const loss = WindowMean(losses, 0, HealthWindow);
+    if (!explained && !loss)
+    {
+        return std::nullopt;
+    }
+    LearningQuestion question;
+    question.question = "Does the critic predict the return?";
+    question.technical = explained && loss ? "explained variance, value loss" : explained ? "explained variance" : "value loss";
+    if (explained)
+    {
+        LearningFigure figure;
+        figure.metric = "explained_variance";
+        char share[48];
+        std::snprintf(share, sizeof share, "explains %.0f %% of the return", 100.0 * *explained);
+        figure.text = Format(*explained) + " \xC2\xB7 " + (*explained < 0.0 ? "worse than a constant" : share);
+        figure.reference = 0.0;
+        figure.referenceLabel = "zero";
+        question.figures.push_back(std::move(figure));
+    }
+    if (loss)
+    {
+        LearningFigure figure;
+        figure.metric = "value_loss";
+        figure.text = Format(*loss) + " \xC2\xB7 " + TrendWords(TrendOf(losses));
+        question.figures.push_back(std::move(figure));
+    }
+    bool const finite = (!explained || std::isfinite(*explained)) && (!loss || std::isfinite(*loss));
+    if (!finite)
+    {
+        SayDiverged(question);
+    }
+    else if (!explained)
+    {
+        question.health = Health::Unknown;
+        question.verdict = "This run journals no explained variance: the value loss should fall.";
+    }
+    else if (*explained < 0.0)
+    {
+        question.health = Health::Problem;
+        question.verdict = "No, worse than a constant would: lower the critic learning rate.";
+        question.setting = "critic_learning_rate";
+    }
+    else if (*explained < LearningCritic)
+    {
+        question.health = Health::Watch;
+        question.verdict = "Not yet: normal early on, a concern if it stays.";
+    }
+    else
+    {
+        question.health = Health::Good;
+        question.verdict = "Yes.";
+    }
+    return question;
+}
+
+/** @brief "policy change, clipped samples": the titles of the cards with this verdict, in lower case. */
+std::string TitlesWith(std::vector<HealthCard> const& cards, Health health)
+{
+    std::string titles;
+    for (HealthCard const& card : cards)
+    {
+        if (card.health != health)
+        {
+            continue;
+        }
+        std::string title = card.title;
+        if (!title.empty())
+        {
+            title[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(title[0])));
+        }
+        titles += (titles.empty() ? "" : ", ") + title;
+    }
+    return titles;
+}
+
 } // namespace
 
 std::vector<HealthCard> RunHealth(runtime::RunLog const& log)
@@ -363,6 +598,56 @@ Health OverallHealth(std::vector<HealthCard> const& cards) noexcept
         }
     }
     return overall;
+}
+
+RunSummary SummariseRun(std::vector<HealthCard> const& cards)
+{
+    RunSummary summary;
+    if (cards.empty())
+    {
+        summary.headline = "Too early to say.";
+        summary.sentence = "The run has not finished an update yet.";
+        return summary;
+    }
+    Health const overall = OverallHealth(cards);
+    if (overall != Health::Good)
+    {
+        // The first card of the worst verdict says what to look at first.
+        auto const worst = std::find_if(cards.begin(), cards.end(),
+            [overall](HealthCard const& card) { return card.health == overall; });
+        summary.health = overall;
+        summary.headline = std::string(overall == Health::Problem ? "Needs attention: " : "Worth a look: ")
+            + TitlesWith(cards, overall) + ".";
+        summary.sentence = worst->message;
+        return summary;
+    }
+    // The return is the first card: without its trend nothing says yet that the run learns.
+    HealthCard const& first = cards.front();
+    if (first.health == Health::Unknown)
+    {
+        summary.headline = "Too early to say.";
+        summary.sentence = first.message;
+        return summary;
+    }
+    summary.health = Health::Good;
+    summary.headline = "Going well.";
+    summary.sentence = first.trend == Trend::Up
+        ? "The return keeps rising and every check is green. Nothing to change."
+        : "The return is stable and every check is green: a plateau, or a curriculum stage being learned.";
+    return summary;
+}
+
+std::vector<LearningQuestion> LearningQuestions(runtime::RunLog const& log)
+{
+    std::vector<LearningQuestion> questions;
+    for (auto const& question : {PaceQuestion(log), ExplorationQuestion(log), CriticQuestion(log)})
+    {
+        if (question)
+        {
+            questions.push_back(*question);
+        }
+    }
+    return questions;
 }
 
 } // namespace ppokit::editor

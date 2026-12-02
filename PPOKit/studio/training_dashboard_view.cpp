@@ -1,11 +1,13 @@
 /**
  * @file PPOKit/studio/training_dashboard_view.cpp
- * @brief Drawing of the training dashboard (rewards, PPO statistics, settings).
+ * @brief Drawing of the run dashboard: its state, its summary line, and the tabs Rewards,
+ *        Learning, Probes and Settings.
  */
 #include "training_dashboard_view.hpp"
 
 #include "help_tooltip.hpp"
 #include "studio_theme.hpp"
+#include "view_layout.hpp"
 
 #include "ppokit/editor/ppo_help.hpp"
 #include "ppokit/editor/run_health.hpp"
@@ -15,6 +17,7 @@
 #include <implot.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cmath>
@@ -36,15 +39,12 @@ std::size_t EventCount(runtime::RunLog const& log) noexcept
 {
     return log.updates.size() + log.weightChanges.size() + log.probes.size();
 }
-constexpr float RewardPlotHeight = 320.F;
-constexpr float MetricPlotHeight = 170.F;
-constexpr ImVec4 PendingText{1.F, 0.78F, 0.3F, 1.F};
-constexpr ImVec4 AppliedText{0.45F, 0.85F, 0.45F, 1.F};
-constexpr ImVec4 RefusedText{1.F, 0.45F, 0.4F, 1.F};
+constexpr float RewardPlotHeight = 240.F;
+constexpr float MetricPlotHeight = 150.F;
 /** @brief A run with no new update for this long (and three update intervals) looks stopped. */
 constexpr double StoppedAfterSeconds = 120.0;
-/** @brief Height of the row of health cards, in text lines. */
-constexpr float HealthCardLines = 4.6F;
+/** @brief Width of the bar of a channel's share of the return, in font sizes. */
+constexpr float ShareBarInEms = 10.F;
 
 constexpr editor::RewardView RewardViews[] = {editor::RewardView::WeightedStepMean,
     editor::RewardView::EpisodeMean, editor::RewardView::Cumulative, editor::RewardView::StepMean};
@@ -55,36 +55,64 @@ bool IsKlMetric(std::string const& name)
     return name == "approx_kl" || name == "max_approx_kl" || name == "max_sampled_kl";
 }
 
-char const* TrendArrow(editor::Trend trend) noexcept
+/** @brief A setting of the journal header, or nothing. */
+std::optional<double> SettingOf(runtime::RunLog const& log, char const* wanted)
 {
-    switch (trend)
+    for (auto const& [name, value] : log.header.settings)
     {
-    case editor::Trend::Up:
-        return "rising";
-    case editor::Trend::Down:
-        return "falling";
-    case editor::Trend::Flat:
-        return "steady";
-    case editor::Trend::Unknown:
-        break;
+        if (name == wanted)
+        {
+            return value;
+        }
     }
-    return "";
+    return std::nullopt;
 }
 
-char const* HealthWord(editor::Health health) noexcept
+/** @brief A reward with its sign, as the breakdown shows it: "+12.1", "-0.4". */
+std::string SignedText(double value)
 {
-    switch (health)
+    char text[32];
+    std::snprintf(text, sizeof(text), "%+.3g", value);
+    return text;
+}
+
+/** @brief Name of a network of the probes as a choice: "actor" reads "Actor". */
+std::string Capitalised(std::string text)
+{
+    if (!text.empty())
     {
-    case editor::Health::Good:
-        return "looks healthy";
-    case editor::Health::Watch:
-        return "worth a look";
-    case editor::Health::Problem:
-        return "needs attention";
-    case editor::Health::Unknown:
-        break;
+        text[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(text[0])));
     }
-    return "too early to say";
+    return text;
+}
+
+/** @brief One curve in the accent color: a plot that holds a single series needs no legend. */
+void PlotAccent(editor::Series const& series)
+{
+    if (series.values.empty())
+    {
+        return;
+    }
+    ImPlot::SetNextLineStyle(PrimaryAccent);
+    ImPlot::PlotLine(series.label.c_str(), series.updates.data(), series.values.data(),
+        static_cast<int>(series.values.size()), ImPlotLineFlags_SkipNaN);
+}
+
+/**
+ * @brief A level a curve is compared with: an amber horizontal line, named on the axis.
+ * @param series The curve compared: the line spans its updates, so that the axis fits both.
+ */
+void PlotReference(editor::Series const* series, double level, char const* label)
+{
+    ImVec4 const color = HealthColor(editor::Health::Watch);
+    if (series != nullptr && !series->updates.empty())
+    {
+        double const updates[2] = {series->updates.front(), series->updates.back()};
+        double const levels[2] = {level, level};
+        ImPlot::SetNextLineStyle(color);
+        ImPlot::PlotLine(label, updates, levels, 2);
+    }
+    ImPlot::TagY(level, color, "%s", label);
 }
 
 void PlotSeries(editor::Series const& series)
@@ -207,11 +235,32 @@ void TrainingDashboardView::RebuildSeries()
         metricSeries_.push_back(editor::MetricSeries(*log_, name));
     }
     health_ = editor::RunHealth(*log_);
+    summary_ = editor::SummariseRun(health_);
+    questions_ = editor::LearningQuestions(*log_);
+    breakdown_ = editor::ReturnBreakdown(*log_);
     weightChanges_.clear();
     for (runtime::WeightChange const& change : log_->weightChanges)
     {
         weightChanges_.push_back(static_cast<double>(change.fromUpdate));
     }
+}
+
+std::string TrainingDashboardView::Subtitle() const
+{
+    if (!log_)
+    {
+        return {};
+    }
+    std::size_t const updates = log_->updates.size();
+    double const elapsed = updates == 0 ? 0.0 : log_->updates.back().elapsedSeconds;
+    return "Update " + std::to_string(updates) + " \xC2\xB7 trained " + editor::FormatDuration(elapsed);
+}
+
+std::optional<std::string> TrainingDashboardView::TakeSettingRequest()
+{
+    std::optional<std::string> request = std::move(settingRequest_);
+    settingRequest_.reset();
+    return request;
 }
 
 void TrainingDashboardView::Draw()
@@ -223,32 +272,28 @@ void TrainingDashboardView::Draw()
         Refresh();
         if (!supervisor_ && legacyControl_) weights_.Poll();
     }
-    DrawHeader();
+    DrawRunLine();
     if (!log_)
     {
         MutedWrapped("No training journal is available yet. Start a run with Train above if needed. "
                      "After its first update, results appear here automatically.");
         return;
     }
-    DrawHealth();
-    if (ImGui::BeginTabBar("dashboard"))
+    StatusLine(summary_.health, summary_.headline.c_str(), summary_.sentence.c_str());
+    ImGui::Spacing();
+    if (ImGui::BeginTabBar("dashboard", ImGuiTabBarFlags_DrawSelectedOverline))
     {
-        if (ImGui::BeginTabItem("Rewards", nullptr, TabFlags(Tab::Rewards)))
+        // The tab title says when edited weights are not sent yet.
+        int const rewardFlags = TabFlags(Tab::Rewards)
+            | (weights_.AnyEdited() ? ImGuiTabItemFlags_UnsavedDocument : ImGuiTabItemFlags_None);
+        if (ImGui::BeginTabItem("Rewards", nullptr, rewardFlags))
         {
             DrawRewards();
             ImGui::EndTabItem();
         }
-        // The tab title says when edited weights are not sent yet.
-        int const weightFlags = TabFlags(Tab::Weights)
-            | (weights_.AnyEdited() ? ImGuiTabItemFlags_UnsavedDocument : ImGuiTabItemFlags_None);
-        if (ImGui::BeginTabItem("Reward weights", nullptr, weightFlags))
+        if (ImGui::BeginTabItem("Learning", nullptr, TabFlags(Tab::Learning)))
         {
-            DrawWeights();
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("PPO", nullptr, TabFlags(Tab::Ppo)))
-        {
-            DrawMetrics();
+            DrawLearning();
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Probes", nullptr, TabFlags(Tab::Probes)))
@@ -271,15 +316,12 @@ int TrainingDashboardView::TabFlags(Tab tab) const noexcept
     return pendingTab_ == tab ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
 }
 
-void TrainingDashboardView::DrawHeader()
+void TrainingDashboardView::DrawRunLine()
 {
     if (log_)
     {
-        std::size_t const updates = log_->updates.size();
-        double const elapsed = updates == 0 ? 0.0 : log_->updates.back().elapsedSeconds;
-        ImGui::TextUnformatted(log_->header.task.c_str());
-        ImGui::SameLine();
-        ImGui::TextColored(MutedText, "update %zu  |  trained %s", updates, editor::FormatDuration(elapsed).c_str());
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(MutedText, "%s", log_->header.task.c_str());
         ImGui::SameLine();
         if (Live())
         {
@@ -287,27 +329,39 @@ void TrainingDashboardView::DrawHeader()
         }
         else
         {
-            DrawRunState(updates, elapsed);
+            std::size_t const updates = log_->updates.size();
+            DrawRunState(updates, updates == 0 ? 0.0 : log_->updates.back().elapsedSeconds);
         }
     }
     else
     {
-        ImGui::TextUnformatted(path_.filename().string().c_str());
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(MutedText, "%s", path_.filename().string().c_str());
     }
     ImGui::SameLine();
     ImGui::Checkbox("Follow", &follow_);
-    ImGui::SetItemTooltip("Re-read the journal while the run writes it");
+    ItemTooltip("Re-read the journal while the run writes it");
     ImGui::SameLine();
-    if (ImGui::SmallButton("Reload"))
+    ImGui::AlignTextToFramePadding();
+    if (ImGui::TextLink("Reload"))
     {
         fileSize_ = 0;
         Refresh();
     }
-    ImGui::SetItemTooltip("%s", path_.string().c_str());
+    ItemTooltip(path_.string().c_str());
     if (!error_.empty())
     {
-        ImGui::TextColored(ImVec4(1.F, 0.6F, 0.3F, 1.F), "%s", error_.c_str());
+        if (log_)
+        {
+            // The last good journal stays on screen.
+            StatusLine(editor::Health::Watch, "The journal cannot be read any further.", error_.c_str());
+        }
+        else
+        {
+            MutedWrapped(error_.c_str());
+        }
     }
+    DrawWindowRewards();
 }
 
 void TrainingDashboardView::DrawRunState(std::size_t updates, double elapsed)
@@ -316,52 +370,63 @@ void TrainingDashboardView::DrawRunState(std::size_t updates, double elapsed)
     double const age = std::chrono::duration<double>(std::filesystem::file_time_type::clock::now() - fileTime_).count();
     double const interval = updates == 0 ? 0.0 : elapsed / static_cast<double>(updates);
     bool const live = age < std::max(StoppedAfterSeconds, 3.0 * interval);
+    ImGui::AlignTextToFramePadding();
     if (live)
     {
-        ImGui::TextColored(HealthColor(editor::Health::Good), "|  training (last update %s ago)",
+        ImGui::TextColored(HealthColor(editor::Health::Good), "\xC2\xB7 training (last update %s ago)",
             editor::FormatDuration(age).c_str());
     }
     else
     {
-        ImGui::TextColored(MutedText, "|  stopped or paused (no update for %s)", editor::FormatDuration(age).c_str());
+        ImGui::TextColored(MutedText, "\xC2\xB7 stopped or paused (no update for %s)", editor::FormatDuration(age).c_str());
     }
 }
 
 void TrainingDashboardView::DrawLiveState()
 {
     std::optional<live::RunStatus> const& status = live_->Status();
+    ImGui::AlignTextToFramePadding();
     if (!status)
     {
-        ImGui::TextColored(MutedText, "|  live, waiting for the run's status");
+        ImGui::TextColored(MutedText, "\xC2\xB7 live, waiting for the run's status");
         return;
     }
     bool const running = status->state == live::RunState::Running;
     ImGui::TextColored(running ? HealthColor(editor::Health::Good) : HealthColor(editor::Health::Watch),
-        "|  live: %s, %llu steps, %llu episodes", live::RunStateName(status->state),
+        "\xC2\xB7 live: %s, %llu steps, %llu episodes", live::RunStateName(status->state),
         static_cast<unsigned long long>(status->steps), static_cast<unsigned long long>(status->episodes));
     bool const ended = status->state == live::RunState::Stopping || status->state == live::RunState::Finished;
     ImGui::SameLine();
     ImGui::BeginDisabled(ended);
     if (running)
     {
-        if (ImGui::SmallButton("Pause"))
+        if (ImGui::Button("Pause##live"))
         {
             live_->Pause();
         }
-        ImGui::SetItemTooltip("Hold the run between two steps; nothing is lost");
+        ItemTooltip("Hold the run between two steps; nothing is lost");
     }
-    else if (ImGui::SmallButton("Play"))
+    else if (ImGui::Button("Play##live"))
     {
         live_->Play();
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton("Stop"))
+    if (ImGui::Button("Stop##live"))
     {
         live_->Stop();
     }
-    ImGui::SetItemTooltip("Save the training, then end the run");
+    ItemTooltip("Save the training, then end the run");
     ImGui::EndDisabled();
-    if (status->windowSteps == 0 || !log_ || log_->header.channels.size() != status->windowRewards.size())
+}
+
+void TrainingDashboardView::DrawWindowRewards() const
+{
+    if (!Live() || !log_)
+    {
+        return;
+    }
+    std::optional<live::RunStatus> const& status = live_->Status();
+    if (!status || status->windowSteps == 0 || log_->header.channels.size() != status->windowRewards.size())
     {
         return;
     }
@@ -374,128 +439,198 @@ void TrainingDashboardView::DrawLiveState()
             status->windowRewards[channel] / static_cast<double>(status->windowSteps));
         window += value;
     }
-    ImGui::TextColored(MutedText, "%s", window.c_str());
+    MutedWrapped(window.c_str());
 }
 
-void TrainingDashboardView::DrawHealth()
+bool TrainingDashboardView::WeightsEditable() const
 {
-    if (health_.empty())
-    {
-        return;
-    }
-    float const height = ImGui::GetTextLineHeightWithSpacing() * HealthCardLines + 2.F * ImGui::GetStyle().WindowPadding.y;
-    if (!ImGui::BeginTable("health", static_cast<int>(health_.size()), ImGuiTableFlags_SizingStretchSame))
-    {
-        return;
-    }
-    for (editor::HealthCard const& card : health_)
-    {
-        ImGui::TableNextColumn();
-        ImGui::PushID(card.title.c_str());
-        ImVec4 const color = HealthColor(card.health);
-        ImGui::BeginChild("card", ImVec2(-1.F, height), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
-        // A colored bar on the left edge carries the verdict at a glance.
-        ImVec2 const corner = ImGui::GetWindowPos();
-        ImGui::GetWindowDrawList()->AddRectFilled(corner, ImVec2(corner.x + 4.F, corner.y + height),
-            ImGui::ColorConvertFloat4ToU32(color), 6.F, ImDrawFlags_RoundCornersLeft);
-        ImGui::TextColored(MutedText, "%s", card.title.c_str());
-        if (!card.metric.empty())
-        {
-            HelpMarker(card.metric);
-        }
-        ImGui::TextColored(color, "%s", card.value.c_str());
-        ImGui::SameLine();
-        ImGui::TextColored(MutedText, "%s", TrendArrow(card.trend));
-        ImGui::PushTextWrapPos(0.F);
-        ImGui::TextUnformatted(card.message.c_str());
-        ImGui::PopTextWrapPos();
-        ImGui::EndChild();
-        ImGui::SetItemTooltip("%s: %s", card.title.c_str(), HealthWord(card.health));
-        ImGui::PopID();
-    }
-    ImGui::EndTable();
+    return supervisor_ ? supervisor_->Connected() : (legacyControl_ && log_->header.acceptsWeightRequests);
 }
 
 void TrainingDashboardView::DrawRewards()
 {
-    for (editor::RewardView const view : RewardViews)
+    DrawReturn();
+    DrawBreakdown();
+    ImGui::Spacing();
+    if (!log_->weightChanges.empty())
     {
-        editor::HelpEntry const* const help = editor::FindHelp(editor::RewardViewName(view));
-        if (ImGui::RadioButton(help->title, view_ == view))
+        if (ImGui::TextLink(historyShown_ ? "Hide the weight history###weight-history" : "Weight history###weight-history"))
         {
-            SetRewardView(view);
+            historyShown_ = !historyShown_;
         }
-        HelpTooltip(*help);
+        ItemTooltip("The weight changes made during this run, update by update.");
         ImGui::SameLine();
     }
-    ImGui::NewLine();
-
-    // Channel toggles, with their label and weight.
-    for (std::size_t channel = 0; channel < log_->header.channels.size(); ++channel)
+    if (ImGui::TextLink(curvesShown_ ? "Hide the reward curves per channel###reward-curves"
+                                     : "Show the reward curves per channel###reward-curves"))
     {
-        runtime::RunChannel const& entry = log_->header.channels[channel];
-        bool visible = visible_[channel];
-        ImGui::PushID(static_cast<int>(channel));
-        if (ImGui::Checkbox(entry.label.c_str(), &visible))
-        {
-            visible_[channel] = visible;
-        }
-        ImGui::PopID();
-        ImGui::SetItemTooltip("Channel %s\nweight now: %g (at start: %g)", entry.name.c_str(), weights_.Current(channel),
-            entry.weight);
-        ImGui::SameLine();
+        curvesShown_ = !curvesShown_;
     }
-    ImGui::NewLine();
-
-    if (ImPlot::BeginPlot("##rewards", ImVec2(-1.F, RewardPlotHeight)))
+    ItemTooltip("One curve per reward channel: per step, per episode or cumulated.");
+    if (historyShown_)
     {
-        ImPlot::SetupAxes("update", editor::FindHelp(editor::RewardViewName(view_))->title,
-            ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-        ImPlot::SetupLegend(ImPlotLocation_NorthEast, ImPlotLegendFlags_Outside);
-        for (std::size_t channel = 0; channel < rewardSeries_.size(); ++channel)
-        {
-            if (visible_[channel])
-            {
-                PlotSeries(rewardSeries_[channel]);
-            }
-        }
-        if (view_ == editor::RewardView::EpisodeMean)
-        {
-            PlotSeries(returnSeries_);
-        }
+        DrawWeightHistory();
+    }
+    if (curvesShown_)
+    {
+        DrawRewardCurves();
+    }
+}
+
+void TrainingDashboardView::DrawReturn()
+{
+    TitleText("Return per episode");
+    // The first card of the run is the episode return: its value, then what its trend means.
+    if (!health_.empty())
+    {
+        editor::HealthCard const& card = health_.front();
+        ImGui::SameLine();
+        MonoText(card.value.c_str(), HealthColor(card.health));
+        ImGui::TextColored(MutedText, "%s", card.message.c_str());
+    }
+    if (ImPlot::BeginPlot("##return", ImVec2(-1.F, MetricPlotHeight), ImPlotFlags_NoLegend | ImPlotFlags_NoMenus))
+    {
+        ImPlot::SetupAxes("update", nullptr, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+        PlotAccent(returnSeries_);
         if (!weightChanges_.empty())
         {
+            ImPlot::SetNextLineStyle(FaintText);
             ImPlot::PlotInfLines("weights changed", weightChanges_.data(), static_cast<int>(weightChanges_.size()));
         }
         ImPlot::EndPlot();
     }
-    if (ImPlot::BeginPlot("Episode return##return", ImVec2(-1.F, MetricPlotHeight)))
+    if (!weightChanges_.empty())
     {
-        ImPlot::SetupAxes("update", "return", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-        PlotSeries(returnSeries_);
-        ImPlot::EndPlot();
+        ImGui::TextColored(FaintText, "Vertical lines: the reward weights changed.");
     }
 }
 
-void TrainingDashboardView::DrawWeights()
+void TrainingDashboardView::DrawBreakdown()
 {
-    ImGui::PushTextWrapPos(0.F);
-    if (supervisor_ || (legacyControl_ && log_->header.acceptsWeightRequests))
+    bool const editable = WeightsEditable();
+    SectionHeader("Where the return comes from",
+        editable ? "per episode \xC2\xB7 change a weight and it applies to the running training" : "per episode");
+    if (!editable && !(supervisor_ || (legacyControl_ && log_->header.acceptsWeightRequests)))
     {
-        ImGui::TextUnformatted("Change the weights while the run trains. The run applies them at its next update, "
-                               "saves them with its settings, and the change appears as a vertical line on the "
-                               "reward plots.");
+        MutedWrapped("This run does not take weight changes while it trains (it was started without a "
+                     "settings file it can update, or its trainer does not support it). The weights in "
+                     "force are shown below; change them in the run's settings and restart it.");
+    }
+    if (breakdown_.empty())
+    {
+        MutedWrapped("No episode has ended yet: the rewards per episode and their shares come with the first one.");
+    }
+    if (ImGui::BeginTable("breakdown", 4, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerH))
+    {
+        ImGui::TableSetupColumn("Channel", ImGuiTableColumnFlags_WidthStretch, 3.F);
+        ImGui::TableSetupColumn("Share", ImGuiTableColumnFlags_WidthStretch, 2.5F);
+        ImGui::TableSetupColumn("Reward", ImGuiTableColumnFlags_WidthStretch, 1.5F);
+        ImGui::TableSetupColumn("Weight", ImGuiTableColumnFlags_WidthStretch, 3.F);
+        ImGui::PushStyleColor(ImGuiCol_Text, MutedText);
+        ImGui::TableHeadersRow();
+        ImGui::PopStyleColor();
+        for (std::size_t channel = 0; channel < weights_.Channels(); ++channel)
+        {
+            DrawChannelRow(channel, editable);
+        }
+        ImGui::EndTable();
+    }
+    if (editable)
+    {
+        DrawWeightActions();
+    }
+}
+
+void TrainingDashboardView::DrawChannelRow(std::size_t channel, bool editable)
+{
+    runtime::RunChannel const& entry = log_->header.channels[channel];
+    ImGui::PushID(static_cast<int>(channel));
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(entry.label.c_str());
+    ItemTooltip(("Channel " + entry.name + ". Its weighted contribution is shown before any final reward clamp.").c_str());
+    ImGui::TableNextColumn();
+    if (channel < breakdown_.size())
+    {
+        // The bar sits on the line of the fields of its row.
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ImGui::GetStyle().FramePadding.y);
+        ThinBar(static_cast<float>(breakdown_[channel].share), ImGui::GetFontSize() * ShareBarInEms);
+        char share[32];
+        std::snprintf(share, sizeof(share), "%.0f %% of the rewards per episode", 100.0 * breakdown_[channel].share);
+        ItemTooltip(share);
+    }
+    ImGui::TableNextColumn();
+    if (channel < breakdown_.size())
+    {
+        ImGui::AlignTextToFramePadding();
+        MonoText(SignedText(breakdown_[channel].reward).c_str(), ImGui::GetStyleColorVec4(ImGuiCol_Text));
+    }
+    ImGui::TableNextColumn();
+    if (!editable)
+    {
+        char weight[32];
+        std::snprintf(weight, sizeof(weight), "%g", weights_.Current(channel));
+        ImGui::AlignTextToFramePadding();
+        MonoText(weight, ImGui::GetStyleColorVec4(ImGuiCol_Text));
     }
     else
     {
-        ImGui::TextDisabled("This run does not take weight changes while it trains (it was started without a "
-                            "settings file it can update, or its trainer does not support it). The weights in "
-                            "force are shown below; change them in the run's settings and restart it.");
+        double draft = weights_.Draft(channel);
+        // About 1 % of the weight per pixel, so that small and large weights both drag well.
+        float const speed = static_cast<float>(std::max(std::abs(weights_.Current(channel)), 0.1) * 0.01);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.F);
+        PushMonoFont();
+        if (ImGui::DragScalar("##draft", ImGuiDataType_Double, &draft, speed, nullptr, nullptr, "%.4g"))
+        {
+            weights_.SetDraft(channel, draft);
+        }
+        PopMonoFont();
+        char help[160];
+        std::snprintf(help, sizeof(help), "Drag, or double-click to type. Sent only when you press Apply.\n"
+                                          "In force: %g (at start: %g)", weights_.Current(channel), entry.weight);
+        ItemTooltip(help);
+        if (weights_.Edited(channel))
+        {
+            ImGui::SameLine();
+            ImGui::TextColored(HealthColor(editor::Health::Watch), "edited \xC2\xB7 in force %g", weights_.Current(channel));
+        }
     }
-    ImGui::PopTextWrapPos();
-    ImGui::Spacing();
-    DrawWeightEditor();
-    DrawWeightHistory();
+    ImGui::PopID();
+}
+
+void TrainingDashboardView::DrawWeightActions()
+{
+    bool const pending = weights_.Status() == editor::LiveWeights::State::Pending;
+    ImGui::BeginDisabled(!weights_.AnyEdited() || pending);
+    if (ImGui::Button("Apply at next update"))
+    {
+        SendWeights();
+    }
+    ItemTooltip("Send the edited weights to the run; it answers at its next update, saves them with its "
+                "settings, and the change appears as a vertical line on the return.");
+    ImGui::SameLine();
+    if (ImGui::Button("Discard"))
+    {
+        weights_.Discard();
+    }
+    ItemTooltip("Back to the weights in force");
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    switch (weights_.Status())
+    {
+    case editor::LiveWeights::State::Idle:
+        break;
+    case editor::LiveWeights::State::Pending:
+        ImGui::TextColored(HealthColor(editor::Health::Watch), "%s (the run must be training)", weights_.Message().c_str());
+        break;
+    case editor::LiveWeights::State::Applied:
+        ImGui::TextColored(HealthColor(editor::Health::Good), "%s", weights_.Message().c_str());
+        break;
+    case editor::LiveWeights::State::Refused:
+        ImGui::TextColored(HealthColor(editor::Health::Watch), "%s", weights_.Message().c_str());
+        break;
+    }
 }
 
 void TrainingDashboardView::SendWeights()
@@ -518,92 +653,9 @@ void TrainingDashboardView::SendWeights()
     }
 }
 
-void TrainingDashboardView::DrawWeightEditor()
-{
-    bool const editable = supervisor_ ? supervisor_->Connected() : (legacyControl_ && log_->header.acceptsWeightRequests);
-    if (!ImGui::BeginTable("weights", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
-    {
-        return;
-    }
-    ImGui::TableSetupColumn("Channel");
-    ImGui::TableSetupColumn("In force");
-    ImGui::TableSetupColumn(editable ? "New weight" : "");
-    ImGui::TableHeadersRow();
-    for (std::size_t channel = 0; channel < weights_.Channels(); ++channel)
-    {
-        runtime::RunChannel const& entry = log_->header.channels[channel];
-        ImGui::PushID(static_cast<int>(channel));
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(entry.label.c_str());
-        ImGui::SetItemTooltip("Channel %s. Its weighted contribution is shown before any final reward clamp.", entry.name.c_str());
-        ImGui::TableNextColumn();
-        ImGui::Text("%g", weights_.Current(channel));
-        ImGui::TableNextColumn();
-        if (editable)
-        {
-            double draft = weights_.Draft(channel);
-            // About 1 % of the weight per pixel, so that small and large weights both drag well.
-            float const speed = static_cast<float>(std::max(std::abs(weights_.Current(channel)), 0.1) * 0.01);
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.F);
-            if (ImGui::DragScalar("##draft", ImGuiDataType_Double, &draft, speed, nullptr, nullptr, "%.4g"))
-            {
-                weights_.SetDraft(channel, draft);
-            }
-            ImGui::SetItemTooltip("Drag, or double-click to type. Sent only when you press Apply.");
-            if (weights_.Edited(channel))
-            {
-                ImGui::SameLine();
-                ImGui::TextColored(PendingText, "edited");
-            }
-        }
-        ImGui::PopID();
-    }
-    ImGui::EndTable();
-    if (!editable)
-    {
-        return;
-    }
-
-    bool const pending = weights_.Status() == editor::LiveWeights::State::Pending;
-    ImGui::BeginDisabled(!weights_.AnyEdited() || pending);
-    if (ImGui::Button("Apply at next update"))
-    {
-        SendWeights();
-    }
-    ImGui::SetItemTooltip("Send the edited weights to the run; it answers at its next update");
-    ImGui::SameLine();
-    if (ImGui::Button("Discard"))
-    {
-        weights_.Discard();
-    }
-    ImGui::SetItemTooltip("Back to the weights in force");
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    switch (weights_.Status())
-    {
-    case editor::LiveWeights::State::Idle:
-        break;
-    case editor::LiveWeights::State::Pending:
-        ImGui::TextColored(PendingText, "%s (the run must be training)",
-            weights_.Message().c_str());
-        break;
-    case editor::LiveWeights::State::Applied:
-        ImGui::TextColored(AppliedText, "%s", weights_.Message().c_str());
-        break;
-    case editor::LiveWeights::State::Refused:
-        ImGui::TextColored(RefusedText, "%s", weights_.Message().c_str());
-        break;
-    }
-}
-
 void TrainingDashboardView::DrawWeightHistory()
 {
-    if (log_->weightChanges.empty())
-    {
-        return;
-    }
-    ImGui::SeparatorText("Changes during this run");
+    SectionHeader("Weight history", "changes during this run");
     for (runtime::WeightChange const& change : log_->weightChanges)
     {
         std::string line = "From update " + std::to_string(change.fromUpdate) + ":";
@@ -617,63 +669,225 @@ void TrainingDashboardView::DrawWeightHistory()
                 line += text.str();
             }
         }
-        ImGui::BulletText("%s", line.c_str());
+        ImGui::TextUnformatted(line.c_str());
     }
 }
 
-void TrainingDashboardView::DrawMetrics()
+void TrainingDashboardView::DrawRewardCurves()
+{
+    SectionHeader("Reward per channel");
+    bool first = true;
+    for (editor::RewardView const view : RewardViews)
+    {
+        editor::HelpEntry const* const help = editor::FindHelp(editor::RewardViewName(view));
+        if (!first)
+        {
+            ImGui::SameLine();
+        }
+        first = false;
+        if (ToggleChip(help->title, view_ == view, nullptr))
+        {
+            SetRewardView(view);
+        }
+        HelpTooltip(*help);
+    }
+    // Channel toggles, with their label and weight.
+    for (std::size_t channel = 0; channel < log_->header.channels.size(); ++channel)
+    {
+        runtime::RunChannel const& entry = log_->header.channels[channel];
+        bool visible = visible_[channel];
+        ImGui::PushID(static_cast<int>(channel));
+        if (channel != 0)
+        {
+            ImGui::SameLine();
+        }
+        if (ImGui::Checkbox(entry.label.c_str(), &visible))
+        {
+            visible_[channel] = visible;
+        }
+        ImGui::PopID();
+        char help[160];
+        std::snprintf(help, sizeof(help), "Channel %s\nweight now: %g (at start: %g)", entry.name.c_str(),
+            weights_.Current(channel), entry.weight);
+        ItemTooltip(help);
+    }
+    if (ImPlot::BeginPlot("##rewards", ImVec2(-1.F, RewardPlotHeight)))
+    {
+        ImPlot::SetupAxes("update", editor::FindHelp(editor::RewardViewName(view_))->title,
+            ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+        ImPlot::SetupLegend(ImPlotLocation_NorthEast, ImPlotLegendFlags_Outside);
+        for (std::size_t channel = 0; channel < rewardSeries_.size(); ++channel)
+        {
+            if (visible_[channel])
+            {
+                PlotSeries(rewardSeries_[channel]);
+            }
+        }
+        if (view_ == editor::RewardView::EpisodeMean)
+        {
+            PlotSeries(returnSeries_);
+        }
+        if (!weightChanges_.empty())
+        {
+            ImPlot::PlotInfLines("weights changed", weightChanges_.data(), static_cast<int>(weightChanges_.size()));
+        }
+        ImPlot::EndPlot();
+    }
+}
+
+editor::Series const* TrainingDashboardView::SeriesOf(std::string const& metric) const
+{
+    auto const found = std::find_if(metricSeries_.begin(), metricSeries_.end(),
+        [&metric](editor::Series const& series) { return series.name == metric; });
+    return found != metricSeries_.end() ? &*found : nullptr;
+}
+
+std::vector<editor::Series const*> TrainingDashboardView::OtherStatistics() const
+{
+    std::vector<editor::Series const*> others;
+    for (editor::Series const& series : metricSeries_)
+    {
+        bool const asked = std::any_of(questions_.begin(), questions_.end(), [&series](editor::LearningQuestion const& question) {
+            return std::any_of(question.figures.begin(), question.figures.end(),
+                [&series](editor::LearningFigure const& figure) { return figure.metric == series.name; });
+        });
+        if (!asked)
+        {
+            others.push_back(&series);
+        }
+    }
+    return others;
+}
+
+void TrainingDashboardView::DrawLearning()
 {
     if (metricSeries_.empty())
     {
-        ImGui::TextDisabled("No update yet.");
+        MutedWrapped("No update yet: the statistics of PPO come with the first one.");
         return;
     }
-    if (!ImGui::BeginTable("metrics", 2))
+    for (editor::LearningQuestion const& question : questions_)
+    {
+        ImGui::PushID(question.question.c_str());
+        DrawQuestion(question);
+        ImGui::PopID();
+    }
+    std::vector<editor::Series const*> const others = OtherStatistics();
+    if (others.empty())
     {
         return;
     }
-    for (editor::Series const& series : metricSeries_)
+    bool const policyLoss = std::any_of(others.begin(), others.end(),
+        [](editor::Series const* series) { return series->name == "policy_loss"; });
+    std::size_t const further = others.size() - (policyLoss ? 1U : 0U);
+    std::string label = otherStatisticsShown_ ? "Hide " : "Show ";
+    if (policyLoss)
+    {
+        label += "policy loss";
+        if (further != 0)
+        {
+            label += " and " + std::to_string(further) + " other statistic" + (further == 1 ? "" : "s");
+        }
+    }
+    else
+    {
+        label += std::to_string(further) + " other statistic" + (further == 1 ? "" : "s");
+    }
+    ImGui::Spacing();
+    if (ImGui::TextLink((label + "###other-statistics").c_str()))
+    {
+        otherStatisticsShown_ = !otherStatisticsShown_;
+    }
+    if (otherStatisticsShown_)
+    {
+        DrawStatistics(others);
+    }
+}
+
+void TrainingDashboardView::DrawQuestion(editor::LearningQuestion const& question)
+{
+    ImGui::Spacing();
+    TitleText(question.question.c_str(), 1.15F);
+    ImGui::TextColored(FaintText, "%s", question.technical.c_str());
+    // The answer first, then the curves.
+    StatusLine(question.health, question.verdict.c_str());
+    if (!question.setting.empty())
+    {
+        editor::HelpEntry const* const help = editor::FindHelp(question.setting);
+        std::string const link = std::string("Open \"") + (help != nullptr ? help->title : question.setting.c_str())
+            + "\" in Training";
+        ImGui::SameLine();
+        if (ImGui::TextLink(link.c_str()))
+        {
+            settingRequest_ = question.setting;
+        }
+        ItemTooltip("Shows this setting on the Training page. A change applies to the next training.");
+    }
+    if (!ImGui::BeginTable("figures", static_cast<int>(std::max<std::size_t>(question.figures.size(), 2)),
+            ImGuiTableFlags_SizingStretchSame))
+    {
+        return;
+    }
+    for (editor::LearningFigure const& figure : question.figures)
     {
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted(series.label.c_str());
-        HelpMarker(series.name);
-        std::string const id = "##" + series.name;
-        if (ImPlot::BeginPlot(id.c_str(), ImVec2(-1.F, MetricPlotHeight), ImPlotFlags_NoLegend))
+        editor::HelpEntry const* const help = editor::FindHelp(figure.metric);
+        ImGui::TextColored(MutedText, "%s", help != nullptr ? help->title : figure.metric.c_str());
+        if (help != nullptr)
+        {
+            HelpTooltip(*help);
+        }
+        ImGui::SameLine();
+        MonoText(figure.text.c_str(), ImGui::GetStyleColorVec4(ImGuiCol_Text));
+        std::string const id = "##" + figure.metric;
+        if (ImPlot::BeginPlot(id.c_str(), ImVec2(-1.F, MetricPlotHeight), ImPlotFlags_NoLegend | ImPlotFlags_NoMenus))
         {
             ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-            PlotSeries(series);
-            DrawReference(series.name);
+            editor::Series const* const series = SeriesOf(figure.metric);
+            if (series != nullptr)
+            {
+                PlotAccent(*series);
+            }
+            if (figure.reference)
+            {
+                PlotReference(series, *figure.reference, figure.referenceLabel.c_str());
+            }
             ImPlot::EndPlot();
         }
     }
     ImGui::EndTable();
 }
 
-void TrainingDashboardView::DrawReference(std::string const& metric) const
+void TrainingDashboardView::DrawStatistics(std::vector<editor::Series const*> const& statistics)
 {
-    // Reference lines say where a curve should stay: under the target KL, above 0 for the critic.
-    double reference = 0.0;
-    bool draw = false;
-    if (IsKlMetric(metric))
+    if (!ImGui::BeginTable("statistics", 2, ImGuiTableFlags_SizingStretchSame))
     {
-        for (auto const& [name, value] : log_->header.settings)
+        return;
+    }
+    for (editor::Series const* series : statistics)
+    {
+        ImGui::TableNextColumn();
+        editor::HelpEntry const* const help = editor::FindHelp(series->name);
+        ImGui::TextColored(MutedText, "%s", series->label.c_str());
+        if (help != nullptr)
         {
-            if (name == "target_kl" && value > 0.0)
+            HelpTooltip(*help);
+        }
+        std::string const id = "##" + series->name;
+        if (ImPlot::BeginPlot(id.c_str(), ImVec2(-1.F, MetricPlotHeight), ImPlotFlags_NoLegend | ImPlotFlags_NoMenus))
+        {
+            ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+            PlotAccent(*series);
+            // A KL of any kind is read against the target of the run.
+            std::optional<double> const target = SettingOf(*log_, "target_kl");
+            if (IsKlMetric(series->name) && target && *target > 0.0)
             {
-                reference = value;
-                draw = true;
+                PlotReference(series, *target, "target KL");
             }
+            ImPlot::EndPlot();
         }
     }
-    else if (metric == "explained_variance")
-    {
-        draw = true;
-    }
-    if (draw)
-    {
-        ImPlot::SetNextLineStyle(HealthColor(editor::Health::Watch));
-        ImPlot::PlotInfLines(IsKlMetric(metric) ? "target KL" : "zero", &reference, 1, ImPlotInfLinesFlags_Horizontal);
-    }
+    ImGui::EndTable();
 }
 
 void TrainingDashboardView::DrawProbes()
@@ -687,23 +901,33 @@ void TrainingDashboardView::DrawProbes()
     probeNetwork_ = std::min(probeNetwork_, networks.size() - 1);
     for (std::size_t network = 0; network < networks.size(); ++network)
     {
-        if (ImGui::RadioButton(networks[network].c_str(), probeNetwork_ == network))
+        if (network != 0)
+        {
+            ImGui::SameLine(0.F, 0.F);
+        }
+        std::string const label = Capitalised(networks[network]) + "###network-" + std::to_string(network);
+        if (ToggleChip(label.c_str(), probeNetwork_ == network, "The network whose blocks are shown."))
         {
             probeNetwork_ = network;
         }
-        ImGui::SameLine();
     }
-    ImGui::TextDisabled("|");
+    ImGui::SameLine(0.F, ImGui::GetFontSize() * 1.5F);
+    bool first = true;
     for (editor::ProbeStatistic const statistic : editor::ProbeStatistics)
     {
         editor::HelpEntry const* const help = editor::FindHelp(editor::ProbeStatisticName(statistic));
-        ImGui::SameLine();
-        if (ImGui::RadioButton(help->title, probeStatistic_ == statistic))
+        if (!first)
+        {
+            ImGui::SameLine(0.F, 0.F);
+        }
+        first = false;
+        if (ToggleChip(help->title, probeStatistic_ == statistic, nullptr))
         {
             probeStatistic_ = statistic;
         }
         HelpTooltip(*help);
     }
+    ImGui::Spacing();
     DrawProbeRemarks(networks[probeNetwork_]);
     DrawProbePlot(networks[probeNetwork_]);
 }
@@ -711,55 +935,48 @@ void TrainingDashboardView::DrawProbes()
 void TrainingDashboardView::DrawNoProbes() const
 {
     // Probes measure what every block outputs and how much gradient reaches it.
-    double every = 0.0;
-    for (auto const& [name, value] : log_->header.settings)
-    {
-        if (name == "probe_every")
-        {
-            every = value;
-        }
-    }
-    ImGui::PushTextWrapPos(0.F);
+    double const every = SettingOf(*log_, "probe_every").value_or(0.0);
+    char text[512];
     if (every > 0.0)
     {
-        ImGui::TextColored(MutedText, "This run probes its networks every %g updates: the first probes appear at "
-                           "update %g. They show what each block outputs (spread, dead or saturated units) and how "
-                           "much gradient reaches it.", every, every);
+        std::snprintf(text, sizeof(text), "This run probes its networks every %g updates: the first probes appear at "
+                      "update %g. They show what each block outputs (spread, dead or saturated units) and how "
+                      "much gradient reaches it.", every, every);
     }
     else
     {
-        ImGui::TextColored(MutedText, "No probes in this run. Probes show what each block of the actor and critic "
-                           "outputs (spread, dead or saturated units) and how much gradient reaches it. In a PPOKit "
-                           "example, switch them on in the training settings (Diagnostics) and restart the run; "
-                           "FlightControl3D and Blue MAPPO probe every 10 updates.");
+        std::snprintf(text, sizeof(text), "No probes in this run. Probes show what each block of the actor and critic "
+                      "outputs (spread, dead or saturated units) and how much gradient reaches it. In a PPOKit "
+                      "example, switch them on in the training settings (Diagnostics) and restart the run; "
+                      "FlightControl3D and Blue MAPPO probe every 10 updates.");
     }
-    ImGui::PopTextWrapPos();
+    MutedWrapped(text);
 }
 
 void TrainingDashboardView::DrawProbeRemarks(std::string const& network)
 {
     std::vector<editor::ProbeRemark> const remarks = editor::CheckProbes(*log_, network);
-    ImGui::PushTextWrapPos(0.F);
     if (remarks.empty())
     {
-        ImGui::TextColored(AppliedText, "Every block of the %s looks healthy at the latest probed update.",
-            network.c_str());
+        std::string const healthy = "Every block of the " + network + " looks healthy.";
+        StatusLine(editor::Health::Good, healthy.c_str(), "at the latest probed update");
     }
     for (editor::ProbeRemark const& remark : remarks)
     {
-        ImGui::TextColored(PendingText, "%s", remark.message.c_str());
+        // Each remark names its block, its problem and what to do.
+        StatusLine(editor::Health::Watch, remark.message.c_str());
     }
-    ImGui::PopTextWrapPos();
 }
 
 void TrainingDashboardView::DrawProbePlot(std::string const& network)
 {
-    if (!ImPlot::BeginPlot("##probes", ImVec2(-1.F, RewardPlotHeight)))
+    if (!ImPlot::BeginPlot("##probes", ImVec2(-1.F, RewardPlotHeight), ImPlotFlags_NoMenus))
     {
         return;
     }
     editor::HelpEntry const* const help = editor::FindHelp(editor::ProbeStatisticName(probeStatistic_));
     ImPlot::SetupAxes("update", help->title, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+    ImPlot::SetupLegend(ImPlotLocation_NorthEast, ImPlotLegendFlags_Outside);
     if (probeStatistic_ == editor::ProbeStatistic::GradientNorm)
     {
         // Gradient sizes span orders of magnitude: a vanishing block must stay visible.
@@ -774,26 +991,29 @@ void TrainingDashboardView::DrawProbePlot(std::string const& network)
 
 void TrainingDashboardView::DrawSettings()
 {
-    if (!ImGui::BeginTable("settings", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV))
+    MutedWrapped("The settings this run was started with, read only. Training edits those of the next training.");
+    if (!BeginSettings("run-settings"))
     {
         return;
     }
-    ImGui::TableSetupColumn("Parameter");
-    ImGui::TableSetupColumn("Value");
-    ImGui::TableHeadersRow();
     for (auto const& [name, value] : log_->header.settings)
     {
-        ImGui::TableNextColumn();
         editor::HelpEntry const* const help = editor::FindHelp(name);
-        ImGui::TextUnformatted(help != nullptr ? help->title : name.c_str());
+        ImGui::PushID(name.c_str());
+        BeginSettingRow(help != nullptr ? help->title : name.c_str());
         if (help != nullptr)
         {
             HelpTooltip(*help);
         }
-        ImGui::TableNextColumn();
-        ImGui::Text("%g", value);
+        SettingExplanation(help != nullptr ? help->what : nullptr);
+        char text[32];
+        std::snprintf(text, sizeof(text), "%g", value);
+        ImGui::AlignTextToFramePadding();
+        MonoText(text, ImGui::GetStyleColorVec4(ImGuiCol_Text));
+        SettingState(SettingMark::None);
+        ImGui::PopID();
     }
-    ImGui::EndTable();
+    EndSettings();
 }
 
 } // namespace ppokit::studio

@@ -132,6 +132,8 @@ void StyleImPlot()
     plot.LineWeight = 1.8F;
     plot.PlotPadding = ImVec2(10.F, 10.F);
     plot.PlotBorderSize = 0.F;
+    // A curve or a threshold at the very top or bottom of its range stays off the frame.
+    plot.FitPadding = ImVec2(0.F, 0.08F);
     plot.Colors[ImPlotCol_PlotBg] = BackgroundSurface;
     plot.Colors[ImPlotCol_FrameBg] = PanelSurface;
     plot.Colors[ImPlotCol_LegendBg] = ImVec4(PanelSurface.x, PanelSurface.y, PanelSurface.z, 0.92F);
@@ -258,7 +260,7 @@ void ApplyStudioTheme()
     // Tabs are plain words on the page; the selected one carries the accent line.
     colors[ImGuiCol_Tab] = transparent;
     colors[ImGuiCol_TabHovered] = RaisedSurface;
-    colors[ImGuiCol_TabSelected] = transparent;
+    colors[ImGuiCol_TabSelected] = RaisedSurface;
     colors[ImGuiCol_TabSelectedOverline] = primary;
     colors[ImGuiCol_TabDimmed] = transparent;
     colors[ImGuiCol_TabDimmedSelected] = transparent;

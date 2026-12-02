@@ -57,6 +57,14 @@ public:
     /** @brief Reloads the file from disk, dropping unsaved changes. */
     void Revert();
     std::string const& Status() const noexcept { return status_; }
+    /**
+     * @brief Brings a setting into view at the next Draw and marks its row, for a link that
+     *        says to change it (a verdict of Run). The advanced settings open when it is one of them.
+     * @param parameter The setting to show.
+     */
+    void Focus(core::PpoParameter parameter);
+    /** @brief The setting marked by Focus, until another page is shown or it is changed. */
+    std::optional<core::PpoParameter> Focused() const noexcept { return focused_; }
     /** @brief Shows or hides the advanced settings, as a click on their link would. */
     void SetAdvancedShown(bool shown) noexcept { advancedShown_ = shown; }
     bool AdvancedShown() const noexcept { return advancedShown_; }
@@ -97,6 +105,11 @@ private:
     bool separateTeamNetworks_ = false;
     /** @brief Whether the settings rarely needed are shown. */
     bool advancedShown_ = false;
+    /** @brief Setting a link asked to show, and whether its row still has to be scrolled into view. */
+    std::optional<core::PpoParameter> focused_;
+    bool scrollToFocused_ = false;
+    /** @brief Screen position of the row of the focused setting in the frame being drawn. */
+    std::optional<float> focusedRowY_;
     CurriculumView curriculum_;
 };
 

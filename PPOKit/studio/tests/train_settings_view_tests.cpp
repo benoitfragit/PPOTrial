@@ -164,6 +164,21 @@ int Run()
             "an even share is saved");
         view.Document().Reset(PpoParameter::Environments);
         Check(view.Save(), "back to one environment");
+
+        // A link of Run that says to change a setting: the setting is shown, even an advanced one.
+        Check(!view.AdvancedShown() && !view.Focused(), "nothing is asked for yet");
+        view.Focus(PpoParameter::ActorLearningRate);
+        Frame(view);
+        Check(view.Focused() == std::optional<PpoParameter>(PpoParameter::ActorLearningRate) && !view.AdvancedShown(),
+            "a main setting asked for is marked; the advanced settings stay closed");
+        view.Focus(PpoParameter::CriticLearningRate);
+        Frame(view);
+        Frame(view, &panel);
+        Check(view.AdvancedShown() && view.Focused() == std::optional<PpoParameter>(PpoParameter::CriticLearningRate)
+                && panel.find("Hide advanced settings") != std::string::npos,
+            "an advanced setting asked for opens the advanced settings");
+        Check(!view.Dirty(), "showing a setting changes nothing in the file");
+        view.SetAdvancedShown(false);
     }
     {
         ppokit::schema::TaskSchema team;

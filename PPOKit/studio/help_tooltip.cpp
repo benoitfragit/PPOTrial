@@ -30,16 +30,4 @@ void HelpTooltip(editor::HelpEntry const& help, std::string const& footer)
     ImGui::EndTooltip();
 }
 
-void HelpMarker(std::string const& name)
-{
-    editor::HelpEntry const* const help = editor::FindHelp(name);
-    if (help == nullptr)
-    {
-        return;
-    }
-    ImGui::SameLine();
-    ImGui::TextDisabled("(?)");
-    HelpTooltip(*help);
-}
-
 } // namespace ppokit::studio

@@ -436,10 +436,13 @@ std::optional<CurriculumProgress> ReadCurriculumProgress(SettingsJson const& sta
         if (progress.completed)
         {
             progress.position = "Completed: all " + std::to_string(progress.count) + " stages validated";
+            progress.summary = "curriculum completed (" + std::to_string(progress.count) + " stages)";
             return progress;
         }
         progress.position = "Stage " + std::to_string(progress.index + 1) + " of " + std::to_string(progress.count)
             + ": " + progress.stage;
+        progress.summary = "curriculum stage " + std::to_string(progress.index + 1) + " of "
+            + std::to_string(progress.count) + (progress.stage.empty() ? "" : " (" + progress.stage + ")");
         std::string const active = status.value("active_stage", progress.stage);
         if (active != progress.stage)
         {
@@ -452,8 +455,19 @@ std::optional<CurriculumProgress> ReadCurriculumProgress(SettingsJson const& sta
             auto const window = status.find("window");
             if (criterion.value("source", std::string()) == "episode" && window != status.end() && window->is_object())
             {
-                progress.window = "Current window: " + std::to_string(window->value("successes", std::size_t{}))
-                    + " successes in " + std::to_string(window->value("episodes", std::size_t{})) + " episodes.";
+                std::size_t const successes = window->value("successes", std::size_t{});
+                std::size_t const episodes = window->value("episodes", std::size_t{});
+                progress.window = "Current window: " + std::to_string(successes) + " successes in "
+                    + std::to_string(episodes) + " episodes.";
+                auto const threshold = criterion.find("threshold");
+                if (episodes != 0 && threshold != criterion.end() && threshold->is_number())
+                {
+                    char figures[64];
+                    std::snprintf(figures, sizeof figures, " \xC2\xB7 %.0f %% success, next stage at %.0f %%",
+                        100.0 * static_cast<double>(successes) / static_cast<double>(episodes),
+                        100.0 * threshold->get<double>());
+                    progress.summary += figures;
+                }
             }
         }
         return progress;

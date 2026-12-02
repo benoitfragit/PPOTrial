@@ -16,7 +16,4 @@ namespace ppokit::studio {
  */
 void HelpTooltip(editor::HelpEntry const& help, std::string const& footer = {});
 
-/** @brief A "(?)" marker after the last item, with the help of `name` when it has one. */
-void HelpMarker(std::string const& name);
-
 } // namespace ppokit::studio
