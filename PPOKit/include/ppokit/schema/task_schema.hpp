@@ -228,7 +228,11 @@ struct RewardChannel final
 /** @brief Kind of an episode metric. */
 enum class MetricKind : std::uint8_t
 {
-    /** @brief 0 or 1 per episode (a landing, a crash); suites use its rate. */
+    /**
+     * @brief 0 or 1 per episode (a landing, a crash), NaN for an episode that does not measure
+     *        it; suites use its rate over the episodes that do, and a curriculum promoted on
+     *        episodes counts only those.
+     */
     Flag,
     /** @brief A number per episode (a distance, a difficulty); NaN when it does not apply. */
     Number,

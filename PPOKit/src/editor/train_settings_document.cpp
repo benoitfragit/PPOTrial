@@ -59,7 +59,9 @@ TrainSettingsDocument TrainSettingsDocument::Open(std::string_view text, std::st
     }
     else
     {
-        // Validates the schema key and every PPO value, with a message naming the key.
+        // The whole file is validated as training reads it, with a message naming the key: a
+        // file training would refuse is not edited.
+        (void)schema::ParseTrainingPlan(text, sourceName);
         document.values_ = schema::ParsePpoParameters(text, sourceName);
         document.probeEvery_ = schema::ParseProbeEvery(text, sourceName);
         document.others_ = Json::parse(text);
@@ -127,54 +129,13 @@ void TrainSettingsDocument::SetProbeEvery(std::size_t every)
     Render();
 }
 
-void TrainSettingsDocument::AttachTask(schema::TaskSchema task)
-{
-    bool const clean = !Dirty();
-    // Validate the original document before the editor can normalize or discard any fields.
-    schema::ParseTrainingPlan(text_, "train.json", task);
-    if (others_.contains("curriculum"))
-    {
-        curriculum_ = ReadCurriculum(others_.at("curriculum"), task);
-        others_.erase("curriculum");
-    }
-    task_ = std::move(task);
-    Render();
-    if (clean)
-    {
-        savedText_ = text_;
-    }
-}
-
-void TrainSettingsDocument::SetCurriculum(std::optional<EditableCurriculum> curriculum, bool continuing)
-{
-    if (!task_)
-    {
-        throw std::logic_error("PPOKit train settings: attach the task before editing the curriculum");
-    }
-    if (!continuing || undo_.empty())
-    {
-        Remember();
-    }
-    curriculum_ = std::move(curriculum);
-    Render();
-}
-
-std::string TrainSettingsDocument::CurriculumProblem() const
-{
-    if (!task_)
-    {
-        return {};
-    }
-    return CheckCurriculum(text_, *task_);
-}
-
 void TrainSettingsDocument::Undo()
 {
     if (undo_.empty())
     {
         return;
     }
-    redo_.push_back({values_, set_, probeEvery_, curriculum_});
+    redo_.push_back({values_, set_, probeEvery_});
     Restore(undo_.back());
     undo_.pop_back();
 }
@@ -185,14 +146,14 @@ void TrainSettingsDocument::Redo()
     {
         return;
     }
-    undo_.push_back({values_, set_, probeEvery_, curriculum_});
+    undo_.push_back({values_, set_, probeEvery_});
     Restore(redo_.back());
     redo_.pop_back();
 }
 
 void TrainSettingsDocument::Remember()
 {
-    undo_.push_back({values_, set_, probeEvery_, curriculum_});
+    undo_.push_back({values_, set_, probeEvery_});
     redo_.clear();
 }
 
@@ -201,25 +162,13 @@ void TrainSettingsDocument::Restore(State const& state)
     values_ = state.values;
     set_ = state.set;
     probeEvery_ = state.probeEvery;
-    curriculum_ = state.curriculum;
     Render();
 }
 
 void TrainSettingsDocument::Save(std::filesystem::path const& path)
 {
     // Use the same validation as the learner, including relationships between PPO settings.
-    if (task_)
-    {
-        schema::ParseTrainingPlan(text_, path.filename().string(), *task_);
-    }
-    else
-    {
-        // The standalone PPO editor keeps a curriculum opaque until its task is attached.
-        // Validate every other section without interpreting the preserved scenario parameters.
-        auto root = Json::parse(text_);
-        root.erase("curriculum");
-        schema::ParseTrainingPlan(root.dump(), path.filename().string(), schema::TaskSchema{});
-    }
+    schema::ParseTrainingPlan(text_, path.filename().string());
     artifacts::WriteFileAtomically(
         path, [this](std::ostream& out) { out << text_; }, artifacts::AtomicWriteOptions{}, "PPOKit train.json");
     savedText_ = text_;
@@ -253,10 +202,6 @@ void TrainSettingsDocument::Render()
         {
             root[item.key()] = item.value();
         }
-    }
-    if (curriculum_ && task_)
-    {
-        root["curriculum"] = WriteCurriculum(*curriculum_, *task_);
     }
     text_ = root.dump(2) + "\n";
 }

@@ -10,7 +10,7 @@
  * - directions: unit vectors in body axes;
  * - flags and controls: already in [0, 1] or [-1, 1].
  *
- * Read next: flight_observation.hpp (slot list), Training/flight_learner.cpp (consumer).
+ * Read next: flight_observation.hpp (slot list), flight_policy.hpp (the action it leads to).
  */
 #include "flight_observation.hpp"
 #include "flight_guidance.hpp"

@@ -5,10 +5,10 @@
  * Role in the chain: the scenario JSON (scenario.json of a project in Examples/FlightControl3D/projects)
  * is parsed once by LoadConfig into a Config value that every stage reads: the simulator
  * (time step, aircraft), the mission (limits), the rewards (weights), the spawns (start
- * envelope), the learner (PPO hyperparameters) and the session (evaluation, diagnostics).
+ * envelope), the run profile of ppokit-run (budget, seeds) and the diagnostics.
  *
- * Not here: no stage mutates Config, except the session, which replaces reward weights at
- * a PPO rollout boundary (see flight_reward_tuning.hpp). The JSON schema is part of the
+ * Not here: no stage mutates Config, except the environment DLL, which replaces reward
+ * weights on a request of the studio (see flight_reward_tuning.hpp). The JSON schema is part of the
  * checkpoint contract: field names, order of aggregate initialization and validation
  * rules must not change without a new contract version.
  *
@@ -188,7 +188,7 @@ struct RewardSettings final
     double pathTolerance{};
 };
 
-/** @brief Kind of airborne start of a curriculum stage. */
+/** @brief Kind of airborne start of a stage of the start scale. */
 enum class StageKind : std::uint8_t
 {
     /** @brief Direct approach from a wider, higher or farther envelope than the approach levels. */
@@ -246,7 +246,7 @@ struct DeckState final
 };
 
 /**
- * @brief One curriculum stage beyond the approach levels ("curriculum.stages" JSON array).
+ * @brief One stage of starts beyond the approach levels ("startScale.stages" JSON array).
  *
  * Fields that a kind does not use are left at zero and absent from its JSON object.
  */
@@ -284,30 +284,27 @@ struct StageSettings final
 };
 
 /**
- * @brief Adaptive start-difficulty curriculum used only by training episodes.
+ * @brief Difficulty scale of the episode starts ("training.startScale" JSON section).
  *
  * The scale runs over the approach levels, from a short aligned final to the full
- * configured start envelope, then over the stages. Difficulty 1 is the last stage.
- * Validations evaluate the mix up to the current level.
+ * configured start envelope, then over the stages. Difficulty 1 is the last stage: the full
+ * task. The project's curriculum.json chooses the level training starts up to; validations
+ * evaluate the mix up to that level.
  */
-struct CurriculumSettings final
+struct StartScaleSettings final
 {
     /** @brief Start distance range at difficulty 0, in metres. */
     Range firstDistanceMeters{};
     /** @brief Number of approach levels, from the short aligned final to the full start envelope. */
     std::size_t levels{1};
-    /** @brief Stop rate over the window that promotes to the next level. */
-    double promotionSuccessRate{};
-    /** @brief Airborne training episodes per promotion decision. */
-    std::size_t windowEpisodes{1};
     /** @brief Share of training episodes that start already landed, to practise braking. */
     double rolloutStartShare{};
     /** @brief Stages after the approach levels, in order of difficulty. */
     std::vector<StageSettings> stages;
 };
 
-/** @brief Total curriculum levels: the approach levels followed by one level per stage. */
-inline std::size_t CurriculumLevels(CurriculumSettings const& settings) noexcept
+/** @brief Levels of the start scale: the approach levels followed by one level per stage. */
+inline std::size_t StartLevels(StartScaleSettings const& settings) noexcept
 {
     return settings.levels + settings.stages.size();
 }
@@ -352,7 +349,7 @@ struct TrainingSettings final
     bool resume{};
     /** @brief Relative checkpoint directory, without "..". */
     std::string checkpointDirectory;
-    CurriculumSettings curriculum{};
+    StartScaleSettings startScale{};
 };
 
 /** @brief Optional bounded telemetry used to diagnose failed convergence. */

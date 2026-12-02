@@ -35,21 +35,11 @@ set_target_properties(blue_environment PROPERTIES CXX_VISIBILITY_PRESET hidden V
     PREFIX "")
 ppokit_bind_task_contract(TARGET blue_environment TASK projects/BluePatrol/task.json)
 ppokit_register_program(blue_environment)
-# Former V7/V10 checkpoints -> PPOKit artifacts, checked by an identical round trip.
-add_executable(blue_checkpoint_import EXCLUDE_FROM_ALL Tools/blue_checkpoint_import.cpp)
-target_link_libraries(blue_checkpoint_import PRIVATE BlueDefenseDefenderBackend)
-# Blue MAPPO artifacts (rl_tools backend) -> shared graph backend, checked by reload and actions.
-add_executable(blue_shared_backend_import EXCLUDE_FROM_ALL Tools/blue_shared_backend_import.cpp)
-target_link_libraries(blue_shared_backend_import PRIVATE BlueDefenseDefenderBackend PPOKit::Schema PPOKit::Training
-    PPOKit::Artifacts)
-target_compile_definitions(blue_shared_backend_import PRIVATE
-    PPOKIT_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
 # The BlueDefense Visualiseur: an observer block of network.json and a 2D view for ppokit-viewer.
 add_library(blue_visualiser MODULE Visualiser/blue_visualiser.cpp)
 target_link_libraries(blue_visualiser PRIVATE PPOKit::ComponentSdk PPOKit::Live)
 set_target_properties(blue_visualiser PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON PREFIX "")
 ppokit_register_program(blue_visualiser)
-add_dependencies(blue_shared_backend_import blue_visualiser)
 if (TARGET PPOKitRepositoryProjectsTests)
     # BluePatrol's network.json names the Visualiseur: the repository check opens it.
     add_dependencies(PPOKitRepositoryProjectsTests blue_visualiser)

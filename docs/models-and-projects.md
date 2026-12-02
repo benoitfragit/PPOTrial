@@ -35,7 +35,8 @@ Règles communes, appliquées par `ppokit-run` pour le Studio, la CLI et la CI :
   ensemble, sous les mêmes noms de fichiers (`eval/best_store.hpp`).
 - L'**inférence** joue le BEST s'il existe, sinon le LATEST.
 - Un projet garde **un seul BEST** : une seule suite de `eval/` déclare `"best"`.
-- Avec un **curriculum commun** (BlueAgent : gates 1v0 … 4v4), le BEST **suit la gate** en
+- Avec un **curriculum** (BlueAgent : gates 1v0 … 4v4 ; T6 et PC7 : les 13 stages de
+  l'échelle de départs), le BEST **suit la gate** en
   cours d'apprentissage. Chaque promotion du curriculum change ce que joue une campagne
   (une gate plus difficile donne un score plus bas) : les métriques de deux gates ne se
   comparent pas. Une campagne jouée à une gate ultérieure remplace donc le BEST d'une gate
@@ -48,14 +49,23 @@ Règles communes, appliquées par `ppokit-run` pour le Studio, la CLI et la CI :
   (`--fresh`) archive `best/stages/` avec le reste du run.
 - Un BEST sans gate enregistrée (antérieur au curriculum) est repris par la première
   campagne du curriculum, et n'est pas conservé dans `best/stages/`. Une campagne jouée
-  sans curriculum est classée par les seuls critères de la suite.
+  sans curriculum est classée par les seuls critères de la suite. Les BEST versionnés du
+  T6 et du PC7, évalués sur la tâche complète, nomment donc le dernier stage de leur
+  curriculum (`runway-heading-offset`) : une campagne ne les remplace qu'en faisant mieux
+  à ce stage.
 - Pour revenir au BEST, recopier `best/training.ppokit` et `best/policy.ppokit` sur le
   LATEST (ou `git checkout` du dossier `latest/`).
 - Un entraînement publie aussi, à côté du LATEST, `generation.json` et `environment_state/`
   (l'état de l'environnement et du curriculum de cet update, avec les empreintes des deux
-  fichiers). Pour partager un entraînement local, les commiter avec `latest/` ; pour le
-  jeter, les supprimer avec le `git checkout`. Le journal (`metrics.jsonl`), les archives et
-  les rapports d'évaluation restent locaux (`.gitignore`).
+  fichiers), ainsi que `curriculum-status.json` quand le projet a un curriculum (ce que le
+  Studio affiche de sa progression). Pour partager un entraînement local, les commiter avec
+  `latest/` ; pour le jeter, les supprimer avec le `git checkout`. Le journal
+  (`metrics.jsonl`), les archives et les rapports d'évaluation restent locaux (`.gitignore`).
+- La génération dit où en est le curriculum : un checkpoint repris sans elle attache le
+  curriculum à son premier stage. Le T6 versionne donc la génération de son LATEST
+  (update 870, dernier stage, la tâche complète), publiée par le code de publication de
+  PPOKit sur des poids inchangés. Un `curriculum.json` modifié ne reprend plus cette
+  génération : il faut alors la republier ou repartir de zéro (`--fresh`).
 
 | Exemple | Projet | LATEST | BEST |
 |---|---|---|---|
@@ -83,7 +93,7 @@ Les fichiers ont été déplacés ou copiés octet pour octet ; aucun n'a été 
 | Fichier actuel | SHA-256 (début) | Origine |
 |---|---|---|
 | `T6/checkpoints/best/policy.ppokit`, `T6/checkpoints/latest/policy.ppokit` | `00d13803d680` | `resources/model/FlightControl3D/t6texan2_joint_v5/best/flight_870_092d842f035af06e.txt`, commit `b5ea3196`, update 870 |
-| `T6/checkpoints/best/training.ppokit`, `T6/checkpoints/latest/training.ppokit` | `b37b2553604f` | checkpoint d'entraînement de l'update 870, converti depuis l'archive FlightControlHeadless (voir `README.md`) |
+| `T6/checkpoints/best/training.ppokit`, `T6/checkpoints/latest/training.ppokit` | `b37b2553604f` | checkpoint d'entraînement de l'update 870, converti depuis l'archive du run FlightControl3D d'origine (voir `README.md`) |
 | `PC7/checkpoints/best/policy.ppokit` | `74a7e2851672` | `flight_610_0b6a880567ae4791.txt`, commit `dfeb2b43`, run CI 45460292649, update 610 |
 | `RLMission/checkpoints/best/policy.ppokit` | `042716ef553f` | `resources/model/RLMission/prod/model.pt`, commit `b5ea3196` |
 | `RLMission/checkpoints/latest/policy.ppokit` | `408db35fdc5e` | `resources/model/RLMission/eval/model.pt`, commit `b5ea3196`, update 127 |

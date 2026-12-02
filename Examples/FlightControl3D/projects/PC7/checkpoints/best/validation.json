@@ -16,6 +16,10 @@
   ],
   "report": {
     "suite": "validation",
+    "curriculum": {
+      "name": "runway-heading-offset",
+      "stage": 12
+    },
     "passed": true,
     "gates": [
       {

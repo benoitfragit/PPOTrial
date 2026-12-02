@@ -29,7 +29,8 @@
       "0.002"
     ]
   },
-  "nativeCurriculum": "/training/curriculum",
+  "externalCurriculum": "curriculum.json",
+  "externalCurriculumProgress": "checkpoints/curriculum-status.json",
   "runProfile": "environment/1",
   "settings": "scenario.json",
   "networkEditable": true,

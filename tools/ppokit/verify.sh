@@ -96,7 +96,6 @@ studio_manual_checks() {
         -DPPOKIT_BLUE_TASK="\"$root/Examples/BlueDefense/projects/BluePatrol/task.json\""
         -DPPOKIT_BLUE_GRAPH_BLOCKS="\"$blue/graph_blocks.json\""
         -DPPOKIT_SAMPLE_TASK="\"$root/PPOKit/tests/fixtures/sample_task.json\""
-        -DPPOKIT_SAMPLE_TRAIN="\"$root/PPOKit/tests/fixtures/sample_train.json\""
         -DPPOKIT_CORRIDOR_TASK="\"$root/PPOKit/tests/fixtures/corridor/task.json\""
         -DPPOKIT_TEST_COMPONENTS="\"$binary/PPOKit/libppokit_test_components.so\""
         -DPPOKIT_REACH_PROJECT="\"$root/PPOKit/examples/reach\""

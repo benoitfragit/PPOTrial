@@ -24,8 +24,7 @@ if (NOT stopped EQUAL 0.95 OR NOT at EQUAL 0)
     message(FATAL_ERROR "T6: stopped.rate ${stopped}, stop_m.mean ${stop}; master's record: 0.95, 546.87...")
 endif()
 message(STATUS "T6: stopped.rate ${stopped}, stop_m.mean ${stop}")
-# Even an early training frontier must play the historical full-task inference mix.
-file(WRITE "${WORK}/checkpoints/ppokit_curriculum_level.txt" "0\n")
+# Inference plays the full-task mix: the episodes of the validation campaign, one by one.
 execute_process(COMMAND "${RUN}" play --model LATEST --project "${WORK}"
     RESULT_VARIABLE result OUTPUT_VARIABLE played ERROR_VARIABLE errors)
 if (NOT result EQUAL 0 OR NOT played MATCHES "mean return over 20 episodes")
@@ -56,6 +55,10 @@ execute_process(COMMAND "${RUN}" train --resume --project "${WORK}"
 if(NOT result EQUAL 0 OR NOT trained MATCHES "checkpoint every 3, budget absolute"
     OR NOT trained MATCHES "up to update 870" OR trained MATCHES "update 871/")
     message(FATAL_ERROR "training ignored its native run profile (${result}): ${errors}\n${trained}")
+endif()
+# The versioned generation resumes its curriculum (curriculum.json) where it stands: the last stage.
+if(NOT trained MATCHES "Curriculum stage 13/13 'runway-heading-offset'")
+    message(FATAL_ERROR "T6 did not resume its curriculum at the full task:\n${trained}")
 endif()
 # The training resumed the versioned LATEST, which stays at update 870 with no update left to do.
 file(STRINGS "${WORK}/checkpoints/latest/training.ppokit" header LIMIT_COUNT 1)

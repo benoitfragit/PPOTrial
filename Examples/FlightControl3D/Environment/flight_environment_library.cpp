@@ -1,37 +1,34 @@
 /**
  * @file Examples/FlightControl3D/Environment/flight_environment_library.cpp
  * @brief The FlightControl3D simulation as an environment DLL for ppokit-run.
- * @details Everything of the example except the learner: JSBSim, mission, rewards,
- * observation, the training stream of starts and its curriculum. ppokit-run decides and
- * learns through the project's network DLL.
+ * @details Everything of the example: JSBSim, mission, rewards, observation and the training
+ * stream of starts. ppokit-run decides and learns through the project's network DLL, and runs
+ * the project's curriculum (curriculum.json).
  *
  * - Action: the task's six values (five Gaussian controls, then the gear Bernoulli draw),
  *   mapped to physical controls by ToControls. The brake acts only while rolling and the
- *   gear only until its extension is latched, as in the example's own learner.
+ *   gear only until its extension is latched.
  * - Rewards: the weighted value of each channel of the step (StepResult::rewards).
- * - World (task.json "world", Core/flight_world.hpp): what the desktop renderer read of the
- *   simulation, for the Visualiseur: the aircraft, the runway and the deck, the guidance,
- *   the mission and the last episode, the landing, the latest crash (kept across episodes,
- *   as FlightSession kept it), the episode's reward sums and the convergence diagnostics of
- *   FlightSession over the last complete episode.
- * - Curriculum: airborne training episodes promote the start difficulty as in
- *   FlightSession. Only training moves it: while ppokit-run plays or evaluates
- *   (set_learning 0) it stays, as the desktop's inference kept it.
- * - Training state (TrainingState / RestoreTrainingState): the curriculum level, its
- *   current window and the training stream (random engine, next approach side). ppokit-run
- *   saves it with each checkpoint of the run and gives it back when the run resumes, so the
- *   weights, the curriculum and the stream of starts resume together; a fresh run gets the
- *   empty state (level 0, empty window). checkpoints/ppokit_curriculum_level.txt, which
- *   earlier versions wrote at each promotion, is only read when the environment is created,
- *   for a checkpoint saved without a state.
- * - Evaluation (the suites of eval/): an episode of a campaign starts as a FlightSession
- *   validation episode, Reset(seed, EvaluationStart(episode, episodes, rolling share,
- *   curriculum difficulty)), and never moves the curriculum. Its metrics (task.json
- *   "metrics", in this order): stopped, touched_down, crashed, timed_out (flags), stop_m
- *   and touchdown_m past the threshold (NaN when they did not happen), and the curriculum
- *   difficulty of the campaign, as ValidationMetrics counts them.
+ * - World (task.json "world", Core/flight_world.hpp): what the Visualiseur shows of the
+ *   simulation: the aircraft, the runway and the deck, the guidance, the mission and the last
+ *   episode, the landing, the latest crash (kept across episodes), the episode's reward sums
+ *   and the convergence diagnostics over the last complete episode.
+ * - Curriculum: a stage of curriculum.json is {"level": n}, a level of the scenario's start
+ *   scale ("training.startScale"): training episodes then start up to that level. Without a
+ *   stage (no curriculum, or one switched off) the level is the last one: the full task.
+ *   Promotion belongs to ppokit-run, which reads the "airborne_stopped" metric: only airborne
+ *   episodes measure a level.
+ * - Training state (TrainingState / RestoreTrainingState): the level and the training stream
+ *   (random engine, next approach side). ppokit-run saves it with each checkpoint of the run
+ *   and gives it back when the run resumes, so the weights and the stream of starts resume
+ *   together; a fresh run gets the empty state (the full task, until a stage is applied).
+ * - Evaluation (the suites of eval/): an episode of a campaign is seeded and its start is
+ *   spread over the campaign, Reset(seed, EvaluationStart(episode, episodes, rolling share,
+ *   difficulty of the level)). Its metrics (task.json "metrics", in this order): stopped,
+ *   touched_down, crashed, timed_out (flags), stop_m and touchdown_m past the threshold (NaN
+ *   when they did not happen), the difficulty of the level, and airborne_stopped (stopped,
+ *   for an episode that started airborne; NaN for a rolling start).
  */
-#include "flight_curriculum.hpp"
 #include "flight_environment.hpp"
 #include "flight_guidance.hpp"
 #include "flight_policy.hpp"
@@ -101,8 +98,7 @@ world::AircraftKind KindOf(std::string const& aircraft) noexcept
 }
 
 /**
- * @brief The convergence diagnostics of FlightSession over one window of actions (here an
- *        episode): absolute sums, maxima and saturation counts of the observations and actions,
+ * @brief The convergence diagnostics over one window of actions (here an episode): absolute sums, maxima and saturation counts of the observations and actions,
  *        and the reward sums.
  */
 struct DiagnosticWindow final
@@ -118,7 +114,7 @@ struct DiagnosticWindow final
     std::array<double, flight::RewardCount> rewardSums{};
 
     /**
-     * @brief Adds one action as FlightSession's RecordDiagnostics did.
+     * @brief Adds one action to the window.
      * @param observation Observation the action was chosen on.
      * @param action Raw action and its active axes.
      * @param applied Filtered physical controls after the action.
@@ -181,6 +177,7 @@ enum Metric : std::size_t
     StopMetersMetric,
     TouchdownMetersMetric,
     DifficultyMetric,
+    AirborneStoppedMetric,
     MetricTotal,
 };
 
@@ -189,14 +186,39 @@ double Flag(bool value) noexcept
     return value ? 1.0 : 0.0;
 }
 
-/** @brief A distance that applies only when its event happened, else NaN. */
-double DistanceIf(bool happened, double meters) noexcept
+/** @brief A value that applies only when its event happened, else NaN. */
+double ValueIf(bool happened, double value) noexcept
 {
     if (happened)
     {
-        return meters;
+        return value;
     }
     return std::numeric_limits<double>::quiet_NaN();
+}
+
+/**
+ * @brief The level a curriculum stage asks for.
+ * @param name Stage name, for the messages.
+ * @param payload Stage payload of curriculum.json: exactly {"level": n}.
+ * @param levels Levels of the scenario's start scale.
+ * @throws std::invalid_argument for another payload or a level outside the scale.
+ */
+std::size_t StageLevel(std::string const& name, std::string const& payload, std::size_t levels)
+{
+    std::string const stage = "FlightControl3D curriculum stage '" + name + "'";
+    nlohmann::json const document = nlohmann::json::parse(payload, nullptr, false);
+    if (!document.is_object() || document.size() != 1 || !document.contains("level")
+        || !document.at("level").is_number_unsigned())
+    {
+        throw std::invalid_argument(stage + ": its payload must be {\"level\": n}");
+    }
+    std::uint64_t const level = document.at("level").get<std::uint64_t>();
+    if (level >= levels)
+    {
+        throw std::invalid_argument(stage + ": level " + std::to_string(level) + " of a start scale of "
+            + std::to_string(levels) + " levels");
+    }
+    return static_cast<std::size_t>(level);
 }
 
 /**
@@ -233,15 +255,9 @@ public:
     FlightEnvironmentLibrary(std::filesystem::path const& project, std::uint64_t seed)
         : config_(CheckedContract(project, flight::LoadConfig(SettingsOf(project)))),
           environment_(config_, flight::DefaultDataRoot(), static_cast<std::uint32_t>(seed)),
-          curriculum_(config_.training.curriculum)
+          level_(LastLevel())
     {
-        // The level file of an earlier version, for a checkpoint saved without a training state.
-        if (std::optional<std::size_t> const level =
-                flight::LoadCurriculumLevel(project / "checkpoints" / "ppokit_curriculum_level.txt"))
-        {
-            curriculum_.Restore(*level);
-        }
-        environment_.SetDifficulty(curriculum_.Difficulty());
+        environment_.SetDifficulty(Difficulty());
     }
 
     void Reset(float* observation, float* world)
@@ -253,51 +269,59 @@ public:
         WriteWorld(world);
     }
 
-    /** @brief Training moves the curriculum; playing and evaluating leave it as it is. */
+    /** @brief Whether ppokit-run trains (the world's run mode) or plays a packaged actor. */
     void SetLearning(bool learning) noexcept { learning_ = learning; }
 
-    /** @brief The curriculum (level, current window) and the training stream, as JSON. */
+    /**
+     * @brief A stage of the project's curriculum.json: the level of the start scale the next
+     *        episodes start up to.
+     * @param name Stage name.
+     * @param payload {"level": n}.
+     * @throws std::invalid_argument for another payload or a level outside the scale.
+     */
+    void ApplyCurriculumStage(std::string const& name, std::string const& payload)
+    {
+        SetLevel(StageLevel(name, payload, Levels()));
+    }
+
+    /** @brief The level and the training stream, as JSON. */
     std::string TrainingState() const
     {
         flight::FlightEnvironment::TrainingStream const stream = environment_.SavedTrainingStream();
         nlohmann::json state;
         state["schema"] = TrainingStateSchema;
-        state["level"] = curriculum_.Level();
-        state["window"] = {{"episodes", curriculum_.WindowEpisodes()}, {"stops", curriculum_.WindowStops()}};
-        state["curriculum_state"] = nlohmann::json::parse(curriculum_.StateJson());
-        state["curriculum_status"] = nlohmann::json::parse(curriculum_.StatusJson());
+        state["level"] = level_;
         state["next_side"] = SideName(stream.nextSide);
         state["random"] = ppokit::artifacts::StandardRandomText(stream.random);
         return state.dump();
     }
 
     /**
-     * @brief Resumes a state of TrainingState; the empty state (a fresh run) is level 0 with
-     *        an empty window, the training stream staying as the seed started it.
-     * @throws std::runtime_error for a state of another schema or out of the curriculum.
+     * @brief Resumes a state of TrainingState; the empty state (a fresh run) is the full task,
+     *        the training stream staying as the seed started it.
+     * @throws std::runtime_error for a state of another schema or out of the start scale.
      */
     void RestoreTrainingState(std::string const& text)
     {
         if (text.empty())
         {
-            curriculum_.Restore(0);
+            SetLevel(LastLevel());
         }
         else
         {
             ResumeTrainingState(text);
         }
-        environment_.SetDifficulty(curriculum_.Difficulty());
     }
 
-    /** @brief A validation episode of FlightSession: seeded, its start spread over the campaign. */
+    /** @brief A validation episode: seeded, its start spread over the campaign up to the level. */
     void ResetEvaluation(std::uint32_t seed, std::uint32_t episode, std::uint32_t episodes, float* observation,
         float* world)
     {
         evaluating_ = true;
-        ResetSeeded(seed, episode, episodes, curriculum_.Difficulty(), observation, world);
+        ResetSeeded(seed, episode, episodes, Difficulty(), observation, world);
     }
 
-    /** @brief The full-task mix of FlightSession::ResetInferenceEpisode, including early checkpoints. */
+    /** @brief An inference episode: the full-task mix, whatever level a checkpoint was trained up to. */
     void ResetInference(std::uint32_t seed, std::uint32_t episode, std::uint32_t episodes, float* observation,
         float* world)
     {
@@ -313,9 +337,11 @@ public:
         metrics[TouchedDownMetric] = Flag(mission.touchedDown);
         metrics[CrashedMetric] = Flag(mission.outcome == flight::Outcome::Crash);
         metrics[TimedOutMetric] = Flag(mission.outcome == flight::Outcome::Timeout);
-        metrics[StopMetersMetric] = DistanceIf(stopped, mission.stopFromThreshold);
-        metrics[TouchdownMetersMetric] = DistanceIf(mission.touchedDown, mission.touchdownFromThreshold);
-        metrics[DifficultyMetric] = curriculum_.Difficulty();
+        metrics[StopMetersMetric] = ValueIf(stopped, mission.stopFromThreshold);
+        metrics[TouchdownMetersMetric] = ValueIf(mission.touchedDown, mission.touchdownFromThreshold);
+        metrics[DifficultyMetric] = Difficulty();
+        // Only an airborne start measures a level: a rolling start practises braking alone.
+        metrics[AirborneStoppedMetric] = ValueIf(environment_.StartedAirborne(), Flag(stopped));
     }
 
     ppokit::runtime::StepEnd Step(float const* action, float* observation, float* world, double* rewardChannels)
@@ -330,10 +356,6 @@ public:
         if (ended)
         {
             FinishEpisode();
-        }
-        if (ended && learning_ && !evaluating_)
-        {
-            AdvanceCurriculum();
         }
         WriteWorld(world);
         if (step.terminated)
@@ -366,7 +388,7 @@ private:
         float* observation, float* world)
     {
         flight::EpisodeStart const start = flight::EvaluationStart(
-            episode, episodes, config_.training.curriculum.rolloutStartShare, frontier);
+            episode, episodes, config_.training.startScale.rolloutStartShare, frontier);
         environment_.Reset(seed, start);
         current_ = environment_.ObservationNow();
         StartEpisode();
@@ -420,7 +442,7 @@ private:
         }
         crash_ = environment_.CrashDetails();
         hasCrash_ = true;
-        // A non-finite crash keeps its reasons but has no pose to show, as in FlightSession.
+        // A non-finite crash keeps its reasons but has no pose to show.
         if (!flight::IsFinite(environment_.Aircraft()))
         {
             return;
@@ -430,7 +452,7 @@ private:
         ++crashEvent_;
     }
 
-    /** @brief Counts a finished episode and how it ended, as FlightSession did. */
+    /** @brief Counts a finished episode and how it ended. */
     void CountEpisode(flight::MissionState const& episode) noexcept
     {
         ++counters_.episodes;
@@ -547,11 +569,9 @@ private:
         values[world::AircraftType] = Value(static_cast<double>(KindOf(config_.aircraft)));
         values[world::Mode] = Value(static_cast<double>(Mode()));
         values[world::StartedAirborne] = Value(Flag(environment_.StartedAirborne()));
-        values[world::CurriculumLevel] = Value(static_cast<double>(curriculum_.Level()));
-        values[world::CurriculumLevels] = Value(static_cast<double>(curriculum_.Levels()));
-        values[world::WindowStops] = Value(static_cast<double>(curriculum_.WindowStops()));
-        values[world::WindowEpisodes] = Value(static_cast<double>(curriculum_.WindowEpisodes()));
-        values[world::Difficulty] = Value(curriculum_.Difficulty());
+        values[world::CurriculumLevel] = Value(static_cast<double>(level_));
+        values[world::CurriculumLevels] = Value(static_cast<double>(Levels()));
+        values[world::Difficulty] = Value(Difficulty());
         flight::Controls const& applied = mission.filteredControls;
         values[world::AppliedElevator] = Value(applied.elevator);
         values[world::AppliedAileron] = Value(applied.aileron);
@@ -648,18 +668,27 @@ private:
         }
     }
 
-    /** @brief Only airborne episodes measure the curriculum difficulty, as in FlightSession. */
-    /** @brief Counts an airborne training episode; a promotion raises the start difficulty. */
-    void AdvanceCurriculum()
+    /** @brief Levels of the scenario's start scale: the approach levels, then one per stage. */
+    std::size_t Levels() const noexcept { return flight::StartLevels(config_.training.startScale); }
+
+    /** @brief The last level of the start scale: the full task. */
+    std::size_t LastLevel() const noexcept { return Levels() - 1; }
+
+    /** @brief Start difficulty of the level, in [0, 1]: 1 at the last level. */
+    double Difficulty() const noexcept
     {
-        if (!environment_.StartedAirborne())
+        if (Levels() <= 1)
         {
-            return;
+            return flight::FullTaskDifficulty;
         }
-        if (curriculum_.Record(environment_.Mission().outcome == flight::Outcome::Stopped))
-        {
-            environment_.SetDifficulty(curriculum_.Difficulty());
-        }
+        return static_cast<double>(level_) / static_cast<double>(LastLevel());
+    }
+
+    /** @brief Training episodes start up to `level` from the next episode on. */
+    void SetLevel(std::size_t level) noexcept
+    {
+        level_ = level;
+        environment_.SetDifficulty(Difficulty());
     }
 
     static char const* SideName(flight::ApproachSide side) noexcept
@@ -684,7 +713,22 @@ private:
         throw std::runtime_error("FlightControl3D training state: unknown approach side '" + name + "'");
     }
 
-    /** @brief Reads a TrainingState text: curriculum first (validated), then the stream. */
+    /**
+     * @brief A level of a saved state.
+     * @throws std::runtime_error for a level outside the scenario's start scale.
+     */
+    std::size_t SavedLevel(nlohmann::json const& state) const
+    {
+        nlohmann::json const& level = state.at("level");
+        if (!level.is_number_unsigned() || level.get<std::uint64_t>() >= Levels())
+        {
+            throw std::runtime_error("FlightControl3D training state: its level is outside the start scale of "
+                + std::to_string(Levels()) + " levels");
+        }
+        return level.get<std::size_t>();
+    }
+
+    /** @brief Reads a TrainingState text: the stream and the level are validated, then applied. */
     void ResumeTrainingState(std::string const& text)
     {
         nlohmann::json state;
@@ -697,13 +741,10 @@ private:
             throw std::runtime_error(std::string("FlightControl3D training state: ") + error.what());
         }
         auto const schema = state.value("schema", std::string());
-        // A packaged actor has an evaluation difficulty, but owns no training RNG or promotion window.
+        // A packaged actor has an evaluation level, but owns no training stream.
         if (!learning_ && schema == "flight.evaluation_level/1")
         {
-            auto const& level = state.at("level");
-            if (!level.is_number_unsigned() || level.get<std::uint64_t>() >= curriculum_.Levels())
-                throw std::runtime_error("FlightControl3D evaluation level exceeds the scenario curriculum");
-            curriculum_.Restore(level.get<std::size_t>());
+            SetLevel(SavedLevel(state));
             return;
         }
         if (schema != TrainingStateSchema)
@@ -714,27 +755,19 @@ private:
         stream.nextSide = ParseSide(state.at("next_side").get<std::string>());
         stream.random = ppokit::artifacts::ParseRandomText(
             state.at("random").get<std::string>(), "FlightControl3D training state");
-        std::size_t const level = state.at("level").get<std::size_t>();
-        std::size_t const episodes = state.at("window").at("episodes").get<std::size_t>();
-        std::size_t const stops = state.at("window").at("stops").get<std::size_t>();
-        curriculum_.Resume(level, episodes, stops);
-        if (state.contains("curriculum_state"))
-        {
-            curriculum_.RestoreJson(state.at("curriculum_state").dump());
-            if (curriculum_.Level() != level || curriculum_.WindowEpisodes() != episodes
-                || curriculum_.WindowStops() != stops)
-                throw std::runtime_error("FlightControl3D training state: inconsistent curriculum state");
-        }
+        std::size_t const level = SavedLevel(state);
         environment_.ResumeTrainingStream(stream);
+        SetLevel(level);
     }
 
     flight::Config config_;
     flight::FlightEnvironment environment_;
-    flight::FlightCurriculum curriculum_;
+    /** @brief Level of the start scale the episodes start up to: a curriculum stage, else the last one. */
+    std::size_t level_;
     flight::Observation current_{};
-    /** @brief The episode belongs to an evaluation campaign: it never moves the curriculum. */
+    /** @brief The episode belongs to an evaluation campaign (the world's run mode). */
     bool evaluating_ = false;
-    /** @brief ppokit-run trains (set_learning 1, the default) or plays: only training moves the curriculum. */
+    /** @brief ppokit-run trains (set_learning 1, the default) or plays. */
     bool learning_ = true;
     /** @brief Weighted reward of each channel since the episode started. */
     std::array<double, flight::RewardCount> episodeRewardSums_{};
@@ -790,8 +823,8 @@ extern "C" PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_scenario_editable_v1
     std::string_view const key(pointer);
     for (std::string_view const prefix : {"/initial/", "/mission/", "/runway/", "/runwayRandomization/"})
         if (key.substr(0, prefix.size()) == prefix) return 1;
-    constexpr std::string_view curriculum = "/training/curriculum/";
-    return key.substr(0, curriculum.size()) == curriculum && key != "/training/curriculum/levels" ? 1 : 0;
+    constexpr std::string_view startScale = "/training/startScale/";
+    return key.substr(0, startScale.size()) == startScale && key != "/training/startScale/levels" ? 1 : 0;
 }
 
 /** @brief Validate using exactly the runtime configuration parser and checkpoint contract. */

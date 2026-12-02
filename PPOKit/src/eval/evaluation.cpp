@@ -212,8 +212,8 @@ double EpisodeValue(EpisodeResult const& episode, std::size_t index) noexcept
 }
 
 /**
- * @brief Share of episodes where a flag is 1, or mean of a number over the episodes where it
- *        applies; NaN when no episode gives a value.
+ * @brief Share of the episodes that measured a flag where it is 1, or mean of a number over the
+ *        episodes where it applies; NaN when no episode gives a value.
  */
 double Aggregate(std::vector<EpisodeResult> const& episodes, std::size_t index, schema::MetricKind kind) noexcept
 {
@@ -222,16 +222,19 @@ double Aggregate(std::vector<EpisodeResult> const& episodes, std::size_t index, 
     for (EpisodeResult const& episode : episodes)
     {
         double const value = EpisodeValue(episode, index);
+        if (!std::isfinite(value))
+        {
+            continue;
+        }
         if (kind == schema::MetricKind::Flag)
         {
             sum += value == 1.0 ? 1.0 : 0.0;
-            ++counted;
         }
-        else if (std::isfinite(value))
+        else
         {
             sum += value;
-            ++counted;
         }
+        ++counted;
     }
     if (counted == 0)
     {

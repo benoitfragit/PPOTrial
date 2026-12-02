@@ -1,7 +1,7 @@
 /**
  * @file core_tests.cpp
  * @brief Deterministic regressions of Core/: configuration, geometry, guidance, landing,
- *        observation, spawns, curriculum starts, evaluation plans and display references.
+ *        observation, spawns, the start scale, evaluation plans and display references.
  *
  * Protects: the strict JSON schema and its validation rules, the checkpoint signature
  * compatibility rules, the frame conversions, the aim point and the flare reference, the
@@ -68,8 +68,8 @@ void Configuration()
     Check(json.at("reward").at("weights").size()==RewardCount,"the scenario exposes exactly the reward channels");
     for(auto const* key : {"patrolEnabled","racetrackRadius","gearLockedDown","gearDamageSpeedMps","approachHeadingToleranceDegrees"})
         Check(!json.at("mission").contains(key),"removed mission settings are absent");
-    Check(!json.at("training").contains("curriculumAircraft") && !json.at("training").at("curriculum").contains("stage")
-        && !json.at("training").at("curriculum").contains("pilot"),"removed pilot-lesson settings are absent");
+    Check(!json.at("training").contains("curriculumAircraft") && !json.at("training").at("startScale").contains("stage")
+        && !json.at("training").at("startScale").contains("pilot"),"removed pilot-lesson settings are absent");
     for(auto const* key : {"speedMps","heaveAmplitudeMeters","pitchAmplitudeDegrees","rollAmplitudeDegrees"})
         Check(!json.at("runwayRandomization").contains(key),"the runway no longer moves");
     Check(Near(c.mission.flareSpeed,52.0),"T6 flare keeps a model-derived airborne speed reserve");
@@ -305,7 +305,7 @@ void CentrelineIntercept()
         "the direction is continuous where the look-ahead starts shrinking toward the aim point");
 }
 
-/** @brief Following the command from the widest curriculum start reaches the threshold aligned with the runway. */
+/** @brief Following the command from the widest start of the scale reaches the threshold aligned with the runway. */
 void CentrelineInterceptTrajectory()
 {
     auto c=T6Config();
@@ -341,7 +341,7 @@ void CentrelineInterceptTrajectory()
 }
 
 /**
- * @brief Downwind, base and final gates of a pattern at a given height, as in a curriculum stage.
+ * @brief Downwind, base and final gates of a pattern at a given height, as in a stage of the start scale.
  *
  * The final gate lies on the extended centreline 7 km out, below the glide plane, so the
  * approach captures the plane from below with the lateral offset already removed.
@@ -442,7 +442,7 @@ void HoldingGuidance()
 {
     auto c = T6Config();
     c.runway.origin = {150, -200, 25};
-    for (auto const& stage : c.training.curriculum.stages)
+    for (auto const& stage : c.training.startScale.stages)
     {
         if (stage.kind != StageKind::Holding)
         {
@@ -591,7 +591,7 @@ void RouteTurnsAtBank()
     auto c=T6Config();
     c.runway.origin={0,0,15};c.runway.headingDegrees=0;
     std::mt19937 rng(91U);
-    for(auto const& stage : c.training.curriculum.stages)
+    for(auto const& stage : c.training.startScale.stages)
     {
         if(stage.kind==StageKind::Approach) continue;
         for(auto const side : {ApproachSide::Left,ApproachSide::Right})
@@ -694,11 +694,11 @@ void PreviousPotentials()
 void DeckMotionStages()
 {
     auto const c=T6Config();
-    auto const& stages=c.training.curriculum.stages;
+    auto const& stages=c.training.startScale.stages;
     constexpr std::size_t SwellStage = 4;
     constexpr std::size_t MovingDeckStage = 5;
     Check(stages.size()==7 && stages[SwellStage].name=="swell" && stages[MovingDeckStage].name=="moving-deck",
-        "the swell and moving-deck stages retain their original curriculum indices");
+        "the swell and moving-deck stages retain their original indices on the start scale");
     Check(!stages[SwellStage].deckMotion.speedMps && stages[SwellStage].deckMotion.swellAmplitudeMeters>0
         && stages[MovingDeckStage].deckMotion.speedMps>0 && stages[MovingDeckStage].deckMotion.swellAmplitudeMeters>0,
         "the swell stage heaves a stationary deck, the moving-deck stage also moves it forward");
@@ -706,19 +706,19 @@ void DeckMotionStages()
         if(stage!=SwellStage && stage!=MovingDeckStage)
             Check(!stages[stage].deckMotion.Moving(),"the other stages keep a static deck");
     std::ifstream source(PPO_FLIGHT_CONFIG);nlohmann::json json;source>>json;
-    // The deck motion lives in the training curriculum, outside the checkpoint signature.
+    // The deck motion lives in the training start scale, outside the checkpoint signature.
     auto withoutMotion=json;
-    for(auto& stage : withoutMotion["training"]["curriculum"]["stages"]) stage.erase("deckMotion");
+    for(auto& stage : withoutMotion["training"]["startScale"]["stages"]) stage.erase("deckMotion");
     TemporaryDirectory directory("flight-deck-");
     auto const path=directory.path/"scenario.json";
     {std::ofstream output(path);output<<withoutMotion;}
     auto const staticDeck=LoadConfig(path);
-    Check(staticDeck.checkpointSignature==c.checkpointSignature && !staticDeck.training.curriculum.stages[MovingDeckStage].deckMotion.Moving(),
+    Check(staticDeck.checkpointSignature==c.checkpointSignature && !staticDeck.training.startScale.stages[MovingDeckStage].deckMotion.Moving(),
         "a stage without deckMotion is static and the motion does not change the checkpoint contract");
     auto const reject=[&](char const* key,double value,char const* message)
     {
         auto invalid=json;
-        invalid["training"]["curriculum"]["stages"][MovingDeckStage]["deckMotion"][key]=value;
+        invalid["training"]["startScale"]["stages"][MovingDeckStage]["deckMotion"][key]=value;
         {std::ofstream output(path);output<<invalid;}
         Rejects([&] { LoadConfig(path); },message);
     };
@@ -728,7 +728,7 @@ void DeckMotionStages()
     reject("swellAmplitudeMeters",14.5,"a swell that sinks the deck below the sea is rejected");
     reject("swellPeriodSeconds",0.5,"a swell period below the physical range is rejected");
     auto unknown=json;
-    unknown["training"]["curriculum"]["stages"][MovingDeckStage]["deckMotion"]["pitchDegrees"]=1.0;
+    unknown["training"]["startScale"]["stages"][MovingDeckStage]["deckMotion"]["pitchDegrees"]=1.0;
     {std::ofstream output(path);output<<unknown;}
     Rejects([&] { LoadConfig(path); },"unknown deck motion fields are rejected");
 }
@@ -739,10 +739,10 @@ void RunwayHeadingOffsetStage()
     for(auto const* path : {PPO_FLIGHT_CONFIG,PPO_FLIGHT_PC7_CONFIG})
     {
         auto c=LoadConfig(std::filesystem::path(path));
-        auto const& curriculum=c.training.curriculum;
-        Check(CurriculumLevels(curriculum)==13 && curriculum.stages.back().name=="runway-heading-offset",
+        auto const& scale=c.training.startScale;
+        Check(StartLevels(scale)==13 && scale.stages.back().name=="runway-heading-offset",
             "the heading-offset stage is gate 13, after all existing gates");
-        auto const& stage=curriculum.stages.back();
+        auto const& stage=scale.stages.back();
         Check(stage.kind==StageKind::Approach && Near(stage.headingOffsetDegrees.minimum,0)
             && Near(stage.headingOffsetDegrees.maximum,10) && !stage.deckMotion.Moving(),
             "the new stage is a static direct approach with a 0 to 10 degree offset");
@@ -1112,10 +1112,10 @@ void Spawns()
 }
 
 /** @brief Difficulty zero is a short aligned final; intermediate difficulties widen the envelope gradually. */
-void CurriculumSpawns()
+void StartScaleSpawns()
 {
     auto const c=T6Config();
-    auto const& first=c.training.curriculum.firstDistanceMeters;
+    auto const& first=c.training.startScale.firstDistanceMeters;
     std::mt19937 rng(23U);
     double previousMaximum=0;
     for(double difficulty : {0.0,0.5,1.0})
@@ -1144,36 +1144,36 @@ void CurriculumSpawns()
     }
 }
 
-/** @brief The curriculum scale runs over the approach levels, then one unit step per stage. */
-void CurriculumScale()
+/** @brief The start scale runs over the approach levels, then one unit step per stage. */
+void StartScaleLevels()
 {
     auto const c=T6Config();
-    auto const& curriculum=c.training.curriculum;
-    Check(curriculum.stages.size()>=4 && CurriculumLevels(curriculum)==curriculum.levels+curriculum.stages.size(),
-        "the scenario curriculum continues with its stages");
-    double const steps=static_cast<double>(CurriculumLevels(curriculum)-1);
-    double const approachSteps=static_cast<double>(curriculum.levels-1);
+    auto const& scale=c.training.startScale;
+    Check(scale.stages.size()>=4 && StartLevels(scale)==scale.levels+scale.stages.size(),
+        "the start scale continues with its stages");
+    double const steps=static_cast<double>(StartLevels(scale)-1);
+    double const approachSteps=static_cast<double>(scale.levels-1);
     for(double level=0;level<=approachSteps;++level)
     {
-        auto const position=ResolveCurriculum(curriculum,level/steps);
+        auto const position=ResolveStartScale(scale,level/steps);
         Check(!position.staged && Near(position.approachDifficulty,level/approachSteps,1e-12),
             "the approach levels keep their approach difficulty");
     }
-    for(std::size_t stage=0;stage<curriculum.stages.size();++stage)
+    for(std::size_t stage=0;stage<scale.stages.size();++stage)
     {
         double const level=approachSteps+static_cast<double>(stage)+1;
-        auto const atLevel=ResolveCurriculum(curriculum,level/steps);
-        auto const justAbove=ResolveCurriculum(curriculum,(level-0.999)/steps);
+        auto const atLevel=ResolveStartScale(scale,level/steps);
+        auto const justAbove=ResolveStartScale(scale,(level-0.999)/steps);
         Check(atLevel.staged && atLevel.stage==stage && justAbove.staged && justAbove.stage==stage,
             "each stage covers one unit step of the scale, up to its own level");
     }
-    Check(ResolveCurriculum(curriculum,1.0).stage==curriculum.stages.size()-1,"difficulty one is the last stage");
-    auto direct=curriculum;direct.stages.clear();
+    Check(ResolveStartScale(scale,1.0).stage==scale.stages.size()-1,"difficulty one is the last stage");
+    auto direct=scale;direct.stages.clear();
     for(double difficulty : {0.0,0.37,1.0})
     {
-        auto const position=ResolveCurriculum(direct,difficulty);
+        auto const position=ResolveStartScale(direct,difficulty);
         Check(!position.staged && Near(position.approachDifficulty,difficulty,1e-12),
-            "without stages the curriculum difficulty is the approach difficulty, as before");
+            "without stages the difficulty of the scale is the approach difficulty, as before");
     }
 }
 
@@ -1206,7 +1206,7 @@ void StageStarts()
     auto c=T6Config();
     c.runway.origin={0,0,15};c.runway.headingDegrees=0;
     std::mt19937 rng(57U);
-    for(auto const& stage : c.training.curriculum.stages)
+    for(auto const& stage : c.training.startScale.stages)
     {
         for(int sample=0;sample<40;++sample)
         {
@@ -1378,18 +1378,18 @@ double MeasureCorner(Config const& c,char const* scenario,std::string const& lev
 void ApproachLevelCorners(Config const& base,char const* scenario,std::size_t& failures)
 {
     std::mt19937 rng(73U);
-    auto const& curriculum=base.training.curriculum;
+    auto const& scale=base.training.startScale;
     double worst=0;
-    for(std::size_t level=0;level<curriculum.levels;++level)
+    for(std::size_t level=0;level<scale.levels;++level)
     {
         double difficulty=0;
-        if(curriculum.levels>1)
-            difficulty=static_cast<double>(level)/static_cast<double>(curriculum.levels-1);
+        if(scale.levels>1)
+            difficulty=static_cast<double>(level)/static_cast<double>(scale.levels-1);
         for(int corner=0;corner<8;++corner)
         {
             auto c=base;
             bool const far=corner&1;
-            c.training.curriculum.firstDistanceMeters=Corner(base.training.curriculum.firstDistanceMeters,far);
+            c.training.startScale.firstDistanceMeters=Corner(base.training.startScale.firstDistanceMeters,far);
             c.initial.distanceMeters=Corner(base.initial.distanceMeters,far);
             c.initial.bearingDegrees=Corner(base.initial.bearingDegrees,corner&2);
             c.initial.headingOffsetDegrees=Corner(base.initial.headingOffsetDegrees,corner&4);
@@ -1430,12 +1430,12 @@ void StageCorners(Config const& c,char const* scenario,StageSettings const& stag
 }
 
 /**
- * @brief Every curriculum level is landable: each corner of its start envelope, flown along the
+ * @brief Every level of the start scale is landable: each corner of its start envelope, flown along the
  *        command at a FeasibilityBankDegrees bank, crosses the threshold within the Landable
  *        tolerances. An infeasible corner caps the stop rate below the promotion threshold and
  *        teaches the policy to give up instead of turning toward the runway.
  */
-void CurriculumFeasibility()
+void StartScaleFeasibility()
 {
     std::size_t failures=0;
     for(auto const& [scenario,path] : {std::pair<char const*,char const*>{"t6",PPO_FLIGHT_CONFIG},
@@ -1444,13 +1444,13 @@ void CurriculumFeasibility()
         auto c=LoadConfig(std::filesystem::path(path));
         c.runway.origin={0,0,15};c.runway.headingDegrees=0;
         ApproachLevelCorners(c,scenario,failures);
-        for(auto const& stage : c.training.curriculum.stages)
+        for(auto const& stage : c.training.startScale.stages)
             StageCorners(c,scenario,stage,failures);
     }
-    Check(failures==0,"every curriculum start corner crosses the threshold aligned enough to land");
+    Check(failures==0,"every start corner of the scale crosses the threshold aligned enough to land");
 }
 
-/** @brief Evaluation campaigns mix rolling starts with stratified approaches up to the curriculum frontier. */
+/** @brief Evaluation campaigns mix rolling starts with stratified approaches up to the frontier of the start scale. */
 void EvaluationStratification()
 {
     constexpr std::size_t Episodes=20;
@@ -1467,10 +1467,10 @@ void EvaluationStratification()
     }
     Check(rolling==3 && EvaluationStart(0,Episodes,Share,Frontier).rolling
         && Near(EvaluationStart(Episodes-1,Episodes,Share,Frontier).difficulty,Frontier),
-        "the campaign starts with the rolling share and ends at the curriculum frontier");
+        "the campaign starts with the rolling share and ends at the frontier of the start scale");
     Check(Near(EvaluationStart(3,Episodes,Share,Frontier).difficulty,Frontier/17),
         "the easiest airborne episode is a short final");
-    // Curriculum level zero: every approach is the short aligned final.
+    // Level zero of the start scale: every approach is the short aligned final.
     for(std::size_t episode=3;episode<Episodes;++episode)
         Check(EvaluationStart(episode,Episodes,Share,0.0).difficulty==0,"level zero evaluates short finals only");
     // Edge cases: no rolling share, a single episode and an almost all-rolling share.
@@ -1537,10 +1537,10 @@ int main()
         SignedLogCompression();
         ObservationConditioning();
         Spawns();
-        CurriculumSpawns();
-        CurriculumScale();
+        StartScaleSpawns();
+        StartScaleLevels();
         StageStarts();
-        CurriculumFeasibility();
+        StartScaleFeasibility();
         EvaluationStratification();
         DisplayReferences();
     }

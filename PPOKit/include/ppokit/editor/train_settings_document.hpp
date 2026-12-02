@@ -1,9 +1,8 @@
 /**
  * @file PPOKit/include/ppokit/editor/train_settings_document.hpp
- * @brief The PPO parameters, probes and curriculum of a train.json, as the studio edits them (no GUI).
- * @details The document holds the "ppo" and "probes" sections of the file; once a task is
- * attached it also edits the curriculum (its stages draw the task's scenario parameters).
- * Every other section is kept exactly as it was. A parameter is either set in the file or
+ * @brief The PPO parameters and probes of a train.json, as the studio edits them (no GUI).
+ * @details The document holds the "ppo" and "probes" sections of the file. Every other
+ * section is kept exactly as it was. A parameter is either set in the file or
  * left to its default: Reset removes it from the file rather than writing the default,
  * so that a later change of default reaches every run that did not choose a value.
  *
@@ -13,8 +12,6 @@
 #pragma once
 
 #include "ppokit/core/ppo_parameters.hpp"
-#include "ppokit/editor/curriculum_editing.hpp"
-#include "ppokit/schema/task_schema.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -62,24 +59,6 @@ public:
     /** @brief Probes every `every` updates; 0 turns them off (the section leaves the file). */
     void SetProbeEvery(std::size_t every);
 
-    /**
-     * @brief Lets the document edit the curriculum, whose stages refer to the task's parameters.
-     * @details Validates the original plan before converting its curriculum to editable fields.
-     *          A clean document stays clean: only an edit makes it dirty.
-     * @throws schema::SchemaError when the plan is incompatible with the task.
-     */
-    void AttachTask(schema::TaskSchema task);
-    std::optional<schema::TaskSchema> const& Task() const noexcept { return task_; }
-    /** @brief The curriculum being edited; absent when the file has none (or no task is attached). */
-    std::optional<EditableCurriculum> const& Curriculum() const noexcept { return curriculum_; }
-    /**
-     * @brief Replaces the curriculum (absent: the section leaves the file).
-     * @param continuing True while the same gesture goes on (see Set).
-     */
-    void SetCurriculum(std::optional<EditableCurriculum> curriculum, bool continuing = false);
-    /** @brief What training would say about the curriculum, or empty when it is valid. */
-    std::string CurriculumProblem() const;
-
     bool CanUndo() const noexcept { return !undo_.empty(); }
     bool CanRedo() const noexcept { return !redo_.empty(); }
     void Undo();
@@ -100,7 +79,6 @@ private:
         core::PpoParameterValues values;
         std::array<bool, core::PpoParameterCount> set{};
         std::size_t probeEvery = 0;
-        std::optional<EditableCurriculum> curriculum;
     };
 
     static std::size_t Index(core::PpoParameter parameter) noexcept { return static_cast<std::size_t>(parameter); }
@@ -115,8 +93,6 @@ private:
     core::PpoParameterValues values_;
     std::array<bool, core::PpoParameterCount> set_{};
     std::size_t probeEvery_ = 0;
-    std::optional<schema::TaskSchema> task_;
-    std::optional<EditableCurriculum> curriculum_;
     std::string text_;
     std::string savedText_;
     std::vector<State> undo_;

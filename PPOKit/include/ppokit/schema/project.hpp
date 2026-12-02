@@ -78,7 +78,7 @@ struct ProjectCommandLine final
 /** @brief The program of a project and its command lines. */
 struct ProjectProgram final
 {
-    /** @brief Executable name or path ("ppokit_reach", "bin/FlightControlHeadless"). */
+    /** @brief Executable name or path ("ppokit-run", "bin/my_program"). */
     std::string executable;
     std::optional<ProjectCommandLine> train;
     std::optional<ProjectCommandLine> evaluate;
@@ -109,11 +109,9 @@ struct Project final
     bool environmentRunProfile = false;
     /** @brief Optional process supervision for a custom executable: udp/1 or legacy-files. */
     std::string controlProtocol;
-    /** @brief JSON pointer into SettingsFile() for a provider-owned curriculum, if declared. */
-    std::string curriculumPointer;
-    /** @brief Original external curriculum JSON, relative to the project; owned by its launcher. */
+    /** @brief The curriculum ppokit-run executes ("externalCurriculum"), relative to the project; empty without one. */
     std::string externalCurriculum;
-    /** @brief Optional external launcher's progress JSON, relative to the project. */
+    /** @brief Where ppokit-run publishes the progress of that curriculum, relative to the project. */
     std::string externalCurriculumProgress;
     /**
      * @brief Whether Train runs the common curriculum of externalCurriculum (project.json
@@ -162,11 +160,8 @@ struct Project final
     std::filesystem::path StopRequest() const { return Checkpoints() / "stop.request"; }
     /** @brief The program's own settings file, or nothing. */
     std::optional<std::filesystem::path> SettingsFile() const;
-    /** @brief A provider-owned subtree or an external curriculum source was declared. */
-    bool HasDeclaredCurriculum() const noexcept
-    {
-        return !curriculumPointer.empty() || !externalCurriculum.empty();
-    }
+    /** @brief The project declares a curriculum (externalCurriculum), switched on or off. */
+    bool HasDeclaredCurriculum() const noexcept { return !externalCurriculum.empty(); }
     /** @brief The common curriculum is declared and switched on: ppokit-run executes it. */
     bool RunsCommonCurriculum() const noexcept { return curriculumEnabled && !externalCurriculum.empty(); }
 };

@@ -224,8 +224,8 @@ struct Guidance final
  * @brief Reward channels. Path, VerticalSpeed and Speed are potential-based
  * shaping terms; Direction is a running cost; the others are one-shot events.
  *
- * The order and names are part of the JSON schema, the checkpoint signature and the
- * logs parsed by tools/flight/curriculum_ci.py: never reorder or rename them.
+ * The order and names are part of the JSON schema, the checkpoint signature and the reward
+ * channels of task.json: never reorder or rename them.
  */
 enum class Reward : std::size_t
 {

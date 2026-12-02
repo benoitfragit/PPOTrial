@@ -34,21 +34,21 @@ Controls Neutral(Config const& c,double brake=0)
 }
 std::size_t ControlObservation(std::size_t axis) { return ObservationSize-ContinuousActions+axis; }
 
-/** @brief Index of the scenario curriculum stage with the given name. */
+/** @brief Index of the stage of the scenario's start scale with the given name. */
 std::size_t StageIndex(Config const& c,char const* name)
 {
-    auto const& stages=c.training.curriculum.stages;
+    auto const& stages=c.training.startScale.stages;
     for(std::size_t stage=0;stage<stages.size();++stage)
         if(stages[stage].name==name) return stage;
-    throw std::runtime_error("missing curriculum stage");
+    throw std::runtime_error("missing stage of the start scale");
 }
 
-/** @brief A difficulty inside the scale interval of a stage, see ResolveCurriculum. */
+/** @brief A difficulty inside the scale interval of a stage, see ResolveStartScale. */
 double StageDifficulty(Config const& c,std::size_t stage)
 {
-    auto const& curriculum=c.training.curriculum;
-    double const level=static_cast<double>(curriculum.levels+stage)-0.5;
-    return level/static_cast<double>(CurriculumLevels(curriculum)-1);
+    auto const& scale=c.training.startScale;
+    double const level=static_cast<double>(scale.levels+stage)-0.5;
+    return level/static_cast<double>(StartLevels(scale)-1);
 }
 
 /** @brief Check first-order command filtering and its observable reset state. */
@@ -95,12 +95,12 @@ void FilteredControls()
         "a new episode does not inherit the prior filter state");
 }
 
-/** @brief Training starts follow the curriculum difficulty and rolling share; rudder authority is reduced only in flight. */
+/** @brief Training starts follow the start difficulty and rolling share; rudder authority is reduced only in flight. */
 void TrainingStartsAndRudderAuthority()
 {
     auto c=T6Config();
-    c.training.curriculum.rolloutStartShare=0.5;
-    auto const& first=c.training.curriculum.firstDistanceMeters;
+    c.training.startScale.rolloutStartShare=0.5;
+    auto const& first=c.training.startScale.firstDistanceMeters;
     double const alpha=-std::expm1(-c.StepSeconds()/c.mission.controlFilterTimeConstantSeconds);
     auto rudder=Neutral(c);rudder.rudder=0.8;
     FlightEnvironment environment(c,DefaultDataRoot(),123U);
@@ -139,11 +139,11 @@ void TrainingStartsAndRudderAuthority()
         sawRolling=true;
     }
     Check(sawRolling && sawAirborne,"training mixes rolling and airborne starts");
-    // The seeded default selects the curriculum frontier, not the initial approach envelope.
+    // The seeded default selects the frontier of the start scale, not the initial approach envelope.
     // Gate 13 starts closer to the runway than the previous moving-deck frontier.
-    auto const& frontier=c.training.curriculum.stages.back();
+    auto const& frontier=c.training.startScale.stages.back();
     Check(frontier.name=="runway-heading-offset" && frontier.kind==StageKind::Approach,
-        "the current curriculum frontier is the heading-offset approach");
+        "the current frontier of the start scale is the heading-offset approach");
     environment.Reset(4342U);
     auto const fullTask=environment.CurrentGuidance();
     Check(environment.StartedAirborne() && fullTask.distance>=frontier.distanceMeters.minimum-1
@@ -555,7 +555,7 @@ void StageEpisodes()
 {
     auto const c=T6Config();
     FlightEnvironment env(c,DefaultDataRoot(),41U);
-    auto const& stages=c.training.curriculum.stages;
+    auto const& stages=c.training.startScale.stages;
     std::size_t const holding=StageIndex(c,"holding");
     auto const& last=stages[holding];
     int gearUp=0;
@@ -634,7 +634,7 @@ void MovingDeckEpisode()
     auto const c=T6Config();
     FlightEnvironment env(c,DefaultDataRoot(),44U);
     std::size_t const moving=StageIndex(c,"moving-deck");
-    auto const& motion=c.training.curriculum.stages[moving].deckMotion;
+    auto const& motion=c.training.startScale.stages[moving].deckMotion;
     env.Reset(808U,EpisodeStart{false,StageDifficulty(c,moving)});
     auto const start=env.Settings().runway;
     double const startHeave=env.CurrentDeck().heaveMeters;

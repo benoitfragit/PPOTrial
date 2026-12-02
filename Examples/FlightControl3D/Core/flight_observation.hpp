@@ -11,7 +11,7 @@
  * runway heading, and direction vectors in body axes, so the observation does not depend on
  * the randomized runway pose. Every slot lies in [-1, 1].
  *
- * Not here: diagnostics of the observation statistics (Runtime/flight_session.cpp).
+ * Not here: diagnostics of the observation statistics (Environment/flight_environment_library.cpp).
  *
  * Read next: flight_observation.cpp (scales and resolutions), flight_guidance.hpp.
  */

@@ -120,7 +120,7 @@ void EditsAndKeepsTheRestOfTheFile()
 {
     std::string const original = R"({
   "schema": "ppokit.train/1",
-  "curriculum": { "stages": [ { "name": "calm", "sample": {} } ] },
+  "optimizer": { "adam": "rltools" },
   "ppo": { "epochs": 8 }
 })";
     auto document = TrainSettingsDocument::Open(original, "train.json");
@@ -130,9 +130,9 @@ void EditsAndKeepsTheRestOfTheFile()
     document.Reset(PpoParameter::Epochs);
     Check(document.Dirty() && document.Values()[PpoParameter::Epochs] == 4.0, "a reset returns to the default");
     auto const text = document.Text();
-    Check(Contains(text, "\"gamma\": 0.995") && !Contains(text, "epochs") && Contains(text, "\"calm\""),
-        "written: the set values only, and the curriculum unchanged");
-    Check(text.find("\"ppo\"") < text.find("\"curriculum\""), "the ppo section comes right after the schema");
+    Check(Contains(text, "\"gamma\": 0.995") && !Contains(text, "epochs") && Contains(text, "\"rltools\""),
+        "written: the set values only, and the optimizer section unchanged");
+    Check(text.find("\"ppo\"") < text.find("\"optimizer\""), "the ppo section comes right after the schema");
     document.Set(PpoParameter::Gamma, 0.99);
     document.Reset(PpoParameter::Gamma);
     document.Set(PpoParameter::Epochs, 8);

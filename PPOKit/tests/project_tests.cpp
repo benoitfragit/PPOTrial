@@ -323,11 +323,10 @@ int main()
     Check(roundTrip.HasDeclaredCurriculum() && roundTrip.externalCurriculum == external.externalCurriculum
         && roundTrip.externalCurriculumProgress == external.externalCurriculumProgress,
         "external curriculum paths round-trip without copying the source");
-    external.curriculumPointer = "/curriculum";
-    external.settings = "scenario.json";
-    schema::SaveProject(external);
-    Check(LoadError(folder).find("cannot also declare nativeCurriculum") != std::string::npos,
-        "a project cannot ambiguously select both curriculum sources");
+    WriteText(folder / "project.json", R"({"schema": "ppokit.project/1", "name": "x", "settings": "scenario.json",
+        "nativeCurriculum": "/curriculum"})");
+    Check(LoadError(folder).find("nativeCurriculum") != std::string::npos,
+        "a curriculum is the curriculum file of the project: no other key declares one");
 
     WriteText(folder / "project.json", R"({"schema": "ppokit.project/1", "name": "x", "program": {"executable": 3}})");
     Check(LoadError(folder).find("program.executable") != std::string::npos, "a wrong field is named");

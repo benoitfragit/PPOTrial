@@ -1,7 +1,7 @@
 # PPOKit studio: block graph editor, training dashboard and PPO settings (ImGui views, raylib window).
 # Built with the desktop application, which provides imgui, imnodes, raylib and rlImGui.
 
-add_library(ppokit_studio_view STATIC curriculum_view.cpp file_dialogs.cpp graph_editor_view.cpp help_tooltip.cpp
+add_library(ppokit_studio_view STATIC file_dialogs.cpp graph_editor_view.cpp help_tooltip.cpp
     evaluation_view.cpp scenario_view.cpp settings_form.cpp launch_settings.cpp overview_view.cpp project_window.cpp start_view.cpp studio_app.cpp studio_icons.cpp studio_theme.cpp
     training_dashboard_view.cpp train_settings_view.cpp view_layout.cpp)
 target_include_directories(ppokit_studio_view PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -40,7 +40,6 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     add_executable(PPOKitStudioSettingsTests tests/train_settings_view_tests.cpp)
     target_link_libraries(PPOKitStudioSettingsTests PRIVATE ppokit_studio_view)
     add_test(NAME PPOKitStudioSettingsTests COMMAND PPOKitStudioSettingsTests)
-    # The curriculum editor, headless, on the sample task and curriculum.
     # The project window and its overview run headless on a copy of the reach project.
     add_executable(PPOKitStudioProjectTests tests/project_window_tests.cpp)
     target_link_libraries(PPOKitStudioProjectTests PRIVATE ppokit_studio_view nlohmann_json::nlohmann_json)
@@ -72,7 +71,7 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     target_link_libraries(PPOKitStudioEvaluationTests PRIVATE ppokit_studio_view)
     add_test(NAME PPOKitStudioEvaluationTests COMMAND PPOKitStudioEvaluationTests)
 
-    # The settings form (scenario, curriculum, published state), headless, on a sample file.
+    # The settings form (scenario, curriculum file), headless, on a sample file.
     add_executable(PPOKitStudioFormTests tests/settings_form_tests.cpp)
     target_link_libraries(PPOKitStudioFormTests PRIVATE ppokit_studio_view)
     add_test(NAME PPOKitStudioFormTests COMMAND PPOKitStudioFormTests)
@@ -81,12 +80,6 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     target_link_libraries(PPOKitStudioLayoutTests PRIVATE ppokit_studio_view)
     add_test(NAME PPOKitStudioLayoutTests COMMAND PPOKitStudioLayoutTests)
 
-    add_executable(PPOKitStudioCurriculumTests tests/curriculum_view_tests.cpp)
-    target_link_libraries(PPOKitStudioCurriculumTests PRIVATE ppokit_studio_view)
-    target_compile_definitions(PPOKitStudioCurriculumTests PRIVATE
-        PPOKIT_SAMPLE_TASK="${CMAKE_SOURCE_DIR}/PPOKit/tests/fixtures/sample_task.json"
-        PPOKIT_SAMPLE_TRAIN="${CMAKE_SOURCE_DIR}/PPOKit/tests/fixtures/sample_train.json")
-    add_test(NAME PPOKitStudioCurriculumTests COMMAND PPOKitStudioCurriculumTests)
     # The command line check validates a graph without a window.
     add_test(NAME PPOKitStudioCheckBlueGraph
         COMMAND ppokit-studio --check "${_ppokit_blue_task}" "${_ppokit_blue}/graph_blocks.json")

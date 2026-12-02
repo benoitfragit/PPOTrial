@@ -122,15 +122,10 @@ char const* GestureHint(PpoParameter parameter) noexcept
 
 } // namespace
 
-TrainSettingsView::TrainSettingsView(std::filesystem::path path, std::optional<schema::TaskSchema> task,
-    bool separateTeamNetworks)
+TrainSettingsView::TrainSettingsView(std::filesystem::path path, bool separateTeamNetworks)
     : path_(std::move(path)), document_(editor::TrainSettingsDocument::Load(path_)),
-      separateTeamNetworks_(separateTeamNetworks), curriculum_(document_)
+      separateTeamNetworks_(separateTeamNetworks)
 {
-    if (task)
-    {
-        document_.AttachTask(std::move(*task));
-    }
 }
 
 void TrainSettingsView::Draw()
@@ -244,28 +239,6 @@ void TrainSettingsView::DrawHeader()
     DrawHeaderState();
 }
 
-void TrainSettingsView::DrawCurriculumHeader()
-{
-    bool const exists = std::filesystem::exists(path_);
-    std::string const note = HeaderNote();
-    std::string const file = path_.lexically_normal().string();
-    std::string const saveHelp = "Write the stages to " + file + " (Ctrl+S).";
-    std::optional<std::size_t> const action = ViewHeader("Curriculum",
-        "Optional. Train on easy scenarios first and move on once the agent succeeds.",
-        {{"Revert", "Drop the unsaved changes and read the file again.", editingAllowed_ && document_.Dirty() && exists},
-            {"Save", saveHelp.c_str(), editingAllowed_ && document_.Dirty(), true}},
-        note.empty() ? nullptr : note.c_str());
-    if (action == std::optional<std::size_t>(0))
-    {
-        Revert();
-    }
-    else if (action == std::optional<std::size_t>(1))
-    {
-        Save();
-    }
-    DrawHeaderState();
-}
-
 void TrainSettingsView::DrawVerdict()
 {
     bool warned = false;
@@ -300,19 +273,6 @@ std::string TrainSettingsView::AdvancedSummary() const
     return summary;
 }
 
-void TrainSettingsView::DrawCurriculum()
-{
-    HandleShortcuts();
-    if (BeginViewColumn("curriculum"))
-    {
-        DrawCurriculumHeader();
-        ImGui::BeginDisabled(!editingAllowed_);
-        curriculum_.Draw();
-        ImGui::EndDisabled();
-    }
-    EndViewColumn();
-}
-
 bool TrainSettingsView::Save()
 {
     if (!editingAllowed_)
@@ -341,12 +301,7 @@ void TrainSettingsView::Revert()
     if (!editingAllowed_) return;
     try
     {
-        auto reloaded = editor::TrainSettingsDocument::Load(path_);
-        if (document_.Task())
-        {
-            reloaded.AttachTask(*document_.Task());
-        }
-        document_ = std::move(reloaded);
+        document_ = editor::TrainSettingsDocument::Load(path_);
         status_ = "Reloaded " + path_.filename().string() + ".";
         statusIsError_ = false;
     }

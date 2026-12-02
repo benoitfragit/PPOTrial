@@ -261,7 +261,7 @@ std::string FieldConversion(ScenarioParameter const& parameter, std::string cons
     return value;
 }
 
-/** @brief Typed scenario struct, filled from the values drawn by ppokit::runtime::Curriculum. */
+/** @brief Typed scenario struct, filled from one value per parameter of task.json "scenario". */
 void WriteScenario(CodeWriter& code, TaskSchema const& schema)
 {
     std::vector<std::string> names;

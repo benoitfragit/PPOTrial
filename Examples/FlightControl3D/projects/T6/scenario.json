@@ -131,13 +131,23 @@
     "checkpointEvery": 1,
     "clip": 0.2,
     "criticRate": 0.0003,
-    "curriculum": {
+    "entropy": 0.002,
+    "epochs": 4,
+    "gamma": 0.999,
+    "hiddenWidth": 128,
+    "lambda": 0.98,
+    "maxUpdates": 10000,
+    "minibatch": 4096,
+    "randomizeEnvironmentSeed": true,
+    "resume": true,
+    "rolloutSteps": 32768,
+    "seed": 42,
+    "startScale": {
       "firstDistanceMeters": [
         1500.0,
         3000.0
       ],
       "levels": 6,
-      "promotionSuccessRate": 0.92,
       "rolloutStartShare": 0.15,
       "stages": [
         {
@@ -300,20 +310,8 @@
           "kind": "approach",
           "name": "runway-heading-offset"
         }
-      ],
-      "windowEpisodes": 30
+      ]
     },
-    "entropy": 0.002,
-    "epochs": 4,
-    "gamma": 0.999,
-    "hiddenWidth": 128,
-    "lambda": 0.98,
-    "maxUpdates": 10000,
-    "minibatch": 4096,
-    "randomizeEnvironmentSeed": true,
-    "resume": true,
-    "rolloutSteps": 32768,
-    "seed": 42,
     "targetKl": 0.02
   }
 }

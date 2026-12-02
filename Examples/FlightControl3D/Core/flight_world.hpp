@@ -4,9 +4,9 @@
  *        DLL writes after each step and the Visualiseur reads, group by group.
  * @details The groups follow each other in this order, as in projects/T6/task.json; each
  * enum lists the values of one group, in the order of its task.json "fields". Everything
- * the desktop renderer read from a FlightSnapshot that comes from the simulation is here:
- * aircraft, runway and deck, guidance, mission, landing, crash, episode rewards and the
- * convergence diagnostics of the observations and actions.
+ * the Visualiseur shows of the simulation is here: aircraft, runway and deck, guidance,
+ * mission, landing, crash, episode rewards and the convergence diagnostics of the
+ * observations and actions.
  *
  * Read next: Environment/flight_environment_library.cpp (writer),
  * Visualiser/flight_visualiser.cpp (reader).
@@ -99,8 +99,9 @@ enum RunMode : std::size_t
 };
 
 /**
- * @brief "mission": phase and outcome of the episode, its clock, the last episode, the
- *        curriculum, the filtered controls of the last action and the episode counters.
+ * @brief "mission": phase and outcome of the episode, its clock, the last episode, the level
+ *        of the start scale the curriculum applied, the filtered controls of the last action
+ *        and the episode counters.
  */
 enum Mission : std::size_t
 {
@@ -116,8 +117,6 @@ enum Mission : std::size_t
     StartedAirborne,
     CurriculumLevel,
     CurriculumLevels,
-    WindowStops,
-    WindowEpisodes,
     Difficulty,
     AppliedElevator,
     AppliedAileron,
@@ -126,7 +125,7 @@ enum Mission : std::size_t
     AppliedBrake,
     AppliedFlap,
     AppliedGear,
-    /** @brief Episodes this environment finished, and how they ended (the desktop's counters). */
+    /** @brief Episodes this environment finished, and how they ended. */
     Episodes,
     Touchdowns,
     Stops,
@@ -193,7 +192,7 @@ enum EpisodeRewards : std::size_t
 };
 
 /**
- * @brief "diagnostics": the convergence diagnostics of FlightSession, over the last complete
+ * @brief "diagnostics": the convergence diagnostics over the last complete
  *        episode (the window): the live observation and raw action of the last step, then per
  *        observation slot its mean |x|, maximum |x| and saturations, per action axis its raw
  *        and applied mean |x| and saturations, and the mean of each reward channel.
@@ -231,8 +230,8 @@ inline constexpr std::size_t Size = DiagnosticsAt + DiagnosticsSize;
 
 // projects/T6/task.json "world" declares these sizes (checked by the repository test too).
 static_assert(AircraftSize == 8 && AirfieldSize == 6 && DeckSize == 10 && GuidanceSize == 23, "task.json world");
-static_assert(MissionSize == 27 && LandingSize == 10 && CrashSize == 58 && EpisodeRewardsSize == 14,
+static_assert(MissionSize == 25 && LandingSize == 10 && CrashSize == 58 && EpisodeRewardsSize == 14,
     "task.json world");
-static_assert(DiagnosticsSize == 175 && Size == 331, "task.json world");
+static_assert(DiagnosticsSize == 175 && Size == 329, "task.json world");
 
 } // namespace ppo::examples::flight::world

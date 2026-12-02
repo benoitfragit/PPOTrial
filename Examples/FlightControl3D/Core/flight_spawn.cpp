@@ -81,7 +81,7 @@ EpisodeStart EvaluationStart(std::size_t episode, std::size_t episodes, double r
         return {true, 0.0};
     }
     // Airborne difficulties are stratified over (0, maximum]: the campaign
-    // always reaches the curriculum frontier and rehearses easier cases.
+    // always reaches the frontier of the start scale and rehearses easier cases.
     // Airborne episode k of n uses difficulty maximum * (k + 1) / n.
     std::size_t const airborneEpisodes = episodes - rollingEpisodes;
     std::size_t const airborneIndex = std::min(episode - rollingEpisodes, airborneEpisodes - 1);
@@ -109,8 +109,8 @@ AircraftState SampleApproachStart(Config const& config, Runway const& runway, Ap
     auto const& initial = config.initial;
     auto const& mission = config.mission;
     double const clampedDifficulty = std::clamp(difficulty, 0.0, 1.0);
-    // Distance range interpolated from the first curriculum range to the full envelope.
-    auto const& firstDistance = config.training.curriculum.firstDistanceMeters;
+    // Distance range interpolated from the first range of the scale to the full envelope.
+    auto const& firstDistance = config.training.startScale.firstDistanceMeters;
     Range const distanceRange{
         Interpolate(firstDistance.minimum, initial.distanceMeters.minimum, clampedDifficulty),
         Interpolate(firstDistance.maximum, initial.distanceMeters.maximum, clampedDifficulty)};
@@ -139,10 +139,10 @@ AircraftState SampleApproachStart(Config const& config, Runway const& runway, Ap
     return aircraft;
 }
 
-CurriculumPosition ResolveCurriculum(CurriculumSettings const& settings, double difficulty) noexcept
+StartScalePosition ResolveStartScale(StartScaleSettings const& settings, double difficulty) noexcept
 {
-    CurriculumPosition position{};
-    std::size_t const levels = CurriculumLevels(settings);
+    StartScalePosition position{};
+    std::size_t const levels = StartLevels(settings);
     if (levels <= 1)
     {
         return position;

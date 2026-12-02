@@ -10,7 +10,7 @@
  * by gamma_sub^k so they telescope to gamma * Phi(s_next) - Phi(s_now) for PPO.
  *
  * Two reset paths:
- * - Reset(): continuous training stream (curriculum difficulty, rolling share, alternating
+ * - Reset(): continuous training stream (start difficulty, rolling share, alternating
  *   sides), drawn from the environment RNG;
  * - Reset(seed, start): self-contained, reproducible episode used by validations.
  *
@@ -54,7 +54,7 @@ public:
      * @brief Starts a training episode from the continuous training stream.
      *
      * Training mixes rolling starts with airborne starts drawn up to the
-     * curriculum difficulty set by SetDifficulty.
+     * start difficulty set by SetDifficulty.
      * @return Initial observation.
      */
     Observation Reset();
