@@ -1,13 +1,14 @@
 /**
  * @file PPOKit/studio/tests/training_dashboard_view_tests.cpp
  * @brief The run dashboard, run headless on a journal written like a live run: every tab
- *        and reward view, a growing journal followed live, weights changed while the run
- *        trains, a malformed append; then the summary line, the breakdown of the return and
- *        the questions of Learning (verdict, figures, link to the setting) read as text.
+ *        and reward view, a growing journal followed on disk, weights changed while the
+ *        studio supervises the run, a malformed append; then the summary line, the breakdown
+ *        of the return and the questions of Learning (verdict, figures, link to the setting)
+ *        read as text.
  */
 #include "training_dashboard_view.hpp"
 
-#include "ppokit/live/live_channel.hpp"
+#include "ppokit/ipc/control.hpp"
 #include "ppokit/runtime/weight_request.hpp"
 
 #include <imgui.h>
@@ -58,6 +59,28 @@ void Frame(studio::TrainingDashboardView& view, std::string* text = nullptr)
     }
     ImGui::End();
     ImGui::Render();
+}
+
+/**
+ * @brief Runs the studio's control session and draws the dashboard until `done`.
+ * @param done The event awaited, checked after each tick and frame.
+ * @return False when `done` is still false at a bounded deadline.
+ */
+template <class Done>
+bool Pump(ipc::Supervisor& supervisor, studio::TrainingDashboardView& view, Done done)
+{
+    auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        supervisor.Tick();
+        Frame(view);
+        if (done())
+        {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return false;
 }
 
 /** @brief The text of a tab, once it is the selected one. */
@@ -203,7 +226,6 @@ int Run()
     header.task = "team_reach";
     header.channels = {{"distance", "Distance to the targets", 1.0}, {"effort", "Control effort", 0.1}};
     header.settings = runtime::PpoSettingsValues(runtime::TeamPpoSettings{});
-    header.acceptsWeightRequests = true;
     runtime::RunLogWriter writer(path, header);
     runtime::RewardLedger ledger({1.0, 0.1}, 1);
     for (std::uint64_t update = 1; update <= 4; ++update)
@@ -227,9 +249,11 @@ int Run()
         std::string const young = TabText(view, Tab::Rewards);
         Check(Has(young, "Return per episode") && Has(young, "Needs about 15 updates to show a trend."),
             "four updates: the return has no trend yet, and says so: " + young);
-        Check(Has(young, "Weight history") && Has(young, "change a weight and it applies to the running training")
+        Check(Has(young, "Weight history") && Has(young, "Weights can be changed while a training started from the studio")
+                && !Has(young, "change a weight and it applies to the running training")
                 && Has(young, "Distance to the targets") && Has(young, "Control effort"),
-            "a run that takes weight changes says so, and offers the history of the change it journaled: " + young);
+            "a run the studio does not supervise shows its weights read-only, says when they can be changed, "
+            "and offers the history of the change it journaled: " + young);
         view.SetHistoryShown(true);
         Check(Has(TabText(view, Tab::Rewards), "From update 5:"), "the weight history lists the change");
         view.SetHistoryShown(false);
@@ -286,26 +310,38 @@ int Run()
         }
     }
 
-    // Weights changed while the run trains: the run answers at its next update.
+    // Weights changed while the studio supervises the run: the run answers at its next update.
     view.SelectTab(studio::TrainingDashboardView::Tab::Rewards);
     Check(view.Weights().Current(1) == 0.3, "the weights in force include the journaled change");
-    view.Weights().SetDraft(0, 2.0);
-    Frame(view);
-    Check(view.Weights().Send(), "the edited weight is sent");
-    runtime::WeightRequestInbox inbox(path, {"distance", "effort"});
-    auto const request = inbox.Take();
-    Check(request && request->weights.size() == 1 && request->weights[0].first == 0, "the run receives it");
-    writer.WriteWeights({7, {1.0, 0.3}, {2.0, 0.3}});
-    inbox.Answer({request->id, true, "Applied from update 7."});
-    for (int frame = 0; frame < 31; ++frame)
     {
-        Frame(view);
+        ipc::Supervisor supervisor;
+        ipc::Worker worker(supervisor.Endpoint(), true);
+        view.SetSupervisor(&supervisor);
+        Check(Pump(supervisor, view, [&] { return supervisor.Connected(); }), "the run joins the studio's session");
+        std::string const supervised = TabText(view, studio::TrainingDashboardView::Tab::Rewards);
+        Check(Has(supervised, "change a weight and it applies to the running training")
+                && !Has(supervised, "Weights can be changed while a training started from the studio"),
+            "a supervised training takes weight changes, and the tab says so: " + supervised);
+        view.Weights().SetDraft(0, 2.0);
+        std::optional<runtime::WeightRequest> const sent = view.Weights().SendLive();
+        Check(sent && supervisor.SetRewards(*sent)
+                && view.Weights().Status() == editor::LiveWeights::State::Pending,
+            "the edited weight is sent on the control channel");
+        std::optional<runtime::WeightRequest> request;
+        Check(Pump(supervisor, view, [&] { request = worker.TakeWeights(); return request.has_value(); })
+                && request->weights.size() == 1 && request->weights[0].first == 0 && request->weights[0].second == 2.0,
+            "the run receives the edited channel only");
+        if (request)
+        {
+            writer.WriteWeights({7, {1.0, 0.3}, {2.0, 0.3}});
+            worker.Answer({request->id, true, "Applied from update 7."});
+        }
+        Check(Pump(supervisor, view, [&] {
+                  return view.Weights().Status() == editor::LiveWeights::State::Applied && view.Weights().Current(0) == 2.0;
+              }) && !view.Weights().AnyEdited(),
+            "the answer and the new weight in force are shown");
+        view.SetSupervisor(nullptr);
     }
-    Check(view.Weights().Status() == editor::LiveWeights::State::Applied && view.Weights().Current(0) == 2.0
-            && !view.Weights().AnyEdited(),
-        "the answer and the new weight in force are shown");
-    std::error_code removed;
-    std::filesystem::remove(runtime::WeightAnswerPath(path), removed);
 
     // A corrupted line: the last good journal stays on screen with the error.
     {
@@ -318,39 +354,6 @@ int Run()
     }
     Check(view.Log()->updates.size() == 6 && view.Error().find("line 11") != std::string::npos,
         "a malformed journal keeps the last good one, got: " + view.Error());
-
-    // A run with a live channel: the view attaches by itself and follows it without the file.
-    std::filesystem::path const folder = std::filesystem::temp_directory_path() / "ppokit_dashboard_live";
-    std::error_code cleared;
-    std::filesystem::remove_all(folder, cleared);
-    std::filesystem::create_directories(folder);
-    {
-        runtime::RunLogWriter liveWriter(folder / "metrics.jsonl", header);
-        runtime::RewardLedger liveLedger({1.0, 0.1}, 1);
-        WriteUpdate(liveWriter, liveLedger, 1);
-        live::LiveServer server(folder, folder / "metrics.jsonl", 2);
-        liveWriter.SetSink(&server);
-        studio::TrainingDashboardView followed(folder / "metrics.jsonl");
-        followed.SetFollow(false); // only the live channel can bring the next updates
-        live::RunStatus status;
-        status.windowRewards = {0.5, -0.1};
-        status.windowSteps = 5;
-        for (int frame = 0; frame < 120 && !followed.Live(); ++frame)
-        {
-            server.Poll(status);
-            Frame(followed);
-        }
-        Check(followed.Live(), "the view attaches to the run's live channel");
-        WriteUpdate(liveWriter, liveLedger, 2);
-        for (int frame = 0; frame < 200 && followed.Log()->updates.size() < 2; ++frame)
-        {
-            server.Poll(status);
-            Frame(followed);
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
-        }
-        Check(followed.Log()->updates.size() == 2, "an update arrives live, without re-reading the file");
-    }
-    std::filesystem::remove_all(folder, cleared);
 
     VerdictsFirst();
 

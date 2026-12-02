@@ -366,26 +366,13 @@ MigrationBackup/
 FodyWeavers.xsd
 
 out/*
-/progress/ppoprogress.pt
 docs/generated/
 
-# Locally trained Blue PPO policies (never commit generated weights)
-Examples/BlueDefense/projects/*/checkpoints/prod/*.txt.tmp
-Examples/BlueDefense/projects/*/checkpoints/prod/*.txt.bak
-Examples/BlueDefense/projects/*/checkpoints/prod/*.score.tmp
-Examples/BlueDefense/projects/*/checkpoints/prod/*.score.bak
-Examples/BlueDefense/projects/*/checkpoints/latest/*.txt.tmp
-Examples/BlueDefense/projects/*/checkpoints/latest/*.txt.bak
+# Temporary files of an interrupted Blue checkpoint write (never commit them)
 Examples/BlueDefense/projects/*/checkpoints/*/*.ppokit.tmp
 Examples/BlueDefense/projects/*/checkpoints/*/*.ppokit.bak
 Examples/BlueDefense/projects/*/checkpoints/*/*.ppokit.check
 /build/**
-
-# Windows shell links are generated for this checkout by the FlightControl3D build.
-/FlightControl3D_Debug.lnk
-/FlightControl3D_Release.lnk
-/FlightControl3D_Curriculum_Release.lnk
-/FlightControl3D_T6_Release.lnk
 # PPOKit projects version their weights: checkpoints/latest/ (what training resumes and
 # overwrites) and checkpoints/best/ (replaced by a better evaluation). What a run leaves
 # beside them is local: its journal, its archived former runs and its evaluation reports.

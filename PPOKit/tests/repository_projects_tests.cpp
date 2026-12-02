@@ -151,7 +151,7 @@ void CheckBluePatrol(schema::Project const& project)
     Check(project.externalCurriculumProgress == "checkpoints/shared/curriculum-status.json",
         "the external curriculum publishes the common engine's Studio status file");
     Check(std::filesystem::is_regular_file(project.LatestCheckpoint()) && std::filesystem::is_regular_file(project.Policy())
-            && project.LatestCheckpoint().filename() == "latest.ppokit"
+            && project.LatestCheckpoint().filename() == "training.ppokit"
             && project.Policy().filename() == "policy.ppokit",
         "BluePatrol resumes from its training artifact and plays its policy artifact, as saved");
     nlohmann::json const settings = nlohmann::json::parse(ReadFile(project.root / "blue_patrol_training.json"));

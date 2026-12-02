@@ -29,7 +29,6 @@ namespace {
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
 constexpr char Schema[] = "ppokit.generation/2";
-constexpr char PreviousSchema[] = "ppokit.generation/1";
 constexpr char Manifest[] = "generation.json";
 
 /** @brief Atomically renames a prepared directory, tolerating short Windows scanner handles. */
@@ -65,10 +64,9 @@ Json Read(fs::path const& path)
 {
     std::ifstream input(path, std::ios::binary);
     auto result = Json::parse(input);
-    if (result.at("schema") == Schema)
-        CheckWeights(result.at("reward_weights").get<std::vector<double>>());
-    else if (result.at("schema") != PreviousSchema)
+    if (result.at("schema") != Schema)
         throw std::runtime_error("invalid publication manifest at " + path.string());
+    CheckWeights(result.at("reward_weights").get<std::vector<double>>());
     return result;
 }
 
@@ -178,10 +176,9 @@ std::optional<PublishedGeneration> ReadPublicationManifest(schema::Project const
     auto const record = Read(root / Manifest);
     if (fs::exists(root / ".publication-ready")) throw std::runtime_error("training generation publication in progress");
     if (record.at("destinations") != Destinations(project)) throw std::runtime_error("generation outputs have changed");
-    std::optional<std::vector<double>> weights;
-    if (record.at("schema") == Schema) weights = record.at("reward_weights").get<std::vector<double>>();
     return PublishedGeneration{record.at("update").get<std::uint64_t>(), record.at("training_sha256").get<std::string>(),
-        record.at("policy_sha256").get<std::string>(), record.at("state").get<std::string>(), std::move(weights)};
+        record.at("policy_sha256").get<std::string>(), record.at("state").get<std::string>(),
+        record.at("reward_weights").get<std::vector<double>>()};
 }
 
 std::optional<PublishedGeneration> VerifyPublication(schema::Project const& project)

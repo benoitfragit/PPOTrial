@@ -24,8 +24,6 @@ using schema::detail::Json;
 
 /** @brief Manifests that name their files by SHA-256: the fixed names, or a former generation named by content. */
 constexpr char const* BestSchemaVersion = "ppokit.best/2";
-/** @brief Former manifests: the policy file was named by suite and update only, without a digest. */
-constexpr char const* FormerBestSchemaVersion = "ppokit.best/1";
 /** @brief Hexadecimal digits of the digest kept in the file name of a former generation. */
 constexpr std::size_t GenerationDigestDigits = 16;
 /** @brief Fixed stems of the BEST files; each keeps the extension of the file it was copied from. */
@@ -47,17 +45,20 @@ std::string FixedName(char const* stem, std::filesystem::path const& offered)
     return stem + offered.extension().string();
 }
 
-/** @brief Check the generation names written by former manifests, including suites containing underscores. */
+/**
+ * @brief Check the generation names written by former manifests (`<suite>_<update>_<digest>`),
+ *        including suites containing underscores.
+ */
 bool IsSuiteGeneration(std::string_view stem, std::string const& suite) noexcept
 {
     if (stem.size() <= suite.size() || stem.compare(0, suite.size(), suite) != 0 || stem[suite.size()] != '_')
         return false;
     stem.remove_prefix(suite.size() + 1);
     auto const separator = stem.find('_');
+    if (separator == std::string_view::npos) return false;
     auto const update = stem.substr(0, separator);
     if (update.empty() || update.find_first_not_of("0123456789") != std::string_view::npos)
         return false;
-    if (separator == std::string_view::npos) return true;  // best/1: <suite>_<update>
     auto const digest = stem.substr(separator + 1);
     return digest.size() == GenerationDigestDigits && digest.find_first_not_of("0123456789abcdef") == std::string_view::npos;
 }
@@ -82,7 +83,7 @@ std::optional<ManifestFiles> ReadManifestFiles(std::filesystem::path const& file
     if (!input) throw std::runtime_error("cannot inspect BEST manifest " + file.string());
     auto const record = Json::parse(input, nullptr, false);
     if (!record.is_object() || !record.contains("schema") || !record.contains("suite")
-        || (record.at("schema") != BestSchemaVersion && record.at("schema") != FormerBestSchemaVersion)
+        || record.at("schema") != BestSchemaVersion
         || record.at("suite") != file.stem().string() || !record.contains("policy") || !record.at("policy").is_string())
         return std::nullopt;
     ManifestFiles files;
@@ -140,13 +141,12 @@ void StagePending(std::filesystem::path const& offered, std::string const& diges
  * @brief Gives `file` the bytes its manifest names, when a promotion stopped before doing so.
  * @details The caller holds the BEST lock. A pending copy whose digest is the manifest's
  * takes the fixed name; one that the manifest does not name belongs to a promotion that was
- * never committed and is left for the next promotion to replace. A former manifest without
- * a digest has no pending copy.
+ * never committed and is left for the next promotion to replace.
  */
 void Settle(std::filesystem::path const& file, std::string const& digest)
 {
     std::filesystem::path const pending = PendingPath(file);
-    if (digest.empty() || !std::filesystem::exists(pending)) return;
+    if (!std::filesystem::exists(pending)) return;
     if (std::filesystem::exists(file) && artifacts::Sha256OfFile(file) == digest)
     {
         RemoveQuietly(pending);
@@ -170,8 +170,11 @@ BestRecord ParseManifestIn(std::filesystem::path const& directory, std::string c
     try
     {
         Json const root = Json::parse(schema::detail::ReadTextFile(manifest));
-        bool const current = root.at("schema") == BestSchemaVersion;
-        if ((!current && root.at("schema") != FormerBestSchemaVersion) || root.at("suite") != suite)
+        if (root.at("schema") != BestSchemaVersion)
+        {
+            throw std::runtime_error(std::string("not a BEST manifest (expected \"schema\": \"") + BestSchemaVersion + "\")");
+        }
+        if (root.at("suite") != suite)
         {
             throw std::runtime_error("not the BEST manifest of suite '" + suite + "'");
         }
@@ -184,14 +187,11 @@ BestRecord ParseManifestIn(std::filesystem::path const& directory, std::string c
             best.environmentState = root.at("environment_state").get<std::string>();
         }
         if (root.contains("reward_weights")) best.rewardWeights = root.at("reward_weights").get<std::vector<double>>();
-        if (current)
-        {
-            best.sha256 = root.at("sha256").get<std::string>();
-            if (best.sha256.size() != 64)
-                throw std::runtime_error("invalid SHA-256 in BEST manifest");
-            if (!best.report.policySha256.empty() && best.report.policySha256 != best.sha256)
-                throw std::runtime_error("BEST report and manifest identify different policies");
-        }
+        best.sha256 = root.at("sha256").get<std::string>();
+        if (best.sha256.size() != 64)
+            throw std::runtime_error("invalid SHA-256 in BEST manifest");
+        if (!best.report.policySha256.empty() && best.report.policySha256 != best.sha256)
+            throw std::runtime_error("BEST report and manifest identify different policies");
         if (root.contains("training"))
         {
             best.training = directory / root.at("training").get<std::string>();
@@ -229,7 +229,7 @@ void SettleFiles(BestRecord const& best)
 
 /**
  * @brief Checks one file of a BEST against its manifest.
- * @param digest Empty for a former manifest, whose policy is read as it is.
+ * @param digest SHA-256 the manifest names for `file`.
  * @throws std::runtime_error naming the manifest when the file is missing or holds other bytes.
  */
 void RequireFile(std::filesystem::path const& manifest, std::filesystem::path const& file, std::string const& digest,
@@ -239,7 +239,7 @@ void RequireFile(std::filesystem::path const& manifest, std::filesystem::path co
     {
         throw std::runtime_error(manifest.string() + ": its " + role + " " + file.string() + " is missing");
     }
-    if (!digest.empty() && artifacts::Sha256OfFile(file) != digest)
+    if (artifacts::Sha256OfFile(file) != digest)
     {
         throw std::runtime_error(manifest.string() + ": its " + role + " " + file.string() + " does not hold "
             + expected + " (SHA-256 differs)");
@@ -257,10 +257,10 @@ void RequireFiles(std::filesystem::path const& manifest, BestRecord const& best)
     }
 }
 
-/** @brief Whether `file` exists and holds the bytes of `digest` (any bytes for a former manifest without digest). */
+/** @brief Whether `file` exists and holds the bytes of `digest`. */
 bool HoldsDigest(std::filesystem::path const& file, std::string const& digest)
 {
-    return std::filesystem::exists(file) && (digest.empty() || artifacts::Sha256OfFile(file) == digest);
+    return std::filesystem::exists(file) && artifacts::Sha256OfFile(file) == digest;
 }
 
 /** @brief Whether every file of `best` is in place with the bytes its manifest names. */
@@ -316,7 +316,7 @@ bool IsFolderName(std::string const& name) noexcept
 
 /**
  * @brief Copies one file of a BEST into a stage folder, checked against the manifest's digest.
- * @param digest Empty for a former manifest, whose policy is copied as it is.
+ * @param digest SHA-256 the manifest names for `source`.
  * @throws std::runtime_error when the copy cannot be made or does not hold the manifest's bytes.
  */
 void CopyChecked(std::filesystem::path const& source, std::string const& digest, std::filesystem::path const& target)
@@ -325,7 +325,7 @@ void CopyChecked(std::filesystem::path const& source, std::string const& digest,
     try
     {
         std::filesystem::copy_file(source, temporary);
-        if (!digest.empty() && artifacts::Sha256OfFile(temporary) != digest)
+        if (artifacts::Sha256OfFile(temporary) != digest)
         {
             throw std::runtime_error("the copy of " + source.string() + " differs from its BEST manifest");
         }

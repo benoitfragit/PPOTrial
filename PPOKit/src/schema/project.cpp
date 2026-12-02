@@ -264,7 +264,7 @@ Project LoadProject(std::filesystem::path const& input)
     if (document.contains("controlProtocol"))
     {
         auto const& control = document.at("controlProtocol");
-        if (control != "udp/1" && control != "legacy-files") errors.Fail("controlProtocol", "expected udp/1 or legacy-files");
+        if (control != "udp/1") errors.Fail("controlProtocol", "expected udp/1");
         project.controlProtocol = control.get<std::string>();
     }
     project.root = root;

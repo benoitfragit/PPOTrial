@@ -279,7 +279,7 @@ void ExtendedBlocks(schema::TaskSchema const& blue, std::string const& blueText,
     }
 }
 
-/** @brief LibTorch masking by fill value: read, part of the identity, refused where it means nothing. */
+/** @brief Masking by fill value: read, part of the identity, refused where it means nothing. */
 void MaskFill(schema::TaskSchema const& blue, std::string const& blueText)
 {
     std::string const filled = Replace(Replace(Replace(blueText,

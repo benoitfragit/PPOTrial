@@ -176,7 +176,7 @@ struct BlockSpec final
     /** @brief Attention whose scores read a separate set of keys (port "keys"). */
     bool keys = false;
     /**
-     * @brief LibTorch masking by fill value: "mask_fill" of a max pool or an attention (the
+     * @brief Masking by fill value (masked_fill): "mask_fill" of a max pool or an attention (the
      *        value of absent entities), "encode_absent" of an entity encoder.
      */
     std::optional<float> maskFill;

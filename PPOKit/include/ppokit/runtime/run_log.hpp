@@ -5,8 +5,7 @@
  * is known, so that a crash loses nothing and the studio can follow a run while it
  * trains. Three events:
  *
- * - `start`: task name, reward channels (name, label, weight), hyper-parameters, and
- *   whether the run reads weight requests while it trains;
+ * - `start`: task name, reward channels (name, label, weight) and hyper-parameters;
  * - `update`: update number, elapsed time, steps and episodes, PPO statistics and the
  *   per-channel reward summary of the window (RewardLedger);
  * - `weights`: a change of reward weights and the update from which it applies;
@@ -51,8 +50,6 @@ struct RunHeader final
     std::string task;
     std::vector<RunChannel> channels;
     NamedValues settings;
-    /** @brief The run reads weight requests (ppokit/runtime/weight_request.hpp) at its update boundaries. */
-    bool acceptsWeightRequests = false;
 };
 
 /** @brief One `update` event. */
@@ -119,15 +116,6 @@ NamedValues PpoMetrics(TeamUpdateStatistics const& statistics);
 NamedValues PpoSettingsValues(core::PpoSettings const& settings);
 NamedValues PpoSettingsValues(TeamPpoSettings const& settings);
 
-/** @brief Receives every journal line as it is written, e.g. to stream it live to the studio. */
-class RunLogSink
-{
-public:
-    virtual ~RunLogSink() = default;
-    /** @brief One complete event, without its newline. */
-    virtual void JournalLine(std::string const& line) = 0;
-};
-
 /**
  * @brief Appends events to a journal file.
  * @details Each event opens the file, appends its line and closes it: the line is on disk
@@ -167,9 +155,6 @@ public:
 
     std::filesystem::path const& Path() const noexcept { return path_; }
 
-    /** @brief Also hands every new line to `sink` (not owned; null to stop). */
-    void SetSink(RunLogSink* sink) noexcept { sink_ = sink; }
-
 private:
     /** @brief Appends to a journal already holding a start event. */
     RunLogWriter(std::filesystem::path path, std::vector<std::string> channelNames);
@@ -180,7 +165,6 @@ private:
     std::vector<std::string> channelNames_;
     /** @brief Training time of the history a resumed journal keeps, added to new updates. */
     double elapsedOffset_ = 0.0;
-    RunLogSink* sink_ = nullptr;
 };
 
 /**

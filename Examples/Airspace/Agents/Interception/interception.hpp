@@ -50,7 +50,7 @@ struct StatesAndActions
     */
     using ACTIONS = std::array<float, 2>;
 
-    // Frozen semantic layouts for the existing PPO model.pt archives.
+    // Frozen semantic layouts of the existing trained policies.
     // Changing either layout ID requires a new trained policy family.
     inline static constexpr ppo::core::AgentContract kAgentContract =
         ppo::core::MakeAgentContract<STATES, ACTIONS>(

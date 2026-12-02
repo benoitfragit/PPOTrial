@@ -232,8 +232,8 @@ Cela n'établit pas, à lui seul, la convergence de la politique.
 `eval/validation.json` du projet, jouée par `ppokit-run` au même rythme
 (`during_training.every_updates`).
 Les checkpoints courants sont `policy.ppokit` pour l'acteur
-et `latest.ppokit` pour l'état complet (artefacts PPOKit), sous
-`Examples/BlueDefense/projects/BluePatrol/checkpoints/latest/`. Les poids V9 ne sont pas repris : le
+et `training.ppokit` pour l'état complet (artefacts PPOKit), sous
+`Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/latest/`. Les poids V9 ne sont pas repris : le
 guidage figé modifie la sémantique de l'observation de patrouille.
 
 `ppokit-run train` et `ppokit-run play` sur le projet BluePatrol utilisent

@@ -27,7 +27,7 @@ générés par défaut.
 
 ## Construction autonome (sans compiler l'application)
 
-Sur Windows, installer Doxygen et facultativement Graphviz, puis exécuter `generatedoc.bat` à la racine du dépôt (ou `tools/generatedoc.ps1 -NoOpen`). Le script exécute Doxygen indépendamment de CMake, LibTorch et RLTools.
+Sur Windows, installer Doxygen et facultativement Graphviz, puis exécuter `generatedoc.bat` à la racine du dépôt (ou `tools/generatedoc.ps1 -NoOpen`). Le script exécute Doxygen indépendamment de CMake et de RLTools.
 
 Résultat : `docs/generated/html/index.html`. Les avertissements (dont API sans commentaires) sont dans `docs/generated/doxygen-warnings.log`. Ils sont intentionnellement **non bloquants** : la référence doit rester consultable même avec des lacunes documentaires.
 

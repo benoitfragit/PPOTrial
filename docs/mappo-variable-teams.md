@@ -2,7 +2,7 @@
 
 This document describes the generalized Blue P/N learner introduced on 2026-10-29.
 `ppokit-run train` on the BluePatrol project trains it and `ppokit-run play`
-with `checkpoints/prod/policy.ppokit` runs the promoted actor on the exact same
+runs the BEST actor (`checkpoints/shared/best/policy.ppokit`) on the exact same
 P/N scene. The inference runner owns only actor inference
 state: it cannot collect rollouts, optimize, save, or start an evaluation.
 The historical two-blue controller has been removed; only compatible V4/V7
@@ -88,7 +88,7 @@ verified instead of inferring convergence from motion alone.
   the fixed-waypoint guidance semantics. V9 and older weights are rejected;
   V10 requires a fresh training run.
 - **Full generalized training state**: the PPOKit training artifact
-  (`latest.ppokit`; formerly V7, `BLUE_TEAM_TRAINING_V7`, still readable)
+  (`training.ppokit`; formerly V7, `BLUE_TEAM_TRAINING_V7`, still readable)
   contains the 470-input/256-wide critic and requires the waypoint-guidance
   observation contract V10.
   Same architecture can resume across different P/N episode counts.

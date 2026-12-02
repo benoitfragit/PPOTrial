@@ -315,27 +315,30 @@ void InterruptedAfterManifest(fs::path const& root, EvaluationSuite const& suite
     }
 }
 
-/** @brief Manifests written before the BEST kept its training checkpoint are still read, then replaced. */
+/**
+ * @brief A manifest written before the BEST kept its training checkpoint is still read, then
+ *        replaced; a manifest of another schema is refused and its files are left alone.
+ */
 void FormerManifests(fs::path const& root, EvaluationSuite const& suite)
 {
-    // ppokit.best/1: a policy named by suite and update, without a digest.
+    // Another schema (a manifest without digest): refused, never read as a BEST nor overwritten.
     fs::path checkpoints = root / "former_1";
     fs::create_directories(checkpoints / "best");
     Write(checkpoints / "best" / "validation_10.ppokit", "former weights");
     auto oldReport = Campaign(suite, 2, checkpoints / "best" / "validation_10.ppokit");
     oldReport.policySha256.clear();
     std::ostringstream former;
-    former << R"({ "schema": "ppokit.best/1", "suite": "validation", "update": 10,
+    former << R"({ "schema": "ppokit.best/0", "suite": "validation", "update": 10,
         "policy": "validation_10.ppokit", "report": )"
            << oldReport.ToJson() << " }";
     Write(ppokit::eval::BestManifest(checkpoints, "validation"), former.str());
-    auto best = ppokit::eval::ReadBest(checkpoints, "validation");
-    Check(best && best->sha256.empty() && best->training.empty() && Read(best->policy) == "former weights",
-        "a ppokit.best/1 manifest is read, without a digest or a training checkpoint");
-    Check(Offer(checkpoints, suite, 20, Publish(checkpoints, "newer weights", "newer optimizer"), 3)
-            && BestTraining(checkpoints) == "newer optimizer",
-        "and a better campaign replaces it by a BEST with its training checkpoint");
-    Check(!fs::exists(checkpoints / "best" / "validation_10.ppokit"), "the former policy file is removed");
+    Check(Throws([&] { (void)ppokit::eval::ReadBest(checkpoints, "validation"); }, "ppokit.best/2"),
+        "a manifest of another schema is refused, and the error names the schema expected");
+    BestCandidate const newer = Publish(checkpoints, "newer weights", "newer optimizer");
+    Check(Throws([&] { Offer(checkpoints, suite, 20, newer, 3); }, "ppokit.best/2")
+            && Read(checkpoints / "best" / "validation_10.ppokit") == "former weights"
+            && Read(ppokit::eval::BestManifest(checkpoints, "validation")) == former.str(),
+        "and no campaign replaces what it does not read: the manifest and its file are untouched");
 
     // ppokit.best/2 before the fixed names: a policy named by its content, no training checkpoint.
     checkpoints = root / "former_2";
@@ -348,7 +351,7 @@ void FormerManifests(fs::path const& root, EvaluationSuite const& suite)
             << R"(", "sha256": ")" << digest << R"(", "report": )"
             << Campaign(suite, 2, checkpoints / "best" / generation).ToJson() << " }";
     Write(ppokit::eval::BestManifest(checkpoints, "validation"), content.str());
-    best = ppokit::eval::ReadBest(checkpoints, "validation");
+    auto const best = ppokit::eval::ReadBest(checkpoints, "validation");
     Check(best && best->sha256 == digest && best->training.empty() && Read(best->policy) == "content weights",
         "a manifest that names its policy by content is read, without a training checkpoint");
     Check(!Offer(checkpoints, suite, 20, Publish(checkpoints, "weaker weights", "weaker optimizer"), 1)

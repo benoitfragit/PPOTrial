@@ -4,7 +4,7 @@
  * @details The project's environment DLL (ppokit/environment/environment_abi.h) simulates
  * the example; its network DLL (ppokit/network/network_abi.h) decides and learns. ppokit-run
  * owns the loop between them and everything around it: the checkpoints, the run journal,
- * the live channel with the studio (pause, play, stop, weights), and the observers of
+ * the control session with the studio (pause, play, stop, weights), and the observers of
  * network.json (Visualiseur blocks), called after every step.
  *
  * @verbatim
@@ -1606,7 +1606,7 @@ CampaignOutcome RunDueCampaigns(RunSetup const& setup, Options const& options, s
     ipc::Worker* control, runtime::CurriculumEngine* curriculum, PausedCurriculum const* paused)
 {
     auto const generation = runtime::VerifyPublication(setup.project);
-    if (!generation || generation->update != updates || !generation->rewardWeights)
+    if (!generation || generation->update != updates)
         throw std::runtime_error("training campaign requires the complete publication of update " + std::to_string(updates));
     auto const file = setup.project.TrainingPolicy();
     CampaignOutcome outcome;
@@ -1624,7 +1624,7 @@ CampaignOutcome RunDueCampaigns(RunSetup const& setup, Options const& options, s
         }
         auto const actor = OpenActor(setup, file, generation->policyDigest);
         auto report = RunCampaign(setup, suite, *actor, observers, generation->state,
-            *generation->rewardWeights, control, nullptr, evaluationContext ? &*evaluationContext : nullptr);
+            generation->rewardWeights, control, nullptr, evaluationContext ? &*evaluationContext : nullptr);
         report.policySha256 = generation->policyDigest;
         // The campaign was played at the stage being learned: the BEST ranks by stage first.
         if (curriculum) report.curriculum = eval::CurriculumStage{curriculum->Stage(), curriculum->StageName()};
@@ -1632,7 +1632,7 @@ CampaignOutcome RunDueCampaigns(RunSetup const& setup, Options const& options, s
         eval::BestCandidate const candidate{file, setup.project.LatestCheckpoint(), generation->trainingDigest};
         bool const promoted = !suite.best.empty()
             && eval::OfferBest(setup.project.Checkpoints(), suite, updates, candidate, report, generation->state,
-                *generation->rewardWeights);
+                generation->rewardWeights);
         journal.WriteEvaluation(ToRecord(updates, report, promoted));
         PrintCampaign(report, updates, promoted);
         // Every due suite observes the original evaluation context. The training state,
@@ -1658,7 +1658,7 @@ CampaignOutcome RunDueCampaigns(RunSetup const& setup, Options const& options, s
         if (state != publishedState)
         {
             // Reuse the published artifact bytes: a curriculum transition does not update weights.
-            runtime::PublishGeneration(setup.project, updates, state, *generation->rewardWeights,
+            runtime::PublishGeneration(setup.project, updates, state, generation->rewardWeights,
                 [&](fs::path const& learner, fs::path const& policy) {
                     fs::copy_file(setup.project.LatestCheckpoint(), learner);
                     fs::copy_file(file, policy);
@@ -2364,7 +2364,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     std::size_t const initialCurriculumStage = curriculum ? curriculum->Stage() : 0;
     std::size_t const channels = setup.task.rewards.size();
     std::vector<double> restoredWeights;
-    if (generation && generation->rewardWeights) restoredWeights = *generation->rewardWeights;
+    if (generation) restoredWeights = generation->rewardWeights;
     else if (resume) restoredWeights = WeightsInForce(journalPath, updates, channels);
     auto const weights = EffectiveTrainingWeights(environments, channels, restoredWeights);
 
@@ -2381,7 +2381,6 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     // A run of one environment keeps the journal it always wrote.
     if (environments.Count() > 1)
         header.settings.emplace_back("environments", static_cast<double>(environments.Count()));
-    header.acceptsWeightRequests = control != nullptr;
     std::size_t const agents = setup.environment->Info().agentCapacity;
     runtime::RewardLedger ledger(weights, agents * environments.Count());
     auto observers = std::make_unique<runtime::ObserverSet>(setup.task, setup.graphs.observers, agents,
@@ -2753,8 +2752,7 @@ SelectedPolicy ChoosePolicy(RunSetup const& setup, Options const& options, eval:
                 result.digest = trainingFile ? generation->trainingDigest : generation->policyDigest;
                 result.state = generation->state;
                 result.source = "checkpoint";
-                if (generation->rewardWeights) result.weights = *generation->rewardWeights;
-                else result.weights = WeightsInForce(setup.project.Journal(), generation->update, setup.task.rewards.size());
+                result.weights = generation->rewardWeights;
             }
             else
             {

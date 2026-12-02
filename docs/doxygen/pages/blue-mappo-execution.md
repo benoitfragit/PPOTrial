@@ -77,7 +77,7 @@ La suite `eval/validation.json` du projet est jouée par `ppokit-run` (pendant l
 ## Checkpoints et reprise
 
 `latest/policy.ppokit` : poids acteur d'inférence.
-`latest/latest.ppokit` : état d'entraînement complet (artefact PPOKit `training` : acteur, critic, Adam, RNG, compteur ; l'ancien format `BLUE_TEAM_TRAINING_V7` reste lisible). `prod/policy.ppokit` : acteur promu si meilleur résultat. Le contenu du rollout incomplet n'est pas sérialisé. Les poids V9 du run 22 sont incompatibles avec la nouvelle sémantique de guidage et ne sont pas repris. Ne pas mélanger les checkpoints MAPPO et RLMission.
+`latest/training.ppokit` : état d'entraînement complet (artefact PPOKit `training` : acteur, critic, Adam, RNG, compteur ; l'ancien format `BLUE_TEAM_TRAINING_V7` reste lisible). `best/policy.ppokit` et `best/training.ppokit` : le BEST, remplacé par une campagne mieux classée. Le contenu du rollout incomplet n'est pas sérialisé. Les poids V9 du run 22 sont incompatibles avec la nouvelle sémantique de guidage et ne sont pas repris. Ne pas mélanger les checkpoints MAPPO et RLMission.
 
 ## Diagnostic guidé par le code
 

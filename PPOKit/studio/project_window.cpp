@@ -313,7 +313,7 @@ void ProjectWindow::Open()
             ReportUnreadable(Section::Evaluation, "The evaluation suites (eval/)", error.what());
         }
     }
-    dashboard_ = std::make_unique<TrainingDashboardView>(project_.Journal(), project_.controlProtocol == "legacy-files");
+    dashboard_ = std::make_unique<TrainingDashboardView>(project_.Journal());
 }
 
 void ProjectWindow::ReportUnreadable(Section section, std::string const& file, std::string const& error)
@@ -423,9 +423,8 @@ void ProjectWindow::VerifyLaunchCompatibility(schema::ProjectCommand command,
     if (artifact.empty() || !std::filesystem::is_regular_file(artifact)) return;
     std::ifstream stream(artifact, std::ios::binary);
     std::string line;
-    if (!std::getline(stream, line)) return;
-    nlohmann::json const json = nlohmann::json::parse(line, nullptr, false);
-    if (!json.is_object() || json.value("schema", std::string()) != "ppokit.artifact/1") return;
+    // A checkpoint in the program's own format is not PPOKit's to check.
+    if (!std::getline(stream, line) || !artifacts::IsArtifactHeaderLine(line)) return;
     artifacts::ArtifactHeader const header = artifacts::ReadArtifactHeader(artifact);
     if (header.identity.backend != "graph") return;
     auto const graphs = schema::LoadBlockGraph(project_.Network(), *task_);
@@ -576,18 +575,13 @@ void ProjectWindow::RequestStop()
         return;
     }
     if (stopRequested_) return;
-    if (control_) control_->Request(ipc::Command::Stop);
-    else if (project_.controlProtocol == "legacy-files" && running_ == schema::ProjectCommand::Train)
+    if (!control_)
     {
-        // External project programs may implement only the documented legacy stop request.
-        std::error_code error;
-        std::filesystem::create_directories(project_.Checkpoints(), error);
-        std::ofstream request(project_.StopRequest());
-        request << "stop\n";
-        request.close();
-        if (error || !request) { Report("Could not request a graceful stop.", true); return; }
+        // A program the studio does not supervise cannot be asked to save: it is ended.
+        Kill();
+        return;
     }
-    else { Kill(); return; }
+    control_->Request(ipc::Command::Stop);
     stopRequested_ = true;
     stopAt_ = std::chrono::steady_clock::now();
     savingAt_.reset();
@@ -1165,7 +1159,7 @@ void ProjectWindow::OpenViewer(bool const quietWithoutVisualiseur)
 
 char const* ProjectWindow::StopLabel() const noexcept
 {
-    bool const unmanaged = running_ && !control_ && project_.controlProtocol != "legacy-files";
+    bool const unmanaged = running_ && !control_;
     return stopRequested_ || unmanaged ? "Kill" : "Stop";
 }
 
@@ -1359,12 +1353,8 @@ void ProjectWindow::DrawOverview()
     if (!overviewReadAt_ || now - *overviewReadAt_ >= OverviewPeriod)
     {
         overviewReadAt_ = now;
-        // As the Run view does: a run followed on its live channel brings its journal itself.
-        dashboard_->PollLive();
-        if (!dashboard_->Live())
-        {
-            dashboard_->Refresh();
-        }
+        dashboard_->PollSupervisor();
+        dashboard_->Refresh();
         scenario_.ReloadCurriculumStatus();
         overview_ = Overview();
     }

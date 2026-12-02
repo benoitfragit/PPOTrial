@@ -1,7 +1,8 @@
 # Projets, agents et modèles : qui possède quoi
 
 Ce document fixe la source de référence de chaque fichier des cinq exemples. Il a été
-établi lors de la consolidation de novembre 2026 (voir `PPOKit/PROGRESS.md`).
+établi lors de la consolidation de novembre 2026 (journal :
+`docs/audits/ppokit-consolidation-2026-11.md` ; état courant : `PPOKit/PROGRESS.md`).
 
 ## Deux dossiers, deux responsabilités
 
@@ -35,7 +36,7 @@ Règles communes, appliquées par `ppokit-run` pour le Studio, la CLI et la CI :
   ensemble, sous les mêmes noms de fichiers (`eval/best_store.hpp`).
 - L'**inférence** joue le BEST s'il existe, sinon le LATEST.
 - Un projet garde **un seul BEST** : une seule suite de `eval/` déclare `"best"`.
-- Avec un **curriculum** (BlueAgent : gates 1v0 … 4v4 ; T6 et PC7 : les 13 stages de
+- Avec un **curriculum** (BlueDefense : gates 1v0 … 4v4 ; T6 et PC7 : les 13 stages de
   l'échelle de départs), le BEST **suit la gate** en
   cours d'apprentissage. Chaque promotion du curriculum change ce que joue une campagne
   (une gate plus difficile donne un score plus bas) : les métriques de deux gates ne se
@@ -73,18 +74,18 @@ Règles communes, appliquées par `ppokit-run` pour le Studio, la CLI et la CI :
 | FlightControl3D PC7 | `Examples/FlightControl3D/projects/PC7` | aucun : le premier entraînement part de zéro | `checkpoints/best/` : politique de l'update 610, sans checkpoint d'entraînement (suite `validation`) |
 | RLMission | `Examples/Airspace/projects/RLMission` | `checkpoints/latest/` : update 127 (l'ancien `eval`) | `checkpoints/best/` : l'ancien `prod`, politique seule, update non enregistré (suite `campaign`) |
 | RLSNA | `Examples/Airspace/projects/RLSNA` | `checkpoints/latest/` : update 888 (l'ancien `eval`) | `checkpoints/best/` : l'ancien `prod`, politique seule, update non enregistré (suite `campaign`) |
-| BlueAgent MAPPO | `Examples/BlueDefense/projects/BluePatrol` | `checkpoints/shared/latest/` (`latest.ppokit`, `policy.ppokit`) : update 5250 | `checkpoints/shared/best/` : update 5250, politique et entraînement (suite `validation`) |
+| BlueDefense MAPPO | `Examples/BlueDefense/projects/BluePatrol` | `checkpoints/shared/latest/` (`training.ppokit`, `policy.ppokit`) : update 5250 | `checkpoints/shared/best/` : update 5250, politique et entraînement (suite `validation`) |
 
-BlueAgent garde la racine `checkpoints/shared` et le nom `latest.ppokit` : ses workflows
-CI restaurent et publient ces chemins.
+BlueDefense garde la racine `checkpoints/shared` : ses workflows CI restaurent et publient
+ces chemins. Ses fichiers portent les mêmes noms que ceux des autres projets.
 
 Un BEST sans checkpoint d'entraînement (PC7, RLMission, RLSNA) n'en a jamais eu dans le
 dépôt : son optimiseur n'est pas reconstructible. Il le reçoit à sa première promotion.
 
 Les agents de production d'Airspace lisent leur politique dans le dossier `best/` du projet
 de leur famille (`latest/` pour l'entité évaluée par l'ancien évaluateur). Le BEST de
-RLMission est donc aussi l'adversaire rouge de BlueAgent : une promotion de RLMission
-change cet adversaire, comme la promotion vers `prod` le faisait.
+RLMission est donc aussi l'adversaire rouge de BlueDefense : une promotion de RLMission
+change cet adversaire, comme le faisait la promotion de l'ancien rangement.
 
 ### Provenance des poids (conversion depuis master)
 
@@ -123,7 +124,7 @@ rendu seulement), et l'entrée `confirm_only` la rejoue seule sur le LATEST d'un
 
 ## Contenus identiques conservés volontairement
 
-- Le BEST et le LATEST du T6 et de BlueAgent ont aujourd'hui les mêmes octets (update 870
+- Le BEST et le LATEST du T6 et de BlueDefense ont aujourd'hui les mêmes octets (update 870
   et update 5250) : le dernier entraînement versionné est aussi le meilleur évalué. Ils
   divergent dès qu'un entraînement écrit le LATEST.
 - `T6` et `PC7` ont les mêmes `network.json`, `training.json` et `eval/validation.json` :

@@ -123,6 +123,23 @@ void ConcurrentPublishers(schema::Project project)
         "policy differs from the concurrent manifest");
 }
 
+/** @brief A manifest that is not `ppokit.generation/2` is never read as a generation. */
+void ManifestOfAnotherSchemaIsRefused(schema::Project const& project)
+{
+    Save(project, 1);
+    fs::path const manifest = project.Checkpoints() / "generation.json";
+    std::string text = ReadText(manifest);
+    std::string const schema = "ppokit.generation/2";
+    auto const position = text.find(schema);
+    Require(position != std::string::npos, "a publication is a ppokit.generation/2 manifest");
+    text.replace(position, schema.size(), "ppokit.generation/0");
+    std::ofstream(manifest, std::ios::binary | std::ios::trunc) << text;
+    RequireRefusal([&] { runtime::ReadPublicationManifest(project); });
+    RequireRefusal([&] { runtime::VerifyPublication(project); });
+    Save(project, 1);
+    Require(runtime::VerifyPublication(project)->update == 1, "a new publication replaces the refused manifest");
+}
+
 int main()
 {
     try
@@ -158,8 +175,8 @@ int main()
             runtime::RecoverPublication(project);
             runtime::RecoverPublication(project);
             auto const state = runtime::VerifyPublication(project);
-            Require(state && state->update == 2 && state->state == "2" && state->rewardWeights
-                    && *state->rewardWeights == std::vector<double>({-2.0, 0.0}), "replay lost generation context");
+            Require(state && state->update == 2 && state->state == "2"
+                    && state->rewardWeights == std::vector<double>({-2.0, 0.0}), "replay lost generation context");
         }
 
         Save(project, 1);
@@ -175,6 +192,7 @@ int main()
 
         ConcurrentPublishers(project);
         ArchivedRunIsPutBack(project.root);
+        ManifestOfAnotherSchemaIsRefused(project);
         std::ofstream(project.TrainingPolicy()) << "unrelated";
         RequireRefusal([&] { runtime::VerifyPublication(project); });
         fs::remove_all(project.root);

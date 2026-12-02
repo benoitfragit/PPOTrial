@@ -5,7 +5,7 @@
  * words, whether it is going well (editor/run_health.hpp). Four tabs:
  * - Rewards: the return per episode and what its trend means; "Where the return comes from"
  *   (one row per reward channel: its share, its reward per episode, its weight, which can be
- *   changed while the run trains when the run reads weight requests); the weight history
+ *   changed while the studio supervises the training); the weight history
  *   and the reward curves per channel (per step weighted or raw, per episode, cumulative)
  *   behind links;
  * - Learning: at most three questions, the verdict first then the curves with their
@@ -16,10 +16,8 @@
  * - Settings: the run's hyper-parameters, read only.
  * Every curve, statistic and parameter has a help tooltip (ppokit/editor/ppo_help.hpp).
  *
- * A run that announces a live channel (ppokit/live/live_channel.hpp) is followed live: the
- * view attaches by itself, receives each event as the run writes it and the rewards of the
- * window being collected, and offers Pause, Play and Stop; weights are sent on the same
- * channel. Otherwise, with "Follow" on, the journal is re-read when it grows.
+ * With "Follow" on, the journal is re-read when it grows. The weights edited here are sent
+ * on the control channel of the training the studio supervises (ppokit/ipc/control.hpp).
  *
  * Needs a current ImGui and ImPlot context, nothing else (the tests run it headless).
  */
@@ -29,7 +27,6 @@
 #include "ppokit/editor/probe_series.hpp"
 #include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/run_series.hpp"
-#include "ppokit/live/live_channel.hpp"
 #include "ppokit/ipc/control.hpp"
 #include "ppokit/runtime/run_log.hpp"
 
@@ -52,7 +49,7 @@ public:
         Settings,
     };
 
-    explicit TrainingDashboardView(std::filesystem::path journal, bool legacyControl = true);
+    explicit TrainingDashboardView(std::filesystem::path journal);
 
     /** @brief Draws the state of the run, its summary line and the tabs in the current ImGui window. */
     void Draw();
@@ -92,13 +89,10 @@ public:
     void SelectTab(Tab tab) noexcept { pendingTab_ = tab; }
     /** @brief The weights being edited for the running training. */
     editor::LiveWeights& Weights() noexcept { return weights_; }
-    /** @brief True while attached to the run's live channel. */
-    bool Live() const noexcept { return live_ && live_->Connected(); }
-    /** @brief Attaches to the run if it announces a live channel, and reads what arrived. */
-    void PollLive();
-    /** @brief Route live edits to this owned process and read its durable journal from disk. */
+    /** @brief Takes the supervised training's answer to the weights sent, if it has arrived. */
+    void PollSupervisor();
+    /** @brief Routes weight edits to the supervised training; null when the studio supervises none. */
     void SetSupervisor(ipc::Supervisor* supervisor) noexcept;
-
 
 private:
     /** @brief SetSelected for the tab requested by SelectTab. */
@@ -107,11 +101,7 @@ private:
     void DrawRunLine();
     /** @brief "training" or "stopped", from the age of the journal on disk. */
     void DrawRunState(std::size_t updates, double elapsed);
-    /** @brief State and Pause / Play / Stop of a run followed live. */
-    void DrawLiveState();
-    /** @brief The rewards of the window a live run is collecting. */
-    void DrawWindowRewards() const;
-    /** @brief Takes a new journal (file or live) on screen. */
+    /** @brief Takes a new journal on screen. */
     void ShowLog(runtime::RunLog log);
     /** @brief Whether the run takes weight changes now. */
     bool WeightsEditable() const;
@@ -123,7 +113,7 @@ private:
     void DrawChannelRow(std::size_t channel, bool editable);
     /** @brief Apply at next update, Discard, and the answer of the run. */
     void DrawWeightActions();
-    /** @brief Sends the edited weights: on the live channel when attached, else as a request file. */
+    /** @brief Sends the edited weights to the supervised training. */
     void SendWeights();
     void DrawWeightHistory();
     /** @brief One curve per channel, in the reward view chosen. */
@@ -167,12 +157,7 @@ private:
     std::optional<std::string> settingRequest_;
     std::vector<double> weightChanges_;
     editor::LiveWeights weights_;
-    bool legacyControl_;
     ipc::Supervisor* supervisor_ = nullptr;
-    std::optional<live::LiveClient> live_;
-    int framesSinceAttach_ = 0;
-    /** @brief Events of the journal shown, to take a live journal only when it grew. */
-    std::size_t shownEvents_ = 0;
     std::size_t probeNetwork_ = 0;
     editor::ProbeStatistic probeStatistic_ = editor::ProbeStatistic::Deviation;
 };
