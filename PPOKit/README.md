@@ -88,20 +88,26 @@ Dans un projet :
   avec sa phrase d'explication et son état : « default », ou la valeur par défaut et
   « Reset » quand le fichier la fixe. Les autres sont derrière « Show advanced
   settings », résumés sur une ligne tant qu'ils sont repliés.
-- **Curriculum** (optionnel) : la case « Use a curriculum » ; décochée, la page ne garde
-  que l'explication.
-  - Stages de `training.json` : les stages en ligne, reliés par des flèches, et « + Add
-    stage » ; la règle de promotion en phrase à compléter (seuil, fenêtre, part de
-    rappel des stages précédents) ; le stage choisi ne montre que les réglages qu'il
-    change (tirage, valeurs, barre situant la plage dans ses bornes), les autres sont
-    comptés sur une ligne et affichés par « Show all ». Preview, Duplicate stage, Move
-    earlier, Move later et Remove agissent sur le stage choisi. Décocher la case retire
-    les stages du fichier au prochain Save (Ctrl+Z les rend).
-  - Curriculum commun (`externalCurriculum`) : la case écrit `curriculumEnabled` ; la
-    progression est dite en clair (stage en cours, règle de promotion, dernière décision)
-    et les stages restent en tableau.
-  - Curriculum de l'environnement (`nativeCurriculum`) : sa section du scénario en
-    formulaire, puis le dernier état publié ; il ne se coupe pas depuis le Studio.
+- **Curriculum** (optionnel) : le curriculum que `ppokit-run` exécute, c'est-à-dire le
+  fichier déclaré par `project.json` (`"externalCurriculum": "curriculum.json"`).
+  - La case « Use a curriculum » écrit `curriculumEnabled` ; décochée, la page ne garde
+    que l'explication, et les stages comme la progression sont conservés.
+  - Une ligne d'état dit où en est l'entraînement (stage en cours, règle, dernière
+    décision). Les stages sont en ligne, reliés par des flèches ; celui en cours porte
+    « now » et s'affiche d'abord. Le stage choisi dit sa règle de promotion en une phrase
+    (« Moves on when 80 % of 50 episodes succeed. ») et montre ce qu'il règle dans
+    l'environnement ; « For every stage » porte les valeurs communes du fichier.
+  - Les stages se modifient dans le fichier ; pour le calendrier de gates de Blue, seuils,
+    durées et options restent modifiables ici, avec Revert et Save dans l'en-tête.
+  - Un fichier que `ppokit-run` refuserait est signalé avec son message, dans la page et
+    dans le menu.
+  - Sans curriculum déclaré, la page dit où en déclarer un. Des stages restés dans
+    `training.json` y sont signalés : `ppokit-run` ne les exécute pas.
+  - Curriculum de l'environnement (`nativeCurriculum`, T-6 et PC-7) : sa section du
+    scénario en formulaire, puis le dernier état publié ; il ne se coupe pas depuis le
+    Studio.
+  - Un programme propre (autre que `ppokit-run`) qui exécute les stages de `training.json`
+    garde leur éditeur : voir « Éditer le curriculum de train.json ».
 - **Evaluation** : un onglet par suite et « + Add suite ». Les résultats d'abord (le BEST,
   la dernière évaluation à la demande, puis les campagnes du journal, la plus récente en
   tête : valeurs de chaque condition, « passed » ou la condition manquée en clair), puis
@@ -577,24 +583,32 @@ Studio : famille « Custom » du panneau Blocks. Les bibliothèques de
 `components/` y sont listées (« Use »), « Add a DLL... » en copie une dans le
 projet ; réglages du manifeste dans le panneau du bloc (double-clic).
 
-### Éditer le curriculum dans le studio
+### Éditer le curriculum de train.json
 
-Dans un projet, « Training > Curriculum » (ou la boîte Curriculum de
-l'Overview) :
+La section `"curriculum"` de `train.json` (voir « Scénarios et curriculum ») est
+exécutée par un programme qui embarque `ppokit::runtime::Curriculum`.
+**`ppokit-run` ne l'exécute pas** : il n'exécute que le fichier de curriculum
+déclaré par `project.json`. Le Studio ne propose donc cet éditeur que pour un
+projet dont la commande Train lance un autre programme que `ppokit-run`, sur
+la page Curriculum :
 
-- fenêtre de promotion, seuil (en % de succès) et part de répétition des
-  étapes précédentes, avec une infobulle chacun ;
-- à gauche, les étapes dans l'ordre d'entraînement : Add (copie de l'étape
-  choisie, juste après), Remove, Up, Down ;
-- à droite, l'étape choisie : nom, fenêtre et seuil propres si besoin, et
-  une ligne par paramètre de scénario du `task.json` avec sa règle (Task
-  default, Fixed, Uniform, Normal, Choice) et les champs de cette règle
-  (case pour un booléen, liste pour une énumération, bornes du paramètre
-  respectées) ;
-- en haut, « Valid » ou le message exact que donnerait l'entraînement
-  (`curriculum.stages[1].name: ...`) ;
-- en bas, un aperçu : 2000 scénarios tirés de l'étape par le moteur de
-  curriculum lui-même, un histogramme par paramètre.
+- la case « Use a curriculum » ; décochée, les étapes quittent le fichier au
+  prochain Save (Ctrl+Z, ou la recocher dans la même session, les rend) ;
+- les étapes en ligne, reliées par des flèches, et « + Add stage » ;
+- la règle de promotion en phrase à compléter : seuil (en % de succès),
+  fenêtre et part de répétition des étapes précédentes, avec une infobulle
+  chacun ;
+- l'étape choisie : nom, fenêtre et seuil propres si besoin, et une ligne par
+  paramètre de scénario du `task.json` qu'elle change, avec son tirage
+  (default, fixed, between, around, one of), les champs de ce tirage (case
+  pour un booléen, liste pour une énumération, bornes du paramètre
+  respectées) et une barre qui situe la plage dans ses bornes ; les autres
+  paramètres sont comptés sur une ligne et affichés par « Show all » ;
+- Preview (2000 scénarios tirés de l'étape par le moteur de curriculum
+  lui-même, un histogramme par paramètre), Duplicate stage, Move earlier,
+  Move later, Remove ;
+- une ligne d'état avec le message exact que donnerait l'entraînement
+  (`curriculum.stages[1].name: ...`) quand il refuserait le curriculum.
 
 Save, Undo (Ctrl+Z) et Redo (Ctrl+Y) valent pour tout le fichier ; un
 glisser compte pour un seul changement.
@@ -730,8 +744,10 @@ l'entraînement. CMake : `PPOKit::Evaluation`.
 }
 ```
 
-`train.json` décrit le curriculum, du plus facile au plus difficile. Un
-paramètre non mentionné par une étape prend sa valeur par défaut :
+Pour un programme qui embarque la bibliothèque (pas pour `ppokit-run`, qui
+exécute le `curriculum.json` du projet), `train.json` décrit le curriculum, du
+plus facile au plus difficile. Un paramètre non mentionné par une étape prend
+sa valeur par défaut :
 
 ```json
 {

@@ -23,6 +23,8 @@
  */
 #pragma once
 
+#include "ppokit/runtime/curriculum.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <cstddef>
@@ -152,5 +154,14 @@ struct CurriculumProgress final
  * @return Nothing for another document.
  */
 std::optional<CurriculumProgress> ReadCurriculumProgress(SettingsJson const& status);
+
+/**
+ * @brief The promotion rule of a stage of a curriculum plan, in one or two sentences:
+ *        "Moves on when 80 % of 50 episodes succeed.", with the same words as the rule of a
+ *        status (CurriculumProgress::rule).
+ * @param stage A stage of the plan ppokit-run executes (runtime::LoadOrchestrationPlan).
+ * @return The sentence; it also says a held stage and a time limit.
+ */
+std::string PromotionRule(runtime::OrchestrationStage const& stage);
 
 } // namespace ppokit::editor

@@ -260,8 +260,16 @@ private:
     void DrawOverview();
     void DrawNetwork();
     void DrawTraining();
-    /** @brief The Curriculum page: the stages of training.json, or the curriculum the project declares. */
+    /**
+     * @brief The Curriculum page: the curriculum the project declares; without one, what a
+     *        curriculum is and where ppokit-run reads it, or the stages of training.json for a
+     *        program of its own that runs them.
+     */
     void DrawCurriculum();
+    /** @brief The page of a project without a declared curriculum. */
+    void DrawNoCurriculum();
+    /** @brief Whether Train starts ppokit-run, which runs the curriculum file of project.json and no other. */
+    bool TrainsWithRunner() const;
     /**
      * @brief "Use a curriculum" of a project whose curriculum ppokit-run executes; a sentence
      *        for a curriculum the environment owns.

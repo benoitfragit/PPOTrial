@@ -1088,13 +1088,15 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
     schema::SaveProject(project);
 
     std::string page = CurriculumPage(folder);
-    Check(page.find("| Name | Payload | Promotion |") != std::string::npos
-            && page.find("| near | start_distance [0.2, 0.5] | source episode, metric success, window 50, threshold 0.8 |")
-                != std::string::npos
-            && page.find("| far | start_distance [0.5, 1.5] |") != std::string::npos,
-        "the stages of the common curriculum are the rows of a table: " + page);
-    Check(page.find("| Schema | ppokit.curriculum/1 |") != std::string::npos
-            && page.find("| Id | reach-distance |") != std::string::npos, "its plain settings are rows of a form");
+    Check(page.find("[ 1  near ] \xE2\x86\x92 [ 2  far ]") != std::string::npos && page.find("Stage 1 \xC2\xB7 near") != std::string::npos
+            && page.find(" \xC2\xB7 now") == std::string::npos,
+        "the stages ppokit-run goes through are a row of buttons; before a training none is marked: " + page);
+    Check(page.find("Moves on when 80 % of 50 episodes succeed.") != std::string::npos
+            && page.find("This stage sets") != std::string::npos && page.find("| Start distance | [0.2, 0.5] |") != std::string::npos
+            && page.find("[0.5, 1.5]") == std::string::npos && page.find("| Source |") == std::string::npos,
+        "the selected stage says its promotion rule as a sentence and shows only what it sets: " + page);
+    Check(page.find("For every stage") != std::string::npos && page.find("| Schema | ppokit.curriculum/1 |") != std::string::npos
+            && page.find("| Id | reach-distance |") != std::string::npos, "the values of the whole curriculum are rows of a form");
     Check(page.find("No progress has been published yet") != std::string::npos
             && page.find("Show the progress file") == std::string::npos,
         "before a training, the page says nothing has progressed");
@@ -1111,7 +1113,7 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
     page = CurriculumPage(folder);
     Check(page.find("[ ] Use a curriculum") != std::string::npos
             && page.find("Train runs standard training on the environment as configured.") != std::string::npos
-            && page.find("| near |") == std::string::npos && page.find("Stages") == std::string::npos,
+            && page.find("1  near") == std::string::npos && page.find("Moves on") == std::string::npos,
         "a curriculum switched off shows only the explanation: " + page);
     {
         auto switched = schema::LoadProject(folder);
@@ -1133,14 +1135,78 @@ void CommonCurriculumPage(std::filesystem::path const& folder)
             && page.find("Last decision: Maintained: 22/31 successes") != std::string::npos,
         "the progress is said in sentences: the stage, its rule, its window and the last decision: " + page);
     Check(page.find("Show the progress file") != std::string::npos, "the progress file itself can still be opened");
+    Check(page.find("[ 1  near ] \xE2\x86\x92 [ 2  far \xC2\xB7 now ]") != std::string::npos
+            && page.find("Stage 2 \xC2\xB7 far training is at this stage") != std::string::npos
+            && page.find("| Start distance | [0.5, 1.5] |") != std::string::npos && page.find("[0.2, 0.5]") == std::string::npos,
+        "the stage training is at is marked in the row and shown first: " + page);
+    {
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        window.Show(studio::ProjectWindow::Section::NativeCurriculum);
+        Frame(window);
+        window.Scenario().SelectCurriculumStage(0);
+        std::string chosen;
+        Frame(window, &chosen);
+        Check(chosen.find("Stage 1 \xC2\xB7 near") != std::string::npos && chosen.find("| Start distance | [0.2, 0.5] |") != std::string::npos
+                && chosen.find("training is at this stage") == std::string::npos,
+            "another stage can be looked at: " + chosen);
+        Check(!window.Unsaved(), "looking at a stage changes nothing");
+    }
 
     WriteOrderedJson(folder / "checkpoints" / "curriculum-status.json",
         nlohmann::ordered_json::parse(R"({"schema": "another/1", "stage": 3})"));
     page = CurriculumPage(folder);
     Check(page.find("not a curriculum status") != std::string::npos && page.find(" of 2: ") == std::string::npos
-            && page.find("Moves on") == std::string::npos
-            && page.find("| near |") != std::string::npos,
+            && page.find(" \xC2\xB7 now") == std::string::npos
+            && page.find("[ 1  near ]") != std::string::npos,
         "an unknown progress file is said to be unknown, never read as a stage; the stages stay shown: " + page);
+
+    // A file that reads but that ppokit-run would refuse: the page and the menu say so, with its message.
+    auto refused = ReadOrderedJson(folder / "curriculum.json");
+    refused["stages"][0]["promotion"]["window"] = 0;
+    WriteOrderedJson(folder / "curriculum.json", refused);
+    {
+        studio::ProjectWindow window(folder, {RunnerProgram()});
+        window.Show(studio::ProjectWindow::Section::NativeCurriculum);
+        Frame(window);
+        std::string text;
+        Frame(window, &text);
+        Check(text.find("ppokit-run would refuse this curriculum.") != std::string::npos
+                && text.find("invalid episode criterion of stage 'near'") != std::string::npos
+                && text.find("[ 1  near ]") == std::string::npos,
+            "a curriculum ppokit-run would refuse is reported with its message: " + text);
+        Check(window.IssueText(studio::ProjectWindow::Section::NativeCurriculum).find("ppokit-run would refuse this curriculum.") == 0,
+            "and the Curriculum entry of the menu carries the problem");
+    }
+}
+
+/**
+ * @brief ppokit-run runs the curriculum file project.json declares and no other: without one
+ *        the page says so, and stages left in training.json are reported, not offered for editing.
+ */
+void NoCurriculumUnderTheRunner(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    {
+        auto project = schema::LoadProject(folder);
+        project.externalCurriculum.clear();
+        schema::SaveProject(project);
+    }
+    std::string page = CurriculumPage(folder);
+    Check(page.find("This project has no curriculum") != std::string::npos
+            && page.find("\"externalCurriculum\": \"curriculum.json\"") != std::string::npos
+            && page.find("Use a curriculum") == std::string::npos && page.find("Add stage") == std::string::npos
+            && page.find("does not run") == std::string::npos,
+        "a ppokit-run project without a declared curriculum says where one is declared, and offers no stage editor: " + page);
+
+    auto training = ReadOrderedJson(folder / "training.json");
+    training["curriculum"] = nlohmann::ordered_json::parse(R"({"window": 4, "promote_at": 0.5,
+        "stages": [{"name": "near", "sample": {"start_distance": 0.2}}, {"name": "far", "sample": {"start_distance": 1.5}}]})");
+    WriteOrderedJson(folder / "training.json", training);
+    page = CurriculumPage(folder);
+    Check(page.find("training.json holds curriculum stages that ppokit-run does not run.") != std::string::npos
+            && page.find("Add stage") == std::string::npos && page.find("This project has no curriculum") != std::string::npos,
+        "stages in training.json are reported as not run by ppokit-run: " + page);
+    Check(ReadOrderedJson(folder / "training.json") == training, "and they are left as they are in the file");
 }
 
 void Launches(studio::ProjectWindow& window)
@@ -1402,14 +1468,15 @@ void ShippedProjectNavigation()
                 && rendered.find("This curriculum belongs to the environment") != std::string::npos,
                 project.name + ": native curriculum is visible");
         else if (!project.externalCurriculum.empty())
-            Check(rendered.find("Use a curriculum") != std::string::npos
+            Check(rendered.find("Use a curriculum") != std::string::npos && rendered.find("[ 1  ") != std::string::npos
+                && rendered.find("Moves on when") != std::string::npos
                 && rendered.find(std::filesystem::path(project.externalCurriculum).filename().string()) != std::string::npos
                 && rendered.find("Studio, CLI and CI execute this schedule") != std::string::npos,
                 project.name + ": common external curriculum source is visible and executable");
         else
             Check(rendered.find("Without a curriculum, every episode uses the defaults") != std::string::npos
                 || rendered.find("no native curriculum") != std::string::npos
-                || rendered.find("Move to the next stage when success reaches") != std::string::npos,
+                || rendered.find("This project has no curriculum") != std::string::npos,
                 project.name + ": curriculum availability is explicit: " + rendered);
         Check(!window.Unsaved(), project.name + ": inspection does not change settings");
     }
@@ -1701,6 +1768,7 @@ int Run()
     NativeSettingsSource(root / "native_settings");
     ExternalCurriculumEditing(root / "external_curriculum_editor");
     CommonCurriculumPage(root / "common_curriculum_page");
+    NoCurriculumUnderTheRunner(root / "no_curriculum");
     ActionKindEditing(root / "action_kind");
     SectionIssues(root / "section_issues");
     OverviewFigures();

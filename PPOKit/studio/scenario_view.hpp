@@ -81,6 +81,8 @@ public:
     void DrawCurriculum();
     /** @brief Whether the Studio may change values of the curriculum the project declares. */
     bool CurriculumEditable() const noexcept;
+    /** @brief Selects a stage of the curriculum ppokit-run executes, as a click on its button does. */
+    void SelectCurriculumStage(std::size_t stage) noexcept;
     void DrawLearnerSettings() const;
     /**
      * @brief The status the curriculum run by ppokit-run last published
@@ -92,8 +94,27 @@ private:
     /** @brief Snapshot the committed metadata when opening or refreshing the native curriculum. */
     void ReloadPublishedState();
     void DrawPublishedState() const;
-    /** @brief The curriculum ppokit-run executes: where it stands, then its stages as a form. */
+    /** @brief The curriculum ppokit-run executes: where it stands, its stages in a row, the selected stage, its file. */
     void DrawCommonCurriculum();
+    /** @brief Reads the plan of the common curriculum the way ppokit-run does, keeping its refusal for display. */
+    void ReloadCurriculumPlan();
+    /** @brief The stages as a row of buttons linked by arrows (the one training is at is marked), then the selected one. */
+    void DrawCurriculumStages(std::optional<editor::CurriculumProgress> const& progress);
+    /**
+     * @brief One stage: its promotion rule as a sentence, then what its entry of the file sets.
+     * @param stage Position of the stage in the plan.
+     * @param current True for the stage training is at.
+     */
+    void DrawCurriculumStage(std::size_t stage, bool current);
+    /**
+     * @brief What the entry of a stage holds in the file: its payload for the common format
+     *        (name and promotion are said above it), the whole entry for a list of gates.
+     * @param entry The entry of the stage.
+     * @param pointer JSON pointer of the entry in the curriculum file.
+     */
+    void DrawStageEntry(nlohmann::ordered_json const& entry, nlohmann::ordered_json::json_pointer const& pointer);
+    /** @brief The values of the curriculum file that hold for every stage. */
+    void DrawCurriculumRest();
     /** @brief The curriculum an environment keeps in its scenario: its section as a form, then the published state. */
     void DrawNativeCurriculum();
     /** @brief What the last Save of the curriculum answered. */
@@ -137,6 +158,11 @@ private:
     bool externalDirty_ = false;
     nlohmann::ordered_json externalProgress_;
     std::string externalCurriculumError_;
+    /** @brief The plan ppokit-run reads from the curriculum file, or why it would refuse it. */
+    std::optional<runtime::OrchestrationPlan> externalPlan_;
+    std::string externalPlanError_;
+    /** @brief Stage shown on the page; the stage training is at until one is chosen. */
+    std::optional<std::size_t> selectedStage_;
     std::string externalProgressError_;
     std::optional<std::uint64_t> stateUpdate_;
     nlohmann::ordered_json publishedState_;
