@@ -1,0 +1,110 @@
+/**
+ * @file Examples/Cloudbreak/Environment/world_writer.cpp
+ * @brief Fills the world rows: the scene in the first row, each Blue's own lidar in its row.
+ */
+#include "world_writer.hpp"
+
+#include "world_ports.hpp"
+
+#include <algorithm>
+
+namespace ppo::examples::cloudbreak {
+namespace {
+
+static_assert(world::BlueSlots == MaximumBlues && world::RedSlots == MaximumReds,
+    "the world ports hold every slot of both teams");
+static_assert(world::BluePatrols == PatrolCount(MaximumBlues) && world::RedPatrols == PatrolCount(MaximumReds),
+    "the world ports hold every patrol of both teams");
+
+float Flag(bool value) noexcept
+{
+    return value ? 1.0F : 0.0F;
+}
+
+/** @brief The aircraft of one team, from entry `firstEntry` of the "aircraft" port. */
+void WriteAircraft(Team const& team, Side side, std::size_t firstEntry, std::size_t slots, float* row) noexcept
+{
+    for (std::size_t slot = 0; slot < std::min(team.count, slots); ++slot)
+    {
+        Unit const& unit = team.units[slot];
+        float* const entry = row + world::AircraftAt + (firstEntry + slot) * world::aircraft::Size;
+        entry[world::aircraft::Present] = Flag(unit.present);
+        entry[world::aircraft::Alive] = Flag(unit.alive);
+        entry[world::aircraft::Side] = static_cast<float>(TeamIndex(side));
+        entry[world::aircraft::North] = static_cast<float>(unit.flight.position.x);
+        entry[world::aircraft::East] = static_cast<float>(unit.flight.position.y);
+        entry[world::aircraft::Up] = static_cast<float>(unit.flight.position.z);
+        entry[world::aircraft::Roll] = static_cast<float>(unit.flight.attitude.roll);
+        entry[world::aircraft::Pitch] = static_cast<float>(unit.flight.attitude.pitch);
+        entry[world::aircraft::Heading] = static_cast<float>(unit.flight.attitude.heading);
+        entry[world::aircraft::HitPoints] = static_cast<float>(unit.hitPoints);
+        entry[world::aircraft::Patrol] = static_cast<float>(unit.patrol);
+        entry[world::aircraft::Leader] = Flag(unit.role == Role::Leader);
+        entry[world::aircraft::Engaged] = Flag(team.patrols[unit.patrol].mode == PatrolMode::Engaged);
+    }
+}
+
+/** @brief The patrols of one team, from entry `firstEntry` of the "patrols" port. */
+void WritePatrols(Team const& team, std::size_t firstEntry, std::size_t patrols, float* row) noexcept
+{
+    for (std::size_t index = 0; index < patrols; ++index)
+    {
+        Patrol const& patrol = team.patrols[index];
+        if (!patrol.present)
+        {
+            continue;
+        }
+        float* const entry = row + world::PatrolsAt + (firstEntry + index) * world::patrol::Size;
+        entry[world::patrol::Present] = 1.0F;
+        entry[world::patrol::Engaged] = Flag(patrol.mode == PatrolMode::Engaged);
+        entry[world::patrol::CentreNorth] = static_cast<float>(patrol.track.center.x);
+        entry[world::patrol::CentreEast] = static_cast<float>(patrol.track.center.y);
+        entry[world::patrol::Altitude] = static_cast<float>(patrol.track.center.z);
+        entry[world::patrol::Heading] = static_cast<float>(patrol.track.heading);
+        entry[world::patrol::Straight] = static_cast<float>(patrol.track.straight);
+        entry[world::patrol::TurnRadius] = static_cast<float>(patrol.track.turnRadius);
+    }
+}
+
+/** @brief The scene, in the first row: arena, clock, lidar grid, aircraft and patrols of both teams. */
+void WriteScene(GameState const& state, shared::sensors3d::LidarSettings const& lidar, float* row) noexcept
+{
+    float* const scene = row + world::SceneAt;
+    scene[world::scene::ArenaHalfNorth] = static_cast<float>(state.arena.halfNorth);
+    scene[world::scene::ArenaHalfEast] = static_cast<float>(state.arena.halfEast);
+    scene[world::scene::ArenaFloor] = static_cast<float>(state.arena.floor);
+    scene[world::scene::ArenaCeiling] = static_cast<float>(state.arena.ceiling);
+    scene[world::scene::EpisodeSeconds] = static_cast<float>(state.seconds);
+    scene[world::scene::EpisodeLimit] = static_cast<float>(state.limitSeconds);
+    scene[world::scene::Mission] = static_cast<float>(state.mission);
+    scene[world::scene::Outcome] = static_cast<float>(state.outcome);
+    scene[world::scene::BlueCount] = static_cast<float>(state.TeamOf(Side::Blue).count);
+    scene[world::scene::RedCount] = static_cast<float>(state.TeamOf(Side::Red).count);
+    scene[world::scene::LidarAzimuthRays] = static_cast<float>(lidar.azimuthRays);
+    scene[world::scene::LidarElevationRays] = static_cast<float>(lidar.elevationRays);
+    scene[world::scene::LidarElevationSpan] = static_cast<float>(lidar.elevationSpan);
+    scene[world::scene::LidarRange] = static_cast<float>(lidar.range);
+    WriteAircraft(state.TeamOf(Side::Blue), Side::Blue, 0, world::BlueSlots, row);
+    WriteAircraft(state.TeamOf(Side::Red), Side::Red, world::BlueSlots, world::RedSlots, row);
+    WritePatrols(state.TeamOf(Side::Blue), 0, world::BluePatrols, row);
+    WritePatrols(state.TeamOf(Side::Red), world::BluePatrols, world::RedPatrols, row);
+}
+
+} // namespace
+
+void WriteWorldRows(GameState const& state, Observer const& observer, shared::sensors3d::LidarSettings const& lidar,
+    float* world) noexcept
+{
+    std::fill(world, world + MaximumBlues * world::RowValues, 0.0F);
+    WriteScene(state, lidar, world);
+    Team const& blue = state.TeamOf(Side::Blue);
+    for (std::size_t slot = 0; slot < blue.count; ++slot)
+    {
+        if (blue.units[slot].alive)
+        {
+            observer.ScanLidar(state, Side::Blue, slot, world + slot * world::RowValues + world::LidarAt);
+        }
+    }
+}
+
+} // namespace ppo::examples::cloudbreak

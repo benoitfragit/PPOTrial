@@ -204,7 +204,10 @@
         "blue_count",
         "red_count",
         "frozen_opponent",
-        "viewed_slot"
+        "lidar_azimuth_rays",
+        "lidar_elevation_rays",
+        "lidar_elevation_span",
+        "lidar_range"
       ]
     },
     "aircraft": {
