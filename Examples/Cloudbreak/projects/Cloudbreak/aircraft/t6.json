@@ -12,12 +12,24 @@
     "roll_rate_damping": 0.5,
     "climb_per_altitude_error": 0.002,
     "maximum_climb_rad": 0.25,
+    "maximum_dive_rad": 0.6,
     "pitch_per_climb_error": 3.0,
     "pitch_rate_damping": 1.0,
+    "maximum_pitch_action": 0.34,
     "power_per_speed_error": 0.1,
     "yaw_per_sideslip": 0.0
   },
-  "trim": { "airspeed_mps": 100, "pitch_rad": 0.0128, "pitch_control": -0.0353, "throttle": 0.5763 },
+  "trim": {
+    "airspeed_mps": 100,
+    "points": [
+      { "altitude_m": 300, "pitch_rad": 0.0061, "pitch_control": -0.0561, "roll_control": -0.0014, "throttle": 0.5734 },
+      { "altitude_m": 1040, "pitch_rad": 0.0101, "pitch_control": -0.0436, "roll_control": -0.0015, "throttle": 0.5750 },
+      { "altitude_m": 1780, "pitch_rad": 0.0145, "pitch_control": -0.0300, "roll_control": -0.0017, "throttle": 0.5771 },
+      { "altitude_m": 2520, "pitch_rad": 0.0193, "pitch_control": -0.0150, "roll_control": -0.0018, "throttle": 0.5798 },
+      { "altitude_m": 3260, "pitch_rad": 0.0246, "pitch_control": 0.0014, "roll_control": -0.0020, "throttle": 0.5872 },
+      { "altitude_m": 4000, "pitch_rad": 0.0304, "pitch_control": 0.0195, "roll_control": -0.0022, "throttle": 0.6039 }
+    ]
+  },
   "domains": {
     "airspeed_mps": [40, 160],
     "altitude_m": [300, 4000],

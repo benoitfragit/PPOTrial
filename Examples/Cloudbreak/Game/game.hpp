@@ -42,11 +42,12 @@ struct AircraftCommand final
 using TeamCommands = std::array<AircraftCommand, TeamCapacity>;
 
 /**
- * @brief Flight controls an action commands on an aircraft type: the zero action is the
- *        trim, a full action is a full deflection (yaw: the settings' authority).
+ * @brief Flight controls an action commands on an aircraft type at an altitude: the zero
+ *        action is the level-flight trim of that altitude (pitch control, roll control and
+ *        throttle), a full action is a full deflection (yaw: the settings' authority).
  */
 shared::aircraft3d::FlightControls ControlsOfAction(std::array<double, ControlActions> const& action,
-    AircraftType const& type, ControlSettings const& settings) noexcept;
+    AircraftType const& type, ControlSettings const& settings, double altitude) noexcept;
 
 /** @brief A uniform draw in [low, high), the same on every platform for a given generator state. */
 double UniformDraw(std::mt19937& random, double low, double high) noexcept;

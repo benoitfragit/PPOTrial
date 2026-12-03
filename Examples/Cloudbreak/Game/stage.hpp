@@ -38,6 +38,10 @@ struct StageSettings final
     Mission mission = Mission::Fly;
     /** @brief Red types the Reds are drawn from, in name order; empty without Reds. */
     std::vector<RedTypeShare> redTypes;
+    /** @brief The Blues have a ground objective to defend. */
+    bool objective = false;
+    /** @brief Hostile zones switched on: the first places of arena.json. */
+    std::size_t hostileZones = 0;
     /** @brief Side of the square arena, in metres. */
     double arenaSide = 0.0;
     /** @brief Time limit of an episode, in seconds. */

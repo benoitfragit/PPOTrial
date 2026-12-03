@@ -3,7 +3,9 @@
  * @brief The scripted pilots of a team: a tactic chooses what each aircraft does, the flight
  *        laws turn it into the commands of the game.
  * @details A pilot reads the game state and never changes it. Its tactic comes from its
- * unit's red type (red_types/<name>.json): passive, patrol or fighter. Whatever the tactic,
+ * unit's red type (red_types/<name>.json): passive, patrol, fighter or striker, with or
+ * without a coordination of its patrol (pincer, cover). No target is ever assigned to a
+ * learned aircraft: these rules are internal to the scripted team. Whatever the tactic,
  * a pilot first stays inside the arena. One object flies one team of one game: it keeps
  * what a pilot remembers during an episode (its aim error, how long its aim has held).
  */
@@ -49,6 +51,8 @@ private:
         double aimErrorUp = 0.0;
         /** @brief Time its firing conditions have held, in seconds. */
         double aimHeld = 0.0;
+        /** @brief A striker flies away from the objective after a pass, until it can dive again. */
+        bool breakingAway = false;
     };
 
     /** @brief What a pilot decided: where to fly, and whether its aim is good enough to fire. */
@@ -60,14 +64,37 @@ private:
 
     Intent HoldCourse(Unit const& unit, Memory const& memory, ScriptedBehaviour const& behaviour) const noexcept;
     Intent FlyPatrol(GameState const& state, Side side, std::size_t slot, ScriptedBehaviour const& behaviour) const noexcept;
-    Intent Attack(Unit const& unit, Unit const& target, Memory const& memory, RedType const& type) const noexcept;
-    /** @brief Slot of the living enemy the unit attacks, or -1: the nearest within its pursuit range, or anywhere once provoked. */
-    int ChooseTarget(GameState const& state, Side side, Unit const& unit, ScriptedBehaviour const& behaviour) const noexcept;
+    /** @brief Flies the nose onto a target, with the lead its motion asks for; aimed when a shot would be worth it. */
+    Intent AimAt(Unit const& unit, Vec3 targetPosition, Vec3 targetVelocity, double targetRadius, Memory const& memory,
+        RedType const& type) const noexcept;
+    /** @brief Attacks an enemy aircraft; a pincer's wingmen first come at it from the sides. */
+    Intent Attack(GameState const& state, Side side, std::size_t slot, Unit const& target, Memory const& memory,
+        RedType const& type) const noexcept;
+    /** @brief Strikes a ground objective: approach at height, dive and fire, break away, come back. */
+    Intent Strike(Unit const& unit, shared::world3d::GroundObjective const& objective, Memory& memory,
+        RedType const& type) const noexcept;
     /**
-     * @brief Replaces a goal that would take the aircraft out of the arena.
-     * @return True when the goal's heading was replaced by the way back to the centre.
+     * @brief Slot of the living enemy the unit attacks, or -1: the nearest within its pursuit
+     *        range, or anywhere once provoked; a coordinated patrol measures from its leader.
      */
-    bool KeepInside(GameState const& state, Unit const& unit, FlightGoal& goal) const noexcept;
+    int ChooseTarget(GameState const& state, Side side, std::size_t slot, ScriptedBehaviour const& behaviour) const noexcept;
+    /**
+     * @brief Parts two teammates that fly too close: the one of lower slot climbs, the other
+     *        descends. Wingmen in their wedge are farther apart than that distance.
+     */
+    void AvoidMates(Team const& team, std::size_t slot, FlightGoal& goal) const noexcept;
+
+    /** @brief What KeepInside changed in a goal. */
+    struct Correction final
+    {
+        /** @brief The heading was replaced by the way back to the centre of the arena. */
+        bool turnedBack = false;
+        /** @brief The climb angle was raised to move away from the floor. */
+        bool pulledUp = false;
+    };
+
+    /** @brief Replaces a goal that would take the aircraft out of the arena. */
+    Correction KeepInside(GameState const& state, Unit const& unit, FlightGoal& goal) const noexcept;
 
     std::shared_ptr<GameSettings const> settings_;
     std::array<Memory, TeamCapacity> memory_{};

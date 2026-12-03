@@ -89,6 +89,8 @@ struct LevelFlightTrim final
     /** @brief Pitch control and throttle that hold the condition. */
     double pitchControl{};
     double throttle{};
+    /** @brief Roll control that holds the wings level against the propeller's torque. */
+    double rollControl{};
 };
 
 /** @brief Position and course of a start in flight. */

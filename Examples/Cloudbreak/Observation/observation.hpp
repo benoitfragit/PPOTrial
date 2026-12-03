@@ -46,8 +46,8 @@ public:
     void Observe(GameState const& state, Side side, std::size_t slot, float* observation) const noexcept;
 
     /**
-     * @brief Scans the lidar of unit `slot` of camp `side`: arena limits and the safety
-     *        spheres of its living teammates.
+     * @brief Scans the lidar of unit `slot` of camp `side`: arena limits, the zones hostile
+     *        to its camp and the safety spheres of its living teammates.
      * @param ranges Receives one value in [0, 1] per ray.
      */
     void ScanLidar(GameState const& state, Side side, std::size_t slot, float* ranges) const noexcept;

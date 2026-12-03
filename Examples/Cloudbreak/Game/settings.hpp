@@ -52,25 +52,52 @@ struct FlightLaws final
     /** @brief Roll action per radian of bank error, and per rad/s of roll rate (damping). */
     double rollPerBankError{};
     double rollRateDamping{};
-    /** @brief Climb angle asked per metre of altitude error, and its limit, in radians. */
+    /** @brief Climb angle asked per metre of altitude error, and its limits up and down, in radians. */
     double climbPerAltitudeError{};
     double maximumClimb{};
+    double maximumDive{};
     /** @brief Pitch action per radian of climb-angle error, and per rad/s of pitch rate (damping). */
     double pitchPerClimbError{};
     double pitchRateDamping{};
+    /** @brief Largest pitch action it gives, in (0, 1]: bounds the load factor of a pull at speed. */
+    double maximumPitchAction{};
     /** @brief Power action per m/s of airspeed error. */
     double powerPerSpeedError{};
     /** @brief Yaw action per radian of sideslip (turn coordination). */
     double yawPerSideslip{};
 };
 
-/** @brief One aircraft type: its JSBSim model and variants, its trim, its envelope, its hull. */
+/** @brief The level-flight trim of an aircraft at one altitude. */
+struct TrimPoint final
+{
+    double altitude{};
+    shared::aircraft3d::LevelFlightTrim trim{};
+};
+
+/**
+ * @brief The level-flight trims of an aircraft at its trim airspeed, by altitude.
+ * @details The pitch control, the roll control and the throttle that hold level flight
+ * change with the density of the air: one trim is right at one altitude only. The table is
+ * computed by the cloudbreak_trim tool and recorded in aircraft/<name>.json.
+ */
+struct TrimTable final
+{
+    /** @brief True airspeed of every point, in metres per second. */
+    double airspeed{};
+    /** @brief Points by increasing altitude; at least one. */
+    std::vector<TrimPoint> points;
+
+    /** @brief The trim at an altitude: interpolated between two points, the nearest point's beyond the table. */
+    shared::aircraft3d::LevelFlightTrim At(double altitude) const noexcept;
+};
+
+/** @brief One aircraft type: its JSBSim model and variants, its trims, its envelope, its hull. */
 struct AircraftType final
 {
     std::string name;
     shared::aircraft3d::AircraftModel model;
-    /** @brief Level flight a start and the zero action hold. */
-    shared::aircraft3d::LevelFlightTrim trim{};
+    /** @brief Level flight a start and the zero action hold, at the aircraft's altitude. */
+    TrimTable trim{};
     FlightDomains domains{};
     /** @brief Radius of the sphere a projectile must cross to hit, in metres. */
     double hitRadius{};
@@ -115,12 +142,25 @@ enum class Tactic : std::uint8_t
     Patrol,
     /** @brief Patrols, and attacks a Blue that comes within its pursuit range or fires at its team. */
     Fighter,
+    /** @brief Attacks the enemy's ground objective by gunfire; a fighter where there is none. */
+    Striker,
+};
+
+/** @brief How a scripted Red works with its patrol, by rules internal to the red team. */
+enum class Coordination : std::uint8_t
+{
+    None,
+    /** @brief The patrol takes its leader's target and its wingmen come at it from both sides. */
+    Pincer,
+    /** @brief A wingman covers its leader: it attacks what comes within its pursuit range of the leader. */
+    Cover,
 };
 
 /** @brief Behaviour of a scripted Red: precision, reactivity, aggressiveness. */
 struct ScriptedBehaviour final
 {
     Tactic tactic = Tactic::Passive;
+    Coordination coordination = Coordination::None;
     /** @brief Airspeed it holds, in m/s. */
     double cruiseSpeed{};
     /** @brief Distance under which a fighter attacks a Blue, in metres (aggressiveness). */
@@ -235,6 +275,36 @@ struct ObservationScales final
     double shotMemory{};
 };
 
+/** @brief The ground objective of a camp: where it stands (blue layout), what destroys it, what threatens it. */
+struct ObjectiveSettings final
+{
+    /** @brief Place of the blue objective, as fractions of the arena's half extents. */
+    double northFraction{};
+    double eastFraction{};
+    /** @brief Radius of the sphere a bullet must cross to hit it, in metres. */
+    double hitRadius{};
+    int hitPoints{};
+    /** @brief Distance around it within which an enemy aircraft is a threat, in metres. */
+    double threatRadius{};
+};
+
+/** @brief Place of a hostile zone (blue layout), as fractions of the arena's half extents. */
+struct ZonePlace final
+{
+    double northFraction{};
+    double eastFraction{};
+};
+
+/** @brief The hostile zones a stage can switch on: vertical cylinders that wear an aircraft down. */
+struct HostileZoneSettings final
+{
+    double radius{};
+    /** @brief Time inside a hostile zone that costs one hit point, in seconds. */
+    double damageInterval{};
+    /** @brief Places of the zones hostile to the Blues; a stage uses the first ones. */
+    std::vector<ZonePlace> places;
+};
+
 /** @brief What every scripted pilot uses to stay in the arena, follow a track and hold a formation. */
 struct ScriptedPilotSettings final
 {
@@ -252,6 +322,21 @@ struct ScriptedPilotSettings final
     /** @brief Speed a wingman adds per metre it trails its place, and the most it adds or removes, in m/s. */
     double formationSpeedGain{};
     double formationSpeedRange{};
+    /** @brief Time ahead at which it looks for the floor or the ceiling, in seconds. */
+    double altitudeLookahead{};
+    /**
+     * @brief A striker's pass, in metres: its approach height, the distance to the objective
+     *        at which it dives, the one at which it breaks away, and the one it flies away to
+     *        before it comes back.
+     */
+    double strikeAltitude{};
+    double strikeDistance{};
+    double strikeBreak{};
+    double strikeEgress{};
+    /** @brief Sideways offset of a pincer's wingmen from the line to their target, in metres. */
+    double pincerOffset{};
+    /** @brief Distance to a teammate under which two pilots part, one climbing and one descending, in metres. */
+    double mateSeparation{};
 };
 
 /** @brief config/arena.json: limits, timing, starts, controls and patrols common to every stage. */
@@ -267,6 +352,8 @@ struct ArenaSettings final
     LidarConfiguration lidar{};
     ObservationScales observation{};
     ScriptedPilotSettings scriptedPilot{};
+    ObjectiveSettings objective{};
+    HostileZoneSettings hostileZones{};
     /** @brief Aircraft type (aircraft/<name>.json) of the learned team. */
     std::string blueAircraft;
     /** @brief Weapon of the learned team (weapons/<name>.json). */
@@ -291,11 +378,22 @@ Racetrack MakeRacetrack(PatrolSettings const& settings, shared::world3d::Arena c
     shared::world3d::Side side, std::size_t patrol) noexcept;
 
 /**
- * @brief Checks that the patrols' racetracks and the start box fit in an arena.
+ * @brief Checks that the patrols' racetracks and the hostile zones of a stage fit in an arena.
+ * @param hostileZones Number of hostile zones the stage switches on.
  * @param stage Name of what asks for this arena, for the error.
- * @throws ConfigError when a racetrack's corridor or the start box crosses a limit.
+ * @throws ConfigError when a racetrack's corridor crosses a limit, or when a zone leaves the
+ *         arena or covers an objective, a racetrack or a start box of either camp.
  */
-void RequireLayoutFits(ArenaSettings const& settings, shared::world3d::Arena const& arena, std::string const& stage);
+void RequireLayoutFits(ArenaSettings const& settings, shared::world3d::Arena const& arena, std::size_t hostileZones,
+    std::string const& stage);
+
+/** @brief The ground objective of camp `side` in an arena, with all its hit points. */
+shared::world3d::GroundObjective MakeObjective(ObjectiveSettings const& settings, shared::world3d::Arena const& arena,
+    shared::world3d::Side side) noexcept;
+
+/** @brief The hostile zone of place `place` in an arena, hostile to the Blues. */
+shared::world3d::CylinderZone MakeHostileZone(HostileZoneSettings const& settings, shared::world3d::Arena const& arena,
+    std::size_t place) noexcept;
 
 /** @brief Everything a game needs that no step changes; shared between games. */
 struct GameSettings final

@@ -2,8 +2,9 @@
  * @file Examples/Cloudbreak/Game/combat_rules.hpp
  * @brief Rules of the guns: when a shot leaves, how bullets fly, what they hit and what a
  *        hit costs. Functions of the game state, the same for both camps.
- * @details A bullet harms any living aircraft but the one that fired it: friendly fire is
- * real. A hit takes one hit point; the aircraft that loses its last one is out of the game.
+ * @details A bullet harms any living aircraft but the one that fired it, and any ground
+ * objective: friendly fire is real. A hit takes one hit point; the aircraft that loses its
+ * last one is out of the game, the objective that loses its last one is destroyed.
  */
 #pragma once
 
@@ -29,8 +30,8 @@ void OperateGun(GameState& state, Side side, std::size_t slot, bool fireRequeste
 /**
  * @brief Advances every bullet by one physics step and resolves what it hits.
  * @details Each bullet's path of the step is tested against the spheres of the living
- * aircraft (its shooter excepted) once it is armed. A hit removes the bullet; so does the
- * ground, and a bullet too slow or too old to harm.
+ * aircraft (its shooter excepted) and of the standing ground objectives once it is armed.
+ * A hit removes the bullet; so does the ground, and a bullet too slow or too old to harm.
  */
 void AdvanceBullets(GameState& state, GameSettings const& settings, double step) noexcept;
 
@@ -42,6 +43,15 @@ void AdvanceBullets(GameState& state, GameSettings const& settings, double step)
  * the air density around it). Not bounded: negative too close, above 1 out of reach.
  */
 double GunReach(GameSettings const& settings, Unit const& unit, shared::math3d::Vec3 point) noexcept;
+
+/** @brief Whether a point is in a zone hostile to camp `side`. */
+bool InHostileZone(GameState const& state, Side side, shared::math3d::Vec3 point) noexcept;
+
+/**
+ * @brief Wears down the aircraft of a team that are in a zone hostile to it: one hit point
+ *        per `interval` seconds inside; the aircraft that loses its last one is lost to the zone.
+ */
+void ApplyZoneHazards(GameState& state, Side side, double interval, double step) noexcept;
 
 /** @brief Number of bullets in flight. */
 std::size_t BulletsInFlight(GameState const& state) noexcept;

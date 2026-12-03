@@ -32,7 +32,7 @@ double ClimbAngle(shared::aircraft3d::AircraftState const& flight) noexcept
 double ClimbTowards(double altitude, shared::aircraft3d::AircraftState const& flight, FlightLaws const& laws) noexcept
 {
     double const wanted = laws.climbPerAltitudeError * (altitude - flight.position.z);
-    return std::clamp(wanted, -laws.maximumClimb, laws.maximumClimb);
+    return std::clamp(wanted, -laws.maximumDive, laws.maximumClimb);
 }
 
 std::array<double, ControlActions> FlyTowards(FlightGoal const& goal, shared::aircraft3d::AircraftState const& flight,
@@ -46,8 +46,11 @@ std::array<double, ControlActions> FlyTowards(FlightGoal const& goal, shared::ai
     // Climb: the pitch action closes the error of the flight path angle, damped by the pitch
     // rate. In a turn the path sinks, the error grows and the law pulls: no term for the bank.
     double const climbError =
-        std::clamp(goal.climbAngle, -laws.maximumClimb, laws.maximumClimb) - ClimbAngle(flight);
-    double const pitch = laws.pitchPerClimbError * climbError - laws.pitchRateDamping * flight.pitchRate;
+        std::clamp(goal.climbAngle, -laws.maximumDive, laws.maximumClimb) - ClimbAngle(flight);
+    // The pitch action is bounded: at speed, a full pull would overload the airframe.
+    double const pitch = std::clamp(
+        laws.pitchPerClimbError * climbError - laws.pitchRateDamping * flight.pitchRate, -laws.maximumPitchAction,
+        laws.maximumPitchAction);
     double const yaw = laws.yawPerSideslip * flight.sideslip;
     double const power = laws.powerPerSpeedError * (goal.airspeed - flight.airspeed);
     return {Bounded(pitch), Bounded(roll), Bounded(yaw), Bounded(power)};

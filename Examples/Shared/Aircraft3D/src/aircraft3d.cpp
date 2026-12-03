@@ -51,6 +51,8 @@ constexpr int AllEngines = -1;
 /** @brief Mixture and propeller levers of a turboprop in flight. */
 constexpr double FullRich = 1.0;
 constexpr double FullFine = 1.0;
+/** @brief Flight time that lets a started engine and its propeller reach their steady speed, in seconds. */
+constexpr double PropulsionSettleSeconds = 4.0;
 
 /** @brief Serializes JSBSim model loading across threads (see the file comment). */
 std::mutex& ModelLoadLock()
@@ -270,11 +272,34 @@ struct Aircraft::Impl final
         conditions->SetRRadpsIC(0.0);
     }
 
+    /**
+     * @brief Brings the propulsion to the steady state of the start condition.
+     * @details An engine and a propeller that have just been started are not at the speed
+     * the trimmed throttle holds: the first seconds of flight would see their thrust and
+     * torque change, a kick in pitch and roll that no trim can cancel. The aircraft therefore
+     * flies a few seconds with its trimmed controls, then takes its start condition again:
+     * the second initialization restores position, velocity and attitude, and leaves the
+     * propulsion as it has settled.
+     * @return False when JSBSim fails to run.
+     */
+    bool SettlePropulsion()
+    {
+        auto const steps = static_cast<long>(PropulsionSettleSeconds / timeStep);
+        for (long step = 0; step < steps; ++step)
+        {
+            if (!executive->Run())
+            {
+                return false;
+            }
+        }
+        return executive->RunIC();
+    }
+
     /** @brief Trimmed controls, clean configuration (gear and flaps retracted, at rest). */
     void SetInitialControls(LevelFlightTrim const& trim)
     {
         auto* const fcs = executive->GetFCS().get();
-        fcs->SetDaCmd(0.0);
+        fcs->SetDaCmd(std::clamp(trim.rollControl, -1.0, 1.0));
         fcs->SetDrCmd(0.0);
         fcs->SetDsCmd(0.0);
         fcs->SetDeCmd(-std::clamp(trim.pitchControl, -1.0, 1.0));
@@ -319,7 +344,8 @@ Aircraft::~Aircraft() = default;
 
 AircraftState Aircraft::Reset(StartCondition const& start, LevelFlightTrim const& trim)
 {
-    std::array<double, 5> const scalars{start.heading, trim.airspeed, trim.pitch, trim.pitchControl, trim.throttle};
+    std::array<double, 6> const scalars{start.heading, trim.airspeed, trim.pitch, trim.pitchControl, trim.throttle,
+        trim.rollControl};
     bool const scalarsFinite =
         std::all_of(scalars.begin(), scalars.end(), [](double value) { return std::isfinite(value); });
     if (!scalarsFinite || !math3d::IsFinite(start.position) || trim.airspeed <= 0.0)
@@ -335,6 +361,10 @@ AircraftState Aircraft::Reset(StartCondition const& start, LevelFlightTrim const
         throw std::runtime_error("Aircraft3D: JSBSim cannot initialize the start condition");
     }
     impl.PreparePropulsion();
+    if (!impl.SettlePropulsion())
+    {
+        throw std::runtime_error("Aircraft3D: JSBSim cannot settle the propulsion of the start condition");
+    }
     AircraftState const state = impl.Read();
     if (!state.finite)
     {
@@ -427,6 +457,7 @@ TrimSearch FlyLevelTrim(Aircraft& aircraft, double airspeed, double height)
     auto const totalSteps = static_cast<long>((SettleSeconds + AverageSeconds) / step);
     double speedIntegral = 0.0;
     double climbIntegral = 0.0;
+    Average rollControl;
     Average pitchControl;
     Average throttle;
     Average pitch;
@@ -447,6 +478,7 @@ TrimSearch FlyLevelTrim(Aircraft& aircraft, double airspeed, double height)
         controls.pitch = std::clamp(pitchCommand, -1.0, 1.0);
         controls.throttle = std::clamp(throttleCommand, 0.0, 1.0);
         // Wings level: the propeller torque would otherwise roll the aircraft into a spiral.
+        // Once settled, the roll control of this loop is the one that balances that torque.
         controls.roll = std::clamp(-BankGain * state.attitude.roll - RollRateGain * state.rollRate, -1.0, 1.0);
         // Anti-windup: an integral only grows while its command is free.
         if (controls.pitch == pitchCommand)
@@ -460,6 +492,7 @@ TrimSearch FlyLevelTrim(Aircraft& aircraft, double airspeed, double height)
         if (index >= settleSteps)
         {
             pitchControl.Add(controls.pitch);
+            rollControl.Add(controls.roll);
             throttle.Add(controls.throttle);
             pitch.Add(state.attitude.pitch);
             speedError.Add(speed);
@@ -472,10 +505,10 @@ TrimSearch FlyLevelTrim(Aircraft& aircraft, double airspeed, double height)
     {
         return search;
     }
-    search.trim = {airspeed, pitch.Mean(), pitchControl.Mean(), throttle.Mean()};
+    search.trim = {airspeed, pitch.Mean(), pitchControl.Mean(), throttle.Mean(), rollControl.Mean()};
     search.converged = std::abs(speedError.Mean()) <= SpeedTolerance
         && std::abs(heightError.Mean()) <= HeightTolerance && pitchControl.Spread() <= ControlSpreadTolerance
-        && throttle.Spread() <= ControlSpreadTolerance;
+        && throttle.Spread() <= ControlSpreadTolerance && rollControl.Spread() <= ControlSpreadTolerance;
     return search;
 }
 

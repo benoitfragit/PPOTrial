@@ -284,8 +284,8 @@ void PotentialsTelescope()
  * @brief With the lap within the learner's horizon, finishing it pays more than orbiting on
  *        the racetrack or flying the same path just above the floor.
  * @details The comparison uses the discounted return, the quantity PPO maximizes. A lap lasts
- * about two minutes and the discount's horizon is about twenty seconds, so the three flights
- * start with seven gates of eight already crossed.
+ * about two minutes, longer than the discount's horizon, so the three flights start with
+ * every gate but the last already crossed.
  */
 void ExpectedBehaviourPaysMore()
 {
@@ -314,7 +314,8 @@ void ExpectedBehaviourPaysMore()
         team.units[0].flight.position = PointOnTrack(track, arc);
         TrackLaps(team, Settings->arena.patrol);
     }
-    Check(team.patrols[0].laps == 0 && team.patrols[0].lap.gatesCrossed == 7, "seven gates of eight are crossed");
+    Check(team.patrols[0].laps == 0 && team.patrols[0].lap.gatesCrossed == Settings->arena.patrol.lap.gates - 1,
+        "every gate but the last is crossed");
     std::vector<GameState> lapping{start};
     std::vector<GameState> orbiting{start};
     std::vector<GameState> skimming{start};
@@ -517,7 +518,12 @@ void CombatCoherence()
 /** @brief A combat seen from the other camp gives the same values: the functions do not know the camp. */
 void CombatSeenByBothCamps()
 {
-    GameState const before = Dogfight();
+    // Objectives and zones for both camps: a strike, a threat near an objective, a Blue in a zone.
+    GameState before = Dogfight();
+    before.objectives[TeamIndex(Side::Blue)] = {true, MakeObjective(Settings->arena.objective, before.arena, Side::Blue)};
+    before.objectives[TeamIndex(Side::Red)] = {true, MakeObjective(Settings->arena.objective, before.arena, Side::Red)};
+    before.zones[0] = {0.0, 400.0, 1500.0, Side::Blue};
+    before.zoneCount = 1;
     GameState after = before;
     Team& blues = after.TeamOf(Side::Blue);
     blues.units[0].flight.attitude.heading = 0.2;
@@ -528,6 +534,8 @@ void CombatSeenByBothCamps()
     LoseUnit(after.TeamOf(Side::Red), 1, LossCause::Shot);
     LoseUnit(after.TeamOf(Side::Red), 0, LossCause::Shot);
     after.outcome = Outcome::Victory;
+    blues.units[0].events.objectiveHits = 1;
+    after.objectives[TeamIndex(Side::Red)].target.hitPoints -= 1;
     GameState const swappedBefore = SwapCamps(*Settings, before);
     GameState const swappedAfter = SwapCamps(*Settings, after);
     for (std::size_t slot = 0; slot < 2; ++slot)
@@ -543,6 +551,73 @@ void CombatSeenByBothCamps()
     GameState defeat = before;
     defeat.outcome = Outcome::Victory;
     Check(Near(Value(Channel::MissionOutcome, before, defeat, Side::Red, 0), -1.0), "a blue victory is a red defeat");
+}
+
+/** @brief The objective and the zones: a threat near my objective, its destruction, strikes, time in a hostile zone. */
+void ObjectiveAndZoneChannels()
+{
+    GameState before = Dogfight();
+    before.objectives[TeamIndex(Side::Blue)] = {true, MakeObjective(Settings->arena.objective, before.arena, Side::Blue)};
+    ppo::shared::world3d::GroundObjective const objective = before.objectives[TeamIndex(Side::Blue)].target;
+    double const radius = Settings->arena.objective.threatRadius;
+    // No Red within the threat radius: nothing.
+    Check(Near(Value(Channel::ThreatContainment, before, before, Side::Blue, 0), 0.0), "no enemy near my objective: no cost");
+    GameState threatened = before;
+    threatened.TeamOf(Side::Red).units[1].flight.position = {objective.position.x + 0.25 * radius, objective.position.y, 900.0};
+    Check(Near(Value(Channel::ThreatContainment, before, threatened, Side::Blue, 0), -0.75 * Step, 1e-9)
+            && Near(Value(Channel::ThreatContainment, before, threatened, Side::Blue, 1), -0.75 * Step, 1e-9),
+        "an enemy a quarter of the radius from my objective costs 0.75 per second, to the whole team");
+    threatened.TeamOf(Side::Red).units[0].flight.position = {objective.position.x, objective.position.y, 700.0};
+    Check(Near(Value(Channel::ThreatContainment, before, threatened, Side::Blue, 0), -Step, 1e-9),
+        "the deepest enemy counts, at most 1 per second");
+    Check(Near(Value(Channel::ThreatContainment, before, threatened, Side::Red, 0), 0.0), "the Reds have no objective to contain a threat to");
+    GameState lost = threatened;
+    LoseUnit(lost.TeamOf(Side::Red), 0, LossCause::Shot);
+    LoseUnit(lost.TeamOf(Side::Red), 1, LossCause::Shot);
+    Check(Near(Value(Channel::ThreatContainment, before, lost, Side::Blue, 0), 0.0), "a lost enemy is no threat");
+
+    GameState destroyed = before;
+    destroyed.objectives[TeamIndex(Side::Blue)].target.hitPoints = 0;
+    destroyed.outcome = Outcome::Defeat;
+    Check(Near(Value(Channel::ObjectiveSurvival, before, destroyed, Side::Blue, 0), -1.0)
+            && Near(Value(Channel::ObjectiveSurvival, before, destroyed, Side::Blue, 1), -1.0),
+        "my objective destroyed: -1 to the whole team");
+    Check(Near(Value(Channel::ObjectiveSurvival, destroyed, destroyed, Side::Blue, 0), 0.0), "once, at the step it happens");
+    Check(Near(Value(Channel::MissionOutcome, before, destroyed, Side::Blue, 0), -1.0), "and the defeat that goes with it");
+    GameState damaged = before;
+    damaged.objectives[TeamIndex(Side::Blue)].target.hitPoints -= 3;
+    Check(Near(Value(Channel::ObjectiveSurvival, before, damaged, Side::Blue, 0), 0.0), "a damaged objective is not a destroyed one");
+    Check(Near(Value(Channel::ThreatContainment, before, destroyed, Side::Blue, 0), 0.0), "nothing left to contain a threat to");
+
+    GameState strike = before;
+    strike.TeamOf(Side::Red).units[0].events.objectiveHits = 2;
+    Check(Near(Value(Channel::ObjectiveStrike, before, strike, Side::Red, 0), 2.0)
+            && Near(Value(Channel::ObjectiveStrike, before, strike, Side::Red, 1), 0.0),
+        "+1 per hit on the enemy's objective, for the shooter");
+
+    // A hostile zone: the cost grows with the depth; the zone's damage is the game's, not this channel's.
+    GameState zoned = before;
+    zoned.zones[0] = {2000.0, 3000.0, Settings->arena.hostileZones.radius, Side::Blue};
+    zoned.zoneCount = 1;
+    GameState inside = zoned;
+    inside.TeamOf(Side::Blue).units[0].flight.position = {2000.0, 3000.0 + 0.5 * zoned.zones[0].radius, 1500.0};
+    Check(Near(Value(Channel::RedZoneDepth, zoned, inside, Side::Blue, 0), -0.5 * Step, 1e-9), "halfway to the axis: 0.5 per second");
+    inside.TeamOf(Side::Blue).units[0].flight.position = {2000.0, 3000.0, 3500.0};
+    Check(Near(Value(Channel::RedZoneDepth, zoned, inside, Side::Blue, 0), -Step, 1e-9), "on the axis, at any height: 1 per second");
+    Check(Near(Value(Channel::RedZoneDepth, zoned, inside, Side::Blue, 1), 0.0), "a teammate outside pays nothing");
+    GameState redInside = zoned;
+    redInside.TeamOf(Side::Red).units[0].flight.position = {2000.0, 3000.0, 1500.0};
+    Check(Near(Value(Channel::RedZoneDepth, zoned, redInside, Side::Red, 0), 0.0), "a zone hostile to the Blues costs a Red nothing");
+    GameState worn = inside;
+    LoseUnit(worn.TeamOf(Side::Blue), 0, LossCause::Zone);
+    Check(Near(Value(Channel::OwnLoss, zoned, worn, Side::Blue, 0), -1.0), "an aircraft worn away in a zone is an own loss");
+    // Staying in a hostile zone or letting an enemy sit on the objective pays less than not doing so.
+    auto const total = [&](GameState const& from, GameState const& to) {
+        RewardContext const context{from, to, Side::Blue, 0, *Settings, Rewards};
+        return WeightedReward(AllChannels(context), task::TaskLayout::Reward::DefaultWeights, Rewards);
+    };
+    Check(total(zoned, inside) < total(zoned, zoned), "a step in a hostile zone pays less than the same step outside");
+    Check(total(before, threatened) < total(before, before), "a step with an enemy on my objective pays less than without");
 }
 
 /** @brief The step's total is clamped; the discount is the learner's. */
@@ -590,6 +665,7 @@ int main()
         EngagementShaping();
         CombatCoherence();
         CombatSeenByBothCamps();
+        ObjectiveAndZoneChannels();
         ClampAndDiscount();
     });
 }

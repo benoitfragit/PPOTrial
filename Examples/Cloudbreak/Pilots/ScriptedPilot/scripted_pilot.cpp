@@ -23,16 +23,16 @@ using shared::math3d::Rotation;
 using shared::math3d::StandardGravity;
 
 /**
- * @brief Where to point a gun to hit a moving target: the offset to the target, moved by
+ * @brief Where to point a gun to hit a target, moving or not: the offset to the target, moved by
  *        the relative velocity during the bullet's flight and raised by the bullet's fall.
  * @details The bullet leaves with the shooter's velocity plus the muzzle speed along the
  * nose, so only the relative velocity matters. The time of flight is refined once from the
  * straight-line guess; drag is left out, which a short range forgives.
  */
-Vec3 AimOffset(Unit const& shooter, Unit const& target, double muzzleSpeed) noexcept
+Vec3 AimOffset(Unit const& shooter, Vec3 targetPosition, Vec3 targetVelocity, double muzzleSpeed) noexcept
 {
-    Vec3 const offset = target.flight.position - shooter.flight.position;
-    Vec3 const relativeVelocity = target.flight.velocity - shooter.flight.velocity;
+    Vec3 const offset = targetPosition - shooter.flight.position;
+    Vec3 const relativeVelocity = targetVelocity - shooter.flight.velocity;
     double time = Norm(offset) / muzzleSpeed;
     time = Norm(offset + relativeVelocity * time) / muzzleSpeed;
     Vec3 aim = offset + relativeVelocity * time;
@@ -110,18 +110,19 @@ ScriptedPilot::Intent ScriptedPilot::FlyPatrol(GameState const& state, Side side
     return {{HeadingOf(ahead), ClimbTowards(track.center.z, unit.flight, laws), behaviour.cruiseSpeed}, false};
 }
 
-ScriptedPilot::Intent ScriptedPilot::Attack(Unit const& unit, Unit const& target, Memory const& memory,
-    RedType const& type) const noexcept
+ScriptedPilot::Intent ScriptedPilot::AimAt(Unit const& unit, Vec3 targetPosition, Vec3 targetVelocity,
+    double targetRadius, Memory const& memory, RedType const& type) const noexcept
 {
     shared::ballistics::GunSettings const& gun = type.loadout.weapon.gun;
-    Vec3 const aim = AimOffset(unit, target, gun.muzzleSpeed);
+    Vec3 const aim = AimOffset(unit, targetPosition, targetVelocity, gun.muzzleSpeed);
     Intent intent{};
     intent.goal.heading = HeadingOf(aim) + memory.aimErrorRight;
     // The gun fires along the nose, which sits above the flight path by the angle of attack.
     double const noseAbovePath = unit.flight.angleOfAttack * std::cos(unit.flight.attitude.roll);
     intent.goal.climbAngle = ElevationOf(aim) + memory.aimErrorUp - noseAbovePath;
     intent.goal.airspeed = type.behaviour.cruiseSpeed;
-    double const distance = Distance(unit.flight.position, target.flight.position);
+    // The distance a bullet travels to the target's surface.
+    double const distance = Distance(unit.flight.position, targetPosition) - targetRadius;
     double const range = type.loadout.weapon.range->MaximumRange(unit.flight.airspeed, ElevationOf(aim),
         unit.flight.airDensity);
     Vec3 const nose = Rotation(unit.flight.attitude).Forward();
@@ -130,22 +131,80 @@ ScriptedPilot::Intent ScriptedPilot::Attack(Unit const& unit, Unit const& target
     return intent;
 }
 
-int ScriptedPilot::ChooseTarget(GameState const& state, Side side, Unit const& unit,
+ScriptedPilot::Intent ScriptedPilot::Attack(GameState const& state, Side side, std::size_t slot, Unit const& target,
+    Memory const& memory, RedType const& type) const noexcept
+{
+    Team const& team = state.TeamOf(side);
+    Unit const& unit = team.units[slot];
+    Intent intent = AimAt(unit, target.flight.position, target.flight.velocity, 0.0, memory, type);
+    double const offset = settings_->arena.scriptedPilot.pincerOffset;
+    Vec3 const line = target.flight.position - unit.flight.position;
+    bool const wingman = team.patrols[unit.patrol].leader != static_cast<int>(slot);
+    if (type.behaviour.coordination == Coordination::Pincer && wingman && shared::math3d::HorizontalNorm(line) > 2.0 * offset)
+    {
+        // A pincer's wingmen come at the target from the sides: odd slots from its left, even
+        // ones from its right, until they are close enough to aim.
+        Vec3 const sideways = shared::math3d::Normalized(Vec3{-line.y, line.x, 0.0}) * (slot % 2 == 0 ? offset : -offset);
+        intent.goal.heading = HeadingOf(line + sideways);
+        intent.aimed = false;
+    }
+    return intent;
+}
+
+ScriptedPilot::Intent ScriptedPilot::Strike(Unit const& unit, shared::world3d::GroundObjective const& objective,
+    Memory& memory, RedType const& type) const noexcept
+{
+    ScriptedPilotSettings const& pilot = settings_->arena.scriptedPilot;
+    FlightLaws const& laws = type.loadout.aircraft.laws;
+    Vec3 const offset = objective.position - unit.flight.position;
+    double const distance = shared::math3d::HorizontalNorm(offset);
+    // After a pass it flies straight on, climbing back, until it is far enough to come back.
+    if (distance < pilot.strikeBreak)
+    {
+        memory.breakingAway = true;
+    }
+    else if (distance > pilot.strikeEgress)
+    {
+        memory.breakingAway = false;
+    }
+    if (memory.breakingAway)
+    {
+        return {{HeadingOf(unit.flight.velocity), ClimbTowards(pilot.strikeAltitude, unit.flight, laws),
+                    type.behaviour.cruiseSpeed},
+            false};
+    }
+    if (distance > pilot.strikeDistance)
+    {
+        return {{HeadingOf(offset), ClimbTowards(pilot.strikeAltitude, unit.flight, laws), type.behaviour.cruiseSpeed}, false};
+    }
+    return AimAt(unit, objective.position, Vec3{}, objective.hitRadius, memory, type);
+}
+
+int ScriptedPilot::ChooseTarget(GameState const& state, Side side, std::size_t slot,
     ScriptedBehaviour const& behaviour) const noexcept
 {
+    Team const& team = state.TeamOf(side);
     Team const& enemies = state.TeamOf(shared::world3d::Opponent(side));
+    // A coordinated patrol measures the threat from its leader: its wingmen take the leader's
+    // target (pincer) or attack what comes near it (cover).
+    Unit const* reference = &team.units[slot];
+    int const leader = team.patrols[reference->patrol].leader;
+    if (behaviour.coordination != Coordination::None && leader >= 0)
+    {
+        reference = &team.units[static_cast<std::size_t>(leader)];
+    }
     int nearest = -1;
     double nearestDistance = 0.0;
-    for (std::size_t slot = 0; slot < enemies.count; ++slot)
+    for (std::size_t enemy = 0; enemy < enemies.count; ++enemy)
     {
-        if (!enemies.units[slot].alive)
+        if (!enemies.units[enemy].alive)
         {
             continue;
         }
-        double const distance = Distance(unit.flight.position, enemies.units[slot].flight.position);
+        double const distance = Distance(reference->flight.position, enemies.units[enemy].flight.position);
         if (nearest < 0 || distance < nearestDistance)
         {
-            nearest = static_cast<int>(slot);
+            nearest = static_cast<int>(enemy);
             nearestDistance = distance;
         }
     }
@@ -156,27 +215,49 @@ int ScriptedPilot::ChooseTarget(GameState const& state, Side side, Unit const& u
     return nearest;
 }
 
-bool ScriptedPilot::KeepInside(GameState const& state, Unit const& unit, FlightGoal& goal) const noexcept
+void ScriptedPilot::AvoidMates(Team const& team, std::size_t slot, FlightGoal& goal) const noexcept
 {
-    bool turnedBack = false;
+    ScriptedPilotSettings const& pilot = settings_->arena.scriptedPilot;
+    for (std::size_t other = 0; other < team.count; ++other)
+    {
+        if (other == slot || !team.units[other].alive)
+        {
+            continue;
+        }
+        if (Distance(team.units[slot].flight.position, team.units[other].flight.position) < pilot.mateSeparation)
+        {
+            goal.climbAngle += slot < other ? pilot.recoveryClimb : -pilot.recoveryClimb;
+            return;
+        }
+    }
+}
+
+ScriptedPilot::Correction ScriptedPilot::KeepInside(GameState const& state, Unit const& unit,
+    FlightGoal& goal) const noexcept
+{
+    Correction correction{};
     ScriptedPilotSettings const& pilot = settings_->arena.scriptedPilot;
     Vec3 const ahead = unit.flight.position + unit.flight.velocity * pilot.lookahead;
+    // The floor and the ceiling are looked for closer ahead than the walls: an aircraft pulls
+    // up faster than it turns back, and a strike on a ground objective needs to dive low.
+    double const heightAhead = unit.flight.position.z + unit.flight.velocity.z * pilot.altitudeLookahead;
     shared::world3d::Arena const& arena = state.arena;
     if (std::abs(ahead.x) > arena.halfNorth - pilot.wallMargin || std::abs(ahead.y) > arena.halfEast - pilot.wallMargin)
     {
         // Back towards the centre of the arena.
         goal.heading = HeadingOf(Vec3{-unit.flight.position.x, -unit.flight.position.y, 0.0});
-        turnedBack = true;
+        correction.turnedBack = true;
     }
-    if (ahead.z < arena.floor + pilot.altitudeMargin)
+    if (heightAhead < arena.floor + pilot.altitudeMargin)
     {
         goal.climbAngle = std::max(goal.climbAngle, pilot.recoveryClimb);
+        correction.pulledUp = true;
     }
-    else if (ahead.z > arena.ceiling - pilot.altitudeMargin)
+    else if (heightAhead > arena.ceiling - pilot.altitudeMargin)
     {
         goal.climbAngle = std::min(goal.climbAngle, -pilot.recoveryClimb);
     }
-    return turnedBack;
+    return correction;
 }
 
 void ScriptedPilot::Decide(GameState const& state, Side side, TeamCommands& commands) noexcept
@@ -198,12 +279,21 @@ void ScriptedPilot::Decide(GameState const& state, Side side, TeamCommands& comm
         RedType const& type = settings_->redTypes[static_cast<std::size_t>(unit.redType)];
         Memory& memory = memory_[slot];
         Intent intent{};
-        int const target = type.behaviour.tactic == Tactic::Fighter ? ChooseTarget(state, side, unit, type.behaviour) : -1;
-        if (target >= 0)
+        Tactic const tactic = type.behaviour.tactic;
+        Objective const& objective = state.objectives[TeamIndex(shared::world3d::Opponent(side))];
+        bool const strikes = tactic == Tactic::Striker && objective.present && shared::world3d::Alive(objective.target);
+        // A striker without an objective to strike is a fighter.
+        bool const hunts = tactic == Tactic::Fighter || (tactic == Tactic::Striker && !strikes);
+        int const target = hunts ? ChooseTarget(state, side, slot, type.behaviour) : -1;
+        if (strikes)
         {
-            intent = Attack(unit, enemies.units[static_cast<std::size_t>(target)], memory, type);
+            intent = Strike(unit, objective.target, memory, type);
         }
-        else if (type.behaviour.tactic == Tactic::Passive)
+        else if (target >= 0)
+        {
+            intent = Attack(state, side, slot, enemies.units[static_cast<std::size_t>(target)], memory, type);
+        }
+        else if (tactic == Tactic::Passive)
         {
             intent = HoldCourse(unit, memory, type.behaviour);
         }
@@ -211,10 +301,18 @@ void ScriptedPilot::Decide(GameState const& state, Side side, TeamCommands& comm
         {
             intent = FlyPatrol(state, side, slot, type.behaviour);
         }
-        if (KeepInside(state, unit, intent.goal))
+        AvoidMates(team, slot, intent.goal);
+        Correction const correction = KeepInside(state, unit, intent.goal);
+        if (correction.turnedBack)
         {
             // A pilot that holds a course keeps the one that took it away from the wall.
             memory.course = intent.goal.heading;
+        }
+        if (strikes && correction.pulledUp)
+        {
+            // The dive ends at the pull-up: the pass is over, whatever is left to fire.
+            memory.breakingAway = true;
+            intent.aimed = false;
         }
         // Reactivity: the aim must hold for a while before the first shot leaves.
         memory.aimHeld = intent.aimed ? memory.aimHeld + step : 0.0;

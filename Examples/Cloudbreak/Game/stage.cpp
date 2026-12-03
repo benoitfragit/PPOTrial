@@ -94,6 +94,14 @@ StageSettings ParseStage(std::string const& name, std::string const& payload)
     stage.blue = static_cast<std::size_t>(root.Integer("blue", 1, static_cast<int>(MaximumBlues)));
     stage.mission = ReadMission(root);
     ReadReds(root, stage);
+    if (root.Has("objective"))
+    {
+        stage.objective = root.Flag("objective");
+    }
+    if (root.Has("hostile_zones"))
+    {
+        stage.hostileZones = static_cast<std::size_t>(root.Integer("hostile_zones", 0, static_cast<int>(MaximumZonePlaces)));
+    }
     stage.arenaSide = root.Number("arena_km", 5.0, 100.0) * MetresPerKilometre;
     stage.maximumSeconds = root.Number("max_seconds", 5.0, 3600.0);
     root.Finish();
@@ -114,6 +122,14 @@ std::string StagePayload(StageSettings const& stage)
             types[share.type] = share.weight;
         }
         payload["red_types"] = std::move(types);
+    }
+    if (stage.objective)
+    {
+        payload["objective"] = true;
+    }
+    if (stage.hostileZones > 0)
+    {
+        payload["hostile_zones"] = stage.hostileZones;
     }
     return payload.dump();
 }

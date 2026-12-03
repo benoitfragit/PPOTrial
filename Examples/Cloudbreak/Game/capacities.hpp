@@ -20,6 +20,9 @@ inline constexpr std::size_t TeamCapacity = MaximumReds;
 inline constexpr std::size_t PatrolSize = 3;
 /** @brief Patrols of the largest team: ceil(TeamCapacity / PatrolSize). */
 inline constexpr std::size_t MaximumPatrols = (TeamCapacity + PatrolSize - 1) / PatrolSize;
+/** @brief Hostile zones a stage can place, and zones of a game once each has its image for the other camp. */
+inline constexpr std::size_t MaximumZonePlaces = 4;
+inline constexpr std::size_t MaximumZones = 2 * MaximumZonePlaces;
 /** @brief Bullets one aircraft can have in flight: a weapon's lifetime holds at most that many shots. */
 inline constexpr std::size_t BulletsPerAircraft = 16;
 /** @brief Bullets in flight in a game, both camps together. */

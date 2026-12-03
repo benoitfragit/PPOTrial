@@ -193,6 +193,7 @@ public:
         set(Metric::SelfplayGeneration, 0.0);
         set(Metric::BlueSurvival, static_cast<double>(living) / static_cast<double>(blue.count));
         double shot = 0.0;
+        double zone = 0.0;
         double collisions = 0.0;
         double boundaries = 0.0;
         double engaged = 0.0;
@@ -200,6 +201,7 @@ public:
         for (std::size_t slot = 0; slot < blue.count; ++slot)
         {
             shot += blue.units[slot].loss == LossCause::Shot ? 1.0 : 0.0;
+            zone += blue.units[slot].loss == LossCause::Zone ? 1.0 : 0.0;
             collisions += blue.units[slot].loss == LossCause::Collision ? 1.0 : 0.0;
             boundaries += blue.units[slot].loss == LossCause::Boundary ? 1.0 : 0.0;
             engaged += blue.units[slot].engagedSeconds;
@@ -210,6 +212,20 @@ public:
         }
         set(Metric::LossesCollision, collisions);
         set(Metric::LossesBoundary, boundaries);
+        if (state.zoneCount > 0)
+        {
+            set(Metric::LossesZone, zone);
+        }
+        Objective const& mine = state.objectives[TeamIndex(Side::Blue)];
+        if (mine.present)
+        {
+            set(Metric::ObjectiveSurvived, ppo::shared::world3d::Alive(mine.target) ? 1.0 : 0.0);
+        }
+        Objective const& theirs = state.objectives[TeamIndex(Side::Red)];
+        if (theirs.present)
+        {
+            set(Metric::EnemyObjectiveDestroyed, ppo::shared::world3d::Alive(theirs.target) ? 0.0 : 1.0);
+        }
         if (state.seconds > 0.0)
         {
             set(Metric::EngagedShare, engaged / (state.seconds * static_cast<double>(blue.count)));
@@ -230,7 +246,16 @@ public:
                 set(Metric::AmmunitionEfficiency,
                     static_cast<double>(episode_.hitsDealt) / static_cast<double>(episode_.shots));
             }
-            set(Metric::RedType, static_cast<double>(red.units[0].redType));
+            // The type of the Reds when they all share it; a mix has no single type.
+            bool sameType = true;
+            for (std::size_t slot = 1; slot < red.count; ++slot)
+            {
+                sameType = sameType && red.units[slot].redType == red.units[0].redType;
+            }
+            if (sameType)
+            {
+                set(Metric::RedType, static_cast<double>(red.units[0].redType));
+            }
         }
     }
 

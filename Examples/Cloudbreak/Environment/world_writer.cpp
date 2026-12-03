@@ -13,6 +13,7 @@ namespace {
 
 static_assert(world::BlueSlots == MaximumBlues && world::RedSlots == MaximumReds,
     "the world ports hold every slot of both teams");
+static_assert(world::ZoneSlots == MaximumZones, "the world ports hold every hostile zone");
 static_assert(world::BluePatrols == PatrolCount(MaximumBlues) && world::RedPatrols == PatrolCount(MaximumReds),
     "the world ports hold every patrol of both teams");
 
@@ -114,6 +115,30 @@ void WriteScene(GameState const& state, shared::sensors3d::LidarSettings const& 
     WritePatrols(state.TeamOf(Side::Blue), 0, world::BluePatrols, row);
     WritePatrols(state.TeamOf(Side::Red), world::BluePatrols, world::RedPatrols, row);
     WriteTracers(state, row);
+    for (std::size_t side = 0; side < state.objectives.size(); ++side)
+    {
+        Objective const& objective = state.objectives[side];
+        if (!objective.present)
+        {
+            continue;
+        }
+        float* const entry = row + world::ObjectivesAt + side * world::objective::Size;
+        entry[world::objective::Present] = 1.0F;
+        entry[world::objective::North] = static_cast<float>(objective.target.position.x);
+        entry[world::objective::East] = static_cast<float>(objective.target.position.y);
+        entry[world::objective::Up] = static_cast<float>(objective.target.position.z);
+        entry[world::objective::HitPoints] = static_cast<float>(objective.target.hitPoints);
+        entry[world::objective::MaximumHitPoints] = static_cast<float>(objective.target.maximumHitPoints);
+    }
+    for (std::size_t index = 0; index < state.zoneCount; ++index)
+    {
+        float* const entry = row + world::ZonesAt + index * world::zone::Size;
+        entry[world::zone::North] = static_cast<float>(state.zones[index].north);
+        entry[world::zone::East] = static_cast<float>(state.zones[index].east);
+        entry[world::zone::Radius] = static_cast<float>(state.zones[index].radius);
+        entry[world::zone::HostileTo] = static_cast<float>(TeamIndex(state.zones[index].hostileTo));
+    }
+    row[world::ZonesAt + world::ZoneSlots * world::zone::Size] = static_cast<float>(state.zoneCount);
 }
 
 } // namespace

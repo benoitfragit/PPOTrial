@@ -80,9 +80,9 @@ inline GameState CombatState(GameSettings const& settings, std::size_t blues, st
 }
 
 /**
- * @brief The same game seen from the other camp: the teams exchanged and turned by half a
- *        turn about the vertical axis, each patrol on its new camp's racetrack, and the
- *        outcome, told for the Blues, reversed.
+ * @brief The same game seen from the other camp: the teams, the objectives and the zones
+ *        exchanged and turned by half a turn about the vertical axis, each patrol on its new
+ *        camp's racetrack, and the outcome, told for the Blues, reversed.
  */
 inline GameState SwapCamps(GameSettings const& settings, GameState const& state)
 {
@@ -102,6 +102,15 @@ inline GameState SwapCamps(GameSettings const& settings, GameState const& state)
         {
             team.patrols[patrol].track = MakeRacetrack(settings.arena.patrol, swapped.arena, side, patrol);
         }
+    }
+    std::swap(swapped.objectives[TeamIndex(Side::Blue)], swapped.objectives[TeamIndex(Side::Red)]);
+    for (Objective& objective : swapped.objectives)
+    {
+        objective.target.position = shared::math3d::HalfTurn(objective.target.position);
+    }
+    for (std::size_t zone = 0; zone < swapped.zoneCount; ++zone)
+    {
+        swapped.zones[zone] = shared::world3d::MirroredZone(swapped.zones[zone]);
     }
     if (state.outcome == Outcome::Victory)
     {

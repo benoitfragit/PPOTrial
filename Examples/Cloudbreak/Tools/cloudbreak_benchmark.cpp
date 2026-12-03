@@ -168,7 +168,7 @@ int main(int argc, char** argv)
         }
         double const stepsPerSecond = static_cast<double>(total) / options.seconds;
         double const decisionStep = LoadGameSettings(options.project).arena.timing.DecisionStep();
-        std::cout << options.blue << "v0, " << options.threads << " thread(s): " << stepsPerSecond
+        std::cout << options.blue << "v" << options.red << ", " << options.threads << " thread(s): " << stepsPerSecond
                   << " steps/s in total, " << stepsPerSecond / static_cast<double>(options.threads)
                   << " per environment (" << stepsPerSecond / static_cast<double>(options.threads) * decisionStep
                   << " x real time)\n";

@@ -34,12 +34,12 @@ int Steps(double seconds)
     return static_cast<int>(std::lround(seconds / Step));
 }
 
-/** @brief A stage of one Blue against `reds` Reds of one type, in a square arena. */
-StageSettings StageAgainst(std::string const& redType, int reds, double arenaKilometres)
+/** @brief A stage of one Blue against `reds` Reds of one type, in a square arena, with or without the blue objective. */
+StageSettings StageAgainst(std::string const& redType, int reds, double arenaKilometres, bool objective = false)
 {
     return ParseStage("pilot-test", "{\"blue\":1,\"red\":" + std::to_string(reds)
-        + ",\"mission\":\"combat\",\"arena_km\":" + std::to_string(arenaKilometres)
-        + ",\"max_seconds\":300,\"red_types\":{\"" + redType + "\":1}}");
+        + ",\"mission\":\"combat\",\"arena_km\":" + std::to_string(arenaKilometres) + ",\"objective\":"
+        + (objective ? "true" : "false") + ",\"max_seconds\":300,\"red_types\":{\"" + redType + "\":1}}");
 }
 
 /** @brief The command of an aircraft that holds an altitude and turns back to the centre when it is far from it. */
@@ -250,10 +250,10 @@ void StaysInside()
 }
 
 /** @brief A team of one red type flies a whole episode with a Blue that stays around; returns the final state. */
-GameState FlyEpisode(std::string const& type, int reds, std::uint32_t seed, int& redShots)
+GameState FlyEpisode(std::string const& type, int reds, std::uint32_t seed, int& redShots, bool objective = false)
 {
     Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
-    game.Configure(StageAgainst(type, reds, 15.0));
+    game.Configure(StageAgainst(type, reds, 15.0, objective));
     std::mt19937 random(seed);
     game.Reset(random);
     ScriptedPilot pilot(Settings);
@@ -270,7 +270,11 @@ GameState FlyEpisode(std::string const& type, int reds, std::uint32_t seed, int&
         Team const& team = game.State().TeamOf(Side::Red);
         for (std::size_t slot = 0; slot < team.count; ++slot)
         {
-            redShots += team.units[slot].events.fired ? 1 : 0;
+            Unit const& unit = team.units[slot];
+            redShots += unit.events.fired ? 1 : 0;
+            // A scripted pilot keeps its aircraft inside its flight domain, whatever it does.
+            Check(!unit.alive || InDomain(unit.flight, LoadoutOf(*Settings, unit).aircraft.domains),
+                type + " leaves its flight domain at " + std::to_string(game.State().seconds) + " s");
         }
     }
     return game.State();
@@ -306,6 +310,96 @@ void Episodes()
         Check(fight.TeamOf(Side::Red).units[0].loss != LossCause::Boundary, "a fighter never leaves the arena");
     }
     Check(fired >= 5 && hits >= 1, "fighters fire at a Blue that flies around, and hit it");
+    // Every other red type flies whole episodes without losing an aircraft to a wall, the
+    // floor, a collision or its own team's bullets.
+    for (char const* type : {"escort", "wolf", "pc7_fighter"})
+    {
+        GameState const flown = FlyEpisode(type, 3, 2, shots);
+        Team const& reds = flown.TeamOf(Side::Red);
+        for (std::size_t slot = 0; slot < reds.count; ++slot)
+        {
+            Check(reds.units[slot].alive, std::string(type) + ": a patrol of three flies an episode without losing an aircraft");
+        }
+    }
+}
+
+/** @brief Strikers destroy the Blues' ground objective by gunfire, pass after pass, without leaving the arena. */
+void Strikes()
+{
+    int shots = 0;
+    GameState const struck = FlyEpisode("striker", 2, 1, shots, true);
+    Objective const& objective = struck.objectives[TeamIndex(Side::Blue)];
+    Check(objective.present && objective.target.hitPoints == 0 && struck.outcome == Outcome::Defeat,
+        "two strikers destroy the objective within the episode: the Blues are defeated");
+    Check(shots >= objective.target.maximumHitPoints && LivingCount(struck.TeamOf(Side::Red)) == 2,
+        "they fire what it takes and both come out of their dives");
+    // Without an objective to strike, a striker hunts like a fighter.
+    ScriptedPilot pilot(Settings);
+    GameState state = StateOfType(pilot, "striker", 1);
+    PlaceBlueAhead(state, 400.0);
+    Check(DecisionsBeforeFire(pilot, state, 50) > 0, "a striker without an objective fires at a Blue in its sights");
+    state.objectives[TeamIndex(Side::Blue)] = {true, MakeObjective(Settings->arena.objective, state.arena, Side::Blue)};
+    std::mt19937 random(3);
+    pilot.Reset(state, Side::Red, random);
+    Check(DecisionsBeforeFire(pilot, state, 50) == -1, "with an objective to strike, it leaves the Blue alone");
+}
+
+/** @brief Coordination is internal to the red team: a pincer's wingman comes from the side, a cover watches its leader. */
+void PatrolCoordination()
+{
+    ScriptedPilot pilot(Settings);
+    // Three Reds in line abreast heading south, a Blue 6 km straight ahead of the patrol's leader.
+    auto const scene = [&](std::string const& type) {
+        GameState state = StateOfType(pilot, type, 3);
+        Team& reds = state.TeamOf(Side::Red);
+        std::size_t const leader = static_cast<std::size_t>(reds.patrols[0].leader);
+        Unit& blue = state.TeamOf(Side::Blue).units[0];
+        Vec3 const nose = ppo::shared::math3d::Rotation(reds.units[leader].flight.attitude).Forward();
+        blue.flight.position = reds.units[leader].flight.position + nose * 6000.0;
+        blue.events.fired = true;
+        return state;
+    };
+    GameState const fighters = scene("fighter");
+    GameState const wolves = scene("wolf");
+    TeamCommands alone{};
+    pilot.Decide(fighters, Side::Red, alone);
+    std::mt19937 random(3);
+    pilot.Reset(wolves, Side::Red, random);
+    TeamCommands pincer{};
+    pilot.Decide(wolves, Side::Red, pincer);
+    Team const& reds = wolves.TeamOf(Side::Red);
+    std::size_t const leader = static_cast<std::size_t>(reds.patrols[0].leader);
+    int sideways = 0;
+    for (std::size_t slot = 0; slot < reds.count; ++slot)
+    {
+        if (slot == leader)
+        {
+            Check(std::abs(pincer[slot].controls[1]) < 0.3, "a pincer's leader flies straight at the target");
+            continue;
+        }
+        // A wingman is offset from the line to the target: it rolls away from the straight course.
+        sideways += std::abs(pincer[slot].controls[1] - alone[slot].controls[1]) > 0.05 ? 1 : 0;
+    }
+    Check(sideways == 2, "a pincer's wingmen leave the straight line to come at the target from the sides");
+    // Cover: a Blue near the leader, far from the wingman, is the wingman's business.
+    GameState escorted = StateOfType(pilot, "escort", 3);
+    Team& escorts = escorted.TeamOf(Side::Red);
+    std::size_t const lead = static_cast<std::size_t>(escorts.patrols[0].leader);
+    std::size_t const wing = lead == 0 ? 1 : 0;
+    ScriptedBehaviour const& behaviour = Settings->redTypes[static_cast<std::size_t>(RedTypeIndex(*Settings, "escort"))].behaviour;
+    Vec3 const right = ppo::shared::math3d::Rotation(escorts.units[lead].flight.attitude).ToWorld({0.0, 1.0, 0.0});
+    double const side = escorts.units[wing].flight.position.y > escorts.units[lead].flight.position.y ? -1.0 : 1.0;
+    escorts.units[wing].flight.position = escorts.units[lead].flight.position + right * (-side * 2.0 * behaviour.pursuitRange);
+    Unit& intruder = escorted.TeamOf(Side::Blue).units[0];
+    intruder.flight.position = escorts.units[lead].flight.position + right * (side * 0.5 * behaviour.pursuitRange);
+    GameState quiet = escorted;
+    quiet.TeamOf(Side::Blue).units[0].alive = false;
+    TeamCommands watching{};
+    TeamCommands formation{};
+    pilot.Decide(escorted, Side::Red, watching);
+    pilot.Decide(quiet, Side::Red, formation);
+    Check(watching[wing].controls != formation[wing].controls,
+        "a covering wingman leaves its formation for a Blue that comes near its leader, however far it is itself");
 }
 
 } // namespace
@@ -326,6 +420,8 @@ int main()
         WhoFiresAndWhen();
         PursuitAndProvocation();
         StaysInside();
+        PatrolCoordination();
         Episodes();
+        Strikes();
     });
 }

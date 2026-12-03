@@ -31,4 +31,23 @@ int FirstSphereHit(Vec3 from, Vec3 to, HitSphere const* spheres, std::size_t cou
     return first;
 }
 
+int ZoneHazardDamage(double& exposure, bool inside, double step, double interval) noexcept
+{
+    if (!inside || interval <= 0.0)
+    {
+        exposure = 0.0;
+        return 0;
+    }
+    // A step counted in binary may fall a hair short of the interval it adds up to.
+    constexpr double Tolerance = 1e-9;
+    exposure += step;
+    int lost = 0;
+    while (exposure + Tolerance >= interval)
+    {
+        exposure -= interval;
+        ++lost;
+    }
+    return lost;
+}
+
 } // namespace ppo::shared::combat
