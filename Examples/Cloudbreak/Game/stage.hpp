@@ -9,6 +9,7 @@
  *       "red_types": { "fighter": 1 }, "arena_km": 15, "max_seconds": 300 }
  *
  * "red_types" gives each red type its weight in the draw of every Red of an episode.
+ * "opponent": "frozen" is self-play: a frozen policy of the learned team flies the Reds.
  *
  * A faulty payload is refused with an error naming the stage and the field.
  */
@@ -36,6 +37,12 @@ struct StageSettings final
     std::size_t blue = 1;
     std::size_t red = 0;
     Mission mission = Mission::Fly;
+    /**
+     * @brief Self-play: the Reds are played by a frozen policy of the learned team, each camp
+     *        has what the Blues have (loadout, objective, mirrored zones). The red types then
+     *        serve the matches against scripted Reds of the same stage.
+     */
+    bool frozenOpponent = false;
     /** @brief Red types the Reds are drawn from, in name order; empty without Reds. */
     std::vector<RedTypeShare> redTypes;
     /** @brief The Blues have a ground objective to defend. */

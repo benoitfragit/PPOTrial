@@ -5,12 +5,16 @@
  * @details Each thread owns a Game, an Observer and the rewards' settings, like an
  * environment of ppokit-run, and plays episodes of a stage with small random commands. A
  * step is what the environment DLL does at each decision: the snapshot, the game step
- * (JSBSim at its physics rate), every Blue's observation and every Blue's reward channels.
+ * (JSBSim at its physics rate), every Blue's observation and every Blue's reward channels,
+ * and the decisions of the Reds: scripted pilots, or with `--opponent frozen` the project's
+ * frozen policy (its BEST, else its LATEST), as in a self-play stage.
  *
  * @verbatim
- * cloudbreak_benchmark --project DIR [--blue N] [--threads N] [--seconds S]
+ * cloudbreak_benchmark --project DIR [--blue N] [--red N [--red-type NAME] [--opponent scripted|frozen]]
+ *                      [--threads N] [--seconds S]
  * @endverbatim
  */
+#include "frozen_policy_pilot.hpp"
 #include "game.hpp"
 #include "observation.hpp"
 #include "rewards.hpp"
@@ -35,6 +39,8 @@ struct Options final
     /** @brief Scripted Reds; with some, the stage is a combat against the red type `redType`. */
     std::size_t red = 0;
     std::string redType = "fighter";
+    /** @brief The Reds are flown by the project's frozen policy, with the rules of self-play. */
+    bool frozen = false;
     std::size_t threads = 1;
     double seconds = 3.0;
 };
@@ -62,6 +68,10 @@ Options ParseOptions(int argc, char** argv)
         {
             options.redType = value;
         }
+        else if (option == "--opponent" && (value == "scripted" || value == "frozen"))
+        {
+            options.frozen = value == "frozen";
+        }
         else if (option == "--threads")
         {
             options.threads = std::stoul(value);
@@ -75,9 +85,11 @@ Options ParseOptions(int argc, char** argv)
             throw std::invalid_argument("unknown option '" + option + "'");
         }
     }
-    if (options.project.empty() || options.blue == 0 || options.threads == 0 || options.seconds <= 0.0)
+    if (options.project.empty() || options.blue == 0 || options.threads == 0 || options.seconds <= 0.0
+        || (options.frozen && options.red == 0))
     {
-        throw std::invalid_argument("usage: cloudbreak_benchmark --project DIR [--blue N] [--red N [--red-type NAME]] [--threads N] [--seconds S]");
+        throw std::invalid_argument("usage: cloudbreak_benchmark --project DIR [--blue N] [--red N [--red-type NAME] "
+            "[--opponent scripted|frozen]] [--threads N] [--seconds S]");
     }
     return options;
 }
@@ -90,11 +102,16 @@ std::uint64_t StepFor(Options const& options, std::uint32_t seed)
     Game game(settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
     Observer const observer(settings);
     ScriptedPilot redPilot(settings);
+    FrozenPolicyPilot frozenPilot(options.project, CLOUDBREAK_PROGRAM_REGISTRY);
+    if (options.frozen && !frozenPilot.Adopt())
+    {
+        throw std::runtime_error("the project has no BEST and no LATEST to fly the Reds");
+    }
     std::string stage = "{\"blue\":" + std::to_string(options.blue) + ",\"arena_km\":15,\"max_seconds\":300,";
     if (options.red > 0)
     {
         stage += "\"mission\":\"combat\",\"red\":" + std::to_string(options.red) + ",\"red_types\":{\""
-            + options.redType + "\":1}}";
+            + options.redType + "\":1},\"opponent\":\"" + (options.frozen ? "frozen" : "scripted") + "\"}";
     }
     else
     {
@@ -102,8 +119,18 @@ std::uint64_t StepFor(Options const& options, std::uint32_t seed)
     }
     game.Configure(ParseStage("benchmark", stage));
     std::mt19937 random(seed);
-    game.Reset(random);
-    redPilot.Reset(game.State(), Side::Red, random);
+    auto const startEpisode = [&] {
+        game.Reset(random, options.frozen);
+        if (options.frozen)
+        {
+            frozenPilot.StartEpisode();
+        }
+        else
+        {
+            redPilot.Reset(game.State(), Side::Red, random);
+        }
+    };
+    startEpisode();
     std::vector<float> observation(ObservationSize());
     std::uint64_t steps = 0;
     double sink = 0.0;
@@ -122,7 +149,14 @@ std::uint64_t StepFor(Options const& options, std::uint32_t seed)
             commands[slot].fire = options.red > 0;
         }
         TeamCommands red{};
-        redPilot.Decide(before, Side::Red, red);
+        if (options.frozen)
+        {
+            frozenPilot.Decide(before, Side::Red, observer, red);
+        }
+        else
+        {
+            redPilot.Decide(before, Side::Red, red);
+        }
         game.Step(commands, red);
         for (std::size_t slot = 0; slot < options.blue; ++slot)
         {
@@ -133,8 +167,7 @@ std::uint64_t StepFor(Options const& options, std::uint32_t seed)
         ++steps;
         if (game.State().outcome != Outcome::Running)
         {
-            game.Reset(random);
-            redPilot.Reset(game.State(), Side::Red, random);
+            startEpisode();
         }
     }
     // The sum keeps the compiler from dropping the observation and the rewards.
@@ -153,11 +186,20 @@ int main(int argc, char** argv)
     {
         Options const options = ParseOptions(argc, argv);
         std::vector<std::uint64_t> steps(options.threads, 0);
+        // What a thread throws is thrown again here, once every thread has ended.
+        std::vector<std::exception_ptr> failures(options.threads);
         std::vector<std::thread> workers;
         for (std::size_t thread = 0; thread < options.threads; ++thread)
         {
-            workers.emplace_back([&options, &steps, thread] {
-                steps[thread] = StepFor(options, static_cast<std::uint32_t>(thread + 1));
+            workers.emplace_back([&options, &steps, &failures, thread] {
+                try
+                {
+                    steps[thread] = StepFor(options, static_cast<std::uint32_t>(thread + 1));
+                }
+                catch (...)
+                {
+                    failures[thread] = std::current_exception();
+                }
             });
         }
         std::uint64_t total = 0;
@@ -165,6 +207,13 @@ int main(int argc, char** argv)
         {
             workers[thread].join();
             total += steps[thread];
+        }
+        for (std::exception_ptr const& failure : failures)
+        {
+            if (failure)
+            {
+                std::rethrow_exception(failure);
+            }
         }
         double const stepsPerSecond = static_cast<double>(total) / options.seconds;
         double const decisionStep = LoadGameSettings(options.project).arena.timing.DecisionStep();

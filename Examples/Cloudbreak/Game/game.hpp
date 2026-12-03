@@ -71,8 +71,14 @@ public:
      */
     void Configure(StageSettings const& stage);
 
-    /** @brief Starts an episode of the configured stage; every draw comes from `random`. */
-    void Reset(std::mt19937& random);
+    /**
+     * @brief Starts an episode of the configured stage; every draw comes from `random`.
+     * @param frozenReds Self-play: the Reds get the learned team's loadout, each camp has its
+     *        objective and every hostile zone has its image, hostile to the other camp.
+     *        Otherwise the Reds are scripted: drawn among the stage's red types, with the
+     *        objective and the zones on the Blues' side only.
+     */
+    void Reset(std::mt19937& random, bool frozenReds = false);
 
     /**
      * @brief Advances one decision step with the commands of both teams.
@@ -98,7 +104,7 @@ private:
     shared::aircraft3d::StartCondition DrawStart(std::mt19937& random, Side side, std::size_t placed) const;
     /** @brief Draws the red type of one Red of the stage, by the stage's weights. */
     int DrawRedType(std::mt19937& random) const;
-    void StartTeam(std::mt19937& random, Side side, std::size_t count);
+    void StartTeam(std::mt19937& random, Side side, std::size_t count, bool typed);
     /** @brief The JSBSim aircraft of a slot for an aircraft type; built at its first use, then kept. */
     shared::aircraft3d::Aircraft& AircraftOf(Side side, std::size_t slot, AircraftType const& type);
     /** @brief Takes the commands of a team: actions, mode choices and shots. */

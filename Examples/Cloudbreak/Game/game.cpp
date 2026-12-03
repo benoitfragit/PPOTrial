@@ -183,7 +183,7 @@ int Game::DrawRedType(std::mt19937& random) const
     return drawn;
 }
 
-void Game::StartTeam(std::mt19937& random, Side side, std::size_t count)
+void Game::StartTeam(std::mt19937& random, Side side, std::size_t count, bool typed)
 {
     Team& team = state_.TeamOf(side);
     team = Team{};
@@ -194,7 +194,7 @@ void Game::StartTeam(std::mt19937& random, Side side, std::size_t count)
         unit.present = true;
         unit.alive = true;
         // Scripted Reds are drawn among the stage's red types; the learned team has its loadout.
-        unit.redType = side == Side::Red ? DrawRedType(random) : -1;
+        unit.redType = typed ? DrawRedType(random) : -1;
         Loadout const& loadout = LoadoutOf(*settings_, unit);
         unit.hitPoints = loadout.aircraft.hitPoints;
         unit.maximumHitPoints = loadout.aircraft.hitPoints;
@@ -214,23 +214,34 @@ void Game::StartTeam(std::mt19937& random, Side side, std::size_t count)
     FormPatrols(team, side, state_.arena, settings_->arena.patrol, leaderDraws);
 }
 
-void Game::Reset(std::mt19937& random)
+void Game::Reset(std::mt19937& random, bool frozenReds)
 {
     state_ = GameState{};
     state_.arena = MakeArena(settings_->arena, stage_.arenaSide);
     state_.mission = stage_.mission;
     state_.limitSeconds = stage_.maximumSeconds;
-    // Against scripted Reds only the Blues have an objective, and the zones are hostile to them.
+    state_.frozenOpponent = frozenReds;
+    // Against scripted Reds only the Blues have an objective, and the zones are hostile to
+    // them. In self-play the game is the same for both camps, by the half turn.
     if (stage_.objective)
     {
         state_.objectives[TeamIndex(Side::Blue)] = {true, MakeObjective(settings_->arena.objective, state_.arena, Side::Blue)};
+        if (frozenReds)
+        {
+            state_.objectives[TeamIndex(Side::Red)] = {true, MakeObjective(settings_->arena.objective, state_.arena, Side::Red)};
+        }
     }
     for (std::size_t place = 0; place < stage_.hostileZones; ++place)
     {
-        state_.zones[state_.zoneCount++] = MakeHostileZone(settings_->arena.hostileZones, state_.arena, place);
+        shared::world3d::CylinderZone const zone = MakeHostileZone(settings_->arena.hostileZones, state_.arena, place);
+        state_.zones[state_.zoneCount++] = zone;
+        if (frozenReds)
+        {
+            state_.zones[state_.zoneCount++] = shared::world3d::MirroredZone(zone);
+        }
     }
-    StartTeam(random, Side::Blue, stage_.blue);
-    StartTeam(random, Side::Red, stage_.red);
+    StartTeam(random, Side::Blue, stage_.blue, false);
+    StartTeam(random, Side::Red, stage_.red, !frozenReds);
 }
 
 void Game::TakeCommands(Side side, TeamCommands const& commands)

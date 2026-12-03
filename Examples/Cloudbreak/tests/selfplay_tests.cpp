@@ -1,0 +1,387 @@
+/**
+ * @file Examples/Cloudbreak/tests/selfplay_tests.cpp
+ * @brief Self-play: which policy file a project offers as the opponent and how it is frozen;
+ *        then, with a policy ppokit-run really trained at a self-play stage, what the stage
+ *        saves and reports, the decisions of the frozen opponent, its change, and the refusal
+ *        of a file that is not a policy of the project's contract.
+ */
+#include "check.hpp"
+#include "frozen_policy_pilot.hpp"
+#include "test_state.hpp"
+
+#include "cloudbreak_layout.hpp"
+
+#include "ppokit/artifacts/sha256.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <memory>
+#include <random>
+#include <string>
+#include <vector>
+
+#if !defined(_WIN32)
+#include <sys/wait.h>
+#endif
+
+namespace {
+
+namespace fs = std::filesystem;
+using namespace ppo::examples::cloudbreak;
+using Json = nlohmann::ordered_json;
+using Layout = task::TaskLayout;
+using ppo::examples::cloudbreak::tests::RepositoryProject;
+using ppo::examples::cloudbreak::tests::SwapCamps;
+using ppo::shared::testing::Check;
+using ppo::shared::testing::Near;
+using ppo::shared::testing::RejectsNaming;
+
+constexpr char SelfplayStage[] = "sp-3v3";
+constexpr char GenerationAggregate[] = "selfplay_generation.mean";
+
+/** @brief A scratch copy of the project without checkpoints, removed with the object. */
+class ProjectCopy final
+{
+public:
+    explicit ProjectCopy(std::string const& name) : path_(fs::temp_directory_path() / name)
+    {
+        fs::remove_all(path_);
+        fs::copy(RepositoryProject(), path_, fs::copy_options::recursive);
+        fs::remove_all(path_ / "checkpoints");
+    }
+    ~ProjectCopy()
+    {
+        std::error_code ignored;
+        fs::remove_all(path_, ignored);
+    }
+    ProjectCopy(ProjectCopy const&) = delete;
+    ProjectCopy& operator=(ProjectCopy const&) = delete;
+
+    fs::path const& Path() const noexcept { return path_; }
+    fs::path Checkpoints() const { return path_ / "checkpoints"; }
+    fs::path Latest() const { return Checkpoints() / "latest" / "policy.ppokit"; }
+    fs::path Best() const { return Checkpoints() / "best" / "policy.ppokit"; }
+
+    /** @brief Rewrites the JSON file `file` of the copy after `change` edited its document. */
+    template <typename Change>
+    void Edit(char const* file, Change const& change) const
+    {
+        Json document;
+        {
+            std::ifstream input(path_ / file);
+            document = Json::parse(input);
+        }
+        change(document);
+        std::ofstream(path_ / file) << document.dump(2) << '\n';
+    }
+
+private:
+    fs::path path_;
+};
+
+std::string ReadBytes(fs::path const& file)
+{
+    std::ifstream input(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+}
+
+void WriteBytes(fs::path const& file, std::string const& bytes)
+{
+    fs::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << bytes;
+}
+
+/** @brief Writes a BEST: its policy, and the manifest recording `digest` and the generation it reached. */
+void WriteBest(ProjectCopy const& project, std::string const& policy, std::string const& digest, double generation)
+{
+    WriteBytes(project.Best(), policy);
+    Json const manifest{{"schema", "ppokit.best/2"}, {"policy", "policy.ppokit"}, {"sha256", digest},
+        {"report", {{"aggregates", {{GenerationAggregate, generation}}}}}};
+    std::ofstream(project.Best().parent_path() / "validation.json") << manifest.dump(2) << '\n';
+}
+
+/** @brief Names of the frozen copies the project keeps. */
+std::vector<std::string> FrozenCopies(ProjectCopy const& project)
+{
+    std::vector<std::string> names;
+    if (fs::is_directory(project.Checkpoints() / "opponent"))
+    {
+        for (fs::directory_entry const& entry : fs::directory_iterator(project.Checkpoints() / "opponent"))
+        {
+            names.push_back(entry.path().filename().string());
+        }
+    }
+    return names;
+}
+
+/** @brief Which file a project offers as the opponent, and its frozen copy. */
+void OpponentFiles()
+{
+    ProjectCopy const project("cloudbreak-selfplay-files");
+    Check(!FindOpponent(project.Path()), "a project without a policy file offers no opponent");
+
+    WriteBytes(project.Latest(), "first policy");
+    std::string const firstDigest = ppokit::artifacts::Sha256OfFile(project.Latest());
+    OpponentSource const latest = *FindOpponent(project.Path());
+    Check(!latest.best && latest.generation == 0 && latest.file == project.Latest(),
+        "without a BEST the project offers its LATEST, of generation 0");
+    FrozenOpponent const frozen = FreezeOpponent(project.Path(), latest);
+    Check(frozen.digest == firstDigest && frozen.file.filename() == firstDigest + ".ppokit" && !frozen.best,
+        "the frozen copy is named by its SHA-256");
+    WriteBytes(project.Latest(), "second policy");
+    Check(ReadBytes(frozen.file) == "first policy", "training rewrites the LATEST, not the frozen copy");
+
+    std::string const secondDigest = ppokit::artifacts::Sha256OfFile(project.Latest());
+    WriteBest(project, "best policy", "", 2.0);
+    std::string const bestDigest = ppokit::artifacts::Sha256OfFile(project.Best());
+    WriteBest(project, "best policy", bestDigest, 2.0);
+    OpponentSource const best = *FindOpponent(project.Path());
+    Check(best.best && best.generation == 2 && best.recordedDigest == bestDigest && best.file == project.Best(),
+        "a BEST is the opponent, with the generation its promotion recorded");
+    Check(FreezeOpponent(project.Path(), best).digest == bestDigest && bestDigest != secondDigest,
+        "the BEST freezes under the SHA-256 of its manifest");
+
+    WriteBest(project, "another policy", bestDigest, 2.0);
+    RejectsNaming([&] { FreezeOpponent(project.Path(), *FindOpponent(project.Path())); },
+        "does not have the SHA-256 of its manifest", "a BEST that no longer matches its manifest is refused");
+    std::vector<std::string> const copies = FrozenCopies(project);
+    Check(std::none_of(copies.begin(), copies.end(), [](std::string const& name) { return name.find("partial") != std::string::npos; }),
+        "a refused BEST leaves no half-written copy");
+    fs::remove(project.Best().parent_path() / "validation.json");
+    RejectsNaming([&] { FindOpponent(project.Path()); }, "has no manifest", "a BEST without a manifest is refused");
+}
+
+/** @brief The action rows of a policy become the commands of its team. */
+void Commands()
+{
+    std::vector<float> actions(2 * Layout::Action::Size, 0.0F);
+    float* const second = actions.data() + Layout::Action::Size;
+    second[Layout::Action::Controls::Offset] = 0.25F;
+    second[Layout::Action::Controls::Offset + ControlActions - 1] = -0.5F;
+    second[Layout::Action::Fire::Offset] = 1.0F;
+    actions[Layout::Action::Engage::Offset] = 1.0F;
+    TeamCommands commands{};
+    commands[2].fire = true;
+    ReadCommands(actions.data(), 2, commands);
+    Check(commands[1].controls[0] == 0.25 && commands[1].controls[ControlActions - 1] == -0.5 && commands[1].fire
+            && !commands[1].engage,
+        "a row gives its aircraft's controls and decisions");
+    Check(commands[0].engage && !commands[0].fire && commands[0].controls[0] == 0.0, "each row commands its own slot");
+    Check(commands[2].fire, "the slots beyond the team are left as they were");
+}
+
+/** @brief Runs ppokit-run with `arguments` (its output discarded); returns its exit code. */
+int RunPpokit(std::string const& arguments)
+{
+#if defined(_WIN32)
+    std::string const command = "\"\"" CLOUDBREAK_PPOKIT_RUN "\" " + arguments + " > NUL 2>&1\"";
+    return std::system(command.c_str());
+#else
+    std::string const command = "\"" CLOUDBREAK_PPOKIT_RUN "\" " + arguments + " > /dev/null 2>&1";
+    int const status = std::system(command.c_str());
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#endif
+}
+
+/** @brief The state the environments saved with update `update`: the first one, then the others. */
+std::vector<Json> SavedEnvironments(ProjectCopy const& project, int update)
+{
+    std::ifstream input(project.Checkpoints() / "environment_state" / (std::to_string(update) + ".json"));
+    Json const state = Json::parse(Json::parse(input).at("state").get<std::string>());
+    std::vector<Json> environments{Json::parse(state.at("environment").get<std::string>())};
+    for (Json const& other : state.at("other_environments"))
+    {
+        environments.push_back(Json::parse(other.get<std::string>()));
+    }
+    return environments;
+}
+
+/** @brief The aggregates of the last evaluation of the suite `validation`. */
+Json EvaluationAggregates(ProjectCopy const& project)
+{
+    std::ifstream input(project.Checkpoints() / "evaluation_validation.json");
+    return Json::parse(input).at("aggregates");
+}
+
+/** @brief The same policy file, said to be of another task contract. */
+std::string OfAnotherContract(std::string policy)
+{
+    std::string const key = "\"task_hash\":\"";
+    std::size_t const hash = policy.find(key);
+    Check(hash != std::string::npos, "a policy file names the hash of its task");
+    std::size_t const end = policy.find('"', hash + key.size());
+    std::fill(policy.begin() + static_cast<std::ptrdiff_t>(hash + key.size()), policy.begin() + static_cast<std::ptrdiff_t>(end), '0');
+    return policy;
+}
+
+bool SameControls(TeamCommands const& first, TeamCommands const& second, std::size_t count, double tolerance)
+{
+    for (std::size_t slot = 0; slot < count; ++slot)
+    {
+        for (std::size_t axis = 0; axis < ControlActions; ++axis)
+        {
+            if (!Near(first[slot].controls[axis], second[slot].controls[axis], tolerance))
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/** @brief A policy trained at a self-play stage flies the Reds: saved state, report, decisions, change, refusal. */
+void TrainedOpponent()
+{
+    ProjectCopy const project("cloudbreak-selfplay-run");
+    project.Edit("project.json", [](Json& document) {
+        document["libraries"] = {{"environment", CLOUDBREAK_ENVIRONMENT_LIBRARY}, {"network", CLOUDBREAK_NETWORK_LIBRARY}};
+    });
+    project.Edit("training.json", [](Json& training) {
+        training["ppo"]["rollout_steps"] = 256;
+        training["ppo"]["minibatch"] = 128;
+        training["ppo"]["epochs"] = 1;
+        training["ppo"]["environments"] = 2;
+    });
+    // Two evaluation episodes: one against the frozen opponent, one against the scripted Reds.
+    project.Edit("eval/validation.json", [](Json& suite) {
+        suite["seeds"]["count"] = 2;
+        suite.erase("during_training");
+    });
+    std::string const at = " --project \"" + project.Path().string() + "\"";
+
+    // A fresh run has no policy file when the stage is applied: its Reds are the scripted ones.
+    Check(RunPpokit("train --fresh --curriculum-stage " + std::string(SelfplayStage)
+            + " --one-curriculum-stage --updates 1 --save-every 1 --threads 2" + at) == 0,
+        "a fresh run trains at the self-play stage");
+    std::vector<Json> saved = SavedEnvironments(project, 1);
+    Check(saved[0].at("opponent").is_null() && saved[0].at("stage").get<std::string>() == SelfplayStage,
+        "without a policy file the stage has no frozen opponent");
+    std::string const first = ReadBytes(project.Latest());
+    std::string const firstDigest = ppokit::artifacts::Sha256OfFile(project.Latest());
+
+    // The resumed run finds the LATEST: every environment freezes it, the same one.
+    Check(RunPpokit("train --resume --updates 1 --threads 2" + at) == 0, "the run resumes");
+    saved = SavedEnvironments(project, 2);
+    Check(saved.size() == 2, "both environments saved their state");
+    for (Json const& environment : saved)
+    {
+        Json const& opponent = environment.at("opponent");
+        Check(opponent.is_object() && opponent.at("sha256").get<std::string>() == firstDigest
+                && !opponent.at("best").get<bool>() && opponent.at("generation").get<int>() == 0,
+            "an environment publishes the fingerprint of the frozen LATEST it trains against");
+        Check(environment.at("stage_start_generations").at(SelfplayStage).get<int>() == 0,
+            "an environment remembers the generation the stage started at");
+    }
+    std::string const second = ReadBytes(project.Latest());
+    std::string const secondDigest = ppokit::artifacts::Sha256OfFile(project.Latest());
+    Check(secondDigest != firstDigest, "the update rewrote the LATEST");
+
+    // The decisions of the frozen opponent.
+    auto const settings = std::make_shared<GameSettings const>(LoadGameSettings(project.Path()));
+    Observer const observer(settings);
+    Game game(settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
+    game.Configure(ParseStage(SelfplayStage,
+        R"({"blue":3,"red":3,"mission":"combat","opponent":"frozen","red_types":{"fighter":1},"objective":true,"hostile_zones":2,"arena_km":15,"max_seconds":300})"));
+    std::mt19937 random(31);
+    game.Reset(random, true);
+    GameState const state = game.State();
+    FrozenPolicyPilot pilot(project.Path(), CLOUDBREAK_PROGRAM_REGISTRY);
+    TeamCommands unloaded{};
+    RejectsNaming([&] { pilot.Decide(state, Side::Red, observer, unloaded); }, "no frozen opponent is loaded",
+        "a pilot without an opponent refuses to decide");
+    Check(pilot.Adopt() && pilot.Loaded() && pilot.Opponent().digest == secondDigest && !pilot.Opponent().best,
+        "the pilot takes the project's LATEST");
+    Check(FrozenCopies(project) == std::vector<std::string>{secondDigest + ".ppokit"}, "only the current frozen copy stays on disk");
+    pilot.StartEpisode();
+    TeamCommands red{};
+    pilot.Decide(state, Side::Red, observer, red);
+    bool finite = true;
+    for (std::size_t slot = 0; slot < 3; ++slot)
+    {
+        for (double const control : red[slot].controls)
+        {
+            finite = finite && std::isfinite(control);
+        }
+    }
+    Check(finite, "the frozen opponent answers finite controls");
+    TeamCommands again{};
+    pilot.StartEpisode();
+    pilot.Decide(state, Side::Red, observer, again);
+    Check(SameControls(red, again, 3, 0.0) && red[0].fire == again[0].fire && red[0].engage == again[0].engage,
+        "the frozen opponent decides deterministically");
+    // The policy flies either camp: a Red decides what a Blue decides in the game with the camps exchanged.
+    TeamCommands blue{};
+    pilot.StartEpisode();
+    pilot.Decide(SwapCamps(*settings, state), Side::Blue, observer, blue);
+    Check(SameControls(red, blue, 3, 1e-3), "the Reds of a game decide like the Blues of the game with the camps exchanged");
+    // A lost aircraft is not commanded: its slot keeps what it had.
+    GameState lost = state;
+    LoseUnit(lost.TeamOf(Side::Red), 1, LossCause::Shot);
+    TeamCommands partial{};
+    partial[1].controls[0] = 0.125;
+    pilot.Decide(lost, Side::Red, observer, partial);
+    Check(partial[1].controls[0] == 0.125 && !partial[1].fire, "the slot of a lost Red is left as it was");
+    Check(std::isfinite(partial[0].controls[0]) && std::isfinite(partial[2].controls[0]), "the living Reds are still commanded");
+
+    // A promoted BEST becomes the opponent, with its generation.
+    WriteBest(project, first, firstDigest, 2.0);
+    Check(pilot.Adopt() && pilot.Opponent().best && pilot.Opponent().digest == firstDigest && pilot.Opponent().generation == 2,
+        "the BEST replaces the LATEST as the opponent");
+    Check(FrozenCopies(project) == std::vector<std::string>{firstDigest + ".ppokit"}, "the copy of the previous opponent is removed");
+    TeamCommands changed{};
+    pilot.StartEpisode();
+    pilot.Decide(state, Side::Red, observer, changed);
+    Check(!SameControls(red, changed, 3, 0.0), "another opponent decides otherwise");
+
+    // ppokit-run evaluates the LATEST against that BEST and against the scripted Reds.
+    fs::remove(project.Checkpoints() / "evaluation_validation.json");
+    (void)RunPpokit("eval --suite validation --model LATEST --curriculum-stage " + std::string(SelfplayStage) + at);
+    Json const aggregates = EvaluationAggregates(project);
+    double const duel = aggregates.at("duel.mean").get<double>();
+    double const scripted = aggregates.at("scripted_success.mean").get<double>();
+    Check(duel == 0.0 || duel == 0.5 || duel == 1.0, "the match against the frozen opponent is a win, a draw or a loss");
+    Check(scripted == 0.0 || scripted == 1.0, "the match against the scripted Reds counts for their gate");
+    Check(aggregates.at(GenerationAggregate).get<double>() == 3.0, "the evaluation reports the opponent's generation, plus 1");
+    Check(aggregates.at("selfplay_stage_generation.mean").get<double>() == 2.0,
+        "the evaluation reports the generations gained since the stage started");
+
+    // A BEST that does not match its manifest, then a file of another contract: refused, the opponent stays.
+    WriteBest(project, second, firstDigest, 3.0);
+    RejectsNaming([&] { pilot.Adopt(); }, "does not have the SHA-256 of its manifest", "a BEST changed after its promotion is refused");
+    fs::remove_all(project.Best().parent_path());
+    WriteBytes(project.Latest(), OfAnotherContract(second));
+    bool refused = false;
+    try
+    {
+        pilot.Adopt();
+    }
+    catch (std::exception const&)
+    {
+        refused = true;
+    }
+    Check(refused, "a policy of another task contract is refused");
+    WriteBytes(project.Latest(), "not a policy");
+    RejectsNaming([&] { pilot.Adopt(); }, "not a PPOKit artifact", "a file that is not a policy is refused");
+    Check(pilot.Loaded() && pilot.Opponent().digest == firstDigest, "after a refusal the pilot keeps its opponent");
+    Check(FrozenCopies(project) == std::vector<std::string>{firstDigest + ".ppokit"}, "a refused file leaves no frozen copy");
+    pilot.Decide(state, Side::Red, observer, again);
+    Check(SameControls(changed, again, 3, 0.0), "and that opponent still decides the same");
+    pilot.Unload();
+    Check(!pilot.Loaded() && pilot.Opponent().digest.empty(), "an unloaded pilot has no opponent");
+}
+
+} // namespace
+
+int main()
+{
+    return ppo::shared::testing::Run("CloudbreakSelfplayTests", [] {
+        OpponentFiles();
+        Commands();
+        TrainedOpponent();
+    });
+}

@@ -106,6 +106,7 @@ void WriteScene(GameState const& state, shared::sensors3d::LidarSettings const& 
     scene[world::scene::Outcome] = static_cast<float>(state.outcome);
     scene[world::scene::BlueCount] = static_cast<float>(state.TeamOf(Side::Blue).count);
     scene[world::scene::RedCount] = static_cast<float>(state.TeamOf(Side::Red).count);
+    scene[world::scene::FrozenOpponent] = Flag(state.frozenOpponent);
     scene[world::scene::LidarAzimuthRays] = static_cast<float>(lidar.azimuthRays);
     scene[world::scene::LidarElevationRays] = static_cast<float>(lidar.elevationRays);
     scene[world::scene::LidarElevationSpan] = static_cast<float>(lidar.elevationSpan);

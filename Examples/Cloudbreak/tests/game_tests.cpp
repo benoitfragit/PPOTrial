@@ -69,7 +69,14 @@ void StagePayloads()
     RejectsNaming([] { ParseStage("weightless", R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":0},"arena_km":15,"max_seconds":60})"); },
         "curriculum stage 'weightless': red_types: at least one red type needs a positive weight", "types without weight are refused");
     RejectsNaming([] { ParseStage("frozen", R"({"blue":1,"red":1,"mission":"combat","opponent":"robot","red_types":{"drone":1},"arena_km":15,"max_seconds":60})"); },
-        "curriculum stage 'frozen': opponent: 'robot' is not scripted", "an unknown opponent is refused");
+        "curriculum stage 'frozen': opponent: 'robot' is not one of scripted, frozen", "an unknown opponent is refused");
+    // Self-play: the Reds are a frozen policy of the learned team, in a combat it can man.
+    StageSettings const selfplay = ParseStage("sp-3v3",
+        R"({"blue":3,"red":3,"mission":"combat","opponent":"frozen","red_types":{"fighter":1},"arena_km":15,"max_seconds":300})");
+    Check(selfplay.frozenOpponent && !combat.frozenOpponent, "a stage reads who flies its Reds; scripted pilots by default");
+    Check(ParseStage("sp-3v3", StagePayload(selfplay)).frozenOpponent, "a self-play payload written back parses to the same stage");
+    RejectsNaming([] { ParseStage("empty", R"({"blue":1,"mission":"patrol","opponent":"frozen","arena_km":15,"max_seconds":60})"); },
+        "curriculum stage 'empty': opponent: a frozen opponent needs a combat stage", "a frozen opponent without a combat is refused");
     RejectsNaming([] { ParseStage("broken", "{"); }, "curriculum stage 'broken': the payload is not valid JSON",
         "a payload that is not JSON is refused");
     Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
@@ -111,6 +118,52 @@ void ObjectiveAndZones()
     {
         RequireLayoutFits(Settings->arena, MakeArena(Settings->arena, side), MaximumZonePlaces, "test");
     }
+}
+
+/**
+ * @brief A self-play stage: against the frozen opponent the game is the same for both camps,
+ *        by the half turn; against its scripted Reds it is the scripted stage.
+ */
+void SelfplayEpisode()
+{
+    Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
+    game.Configure(ParseStage("sp-4v4",
+        R"({"blue":4,"red":4,"mission":"combat","opponent":"frozen","red_types":{"fighter":1},"objective":true,"hostile_zones":4,"arena_km":25,"max_seconds":600})"));
+    std::mt19937 random(8);
+    game.Reset(random, true);
+    GameState const frozen = game.State();
+    Check(frozen.frozenOpponent, "the state tells that the frozen opponent flies the Reds");
+    Objective const& mine = frozen.objectives[TeamIndex(Side::Blue)];
+    Objective const& theirs = frozen.objectives[TeamIndex(Side::Red)];
+    Check(mine.present && theirs.present && theirs.target.hitPoints == mine.target.hitPoints
+            && Near(theirs.target.position.x, -mine.target.position.x) && Near(theirs.target.position.y, -mine.target.position.y),
+        "each camp defends an objective, one the half turn of the other");
+    Check(frozen.zoneCount == 2 * 4, "each zone has its mirror");
+    for (std::size_t zone = 0; zone < frozen.zoneCount; zone += 2)
+    {
+        ppo::shared::world3d::CylinderZone const mirror = ppo::shared::world3d::MirroredZone(frozen.zones[zone]);
+        Check(frozen.zones[zone].hostileTo == Side::Blue && frozen.zones[zone + 1].hostileTo == Side::Red
+                && Near(frozen.zones[zone + 1].north, mirror.north) && Near(frozen.zones[zone + 1].east, mirror.east)
+                && Near(frozen.zones[zone + 1].radius, mirror.radius),
+            "a zone hostile to the Blues has its half turn, hostile to the Reds");
+    }
+    Team const& blues = frozen.TeamOf(Side::Blue);
+    Team const& reds = frozen.TeamOf(Side::Red);
+    for (std::size_t slot = 0; slot < reds.count; ++slot)
+    {
+        Check(reds.units[slot].redType == -1 && reds.units[slot].maximumHitPoints == blues.units[slot].maximumHitPoints
+                && reds.units[slot].gun.rounds == blues.units[slot].gun.rounds,
+            "the frozen opponent flies the aircraft and the gun of the learned team");
+        Check(reds.units[slot].patrol == blues.units[slot].patrol,
+            "the Reds form the same patrols as the Blues");
+    }
+    // The same stage against its scripted Reds: the rules of the scripted stages.
+    game.Reset(random, false);
+    GameState const& scripted = game.State();
+    Check(!scripted.frozenOpponent && scripted.zoneCount == 4 && !scripted.objectives[TeamIndex(Side::Red)].present
+            && scripted.objectives[TeamIndex(Side::Blue)].present
+            && scripted.TeamOf(Side::Red).units[0].redType == RedTypeIndex(*Settings, "fighter"),
+        "against its scripted Reds a self-play stage has the Blues' objective, the Blues' zones and typed Reds");
 }
 
 /** @brief A combat episode: the Reds start in their half, mirrored, typed and armed; guns fire through the game. */
@@ -342,6 +395,7 @@ int main()
         StagePayloads();
         CombatEpisode();
         ObjectiveAndZones();
+        SelfplayEpisode();
         EpisodeStart();
         ZeroActionHoldsFlight();
         SameSeedSameEpisode();

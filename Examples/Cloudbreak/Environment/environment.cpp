@@ -6,6 +6,14 @@
  * episode's Blues, and a lost Blue stops being available until the episode ends. The Reds
  * live in the environment: they are not PPOKit agents.
  *
+ * - Reds: scripted pilots, or in a self-play stage (payload "opponent": "frozen") a frozen
+ *   policy of the learned team: the project's BEST, else its LATEST as it is when the stage
+ *   is applied. The opponent only changes when ppokit-run applies a stage, which it does for
+ *   all the environments at the same update and between two episodes. A training episode of
+ *   a self-play stage meets the frozen opponent (the scripted Reds come back with the
+ *   rehearsed stages); an evaluation alternates frozen and scripted matches, so one suite
+ *   holds both gates. A self-play stage without any policy file plays its scripted Reds.
+ *
  * - Stages: ppokit-run owns the curriculum; the environment applies the payload it is given
  *   (apply_curriculum_stage) between two episodes. Without one it plays the default stage of
  *   config/arena.json.
@@ -23,6 +31,7 @@
  * - Parallel collection: environments share no state a reset or a step changes.
  */
 #include "cloudbreak_layout.hpp"
+#include "frozen_policy_pilot.hpp"
 #include "game.hpp"
 #include "observation.hpp"
 #include "rewards.hpp"
@@ -38,6 +47,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <limits>
+#include <map>
 #include <memory>
 #include <random>
 #include <sstream>
@@ -60,6 +70,7 @@ enum class Metric : std::size_t
     ScriptedSuccess,
     Duel,
     SelfplayGeneration,
+    SelfplayStageGeneration,
     BlueSurvival,
     RedNeutralization,
     HitsDealt,
@@ -84,30 +95,15 @@ constexpr std::size_t ObservationValues = Layout::Observation::Size;
 constexpr std::size_t ActionValues = Layout::Action::Size;
 constexpr std::size_t Channels = Layout::Reward::Count;
 constexpr std::size_t WorldValues = world::RowValues;
-constexpr char TrainingStateSchema[] = "cloudbreak.training_state/1";
-/** @brief A Bernoulli decision of the policy is 1 above this value. */
-constexpr float DecisionThreshold = 0.5F;
+constexpr char TrainingStateSchema[] = "cloudbreak.training_state/2";
+/** @brief Score of a match against the frozen opponent: a win, a draw, a loss. */
+constexpr double DuelWin = 1.0;
+constexpr double DuelDraw = 0.5;
+constexpr double DuelLoss = 0.0;
 /** @brief Multiplier that spreads an evaluation seed before its episode index is added. */
 constexpr std::uint32_t EvaluationSeedSpread = 0x9e3779b9U;
 
 static_assert(Layout::MaximumAgents == Agents, "task.json agents.max is the largest blue team");
-
-/** @brief The commands of the blue team, read from the policy's action rows. */
-TeamCommands ReadCommands(float const* actions, std::size_t blues) noexcept
-{
-    TeamCommands commands{};
-    for (std::size_t slot = 0; slot < blues; ++slot)
-    {
-        float const* const row = actions + slot * ActionValues;
-        for (std::size_t axis = 0; axis < ControlActions; ++axis)
-        {
-            commands[slot].controls[axis] = row[Layout::Action::Controls::Offset + axis];
-        }
-        commands[slot].fire = row[Layout::Action::Fire::Offset] > DecisionThreshold;
-        commands[slot].engage = row[Layout::Action::Engage::Offset] > DecisionThreshold;
-    }
-    return commands;
-}
 
 class CloudbreakEnvironment final
 {
@@ -125,6 +121,7 @@ public:
           game_(settings_, CLOUDBREAK_JSBSIM_DATA_ROOT),
           observer_(settings_),
           redPilot_(settings_),
+          frozenPilot_(project, CLOUDBREAK_PROGRAM_REGISTRY),
           rewards_(LoadRewardSettings(project)),
           seed_(static_cast<std::uint32_t>(seed)),
           random_(seed_),
@@ -134,16 +131,20 @@ public:
 
     void Reset(float* observations, std::uint8_t* available, float* world)
     {
-        StartEpisode(random_);
+        StartEpisode(random_, frozenPilot_.Loaded());
         WriteTeam(observations, available, world);
     }
 
-    /** @brief The same seed and place in the campaign start the same episode. */
+    /**
+     * @brief The same seed and place in the campaign start the same episode. In a self-play
+     *        stage the matches alternate along the campaign: the frozen opponent at the even
+     *        places, the stage's scripted Reds at the odd ones.
+     */
     void ResetEvaluation(std::uint32_t seed, std::uint32_t episode, std::uint32_t /*episodes*/, float* observations,
         std::uint8_t* available, float* world)
     {
         std::mt19937 random(seed * EvaluationSeedSpread + episode);
-        StartEpisode(random);
+        StartEpisode(random, frozenPilot_.Loaded() && episode % 2 == 0);
         WriteTeam(observations, available, world);
     }
 
@@ -152,10 +153,19 @@ public:
     {
         // The snapshot before the step: rewards compare it with the state after the step.
         before_ = game_.State();
-        // The scripted Reds decide on the same state as the Blues: the one before the step.
+        // The Reds decide on the same state as the Blues: the one before the step.
         TeamCommands red{};
-        redPilot_.Decide(before_, Side::Red, red);
-        game_.Step(ReadCommands(actions, before_.TeamOf(Side::Blue).count), red);
+        if (before_.frozenOpponent)
+        {
+            frozenPilot_.Decide(before_, Side::Red, observer_, red);
+        }
+        else
+        {
+            redPilot_.Decide(before_, Side::Red, red);
+        }
+        TeamCommands blue{};
+        ReadCommands(actions, before_.TeamOf(Side::Blue).count, blue);
+        game_.Step(blue, red);
         CountShots();
         WriteRewards(rewards, rewardChannels);
         WriteTeam(observations, available, world);
@@ -187,10 +197,24 @@ public:
         set(Metric::Draw, state.outcome == Outcome::TimeLimit ? 1.0 : 0.0);
         set(Metric::Defeat, state.outcome == Outcome::Defeat ? 1.0 : 0.0);
         set(Metric::FlightHeld, flightHeld ? 1.0 : 0.0);
-        set(Metric::ScriptedSuccess, success ? 1.0 : 0.0);
-        // No frozen opponent at this stage: the duel condition holds, generation 0.
-        set(Metric::Duel, 1.0);
-        set(Metric::SelfplayGeneration, 0.0);
+        // One suite holds the gates of every stage. Outside self-play the duel's gate holds
+        // and the generation is 0; in a self-play stage a match counts for the gate of its
+        // kind of Reds only, and the generation is the opponent's, plus 1.
+        bool const selfplay = game_.Stage().frozenOpponent;
+        if (!state.frozenOpponent)
+        {
+            set(Metric::ScriptedSuccess, success ? 1.0 : 0.0);
+        }
+        if (state.frozenOpponent)
+        {
+            set(Metric::Duel, won ? DuelWin : (state.outcome == Outcome::TimeLimit ? DuelDraw : DuelLoss));
+        }
+        else if (!selfplay)
+        {
+            set(Metric::Duel, DuelWin);
+        }
+        set(Metric::SelfplayGeneration, selfplay ? static_cast<double>(OpponentGeneration() + 1) : 0.0);
+        set(Metric::SelfplayStageGeneration, selfplay ? static_cast<double>(OpponentGeneration() - StageStartGeneration()) : 0.0);
         set(Metric::BlueSurvival, static_cast<double>(living) / static_cast<double>(blue.count));
         double shot = 0.0;
         double zone = 0.0;
@@ -252,7 +276,8 @@ public:
             {
                 sameType = sameType && red.units[slot].redType == red.units[0].redType;
             }
-            if (sameType)
+            // The Reds of a frozen opponent fly the learned team's aircraft: they have no red type.
+            if (sameType && red.units[0].redType >= 0)
             {
                 set(Metric::RedType, static_cast<double>(red.units[0].redType));
             }
@@ -277,15 +302,27 @@ public:
     void ApplyCurriculumStage(std::string const& name, std::string const& payload)
     {
         game_.Configure(ParseStage(name, payload));
+        ChooseOpponent();
     }
 
-    /** @brief The stage and the generator of the training episodes, for the run's checkpoint. */
+    /**
+     * @brief The stage, the generator of the training episodes and the self-play state, for
+     *        the run's checkpoint: the fingerprint of the frozen opponent (SHA-256, null
+     *        without one), whether it is a BEST, its generation, and the generation each
+     *        self-play stage started at.
+     */
     std::string TrainingState() const
     {
         std::ostringstream random;
         random << random_;
-        nlohmann::json const state{{"schema", TrainingStateSchema}, {"stage", game_.Stage().name},
-            {"payload", StagePayload(game_.Stage())}, {"random", random.str()}};
+        FrozenOpponent const& opponent = frozenPilot_.Opponent();
+        nlohmann::json state{{"schema", TrainingStateSchema}, {"stage", game_.Stage().name},
+            {"payload", StagePayload(game_.Stage())}, {"random", random.str()},
+            {"opponent", nullptr}, {"stage_start_generations", stageStartGenerations_}};
+        if (frozenPilot_.Loaded())
+        {
+            state["opponent"] = {{"sha256", opponent.digest}, {"best", opponent.best}, {"generation", opponent.generation}};
+        }
         return state.dump();
     }
 
@@ -295,7 +332,9 @@ public:
         if (text.empty())
         {
             random_.seed(seed_);
+            stageStartGenerations_.clear();
             game_.Configure(ParseStage("default_stage", settings_->arena.defaultStage));
+            ChooseOpponent();
             return;
         }
         nlohmann::json const state = nlohmann::json::parse(text);
@@ -303,13 +342,17 @@ public:
         {
             throw std::runtime_error("Cloudbreak: the training state is not a " + std::string(TrainingStateSchema));
         }
-        game_.Configure(ParseStage(state.at("stage").get<std::string>(), state.at("payload").get<std::string>()));
         std::istringstream random(state.at("random").get<std::string>());
         random >> random_;
         if (random.fail())
         {
             throw std::runtime_error("Cloudbreak: the training state holds no valid random generator");
         }
+        stageStartGenerations_ = state.at("stage_start_generations").get<std::map<std::string, int>>();
+        game_.Configure(ParseStage(state.at("stage").get<std::string>(), state.at("payload").get<std::string>()));
+        // The opponent is chosen again from the project's files: the saved fingerprint tells
+        // who it was, the files tell who it is.
+        ChooseOpponent();
     }
 
 private:
@@ -321,11 +364,46 @@ private:
         int hitsTaken = 0;
     };
 
-    /** @brief Starts an episode of the game and of its scripted pilots, with the same generator. */
-    void StartEpisode(std::mt19937& random)
+    /**
+     * @brief Takes the frozen opponent of a self-play stage from the project's files, and
+     *        notes the generation the stage starts at the first time it is applied.
+     */
+    void ChooseOpponent()
     {
-        game_.Reset(random);
-        redPilot_.Reset(game_.State(), Side::Red, random);
+        if (!game_.Stage().frozenOpponent)
+        {
+            frozenPilot_.Unload();
+            return;
+        }
+        (void)frozenPilot_.Adopt();
+        stageStartGenerations_.emplace(game_.Stage().name, OpponentGeneration());
+    }
+
+    /** @brief Generation of the frozen opponent: the one its promotion recorded, 0 for any other. */
+    int OpponentGeneration() const noexcept { return frozenPilot_.Opponent().generation; }
+
+    /** @brief Generation of the opponent when the current self-play stage was first applied. */
+    int StageStartGeneration() const
+    {
+        auto const found = stageStartGenerations_.find(game_.Stage().name);
+        return found == stageStartGenerations_.end() ? OpponentGeneration() : found->second;
+    }
+
+    /**
+     * @brief Starts an episode of the game and of the pilots of its Reds, with the same generator.
+     * @param frozenReds The frozen opponent flies the Reds; else the scripted pilots do.
+     */
+    void StartEpisode(std::mt19937& random, bool frozenReds)
+    {
+        game_.Reset(random, frozenReds);
+        if (frozenReds)
+        {
+            frozenPilot_.StartEpisode();
+        }
+        else
+        {
+            redPilot_.Reset(game_.State(), Side::Red, random);
+        }
         episode_ = EpisodeCounts{};
     }
 
@@ -381,6 +459,10 @@ private:
     Observer observer_;
     /** @brief The scripted pilots of this environment's Reds. */
     ScriptedPilot redPilot_;
+    /** @brief The frozen opponent of a self-play stage; not loaded outside one. */
+    FrozenPolicyPilot frozenPilot_;
+    /** @brief For each self-play stage applied so far, the opponent's generation at its start. */
+    std::map<std::string, int> stageStartGenerations_;
     EpisodeCounts episode_{};
     RewardSettings rewards_;
     /** @brief State before the step in progress. */

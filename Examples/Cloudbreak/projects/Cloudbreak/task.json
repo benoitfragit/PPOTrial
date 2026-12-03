@@ -348,6 +348,10 @@
       "kind": "number",
       "label": "Self-play generation"
     },
+    "selfplay_stage_generation": {
+      "kind": "number",
+      "label": "Self-play generations since the stage started"
+    },
     "blue_survival": {
       "kind": "number",
       "label": "Blues alive at the end"

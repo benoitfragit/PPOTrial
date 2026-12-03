@@ -381,4 +381,6 @@ Examples/*/projects/*/checkpoints/metrics.jsonl
 Examples/*/projects/*/checkpoints/archive/
 Examples/*/projects/*/checkpoints/evaluation_*.json
 Examples/*/projects/*/checkpoints/evaluation_*.ppkr
+# Cloudbreak self-play: the frozen copy of the current opponent, made again whenever a stage is applied.
+Examples/*/projects/*/checkpoints/opponent/
 Examples/*/projects/*/checkpoints/.evaluation/
