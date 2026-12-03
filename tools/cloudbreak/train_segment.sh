@@ -1,0 +1,227 @@
+#!/usr/bin/env bash
+# One resumable segment of a Cloudbreak training run, for the CI workflow
+# (.github/workflows/cloudbreak-training.yml) and, with the same result, for a Linux shell.
+#
+# It works on a copy of the repository's project, so the versioned weights are never touched.
+# ppokit-run does all the work with its existing options: the native engine chains the stages
+# of curriculum.json; this script only prepares the copy, bounds the time and reads the verdict.
+#
+# Environment variables (all optional but RUN):
+#   RUN               ppokit-run (default: build/release/PPOKit/ppokit-run)
+#   PROJECT           project to copy (default: Examples/Cloudbreak/projects/Cloudbreak)
+#   WORK              working folder (default: build/cloudbreak-training); the copy is WORK/Cloudbreak
+#   MODE              train (default) or smoke
+#   SEGMENT           1 for the first segment of a run (default), 2, 3... for the next ones
+#   MAX_MINUTES       training budget of the whole run, in minutes (default 300)
+#   SEGMENT_MINUTES   budget of one segment, in minutes (default 300)
+#   FROM_SCRATCH      true: the first segment ignores the copy's checkpoint (--fresh)
+#   CONFIRM_ONLY      true: no training, the validation suite is the verdict
+#   STAGE             train: last stage of the curriculum to pass (empty: all of it);
+#                     smoke: the stage to exercise (empty: the last one of curriculum.json)
+#   ENVIRONMENTS      environments of the collection (empty or 0: those of training.json)
+#
+# Checkpoints of an earlier segment or run are taken from WORK/restored/Cloudbreak/checkpoints
+# when that folder exists (an unpacked artifact); they replace the copy's.
+#
+# Output: WORK/Cloudbreak/checkpoints (LATEST, BEST, reports, journal, stage reached, replay),
+# WORK/training.log and WORK/evaluation.log; `finished=true|false` in $GITHUB_OUTPUT when set
+# (false: budget and stages remain, a next segment should resume).
+# Exit code: 0; 3 when the run ends without passing the gates of the validation suite
+# (smoke mode only reports them); anything else is a failure, a non-finite value included.
+set -euo pipefail
+
+RUN="${RUN:-build/release/PPOKit/ppokit-run}"
+PROJECT="${PROJECT:-Examples/Cloudbreak/projects/Cloudbreak}"
+WORK="${WORK:-build/cloudbreak-training}"
+MODE="${MODE:-train}"
+SEGMENT="${SEGMENT:-1}"
+MAX_MINUTES="${MAX_MINUTES:-300}"
+SEGMENT_MINUTES="${SEGMENT_MINUTES:-300}"
+FROM_SCRATCH="${FROM_SCRATCH:-false}"
+CONFIRM_ONLY="${CONFIRM_ONLY:-false}"
+STAGE="${STAGE:-}"
+ENVIRONMENTS="${ENVIRONMENTS:-0}"
+
+# Updates of the smoke mode (a fresh training, then a resumed one) and its small rollout.
+readonly SMOKE_UPDATES=3
+readonly SMOKE_RESUMED_UPDATES=1
+readonly SMOKE_ROLLOUT_STEPS=512
+readonly SMOKE_MINIBATCH=256
+# Exit code of ppokit-run when a suite ran and did not pass its gates.
+readonly NOT_PASSED=3
+
+copy="$WORK/Cloudbreak"
+restored="$WORK/restored/Cloudbreak/checkpoints"
+training_log="$WORK/training.log"
+evaluation_log="$WORK/evaluation.log"
+
+fail() {
+  echo "::error::$1"
+  exit 1
+}
+
+# Appends its input to the job summary when there is one, and prints it.
+summarize() {
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    tee -a "$GITHUB_STEP_SUMMARY"
+  else
+    cat
+  fi
+}
+
+report_finished() {
+  if [ -n "${GITHUB_OUTPUT:-}" ]; then
+    echo "finished=$1" >> "$GITHUB_OUTPUT"
+  fi
+  echo "finished=$1"
+}
+
+check_request() {
+  case "$MODE" in train|smoke) ;; *) fail "MODE is train or smoke, not '$MODE'" ;; esac
+  [ -x "$RUN" ] || fail "ppokit-run is not built at $RUN"
+  [ -f "$PROJECT/project.json" ] || fail "$PROJECT is not a PPOKit project"
+  if [ "$FROM_SCRATCH" = "true" ] && [ -d "$restored" ] && [ "$SEGMENT" = "1" ]; then
+    fail "from_scratch starts from nothing: it cannot be combined with restored checkpoints (resume_run_id)"
+  fi
+  if [ "$CONFIRM_ONLY" = "true" ] && [ "$MODE" = "smoke" ]; then
+    fail "confirm_only replays the validation suite: it is not a smoke"
+  fi
+}
+
+# The copy of the project: the repository's files, the restored checkpoints when there are
+# some, and the collection settings asked for.
+prepare_copy() {
+  rm -rf "$copy"
+  mkdir -p "$WORK"
+  cp -r "$PROJECT" "$copy"
+  if [ -d "$restored" ] && [ "$MODE" = "train" ]; then
+    rm -rf "$copy/checkpoints"
+    mv "$restored" "$copy/checkpoints"
+  fi
+  rm -rf "$WORK/restored"
+  local edits='.'
+  if [ "$ENVIRONMENTS" -gt 0 ]; then
+    edits="$edits | .ppo.environments = $ENVIRONMENTS"
+  fi
+  if [ "$MODE" = "smoke" ]; then
+    edits="$edits | .ppo.rollout_steps = $SMOKE_ROLLOUT_STEPS | .ppo.minibatch = $SMOKE_MINIBATCH"
+  fi
+  jq "$edits" "$PROJECT/training.json" > "$copy/training.json"
+  : > "$training_log"
+  : > "$evaluation_log"
+}
+
+# Runs ppokit-run train with the given options; its output goes to the training log.
+train() {
+  echo "ppokit-run train $*" | tee -a "$training_log"
+  "$RUN" train --project "$copy" --threads auto "$@" 2>&1 | tee -a "$training_log"
+}
+
+# A value that is not a number in the training log fails the run.
+check_finite() {
+  if grep -E -i -q '(^|[^a-z])(nan|inf)([^a-z]|$)|non-finite' "$training_log"; then
+    grep -E -i -n '(^|[^a-z])(nan|inf)([^a-z]|$)|non-finite' "$training_log" | head -5
+    fail "the training printed a non-finite value"
+  fi
+}
+
+# Smoke: a few updates at one stage from nothing, then a resumed training.
+run_smoke() {
+  local stage="$STAGE"
+  if [ -z "$stage" ]; then
+    stage="$(jq -r '.stages[-1].name' "$copy/curriculum.json")"
+  fi
+  echo "Smoke of stage $stage"
+  train --fresh --curriculum-stage "$stage" --one-curriculum-stage --updates "$SMOKE_UPDATES" --save-every 1
+  train --resume --updates "$SMOKE_RESUMED_UPDATES"
+}
+
+# Minutes of the run's budget left when this segment starts.
+remaining_minutes() {
+  echo $((MAX_MINUTES - SEGMENT_MINUTES * (SEGMENT - 1)))
+}
+
+# Training: the curriculum from where the checkpoint stands, for this segment's share of the budget.
+run_training() {
+  local remaining
+  remaining="$(remaining_minutes)"
+  [ "$remaining" -gt 0 ] || fail "segment $SEGMENT has no budget left ($MAX_MINUTES minutes in all)"
+  local minutes=$((remaining < SEGMENT_MINUTES ? remaining : SEGMENT_MINUTES))
+  local options=(--until-curriculum --max-seconds $((minutes * 60)))
+  if [ -n "$STAGE" ]; then
+    options+=(--curriculum-last-stage "$STAGE")
+  fi
+  if [ "$SEGMENT" -gt 1 ]; then
+    options+=(--resume)
+  elif [ "$FROM_SCRATCH" = "true" ]; then
+    options+=(--fresh)
+  fi
+  train "${options[@]}"
+}
+
+# Whether nothing is left for a next segment: curriculum passed, or budget spent.
+run_is_finished() {
+  if [ "$MODE" = "smoke" ] || [ "$CONFIRM_ONLY" = "true" ]; then
+    return 0
+  fi
+  if [ "$(jq -r '.completed' "$copy/checkpoints/curriculum-status.json")" = "true" ]; then
+    return 0
+  fi
+  [ $(($(remaining_minutes) - SEGMENT_MINUTES)) -le 0 ]
+}
+
+# The validation suite on the LATEST, with its replay. Prints ppokit-run's exit code.
+evaluate() {
+  local status=0
+  "$RUN" eval --project "$copy" --suite validation --model LATEST --replay > "$evaluation_log" 2>&1 || status=$?
+  echo "$status"
+}
+
+describe_run() {
+  local status_file="$copy/checkpoints/curriculum-status.json"
+  echo "### Cloudbreak $MODE, segment $SEGMENT"
+  if [ -f "$status_file" ]; then
+    jq -r '"Stage reached: \(.stage) (\(.index + 1)/\(.count)), update \(.updates.last), curriculum completed: \(.completed)"' \
+      "$status_file"
+  fi
+  grep -E "^Resuming|^Time budget|^The selected curriculum stage|^curriculum: Promoted" "$training_log" | tail -8 || true
+  grep -E "^SHA-256|^evaluation 'validation'|^Replay of" "$evaluation_log" || true
+}
+
+check_request
+prepare_copy
+
+if [ -f "$copy/checkpoints/latest/policy.ppokit" ]; then
+  # The starting policy loads and plays before any time is spent training.
+  "$RUN" play --project "$copy" --episodes 1 --model LATEST
+fi
+
+if [ "$CONFIRM_ONLY" != "true" ]; then
+  if [ "$MODE" = "smoke" ]; then
+    run_smoke
+  else
+    run_training
+  fi
+  check_finite
+fi
+
+finished=false
+if run_is_finished; then
+  finished=true
+fi
+evaluation="$(evaluate)"
+describe_run | summarize
+report_finished "$finished"
+
+if [ "$evaluation" -ne 0 ] && [ "$evaluation" -ne "$NOT_PASSED" ]; then
+  cat "$evaluation_log"
+  fail "the validation suite could not be played (exit $evaluation)"
+fi
+if [ "$evaluation" -eq "$NOT_PASSED" ]; then
+  if [ "$MODE" = "smoke" ] || [ "$finished" = "false" ]; then
+    echo "::warning::the validation gates are not met yet"
+  else
+    echo "::error::the validation gates are not met at the end of this run (to train further: resume_run_id)"
+    exit "$NOT_PASSED"
+  fi
+fi

@@ -18,7 +18,7 @@ Le cahier des charges est le prompt `claude/cloudbreak-prompt.md` du projet (ver
 | M2 | `task.json` `cloudbreak@1`, état du jeu, règles (patrouilles, wedge, mode engagé, succession, collisions, limites, tours), observation par camp, `network.json`, environnement sans rewards | fait | Debug et Release Linux, CTest entier (109 tests) : repère avion, symétrie des camps valeur par valeur, masques (P = 1, équipier perdu, sans ennemi), valeurs finies et bornées, même graine = même épisode bit à bit ; `ppokit-run train --updates 2` sur une copie |
 | M3 | Rewards (un canal = une fonction des états avant et après le pas), stages du bloc A (`1v0-fly`, `1v0-patrol`, `2v0`, `3v0`), suite `validation`, smokes sous `ppokit-run`, `play` et `eval` à un stage choisi | fait | Debug et Release Linux, CTest entier (115 tests) : un test par canal, cohérence des rewards, checkpoints identiques avec 1 et 2 threads, reprise, évaluation, inférence, smoke de chaque stage ; TSan (2 environnements, 2 threads, 3v0) sans alerte ; smoke local : `1v0-fly` appris et promu en 15 updates |
 | M4 | Visualiser 3D (observateur `cloudbreak_watch` et vue `cloudbreak`), trois caméras, replays génériques (`ppokit-run eval --replay`, `ppokit-viewer --replay`) | fait | Debug et Release Linux, CTest entier (116 tests) : la vue reçoit les trames d'un entraînement, rejoue le replay d'une évaluation, change de caméra à la souris (table de dessin enregistreuse) ; format du replay, compaction et lecteur testés dans `PPOKitViewTests` et `PPOKitRunTests`. **Non vérifié : le rendu à l'écran** (`ppokit-viewer` ne se construit que sous Windows ; sa compilation est vérifiée par la CI) |
-| M5 | Workflow CI (smoke et entraînement reprenable) | à faire | |
+| M5 | Workflow CI `cloudbreak-training.yml` (smoke et entraînement reprenable en trois jobs), script `tools/cloudbreak/train_segment.sh` commun à la CI et au local | fait | Script lancé en local (Release Linux) : mode `smoke` (stage `3v0`, 3 updates puis reprise), deux segments enchaînés d'une minute avec reprise par les checkpoints du précédent (promotion `1v0-fly` → `1v0-patrol`, verdict des gates), `confirm_only`, refus des demandes incohérentes. Job `smoke` sur GitHub : voir la PR |
 | M6 | Ballistics, `RangeTable`, Combat, Lidar3D, `ScriptedPilot`, stages B | à faire | |
 | M7 | Objectif au tir, `ZoneHazard`, types de Rouges, arène variable, stages C à E | à faire | |
 | M8 | Self-play : `FrozenPolicyPilot`, objectif par camp, stages F | à faire | |
@@ -68,8 +68,12 @@ l'option la plus simple et réversible).
 | 32 | M4 | Caméras à la souris : bouton droit pour passer à la suivante (ensemble, poursuite, libre), clic gauche sur un avion pour le suivre, glisser pour tourner, molette pour le zoom | Le prompt dit « une touche » ; l'ABI des vues ne transmet que la souris. Choix réversible sans toucher à l'ABI ; à revoir si Benoît veut le clavier (extension de `PpokitViewInput`) |
 | 33 | M4 | Axes de la vue : x = est, y = nord, z = haut (les deux premiers axes du jeu échangés) | La caméra 3D du viewer est directe : l'est reste à droite de qui regarde vers le nord |
 | 34 | M4 | Mesure de calibration, hors critère de PR : après `1v0-fly` (promu à l'update 15), 265 updates de `1v0-patrol` (25 min, 1 thread) donnent 0 tour : l'avion tient 300 s en vol sans jamais boucler l'hippodrome (`success.rate` 0, `laps` 0, `flight_held` 1) | Confirme la décision 28 : en l'état, le bloc A ne passera pas `1v0-patrol`. À trancher par Benoît avant le long entraînement (γ, ou signal de progression le long de la piste) |
+| 35 | M5 | Le workflow se déclenche par `workflow_dispatch` et, en plus, par le label `cloudbreak-smoke` posé sur une PR (mode `smoke` seulement, dernier stage du curriculum) | Le prompt demande `workflow_dispatch` seul, mais GitHub ne peut pas lancer ainsi un workflow absent de `master` : sans le label, le smoke de M5 ne pouvait pas tourner avant la fusion. Même mécanisme que le label `flight-curriculum`. Réversible : retirer le déclencheur une fois la PR fusionnée |
+| 36 | M5 | Un run d'entraînement est découpé en trois jobs enchaînés par `needs` (300 min chacun, 900 au plus) ; chacun reprend l'artefact `cloudbreak-training` du précédent. Toute la logique est dans `tools/cloudbreak/train_segment.sh`, que la CI et un shell Linux lancent de la même façon | §12 : jobs reprenables de moins de 350 min. GitHub n'a pas de boucle de jobs : trois segments fixes. Le script n'appelle que des options existantes de `ppokit-run` ; c'est le moteur natif qui enchaîne les stages |
+| 37 | M5 | « Build en cache » : le job `prepare` construit et teste, puis met en cache le runtime (`ppokit-run`, les bibliothèques de Cloudbreak, les données JSBSim) sous une clé qui est le hash des sources. Sources identiques : ni build ni tests | Un cache du dossier de build ne sert à rien après un checkout (toutes les dates changent) ; le runtime est petit et suffit aux jobs d'entraînement |
+| 38 | M5 | Verdict d'un run : à la fin du dernier segment, la suite `validation` est jouée sur le LATEST (avec son replay) ; gates non tenues = job en échec (code 3), valeur non finie = job en échec. Le mode `smoke` et les segments intermédiaires ne font que les rapporter | §12 : « le job échoue sur une valeur non finie ou des gates non tenues » ; un smoke de quelques updates ne peut pas tenir les gates |
 
-## Carte des modules (état M4)
+## Carte des modules (état M5)
 
 ```
 Examples/Shared/            briques 3D sans RL ni PPOKit
@@ -92,6 +96,9 @@ Examples/Cloudbreak/
   Tools/        cloudbreak_benchmark : pas par seconde de l'environnement
   projects/Cloudbreak/   le projet PPOKit : task.json (contrat cloudbreak@1), network.json,
                          training.json, curriculum.json, eval/, config/, aircraft/
+tools/cloudbreak/train_segment.sh          un segment reprenable d'entraînement (CI et Linux)
+.github/workflows/cloudbreak-training.yml  le run CI : prepare, puis trois segments
+.github/actions/cloudbreak-segment/        les étapes d'un segment (runtime, artefact, script)
 ```
 
 Dépendances dans un seul sens : Shared ← Game ← (Observation, Rewards) ← Environment. Le Game
@@ -146,6 +153,39 @@ Dans la vue : bouton droit pour changer de caméra (ensemble, poursuite, libre),
 sur un avion pour le suivre, glisser pour tourner, molette pour le zoom. La poursuite d'un
 Bleu montre son lidar. Dans un replay : Espace pour la pause, Droite et Gauche image par
 image, Haut et Bas pour la vitesse, Début pour recommencer.
+
+### Entraîner sur la CI, passer de la CI au local et retour
+
+Le workflow `.github/workflows/cloudbreak-training.yml` (onglet Actions, « Run workflow »)
+travaille sur une copie du projet et ne pousse rien. Ses entrées :
+
+| Entrée | Rôle |
+|---|---|
+| `mode` | `train` : le curriculum, reprenable ; `smoke` : 3 updates à un stage puis une reprise |
+| `max_minutes` | budget d'entraînement du run (jobs de 300 min, 900 au plus) |
+| `from_scratch` | repartir de rien au lieu du LATEST du dépôt |
+| `resume_run_id` | reprendre l'artefact `cloudbreak-training` d'un run précédent |
+| `confirm_only` | ne pas entraîner : jouer la suite `validation` sur le LATEST |
+| `stage` | `train` : dernier stage à franchir (vide : tout le curriculum) ; `smoke` : le stage (vide : le dernier) |
+| `environments` | environnements de collecte (0 : ceux de `training.json`) |
+
+L'artefact `cloudbreak-training` contient `Cloudbreak/checkpoints/` (`latest/`, `best/` et
+`best/stages/`, rapports, `metrics.jsonl`, `curriculum-status.json` pour le stage atteint,
+replay de l'évaluation) et les journaux. Le job échoue sur une valeur non finie, ou si le
+run se termine sans tenir les gates de `validation`.
+
+- **CI → CI** : relancer avec `resume_run_id` = numéro du run précédent.
+- **CI → local** : télécharger l'artefact et remplacer `projects/Cloudbreak/checkpoints/` par
+  son `Cloudbreak/checkpoints/`, puis `ppokit-run train --project … --resume --until-curriculum`
+  (ou le Studio).
+- **Local → CI** : commiter ensemble `checkpoints/latest/`, `generation.json`,
+  `environment_state/` et `curriculum-status.json` ; sans `from_scratch` ni `resume_run_id`,
+  le workflow repart de ce LATEST.
+- **Le même segment en local (Linux)** : `MAX_MINUTES=30 tools/cloudbreak/train_segment.sh`
+  (variables décrites en tête du script ; `MODE=smoke STAGE=2v0` pour un smoke). Il travaille
+  dans `build/cloudbreak-training/`.
+
+Avant la fusion, le label `cloudbreak-smoke` posé sur la PR lance le mode `smoke`.
 
 ### Smoke d'un stage
 
