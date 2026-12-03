@@ -1,0 +1,164 @@
+/**
+ * @file Examples/Cloudbreak/Game/state.hpp
+ * @brief The state of a Cloudbreak game: plain data, copied to make a snapshot.
+ * @details Everything the observation and the rewards read is here, and nothing else: the
+ * JSBSim executives stay in the Game. A GameState is copied before a step and compared with
+ * the state after it (rewards are functions of the two). Storage is fixed-capacity.
+ *
+ * Teams are indexed by camp (TeamIndex); units by their slot in the team, which is also the
+ * agent row of a learned team. Patrols follow the slots: patrol p holds slots 3p, 3p+1, 3p+2.
+ */
+#pragma once
+
+#include "aircraft3d.hpp"
+#include "capacities.hpp"
+#include "racetrack.hpp"
+#include "world3d.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace ppo::examples::cloudbreak {
+
+using shared::world3d::Side;
+
+/** @brief What a stage asks of the learned team. */
+enum class Mission : std::uint8_t
+{
+    /** @brief Fly: no task, the episode is judged on a flight held without loss. */
+    Fly,
+    /** @brief Patrol: every living leader validates its laps. */
+    Patrol,
+};
+
+/** @brief How an episode stands or ended. */
+enum class Outcome : std::uint8_t
+{
+    Running,
+    /** @brief A patrol mission was accomplished. */
+    MissionSuccess,
+    /** @brief Every aircraft of the learned team was lost. */
+    Defeat,
+    /** @brief The time limit was reached: a draw, a truncation for the learner. */
+    TimeLimit,
+};
+
+/** @brief Why an aircraft left the game. */
+enum class LossCause : std::uint8_t
+{
+    None,
+    Collision,
+    /** @brief Crossed a limit of the arena, or its flight model left its valid domain. */
+    Boundary,
+};
+
+enum class Role : std::uint8_t
+{
+    Leader,
+    Wingman,
+};
+
+enum class PatrolMode : std::uint8_t
+{
+    Patrol,
+    Engaged,
+};
+
+/** @brief Number of control actions of a pilot: pitch, roll, yaw, power. */
+inline constexpr std::size_t ControlActions = 4;
+
+/** @brief What happened to a unit during the last step (cleared at the start of each step). */
+struct UnitStepEvents final
+{
+    /** @brief The unit was lost during this step (see Unit::loss). */
+    bool lost = false;
+    /** @brief The unit, a leader in patrol mode, validated a lap. */
+    bool lapCompleted = false;
+};
+
+/** @brief One aircraft of a team. */
+struct Unit final
+{
+    /** @brief The slot holds an aircraft of this episode. */
+    bool present = false;
+    /** @brief Still in the game; a lost aircraft never comes back during the episode. */
+    bool alive = false;
+    LossCause loss = LossCause::None;
+    /** @brief Measured flight state (the last one before a loss). */
+    shared::aircraft3d::AircraftState flight{};
+    /** @brief Filtered controls applied to the flight model. */
+    shared::aircraft3d::FlightControls controls{};
+    /** @brief Control actions of the pilot at the last step and at the one before, in [-1, 1]. */
+    std::array<double, ControlActions> action{};
+    std::array<double, ControlActions> previousAction{};
+    int hitPoints = 0;
+    int maximumHitPoints = 0;
+    /** @brief Patrol of the unit (slot / PatrolSize). */
+    std::uint8_t patrol = 0;
+    Role role = Role::Wingman;
+    UnitStepEvents events{};
+    /** @brief Seconds of this episode spent while its patrol was engaged. */
+    double engagedSeconds = 0.0;
+};
+
+/** @brief One patrol of a team. */
+struct Patrol final
+{
+    /** @brief The patrol has at least one aircraft of this episode. */
+    bool present = false;
+    PatrolMode mode = PatrolMode::Patrol;
+    /** @brief Time since the patrol entered its mode, in seconds. */
+    double modeSeconds = 0.0;
+    /** @brief Slot of the leader, or -1 when every aircraft of the patrol is lost. */
+    int leader = -1;
+    Racetrack track{};
+    LapProgress lap{};
+    /** @brief Laps validated by the patrol's leaders in this episode. */
+    int laps = 0;
+};
+
+/** @brief One camp. */
+struct Team final
+{
+    /** @brief Aircraft of this episode: slots 0 .. count - 1. */
+    std::size_t count = 0;
+    std::array<Unit, TeamCapacity> units{};
+    std::array<Patrol, MaximumPatrols> patrols{};
+    /** @brief Aircraft of the team lost during the last step. */
+    int lossesThisStep = 0;
+};
+
+/** @brief Index of a camp's team in GameState::teams. */
+constexpr std::size_t TeamIndex(Side side) noexcept
+{
+    return static_cast<std::size_t>(side);
+}
+
+/** @brief The whole game. */
+struct GameState final
+{
+    shared::world3d::Arena arena{};
+    Mission mission = Mission::Fly;
+    /** @brief Decision steps played since the start of the episode. */
+    std::uint32_t steps = 0;
+    /** @brief Time since the start of the episode (steps times the decision step) and its limit, in seconds. */
+    double seconds = 0.0;
+    double limitSeconds = 0.0;
+    Outcome outcome = Outcome::Running;
+    std::array<Team, 2> teams{};
+
+    Team const& TeamOf(Side side) const noexcept { return teams[TeamIndex(side)]; }
+    Team& TeamOf(Side side) noexcept { return teams[TeamIndex(side)]; }
+};
+
+/** @brief Number of aircraft of a team still in the game. */
+std::size_t LivingCount(Team const& team) noexcept;
+
+/** @brief Number of patrols a team of `count` aircraft forms: ceil(count / PatrolSize). */
+constexpr std::size_t PatrolCount(std::size_t count) noexcept
+{
+    return (count + PatrolSize - 1) / PatrolSize;
+}
+
+} // namespace ppo::examples::cloudbreak
