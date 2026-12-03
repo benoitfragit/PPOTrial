@@ -1,0 +1,164 @@
+/**
+ * @file Examples/Shared/Aircraft3D/src/aircraft3d.hpp
+ * @brief One aircraft flown by a native JSBSim model, in the world frame of Math3D.
+ * @details This is the only place that talks to JSBSim: it converts between the SI world
+ * frame (north, east, up, metres, origin on the ground at the centre of the arena) and
+ * JSBSim (feet, north-east-down, geodetic locations), applies the pilot's controls and reads
+ * the state back.
+ *
+ * Pilot conventions of FlightControls, whatever the signs of the JSBSim model:
+ * pitch +1 pulls the nose up, roll +1 rolls right wing down, yaw +1 swings the nose right,
+ * throttle 0 is idle and 1 is full power.
+ *
+ * An Aircraft starts in flight (gear and flaps retracted); there is no ground handling.
+ * Each object owns its JSBSim executive: objects share nothing that a reset or a step
+ * changes. Model files are loaded under a process-wide lock (see aircraft3d.cpp).
+ *
+ * Not here: no rule of a game, no weapon, no policy, no reward.
+ */
+#pragma once
+
+#include "math3d.hpp"
+
+#include <filesystem>
+#include <memory>
+#include <string>
+
+namespace ppo::shared::aircraft3d {
+
+using math3d::Attitude;
+using math3d::Vec3;
+
+/** @brief Pilot controls of one step (see the file comment for the signs). */
+struct FlightControls final
+{
+    double pitch{};
+    double roll{};
+    double yaw{};
+    double throttle{};
+};
+
+/** @brief Whether every control is finite. */
+bool IsFinite(FlightControls const& controls) noexcept;
+
+/** @brief Measured state of an aircraft, SI units and radians. */
+struct AircraftState final
+{
+    /** @brief Position of the centre of gravity, world frame, in metres. */
+    Vec3 position{};
+    /** @brief Inertial velocity, world frame, in metres per second. */
+    Vec3 velocity{};
+    Attitude attitude{};
+    /** @brief Body rates p (roll), q (pitch), r (yaw), in radians per second. */
+    double rollRate{};
+    double pitchRate{};
+    double yawRate{};
+    /** @brief True airspeed, in metres per second. */
+    double airspeed{};
+    /** @brief Angle of attack and sideslip, in radians. */
+    double angleOfAttack{};
+    double sideslip{};
+    /** @brief Normal load factor, in g: 1 in level flight, positive when pulling. */
+    double loadFactor{};
+    /** @brief Engine lever actually applied, in [0, 1]. */
+    double throttle{};
+    /** @brief Density of the air around the aircraft, in kilograms per cubic metre. */
+    double airDensity{};
+    /** @brief False when JSBSim failed to advance or a value is not finite. */
+    bool finite{};
+};
+
+/** @brief What distinguishes two aircraft types flown by this adapter. */
+struct AircraftModel final
+{
+    /** @brief Name of the JSBSim model: the folder and file under <data root>/aircraft. */
+    std::string jsbsimModel;
+    /** @brief Largest engine lever the aircraft accepts, in (0, 1]: a power variant. */
+    double throttleLimit = 1.0;
+    /** @brief Share of the fuel capacity on board at a reset, in [0, 1]: a mass variant. */
+    double fuelShare = 1.0;
+};
+
+/** @brief Steady level flight a reset starts from. */
+struct LevelFlightTrim final
+{
+    /** @brief True airspeed of the condition, in metres per second. */
+    double airspeed{};
+    /** @brief Pitch attitude that holds level flight at this speed, in radians. */
+    double pitch{};
+    /** @brief Pitch control and throttle that hold the condition. */
+    double pitchControl{};
+    double throttle{};
+};
+
+/** @brief Position and course of a start in flight. */
+struct StartCondition final
+{
+    Vec3 position{};
+    /** @brief True heading, which is also the course: the start has no sideslip. */
+    double heading{};
+};
+
+/** @brief Owns the JSBSim executive of one aircraft. */
+class Aircraft final
+{
+public:
+    /**
+     * @param model Aircraft type and its variants.
+     * @param dataRoot Directory holding aircraft/, engine/ and systems/ of the pinned JSBSim data.
+     * @param timeStep JSBSim integration step, in seconds.
+     * @throws std::invalid_argument for an invalid model or time step.
+     * @throws std::runtime_error when the model or a required property cannot be loaded.
+     */
+    Aircraft(AircraftModel const& model, std::filesystem::path const& dataRoot, double timeStep);
+    ~Aircraft();
+    Aircraft(Aircraft const&) = delete;
+    Aircraft& operator=(Aircraft const&) = delete;
+
+    /**
+     * @brief Restarts in steady level flight: wings level, the trim's speed, pitch, pitch
+     *        control and throttle, engine running, gear and flaps retracted.
+     * @return The state measured by JSBSim after the initialization.
+     * @throws std::invalid_argument for a non-finite start or trim.
+     * @throws std::runtime_error when JSBSim cannot initialize the condition.
+     */
+    AircraftState Reset(StartCondition const& start, LevelFlightTrim const& trim);
+
+    /**
+     * @brief Applies the controls and integrates one time step.
+     * @param controls Finite controls; they are clamped to their ranges and the throttle to
+     *        the model's limit.
+     * @return The measured state; `finite` is false when JSBSim failed to advance.
+     * @throws std::invalid_argument for a non-finite control.
+     */
+    AircraftState Advance(FlightControls const& controls);
+
+    AircraftModel const& Model() const noexcept;
+    double TimeStep() const noexcept;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+/** @brief Result of FlyLevelTrim. */
+struct TrimSearch final
+{
+    LevelFlightTrim trim{};
+    /** @brief True when speed, height and controls settled within the tolerances. */
+    bool converged{};
+};
+
+/**
+ * @brief Finds the level-flight trim of an aircraft by flying it in closed loop.
+ * @details JSBSim's own trim routine cannot trim a turboprop; simple loops hold the speed
+ * with the throttle, the height with the pitch control and the wings level with the roll
+ * control, then the settled controls are averaged. The values go to the aircraft's
+ * configuration; a game never searches a trim at run time.
+ * @param aircraft Aircraft to fly; its state is left at the end of the search.
+ * @param airspeed True airspeed to hold, in metres per second.
+ * @param height Height to hold, in metres.
+ */
+TrimSearch FlyLevelTrim(Aircraft& aircraft, double airspeed, double height);
+
+} // namespace ppo::shared::aircraft3d
