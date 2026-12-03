@@ -1,0 +1,20 @@
+{
+  "schema": "cloudbreak.aircraft/1",
+  "jsbsim_model": "t6texan2",
+  "throttle_limit": 1.0,
+  "fuel_share": 1.0,
+  "hit_radius_m": 15,
+  "hit_points": 3,
+  "trim": { "airspeed_mps": 100, "pitch_rad": 0.0128, "pitch_control": -0.0353, "throttle": 0.5763 },
+  "domains": {
+    "airspeed_mps": [40, 160],
+    "altitude_m": [300, 4000],
+    "angle_of_attack_rad": [-0.15, 0.35],
+    "sideslip_rad": [-0.3, 0.3],
+    "load_factor_g": [-2, 6],
+    "roll_rate_rps": [-3, 3],
+    "pitch_rate_rps": [-1.5, 1.5],
+    "yaw_rate_rps": [-1, 1],
+    "throttle": [0, 1]
+  }
+}
