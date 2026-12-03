@@ -22,6 +22,7 @@ option(PPO_BUILD_DESKTOP "Build the desktop programs (raylib: ppokit-studio, ppo
 option(PPO_BUILD_CORE_TESTS "Build dependency-free RL core tests" OFF)
 option(PPO_BUILD_CHECKPOINT_TESTS "Verify existing policy checkpoints without training" OFF)
 option(PPO_BUILD_FLIGHT_CONTROL "Build the native JSBSim FlightControl3D example" ${PPO_BUILD_DESKTOP})
+option(PPO_BUILD_CLOUDBREAK "Build the Cloudbreak example (JSBSim 3D air-combat game under ppokit-run)" ${PPO_BUILD_DESKTOP})
 # The ECS world of the 2D examples without graphics (EnTT only): the environment and network
 # DLLs of BlueDefense for ppokit-run. The desktop build always has it.
 option(PPO_BUILD_WORLD "Build the ECS world of the 2D examples without graphics (BlueDefense DLLs)" OFF)
@@ -60,6 +61,9 @@ if (NOT PPO_BUILD_DESKTOP)
     if (PPO_BUILD_FLIGHT_CONTROL)
         add_subdirectory(Examples/FlightControl3D)
     endif()
+    if (PPO_BUILD_CLOUDBREAK)
+        add_subdirectory(Examples/Cloudbreak)
+    endif()
     if (PPO_BUILD_WORLD)
         include(${CMAKE_SOURCE_DIR}/world_dependencies.cmake)
         ppo_add_world()
@@ -88,6 +92,10 @@ endif()
 if (PPO_BUILD_FLIGHT_CONTROL)
     # Runs under ppokit-run (environment, network and Visualiseur DLLs): no desktop part.
     add_subdirectory(Examples/FlightControl3D)
+endif()
+if (PPO_BUILD_CLOUDBREAK)
+    # Runs under ppokit-run only, like FlightControl3D.
+    add_subdirectory(Examples/Cloudbreak)
 endif()
 add_subdirectory(PPOKit/studio PPOKitStudio)
 add_subdirectory(PPOKit/viewer PPOKitViewer)
