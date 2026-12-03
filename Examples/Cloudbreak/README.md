@@ -22,6 +22,7 @@ Le cahier des charges est le prompt `claude/cloudbreak-prompt.md` du projet (ver
 | M6 | Ballistics (balle, `TracerGun`, `RangeTable`), Combat (segment contre sphères), règles du tir dans le jeu, `ScriptedPilot` (tactiques et lois de pilotage), types de Rouges `drone`, `sentinel`, `fighter`, rewards de combat, observation des ennemis et du canon, stages B (`1v1`, `2v1`, `2v2`) | fait | Debug et Release Linux, CTest entier (123 tests) : balistique (avantage de l'altitude et de la vitesse, traînée, armement, létalité), cadence imposée, touches, tir ami, avion abattu, portée du canon, lois de pilotage sur le vrai modèle de vol (tenue, virage, montée, domaine de vol), tactiques (qui tire et quand, poursuite, riposte, retour dans l'arène), épisodes entiers, un test par canal de combat, cohérence des poids, symétrie des camps (observation et rewards), erreurs de configuration des armes et des types ; smoke de chaque stage ; TSan (`2v2`, 2 environnements, 2 threads) sans alerte après correction (décision 49) |
 | M7 | Objectif au sol détruit au tir, zones hostiles (`ZoneHazard`), tactique `striker`, coordinations `pincer` et `cover`, PC-7 et arme légère, types `striker`, `escort`, `wolf`, `pc7_fighter`, stages C à E (de `2v2-objective` à `9v9`, arène et durée selon la taille), rewards d'objectif et de zone, observation des objectifs, lidar des zones, métriques ; **trim par altitude** et propulsion stabilisée au départ ; 26 portes par tour | fait | Debug et Release Linux, CTest entier : règles de l'objectif et des zones, validation des placements, un test par canal, symétrie des camps, frappes d'objectif et coordinations sur le vrai modèle de vol (domaine de vol tenu), trim tenu à toute altitude pour le T-6 et le PC-7, smoke de chacun des 23 stages dont `9v9` ; pas par seconde mesurés (voir Mesures) |
 | M8 | Self-play : `FrozenPolicyPilot` (BEST figé, sinon LATEST figé), objectif par camp et zones symétriques, suite de promotion à deux gates, métriques `duel`, `scripted_success`, `selfplay_generation`, `selfplay_stage_generation`, stages F (`sp-3v3`, `sp-6v6`, `sp-9v9`) | fait | Debug et Release Linux, CTest entier (143 tests) : payload `frozen`, disposition symétrique contre le figé, choix et gel de l'adversaire sur fichiers, puis de bout en bout avec une politique entraînée par `ppokit-run` (empreinte dans l'état des deux environnements, décisions déterministes et symétriques entre les camps, changement d'adversaire quand un BEST apparaît, refus d'un BEST modifié, d'une politique d'un autre contrat et d'un fichier quelconque, rapport d'évaluation). Smoke des 26 stages, `sp-9v9` compris. TSan : `sp-3v3` (2 environnements, 2 threads, adversaire figé), `3v3-zones`, le smoke d'entraînement et le test de self-play, sans alerte. `ppokit-run play --curriculum-stage sp-9v9` joue un épisode |
+| Fin | LATEST du smoke local du bloc A commité, « Tester sans entraîner », prise en main en quatre commandes | fait | Les trois commandes de « Tester sans entraîner » à partir de la deuxième (build, puis `play` d'un 9v9), `play` d'un `sp-9v9`, et la reprise de l'entraînement sur une copie du projet tel qu'il est commité (sans `best/`) |
 
 Non vérifié à ce stade : ouverture dans `ppokit-studio` et rendu dans `ppokit-viewer` (ces
 deux programmes ne se construisent que sous Windows dans ce dépôt ; la CI les compile, mais
@@ -110,6 +111,9 @@ l'option la plus simple et réversible).
 | 74 | M8 | Le smoke d'un stage F évalue deux épisodes au lieu d'un | Un match de chaque sorte : sinon une des deux gates n'a aucun match et s'affiche `nan` |
 | 75 | M8 | État sauvé par l'environnement (`cloudbreak.training_state/2`) : l'empreinte de l'adversaire (`sha256`, `best`, `generation`, ou `null`) et la génération de départ de chaque stage F. À chaque reprise l'adversaire est rechoisi d'après les fichiers | L'empreinte publiée dit contre qui l'environnement s'entraînait ; les fichiers disent contre qui il s'entraîne |
 | 76 | M8 | `red_type` est vide pour un match contre le figé | Ses Rouges volent l'avion de l'équipe apprise : ils n'ont pas de type |
+| 77 | Fin | Le LATEST commité est celui du smoke local du bloc A (voir « Tester sans entraîner »), avec `generation.json`, `environment_state/` et `curriculum-status.json`. Le BEST que ce smoke a produit (gate `1v0-patrol`) n'est pas commité | §14 demande un LATEST étiqueté ; tant qu'aucun BEST n'est commité, `play` joue ce LATEST (§12). Un clone sans `best/` reprend l'entraînement et joue (vérifié sur une copie) |
+| 78 | Fin | Mesure du smoke du bloc A (270 s, 2 threads, `training.json` du dépôt) : `1v0-fly` promu à l'update 10, puis `1v0-patrol` promu à l'update 53 avec 9 tours bouclés sur 10 épisodes d'évaluation | Le tour d'hippodrome s'apprend maintenant (γ = 0,999, 26 portes, départ trimé) : les n° 28, 34, 39, 51 et 54 décrivaient l'état d'avant M7. Payer `LapCompleted` porte par porte n'est plus nécessaire ; la reward n'a pas été modifiée |
+| 79 | Fin | Le smoke d'un stage optimise une seule époque et joue des épisodes de 30 s au plus | Au push de M8, le job Windows Debug de la CI a pris 50 min sur les 60 permises, dont 35 de smokes Cloudbreak ; en Debug, c'est l'optimisation qui coûte. Le smoke vérifie qu'un stage s'entraîne, se sauve et reprend, pas ce qu'il apprend |
 
 ## Carte des modules (état M8)
 
@@ -167,15 +171,35 @@ canon 1, horloge 1, équipe 2, équipiers 8 × 10, ennemis 10 × 11, objectifs 2
 Bernoulli, `engage` active seulement si `engage_available`), 21 canaux de reward. Tout existe
 dès le premier stage ; ce qu'un stage n'a pas est masqué.
 
+## Tester sans entraîner
+
+Cloner, construire, jouer un 9v9 :
+
+```
+git clone https://github.com/benoitfragit/PPOTrial && cd PPOTrial
+cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_CLOUDBREAK=ON && cmake --build build/release --target ppokit-run ppokit_graph_network cloudbreak_environment
+build/release/PPOKit/ppokit-run play --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 9v9 --episodes 1
+```
+
+`play` joue le BEST du projet, sinon son LATEST. **Le LATEST commité est celui d'un smoke
+local du bloc A, pas un modèle entraîné** : 270 s d'entraînement (53 updates, 2 threads,
+conteneur Linux), SHA-256 `3343c05de6cd…`, stage atteint `2v0`. Il sait voler et
+boucler l'hippodrome seul ; il n'a jamais vu un Rouge, un 9v9 est donc perdu d'avance. Il
+sert à vérifier que tout tourne : `--curriculum-stage` accepte chacun des 26 stages
+(`sp-9v9` oppose ce LATEST à lui-même), et `train` reprend de ce LATEST. Pour voir
+l'épisode, voir « Voir un épisode, voir un replay ».
+
 ## Prise en main
 
 ```
 cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_CLOUDBREAK=ON
 cmake --build build/release --target ppokit-run ppokit_graph_network cloudbreak_environment
 build/release/PPOKit/ppokit-run train --project Examples/Cloudbreak/projects/Cloudbreak
-build/release/PPOKit/ppokit-run eval  --project Examples/Cloudbreak/projects/Cloudbreak
 build/release/PPOKit/ppokit-run play  --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 3v0
 ```
+
+`train` reprend le LATEST du projet (`--fresh` repart de zéro) ; `eval` joue la suite
+`validation` et écrit son rapport dans `checkpoints/`.
 
 `train` suit `curriculum.json` (blocs A à F, 26 stages de `1v0-fly` à `sp-9v9`) et
 écrit le LATEST dans `checkpoints/latest/` ; `--threads auto|N` règle la collecte. `play` et
@@ -248,7 +272,7 @@ du dépôt. CTest le fait pour chaque stage de `curriculum.json` :
 ctest --test-dir build/release -R "Cloudbreak_stage_smoke|Cloudbreak_train_smoke" --output-on-failure
 ```
 
-À la main : copier le projet, réduire `rollout_steps` dans `training.json`, puis
+À la main : copier le projet, réduire `rollout_steps` et `epochs` dans `training.json`, puis
 `ppokit-run train --project <copie> --fresh --curriculum-stage <stage> --one-curriculum-stage --updates 2`,
 suivi de `ppokit-run train --project <copie> --resume --updates 1`.
 
@@ -299,7 +323,8 @@ Mesures de M7 (les valeurs de M3, sans Rouges ni balles, étaient 14 500 pas/s �
 temps réel avec le viewer ne dépend pas du nombre de cœurs. Cette dernière affirmation
 reste à constater sous Windows avec `ppokit-viewer`.
 
-Smoke local du premier stage (`training.json` du dépôt, 2 threads) : `1v0-fly` passe de
-−19,6 à +1,8 de retour moyen et est promu à l'update 15 (environ 90 s).
+Smoke local du bloc A (`training.json` du dépôt, 2 threads, 270 s) : `1v0-fly` est promu à
+l'update 10, `1v0-patrol` à l'update 53 (9 tours bouclés sur 10 épisodes d'évaluation). C'est
+le LATEST commité.
 
 Tests de l'exemple : `ctest --test-dir build/release -R "Shared|Cloudbreak"`.

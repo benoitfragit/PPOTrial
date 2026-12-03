@@ -1,0 +1,29 @@
+{
+  "schema": "ppokit.curriculum-status/1",
+  "plan": "cloudbreak",
+  "stage": "2v0",
+  "active_stage": "2v0",
+  "index": 2,
+  "count": 26,
+  "completed": false,
+  "window": {
+    "episodes": 0,
+    "successes": 0
+  },
+  "updates": {
+    "stage_start": 53,
+    "last": 53
+  },
+  "criterion": {
+    "source": "evaluation",
+    "threshold": 0.75,
+    "window": 1,
+    "updates": 0,
+    "suite": "validation",
+    "metric": "success.rate",
+    "auto_advance": true,
+    "max_seconds": 0.0
+  },
+  "last_evaluation": "validation: success.rate=0.9, required=0.75",
+  "reason": "Promoted by independent evaluation: validation: success.rate=0.9, required=0.75."
+}
