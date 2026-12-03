@@ -1,0 +1,36 @@
+# Smoke of one curriculum stage of Cloudbreak under ppokit-run, on a copy of the project with
+# a small rollout: a fresh training of a few updates at that stage, without a non-finite
+# value, then a resumed one. CTest runs it for every stage of curriculum.json.
+# Arguments: RUN (ppokit-run), PROJECT (projects/Cloudbreak), WORK (scratch folder), STAGE.
+cmake_minimum_required(VERSION 3.19)
+
+file(REMOVE_RECURSE "${WORK}")
+file(COPY "${PROJECT}/" DESTINATION "${WORK}" PATTERN "checkpoints" EXCLUDE)
+file(READ "${WORK}/training.json" training)
+string(JSON training SET "${training}" ppo rollout_steps 256)
+string(JSON training SET "${training}" ppo environments 2)
+string(JSON training SET "${training}" ppo minibatch 128)
+file(WRITE "${WORK}/training.json" "${training}")
+
+# Runs ppokit-run train and fails with its output on an error or a non-finite value.
+function(train what)
+    execute_process(COMMAND "${RUN}" train --project "${WORK}" ${ARGN}
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+    if (NOT result EQUAL 0)
+        message(FATAL_ERROR "${what} of stage ${STAGE} failed (${result}):\n${output}\n${errors}")
+    endif()
+    if ("${output}" MATCHES "[^a-zA-Z](nan|inf)[^a-zA-Z]" OR "${output}${errors}" MATCHES "non-finite")
+        message(FATAL_ERROR "${what} of stage ${STAGE} printed a non-finite value:\n${output}\n${errors}")
+    endif()
+    set(last_output "${output}" PARENT_SCOPE)
+endfunction()
+
+train("fresh training" --fresh --curriculum-stage "${STAGE}" --one-curriculum-stage --updates 2 --save-every 1
+    --threads 2)
+if (NOT "${last_output}" MATCHES "Curriculum stage [0-9]+/[0-9]+ '${STAGE}'")
+    message(FATAL_ERROR "the training did not start at stage ${STAGE}:\n${last_output}")
+endif()
+train("resumed training" --resume --updates 1 --threads 2)
+if (NOT "${last_output}" MATCHES "update 3/3")
+    message(FATAL_ERROR "the resumed training of stage ${STAGE} did not continue at update 3:\n${last_output}")
+endif()

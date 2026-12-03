@@ -739,6 +739,16 @@ La progression (stage, fenêtre, dernière décision) est publiée avec chaque c
 et reprise avec lui ; un plan modifié en cours de run est refusé à la reprise.
 `"curriculumEnabled": false` coupe le curriculum sans perdre sa progression.
 
+`play` et `eval` jouent le stage où en est l'entraînement (l'état sauvegardé avec la
+politique). `--curriculum-stage NOM` leur fait jouer un autre stage du curriculum du
+projet : son `payload` est appliqué à l'environnement par-dessus cet état, sans rien
+changer à la progression de l'entraînement.
+
+```
+ppokit-run play --project Examples/lander --curriculum-stage far
+ppokit-run eval --project Examples/lander --curriculum-stage far
+```
+
 ## Organisation
 
 ```

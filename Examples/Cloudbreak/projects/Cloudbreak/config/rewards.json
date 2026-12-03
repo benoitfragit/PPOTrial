@@ -1,0 +1,14 @@
+{
+  "schema": "cloudbreak.rewards/1",
+  "gamma": 0.995,
+  "step_clamp": 100,
+  "band": {
+    "airspeed_mps": [70, 130],
+    "altitude_m": [1000, 2600],
+    "airspeed_scale_mps": 30,
+    "altitude_scale_m": 700
+  },
+  "patrol_tolerance_m": 1500,
+  "formation_scale_m": 150,
+  "separation": { "horizon_s": 5, "minimum_m": 150 }
+}

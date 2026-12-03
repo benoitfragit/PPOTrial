@@ -1302,6 +1302,48 @@ void TeamCurriculumChangesTheTeam(fs::path const& root)
         "a team goes on training after a promotion by evaluation changed its size: " + byEvaluation.output);
 }
 
+/**
+ * @brief play and eval play the stage they are asked (--curriculum-stage NAME), whatever the
+ *        stage the training run stands at; the other curriculum options stay training options.
+ */
+void PlayAndEvalAtAStage(fs::path const& root)
+{
+    fs::path const project = MakeTeamProject(root / "team_stage_selection", 3);
+    Json const budget{{"source", "updates"}, {"updates", 1000}};
+    // The last stage asks for more agents than the environment holds: it refuses it by name.
+    WriteCurriculum(project, Json::array({TeamStage("solo", 1, budget), TeamStage("trio", 3, budget),
+        TeamStage("crowd", 99, budget)}));
+    std::string const at = " --project \"" + project.string() + "\"";
+    Outcome const trained = Run("train --fresh --updates 2" + at);
+    Check(trained.code == 0 && PublishedCurriculum(project).at("stage") == "solo",
+        "the training run stands at its first stage: " + trained.output);
+    Outcome const played = Run("play --episodes 1 --curriculum-stage trio" + at);
+    Check(played.code == 0 && Contains(played.output, "Curriculum stage 'trio' selected")
+            && Contains(played.output, "mean return over 1 episodes"),
+        "play plays the stage it is asked: " + played.output);
+    Outcome const evaluated = Run("eval --curriculum-stage trio" + at);
+    Check((evaluated.code == 0 || evaluated.code == 3) && Contains(evaluated.output, "Curriculum stage 'trio' selected")
+            && Contains(evaluated.output, "4 episodes"),
+        "eval plays its campaign at the stage it is asked: " + evaluated.output);
+    Check(PublishedCurriculum(project).at("stage") == "solo", "playing a stage leaves the training run where it stands");
+    Outcome const refused = Run("play --episodes 1 --curriculum-stage crowd" + at);
+    Check(refused.code != 0 && Contains(refused.output, "crowd"),
+        "the stage reaches the environment, which refuses a payload it cannot play: " + refused.output);
+    Outcome const unknown = Run("eval --curriculum-stage nowhere" + at);
+    Check(unknown.code == 2 && Contains(unknown.output, "unknown --curriculum-stage 'nowhere'"),
+        "an unknown stage is refused by name: " + unknown.output);
+    Outcome const trainingOption = Run("play --until-curriculum" + at);
+    Check(trainingOption.code == 2 && Contains(trainingOption.output, "curriculum options apply only to train"),
+        "the other curriculum options still apply only to train: " + trainingOption.output);
+    // Without a curriculum the option has nothing to read.
+    fs::path const plain = MakeTeamProject(root / "team_without_curriculum", 3);
+    std::string const plainAt = " --project \"" + plain.string() + "\"";
+    Check(Run("train --fresh --updates 2" + plainAt).code == 0, "a project without curriculum trains");
+    Outcome const noCurriculum = Run("play --episodes 1 --curriculum-stage solo" + plainAt);
+    Check(noCurriculum.code == 2 && Contains(noCurriculum.output, "needs a curriculum declared by project.json"),
+        "without a declared curriculum the option is refused: " + noCurriculum.output);
+}
+
 /** @brief The reach project of MakeProject, collecting from `environments` environments of `library`. */
 fs::path MakeEnvironmentsProject(fs::path const& folder, std::size_t environments,
     std::string const& library = PPOKIT_REACH_ENVIRONMENT)
@@ -2050,6 +2092,7 @@ int main()
         ActionKindChange(root);
         Team(root);
         TeamCurriculumChangesTheTeam(root);
+        PlayAndEvalAtAStage(root);
         OneEnvironmentIsUnchanged(root);
         SeveralEnvironmentsThreads(root);
         SeveralEnvironmentsResume(root);

@@ -16,7 +16,7 @@ Le cahier des charges est le prompt `claude/cloudbreak-prompt.md` du projet (ver
 | M0 | Squelette `ppokit-new`, CMake, JSBSim épinglé | fait | Release Linux : `ppokit-run train --updates 2` puis `play --episodes 1` sur une copie du projet |
 | M1 | Math3D, ObsNorm, World3D, Aircraft3D, Sensors3D (lidar), hippodrome, configurations validées | fait | Debug et Release Linux, CTest entier (106 tests) : repère et signes, saturation douce, rayons, trim JSBSim tenu, reset identique bit à bit, erreurs de configuration nommant le champ, tour validé par portes |
 | M2 | `task.json` `cloudbreak@1`, état du jeu, règles (patrouilles, wedge, mode engagé, succession, collisions, limites, tours), observation par camp, `network.json`, environnement sans rewards | fait | Debug et Release Linux, CTest entier (109 tests) : repère avion, symétrie des camps valeur par valeur, masques (P = 1, équipier perdu, sans ennemi), valeurs finies et bornées, même graine = même épisode bit à bit ; `ppokit-run train --updates 2` sur une copie |
-| M3 | Game, rewards et stages du bloc A, suites d'évaluation | à faire | |
+| M3 | Rewards (un canal = une fonction des états avant et après le pas), stages du bloc A (`1v0-fly`, `1v0-patrol`, `2v0`, `3v0`), suite `validation`, smokes sous `ppokit-run`, `play` et `eval` à un stage choisi | fait | Debug et Release Linux, CTest entier (115 tests) : un test par canal, cohérence des rewards, checkpoints identiques avec 1 et 2 threads, reprise, évaluation, inférence, smoke de chaque stage ; TSan (2 environnements, 2 threads, 3v0) sans alerte ; smoke local : `1v0-fly` appris et promu en 15 updates |
 | M4 | Visualiser 3D, trois caméras, replays génériques | à faire | |
 | M5 | Workflow CI (smoke et entraînement reprenable) | à faire | |
 | M6 | Ballistics, `RangeTable`, Combat, Lidar3D, `ScriptedPilot`, stages B | à faire | |
@@ -52,8 +52,17 @@ l'option la plus simple et réversible).
 | 17 | M2 | La section `world` de `task.json` est déclarée dès M2 et remplie en M4 avec le visualiser | Le contrat des tailles est fixé une fois ; premier usage réel en M4 |
 | 18 | M2 | Le temps d'un épisode est un nombre de pas (multiplié par 0,1 s), pas une somme | Une somme de 0,1 dérive : la limite de 5 s tombait un pas trop tard |
 | 19 | M2 | Les tirages utilisent `UniformDraw` (mt19937 divisé par 2^32), pas `std::uniform_real_distribution` | Même épisode sous MSVC et GCC pour une même graine |
+| 20 | M3 | Un Bleu reçoit les rewards d'un pas s'il a agi dans ce pas (vivant avant le pas) ; les canaux d'équipe vont à ces Bleus-là | « Bleus vivants » du §8 : au pas où le dernier Bleu tombe, il reçoit sa perte et la défaite |
+| 21 | M3 | `ControlEffort` vaut −min(‖Δu‖², 1) par seconde | Le §8 demande à la fois « −‖Δu‖² » et une valeur dans [−1, 0] |
+| 22 | M3 | Au stage `1v0-fly` (sans mission) les canaux de patrouille (`PatrolTracking`, `LapCompleted`, `FormationKeeping`) sont éteints et `Timeout` ne pénalise pas la limite de temps | « Le stage `1v0-fly` n'a pas de mission : il se juge sur la tenue du vol » ; tenir 60 s est le but |
+| 23 | M3 | Une perte par modèle de vol non fini compte comme une sortie d'arène (`OutOfArena`) | Cas pathologique sans cause propre dans la liste des métriques |
+| 24 | M3 | `config/rewards.json` porte le γ des potentiels ; un test vérifie qu'il est celui de `training.json` | L'environnement ne lit pas `training.json` ; un seul γ doit servir aux deux |
+| 25 | M3 | Extension générique de `ppokit-run` : `play` et `eval` acceptent `--curriculum-stage NOM` (lu dans le curriculum du projet, appliqué par-dessus l'état sauvegardé) ; testé dans `PPOKitRunTests`, sans effet sans l'option | §16 : `play` et `eval` refusaient l'option |
+| 26 | M3 | Promotion de `1v0-fly` sur une fenêtre de 40 épisodes d'entraînement (`flight_held` ≥ 0,8) ; des stages suivants par la suite `validation` (`success.rate` ≥ 0,75, 10 graines) | §9 du prompt ; seuils à confirmer à la calibration |
+| 27 | M3 | Chaque stage du `curriculum.json` a son smoke CTest, généré depuis le fichier (`Cloudbreak_stage_smoke_<stage>`) | §14 : « un smoke passe à chaque stage » ; un stage ajouté est couvert sans rien écrire |
+| 28 | M3 | **À relire avant le long entraînement** : avec γ = 0,995 à 10 Hz l'horizon est d'environ 20 s, alors qu'un tour d'hippodrome dure environ 2 min. `LapCompleted` et `MissionOutcome` ne se voient donc qu'en fin de tour, et les potentiels (`PatrolTracking`) ne poussent pas à avancer le long de la piste | Constat de conception, pas un bug : le test « le comportement attendu rapporte plus » n'est vrai en retour actualisé qu'une fois le tour à portée d'horizon. Pistes, sans décision prise : γ plus proche de 1 (le T6 est à 0,999), ou un signal de progression à valider par Benoît (aucun canal n'a été ajouté) |
 
-## Carte des modules (état M2)
+## Carte des modules (état M3)
 
 ```
 Examples/Shared/            briques 3D sans RL ni PPOKit
@@ -66,13 +75,16 @@ Examples/Cloudbreak/
   Game/         réglages validés, hippodrome, état (données simples), règles (fonctions de
                 l'état), Game (avions JSBSim + règles dans l'ordre), payload d'un stage
   Observation/  les groupes de task.json du point de vue d'un camp
-  Environment/  la DLL pour ppokit-run : seul assembleur (reset, pas, fins, métriques, état sauvé)
+  Rewards/      un canal = une fonction (état avant, état après, réglages)
+  Environment/  la DLL pour ppokit-run : seul assembleur (reset, pas, fins, rewards par canal,
+                métriques, état sauvé)
+  Tools/        cloudbreak_benchmark : pas par seconde de l'environnement
   projects/Cloudbreak/   le projet PPOKit : task.json (contrat cloudbreak@1), network.json,
-                         training.json, curriculum.json, config/, aircraft/
+                         training.json, curriculum.json, eval/, config/, aircraft/
 ```
 
-Dépendances dans un seul sens : Shared ← Game ← Observation ← Environment. Le Game ne connaît
-ni observation ni reward ; l'observation ne connaît pas les rewards.
+Dépendances dans un seul sens : Shared ← Game ← (Observation, Rewards) ← Environment. Le Game
+ne connaît ni observation ni reward ; l'observation et les rewards s'ignorent.
 
 Repère monde : plan tangent (nord, est, haut) en mètres, origine au centre de l'arène, au
 sol. Repère avion : (avant, droite, haut). Le camp rouge est l'image du camp bleu par un
@@ -85,14 +97,47 @@ canon 1, horloge 1, équipe 2, équipiers 8 × 10, ennemis 10 × 11, objectifs 2
 Bernoulli, `engage` active seulement si `engage_available`), 21 canaux de reward. Tout existe
 dès le premier stage ; ce qu'un stage n'a pas est masqué.
 
-## Construire et lancer (état M2)
+## Prise en main
 
 ```
 cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_CLOUDBREAK=ON
 cmake --build build/release --target ppokit-run ppokit_graph_network cloudbreak_environment
-build/release/PPOKit/ppokit-run train --project Examples/Cloudbreak/projects/Cloudbreak --updates 2
+build/release/PPOKit/ppokit-run train --project Examples/Cloudbreak/projects/Cloudbreak
+build/release/PPOKit/ppokit-run eval  --project Examples/Cloudbreak/projects/Cloudbreak
+build/release/PPOKit/ppokit-run play  --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 3v0
 ```
 
-À ce jalon un Bleu vole dans l'arène (stage `1v0-fly`), observe et agit, sans reward encore :
-la chaîne projet, DLL, réseau et `ppokit-run` est complète. Tests de l'exemple :
-`ctest --test-dir build/release -R "Shared|Cloudbreak"`.
+`train` suit `curriculum.json` (bloc A à ce jalon : `1v0-fly`, `1v0-patrol`, `2v0`, `3v0`) et
+écrit le LATEST dans `checkpoints/latest/` ; `--threads auto|N` règle la collecte. `play` et
+`eval` jouent le stage où en est l'entraînement, ou celui nommé par `--curriculum-stage`.
+Sous Windows, les mêmes commandes avec le build bureau (`build/release`), ou depuis
+`ppokit-studio` en ouvrant `Examples/Cloudbreak/projects/Cloudbreak`.
+
+### Smoke d'un stage
+
+Un stage se vérifie sur une copie du projet, avec un petit rollout, sans toucher aux poids
+du dépôt. CTest le fait pour chaque stage de `curriculum.json` :
+
+```
+ctest --test-dir build/release -R "Cloudbreak_stage_smoke|Cloudbreak_train_smoke" --output-on-failure
+```
+
+À la main : copier le projet, réduire `rollout_steps` dans `training.json`, puis
+`ppokit-run train --project <copie> --fresh --curriculum-stage <stage> --one-curriculum-stage --updates 2`,
+suivi de `ppokit-run train --project <copie> --resume --updates 1`.
+
+### Mesures (conteneur Linux à 2 cœurs, Release)
+
+`cloudbreak_benchmark --project <projet> --blue N --threads T` : pas de décision par seconde
+du travail de l'environnement (snapshot, pas de jeu à 120 Hz, observations, rewards).
+
+| Équipe | 1 thread | 2 threads (total) | Par environnement, en temps réel |
+|---|---|---|---|
+| 1v0 | 14 500 pas/s | 26 200 pas/s | × 1 450 |
+| 3v0 | 6 500 pas/s | — | × 650 |
+| 9v0 | 1 650 pas/s | 3 480 pas/s | × 165 |
+
+Smoke local du premier stage (`training.json` du dépôt, 2 threads) : `1v0-fly` passe de
+−19,6 à +1,8 de retour moyen et est promu à l'update 15 (environ 90 s).
+
+Tests de l'exemple : `ctest --test-dir build/release -R "Shared|Cloudbreak"`.

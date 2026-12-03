@@ -1,0 +1,442 @@
+/**
+ * @file Examples/Cloudbreak/tests/rewards_tests.cpp
+ * @brief Regressions of the reward channels on states built by hand: one test per channel
+ *        of the flight and patrol stages, then the coherence of the whole: potentials
+ *        telescope and stay within their weight, running costs are bounded, the expected
+ *        behaviour pays more than its shortcuts, both camps are valued alike, the step
+ *        clamp, and the discount shared with training.json.
+ */
+#include "rewards.hpp"
+
+#include "check.hpp"
+#include "rules.hpp"
+#include "test_state.hpp"
+
+#include <cmath>
+#include <fstream>
+
+namespace {
+
+using namespace ppo::examples::cloudbreak;
+using namespace ppo::examples::cloudbreak::tests;
+using ppo::shared::testing::Check;
+using ppo::shared::testing::Near;
+
+std::shared_ptr<GameSettings const> const Settings = RepositorySettings();
+RewardSettings const Rewards = LoadRewardSettings(RepositoryProject());
+double const Step = Settings->arena.timing.DecisionStep();
+
+double Value(Channel channel, GameState const& before, GameState const& after, Side side, std::size_t slot)
+{
+    return ChannelValue(channel, RewardContext{before, after, side, slot, *Settings, Rewards});
+}
+
+double Potential(Channel channel, GameState const& state, std::size_t slot)
+{
+    return ChannelPotential(channel, state, Side::Blue, slot, *Settings, Rewards);
+}
+
+/** @brief A three-Blue patrol in the speed and height band, leader on its racetrack, wingmen in place. */
+GameState PatrolInPlace()
+{
+    GameState state = StateWithTeam(*Settings, Side::Blue, 3);
+    Team& team = state.TeamOf(Side::Blue);
+    Patrol const& patrol = team.patrols[0];
+    Unit& leader = team.units[0];
+    leader.flight.position = PointOnTrack(patrol.track, 500.0);
+    leader.flight.attitude.heading = patrol.track.heading;
+    leader.flight.velocity = {0.0, 100.0, 0.0};
+    for (std::size_t slot : {std::size_t{1}, std::size_t{2}})
+    {
+        team.units[slot].flight.position = *WedgePlace(team, slot, Settings->arena.patrol);
+        team.units[slot].flight.velocity = leader.flight.velocity;
+        team.units[slot].flight.attitude.heading = leader.flight.attitude.heading;
+    }
+    return state;
+}
+
+void OwnLossAndOutOfArena()
+{
+    GameState const before = PatrolInPlace();
+    GameState collided = before;
+    LoseUnit(collided.TeamOf(Side::Blue), 1, LossCause::Collision);
+    Check(Near(Value(Channel::OwnLoss, before, collided, Side::Blue, 1), -1.0), "a collision is an own loss");
+    Check(Near(Value(Channel::OutOfArena, before, collided, Side::Blue, 1), 0.0), "a collision is not an arena exit");
+    GameState outside = before;
+    LoseUnit(outside.TeamOf(Side::Blue), 1, LossCause::Boundary);
+    Check(Near(Value(Channel::OutOfArena, before, outside, Side::Blue, 1), -1.0), "a limit crossed is an arena exit");
+    Check(Near(Value(Channel::OwnLoss, before, outside, Side::Blue, 1), 0.0), "never both for one loss");
+    Check(Near(Value(Channel::OwnLoss, before, collided, Side::Blue, 0), 0.0), "a teammate's loss is not mine");
+    // The step after the loss: the unit no longer acts and receives nothing.
+    for (std::size_t channel = 0; channel < ChannelCount; ++channel)
+    {
+        Check(Value(static_cast<Channel>(channel), collided, collided, Side::Blue, 1) == 0.0,
+            "a unit that did not act receives nothing");
+        Check(Value(static_cast<Channel>(channel), before, before, Side::Blue, 7) == 0.0,
+            "an absent slot receives nothing");
+    }
+}
+
+void FlightEnvelope()
+{
+    GameState const before = PatrolInPlace();
+    Check(Near(Value(Channel::FlightEnvelope, before, before, Side::Blue, 0), 0.0), "inside the domain: no cost");
+    FlightDomains const& domains = Settings->blueAircraft.domains;
+    GameState fast = before;
+    // One whole half-domain above the maximum: an excess of 1, the full cost.
+    fast.TeamOf(Side::Blue).units[0].flight.airspeed =
+        domains.airspeed.maximum + 0.5 * (domains.airspeed.maximum - domains.airspeed.minimum);
+    Check(Near(Value(Channel::FlightEnvelope, before, fast, Side::Blue, 0), -Step, 1e-12),
+        "far outside the domain the cost is one per second");
+    GameState pulling = before;
+    pulling.TeamOf(Side::Blue).units[0].flight.loadFactor = domains.loadFactor.maximum + 1.0;
+    double const cost = Value(Channel::FlightEnvelope, before, pulling, Side::Blue, 0);
+    Check(cost < 0.0 && cost > -Step, "slightly outside the domain the cost is partial");
+    fast.TeamOf(Side::Blue).units[0].flight.airspeed = 1e9;
+    Check(Near(Value(Channel::FlightEnvelope, before, fast, Side::Blue, 0), -Step, 1e-12), "the cost is bounded");
+}
+
+void SpeedAltitudeBand()
+{
+    GameState const inside = PatrolInPlace();
+    Check(Near(Potential(Channel::SpeedAltitudeBand, inside, 0), 0.0), "inside the band the potential is 0");
+    GameState slow = inside;
+    slow.TeamOf(Side::Blue).units[0].flight.airspeed = Rewards.airspeedBand.minimum - 0.5 * Rewards.airspeedScale;
+    Check(Near(Potential(Channel::SpeedAltitudeBand, slow, 0), -0.5, 1e-12), "half a scale below the band: -0.5");
+    GameState low = inside;
+    low.TeamOf(Side::Blue).units[0].flight.position.z = Rewards.altitudeBand.minimum - 3.0 * Rewards.altitudeScale;
+    Check(Near(Potential(Channel::SpeedAltitudeBand, low, 0), -1.0, 1e-12), "the potential is bounded by -1");
+    // Coming back into the band is rewarded, leaving it is charged, with the learner's discount.
+    Check(Near(Value(Channel::SpeedAltitudeBand, slow, inside, Side::Blue, 0), 0.5, 1e-12), "back in the band: +0.5");
+    Check(Near(Value(Channel::SpeedAltitudeBand, inside, slow, Side::Blue, 0), -0.5 * Rewards.gamma, 1e-12),
+        "out of the band: -gamma x 0.5");
+    // A lost unit and a terminal state carry no potential.
+    GameState lost = slow;
+    LoseUnit(lost.TeamOf(Side::Blue), 0, LossCause::Boundary);
+    Check(Near(Potential(Channel::SpeedAltitudeBand, lost, 0), 0.0), "a lost unit has no potential");
+    GameState ended = slow;
+    ended.outcome = Outcome::MissionSuccess;
+    Check(Near(Potential(Channel::SpeedAltitudeBand, ended, 0), 0.0), "a terminal state has no potential");
+    ended.outcome = Outcome::TimeLimit;
+    Check(Near(Potential(Channel::SpeedAltitudeBand, ended, 0), -0.5, 1e-12), "a truncation keeps the potential");
+}
+
+void ControlEffort()
+{
+    GameState const before = PatrolInPlace();
+    GameState after = before;
+    Unit& unit = after.TeamOf(Side::Blue).units[0];
+    unit.previousAction = {0.1, 0.0, 0.0, 0.5};
+    unit.action = {0.1, 0.0, 0.0, 0.5};
+    Check(Near(Value(Channel::ControlEffort, before, after, Side::Blue, 0), 0.0), "a held action costs nothing");
+    unit.action = {0.4, -0.4, 0.0, 0.5};
+    Check(Near(Value(Channel::ControlEffort, before, after, Side::Blue, 0), -0.25 * Step, 1e-12),
+        "the cost is the squared change of the actions, per second");
+    unit.action = {-1.0, 1.0, 1.0, -1.0};
+    Check(Near(Value(Channel::ControlEffort, before, after, Side::Blue, 0), -Step, 1e-12), "the cost is bounded");
+}
+
+void PatrolTrackingAndLap()
+{
+    GameState const onTrack = PatrolInPlace();
+    Check(Near(Potential(Channel::PatrolTracking, onTrack, 0), 1.0, 1e-9), "a leader on its racetrack: potential 1");
+    Check(Near(Potential(Channel::PatrolTracking, onTrack, 1), 0.0), "a wingman has no patrol potential");
+    GameState away = onTrack;
+    Unit& leader = away.TeamOf(Side::Blue).units[0];
+    leader.flight.position.z += Rewards.patrolTolerance;
+    Check(Near(Potential(Channel::PatrolTracking, away, 0), 0.5, 1e-9), "one tolerance away: potential one half");
+    Check(Value(Channel::PatrolTracking, away, onTrack, Side::Blue, 0) > 0.0, "joining the racetrack is rewarded");
+    Check(Value(Channel::PatrolTracking, onTrack, away, Side::Blue, 0) < 0.0, "leaving it is charged");
+    GameState engaged = onTrack;
+    engaged.TeamOf(Side::Blue).patrols[0].mode = PatrolMode::Engaged;
+    Check(Near(Potential(Channel::PatrolTracking, engaged, 0), 0.0), "an engaged patrol has no patrol potential");
+    GameState flying = onTrack;
+    flying.mission = Mission::Fly;
+    Check(Near(Potential(Channel::PatrolTracking, flying, 0), 0.0), "a stage without mission has no patrol potential");
+    GameState lap = onTrack;
+    lap.TeamOf(Side::Blue).units[0].events.lapCompleted = true;
+    Check(Near(Value(Channel::LapCompleted, onTrack, lap, Side::Blue, 0), 1.0), "a validated lap is +1 for the leader");
+    Check(Near(Value(Channel::LapCompleted, onTrack, lap, Side::Blue, 1), 0.0), "and nothing for its wingmen");
+}
+
+void FormationKeeping()
+{
+    GameState const inPlace = PatrolInPlace();
+    Check(Near(Potential(Channel::FormationKeeping, inPlace, 1), 1.0, 1e-9), "a wingman in place: potential 1");
+    Check(Near(Potential(Channel::FormationKeeping, inPlace, 0), 0.0), "a leader has no formation potential");
+    GameState off = inPlace;
+    off.TeamOf(Side::Blue).units[1].flight.position.z += Rewards.formationScale;
+    Check(Near(Potential(Channel::FormationKeeping, off, 1), 0.5, 1e-9), "one scale away: potential one half");
+    GameState engaged = inPlace;
+    engaged.TeamOf(Side::Blue).patrols[0].mode = PatrolMode::Engaged;
+    Check(Near(Potential(Channel::FormationKeeping, engaged, 1), 0.0), "an engaged patrol relaxes its formation");
+    // The leader lost: the wingman who takes over has no place to hold any more.
+    GameState promoted = inPlace;
+    LoseUnit(promoted.TeamOf(Side::Blue), 0, LossCause::Boundary);
+    PromoteLeaders(promoted.TeamOf(Side::Blue));
+    Check(Near(Potential(Channel::FormationKeeping, promoted, 1), 0.0), "the new leader has no formation potential");
+    Check(Potential(Channel::PatrolTracking, promoted, 1) > 0.0, "it has the patrol potential instead");
+}
+
+void Separation()
+{
+    GameState const before = PatrolInPlace();
+    Check(Near(Value(Channel::Separation, before, before, Side::Blue, 0), 0.0),
+        "a wedge at its distances holds no separation risk");
+    GameState converging = before;
+    Team& team = converging.TeamOf(Side::Blue);
+    // Slot 1 400 m ahead of slot 0, flying straight back at it: they meet in two seconds.
+    team.units[1].flight.position = team.units[0].flight.position + Vec3{0.0, 400.0, 0.0};
+    team.units[1].flight.velocity = {0.0, -100.0, 0.0};
+    Check(Near(Value(Channel::Separation, before, converging, Side::Blue, 0), -Step, 1e-12),
+        "a collision course within the horizon is the full risk");
+    Check(Near(Value(Channel::Separation, before, converging, Side::Blue, 1), -Step, 1e-12), "for both aircraft");
+    // Passing 75 m beside: half the minimum, half the risk.
+    team.units[1].flight.position = team.units[0].flight.position + Vec3{75.0, 400.0, 0.0};
+    Check(Near(Value(Channel::Separation, before, converging, Side::Blue, 0), -0.5 * Step, 1e-9),
+        "a pass at half the minimum is half the risk");
+    // The same geometry 30 s away is beyond the horizon.
+    team.units[1].flight.position = team.units[0].flight.position + Vec3{0.0, 6000.0, 0.0};
+    Check(Near(Value(Channel::Separation, before, converging, Side::Blue, 0), 0.0), "beyond the horizon: no risk");
+    team.units[1].flight.position = team.units[0].flight.position + Vec3{0.0, 400.0, 0.0};
+    LoseUnit(team, 1, LossCause::Boundary);
+    Check(Near(Value(Channel::Separation, before, converging, Side::Blue, 0), 0.0), "a lost teammate is no risk");
+}
+
+void MissionOutcomeAndTimeout()
+{
+    GameState const before = PatrolInPlace();
+    GameState success = before;
+    success.outcome = Outcome::MissionSuccess;
+    GameState defeat = before;
+    defeat.outcome = Outcome::Defeat;
+    GameState timeLimit = before;
+    timeLimit.outcome = Outcome::TimeLimit;
+    for (std::size_t slot = 0; slot < 3; ++slot)
+    {
+        Check(Near(Value(Channel::MissionOutcome, before, success, Side::Blue, slot), 1.0), "success: +1 for the team");
+        Check(Near(Value(Channel::MissionOutcome, before, defeat, Side::Blue, slot), -1.0), "defeat: -1 for the team");
+        Check(Near(Value(Channel::MissionOutcome, before, timeLimit, Side::Blue, slot), 0.0), "a draw: 0");
+        Check(Near(Value(Channel::Timeout, before, timeLimit, Side::Blue, slot), -1.0),
+            "time limit without the mission accomplished: -1");
+        Check(Near(Value(Channel::Timeout, before, success, Side::Blue, slot), 0.0), "no timeout on a success");
+    }
+    GameState flight = before;
+    flight.mission = Mission::Fly;
+    flight.outcome = Outcome::TimeLimit;
+    Check(Near(Value(Channel::Timeout, before, flight, Side::Blue, 0), 0.0),
+        "a stage without mission is not penalized at the time limit");
+}
+
+/** @brief Discounted sum of a channel along a sequence of states. */
+double DiscountedSum(Channel channel, std::vector<GameState> const& states, std::size_t slot)
+{
+    double sum = 0.0;
+    double discount = 1.0;
+    for (std::size_t index = 0; index + 1 < states.size(); ++index)
+    {
+        sum += discount * Value(channel, states[index], states[index + 1], Side::Blue, slot);
+        discount *= Rewards.gamma;
+    }
+    return sum;
+}
+
+/** @brief Potentials telescope: their discounted sum depends on the ends only and is bounded by 1. */
+void PotentialsTelescope()
+{
+    std::vector<GameState> states;
+    GameState state = PatrolInPlace();
+    for (int step = 0; step < 400; ++step)
+    {
+        Team& team = state.TeamOf(Side::Blue);
+        // An erratic flight: positions, speeds and heights wander in and out of every band.
+        for (std::size_t slot = 0; slot < team.count; ++slot)
+        {
+            double const phase = 0.07 * step + 1.7 * static_cast<double>(slot);
+            team.units[slot].flight.position = team.units[slot].flight.position
+                + Vec3{90.0 * std::sin(phase), 70.0 * std::cos(1.3 * phase), 40.0 * std::sin(0.5 * phase)};
+            team.units[slot].flight.airspeed = 100.0 + 60.0 * std::sin(0.9 * phase);
+        }
+        if (step == 150)
+        {
+            team.patrols[0].mode = PatrolMode::Engaged;
+        }
+        if (step == 260)
+        {
+            team.patrols[0].mode = PatrolMode::Patrol;
+        }
+        states.push_back(state);
+    }
+    for (Channel const channel : {Channel::SpeedAltitudeBand, Channel::PatrolTracking, Channel::FormationKeeping})
+    {
+        for (std::size_t slot = 0; slot < 3; ++slot)
+        {
+            double const sum = DiscountedSum(channel, states, slot);
+            double const ends = std::pow(Rewards.gamma, static_cast<double>(states.size() - 1))
+                * Potential(channel, states.back(), slot) - Potential(channel, states.front(), slot);
+            Check(Near(sum, ends, 1e-9), "the discounted sum of a potential channel depends on its ends only");
+            Check(std::abs(sum) <= 1.0 + 1e-9, "so it stays within the channel's weight");
+        }
+    }
+}
+
+/**
+ * @brief With the lap within the learner's horizon, finishing it pays more than orbiting on
+ *        the racetrack or flying the same path just above the floor.
+ * @details The comparison uses the discounted return, the quantity PPO maximizes. A lap lasts
+ * about two minutes and the discount's horizon is about twenty seconds, so the three flights
+ * start with seven gates of eight already crossed.
+ */
+void ExpectedBehaviourPaysMore()
+{
+    std::array<double, ChannelCount> const weights = task::TaskLayout::Reward::DefaultWeights;
+    auto const discountedReturn = [&weights](std::vector<GameState> const& states) {
+        double sum = 0.0;
+        double discount = 1.0;
+        for (std::size_t index = 0; index + 1 < states.size(); ++index)
+        {
+            RewardContext const context{states[index], states[index + 1], Side::Blue, 0, *Settings, Rewards};
+            sum += discount * WeightedReward(AllChannels(context), weights, Rewards);
+            discount *= Rewards.gamma;
+        }
+        return sum;
+    };
+    constexpr double Spacing = 10.0;
+    constexpr int Steps = 300;
+    // The leader has flown the racetrack up to 300 m before the gate that closes its lap.
+    GameState start = StateWithTeam(*Settings, Side::Blue, 1);
+    Team& team = start.TeamOf(Side::Blue);
+    Racetrack const track = team.patrols[0].track;
+    double const gateSpacing = LapLength(track) / Settings->arena.patrol.lap.gates;
+    double const startArc = gateSpacing + LapLength(track) - 300.0;
+    for (double arc = 0.0; arc <= startArc; arc += Spacing)
+    {
+        team.units[0].flight.position = PointOnTrack(track, arc);
+        TrackLaps(team, Settings->arena.patrol);
+    }
+    Check(team.patrols[0].laps == 0 && team.patrols[0].lap.gatesCrossed == 7, "seven gates of eight are crossed");
+    std::vector<GameState> lapping{start};
+    std::vector<GameState> orbiting{start};
+    std::vector<GameState> skimming{start};
+    Vec3 const from = team.units[0].flight.position;
+    for (int step = 1; step <= Steps; ++step)
+    {
+        if (lapping.back().outcome == Outcome::Running)
+        {
+            GameState next = lapping.back();
+            Team& lappingTeam = next.TeamOf(Side::Blue);
+            lappingTeam.units[0].events = UnitStepEvents{};
+            lappingTeam.units[0].flight.position = PointOnTrack(track, startArc + Spacing * step);
+            TrackLaps(lappingTeam, Settings->arena.patrol);
+            DecideOutcome(next, Settings->arena.patrol);
+            lapping.push_back(next);
+        }
+        // A tight orbit that touches the racetrack where the three flights start.
+        GameState orbit = orbiting.back();
+        orbit.TeamOf(Side::Blue).units[0].flight.position =
+            from + Vec3{-300.0 * (1.0 - std::cos(0.03 * step)), 300.0 * std::sin(0.03 * step), 0.0};
+        TrackLaps(orbit.TeamOf(Side::Blue), Settings->arena.patrol);
+        orbiting.push_back(orbit);
+        // The lap's path, flown 20 m above the floor: outside the racetrack's corridor.
+        GameState skim = skimming.back();
+        Vec3 low = PointOnTrack(track, startArc + Spacing * step);
+        low.z = start.arena.floor + 20.0;
+        skim.TeamOf(Side::Blue).units[0].flight.position = low;
+        TrackLaps(skim.TeamOf(Side::Blue), Settings->arena.patrol);
+        skimming.push_back(skim);
+    }
+    Check(lapping.back().outcome == Outcome::MissionSuccess, "finishing the lap accomplishes the mission");
+    Check(orbiting.back().TeamOf(Side::Blue).patrols[0].laps == 0, "the orbit validates no lap");
+    Check(skimming.back().TeamOf(Side::Blue).patrols[0].laps == 0, "a lap under the corridor is not validated");
+    double const lap = discountedReturn(lapping);
+    Check(lap > discountedReturn(orbiting) + 5.0, "finishing the lap pays more than orbiting on the racetrack");
+    Check(lap > discountedReturn(skimming) + 5.0, "and more than the same path flown just above the floor");
+}
+
+/** @brief The same events, seen from the half-turned game by the red camp, have the same value. */
+void BothCampsAreValuedAlike()
+{
+    GameState blueBefore = PatrolInPlace();
+    GameState blueAfter = blueBefore;
+    Team& blues = blueAfter.TeamOf(Side::Blue);
+    blues.units[0].flight.position = blues.units[0].flight.position + Vec3{15.0, 9.0, -3.0};
+    blues.units[1].flight.position = blues.units[1].flight.position + Vec3{-40.0, 30.0, 60.0};
+    blues.units[1].flight.airspeed = 55.0;
+    blues.units[0].action = {0.3, -0.2, 0.0, 0.1};
+    blues.units[0].events.lapCompleted = true;
+    LoseUnit(blues, 2, LossCause::Collision);
+    auto const mirror = [](GameState const& state) {
+        GameState mirrored = state;
+        mirrored.teams[TeamIndex(Side::Red)] = state.TeamOf(Side::Blue);
+        mirrored.teams[TeamIndex(Side::Blue)] = Team{};
+        Team& reds = mirrored.TeamOf(Side::Red);
+        for (std::size_t slot = 0; slot < reds.count; ++slot)
+        {
+            reds.units[slot].flight.position = ppo::shared::math3d::HalfTurn(reds.units[slot].flight.position);
+            reds.units[slot].flight.velocity = ppo::shared::math3d::HalfTurn(reds.units[slot].flight.velocity);
+            reds.units[slot].flight.attitude.heading =
+                ppo::shared::math3d::HalfTurnHeading(reds.units[slot].flight.attitude.heading);
+        }
+        for (std::size_t patrol = 0; patrol < MaximumPatrols; ++patrol)
+        {
+            reds.patrols[patrol].track = MakeRacetrack(Settings->arena.patrol, mirrored.arena, Side::Red, patrol);
+        }
+        return mirrored;
+    };
+    GameState const redBefore = mirror(blueBefore);
+    GameState const redAfter = mirror(blueAfter);
+    for (std::size_t slot = 0; slot < 3; ++slot)
+    {
+        for (std::size_t channel = 0; channel < ChannelCount; ++channel)
+        {
+            Check(Near(Value(static_cast<Channel>(channel), blueBefore, blueAfter, Side::Blue, slot),
+                      Value(static_cast<Channel>(channel), redBefore, redAfter, Side::Red, slot), 1e-9),
+                std::string("channel ") + task::TaskLayout::Reward::Names[channel] + " values both camps alike");
+        }
+    }
+}
+
+/** @brief The step's total is clamped; the discount is the learner's. */
+void ClampAndDiscount()
+{
+    ChannelValues raw{};
+    raw[static_cast<std::size_t>(Channel::OwnLoss)] = -1.0;
+    raw[static_cast<std::size_t>(Channel::MissionOutcome)] = -1.0;
+    std::array<double, ChannelCount> weights = task::TaskLayout::Reward::DefaultWeights;
+    Check(Near(WeightedReward(raw, weights, Rewards), -20.0), "the reward is the weighted sum of the channels");
+    weights[static_cast<std::size_t>(Channel::OwnLoss)] = 1e6;
+    Check(Near(WeightedReward(raw, weights, Rewards), -Rewards.stepClamp), "a step's total is clamped");
+    std::ifstream training(RepositoryProject() / "training.json");
+    nlohmann::json const plan = nlohmann::json::parse(training);
+    Check(Near(plan.at("ppo").at("gamma").get<double>(), Rewards.gamma, 1e-12),
+        "rewards.json and training.json share the same discount");
+    // A whole episode of every running cost at its worst stays within weight x duration.
+    constexpr double LongestEpisodeSeconds = 600.0;
+    for (Channel const channel : {Channel::FlightEnvelope, Channel::ControlEffort, Channel::Separation})
+    {
+        double const weight = task::TaskLayout::Reward::DefaultWeights[static_cast<std::size_t>(channel)];
+        double const worst = weight * Step * (LongestEpisodeSeconds / Step);
+        Check(worst <= weight * LongestEpisodeSeconds + 1e-9 && worst < 100.0,
+            "a running cost at its worst stays within weight x longest episode");
+    }
+}
+
+} // namespace
+
+int main()
+{
+    return ppo::shared::testing::Run("CloudbreakRewardsTests", [] {
+        OwnLossAndOutOfArena();
+        FlightEnvelope();
+        SpeedAltitudeBand();
+        ControlEffort();
+        PatrolTrackingAndLap();
+        FormationKeeping();
+        Separation();
+        MissionOutcomeAndTimeout();
+        PotentialsTelescope();
+        ExpectedBehaviourPaysMore();
+        BothCampsAreValuedAlike();
+        ClampAndDiscount();
+    });
+}

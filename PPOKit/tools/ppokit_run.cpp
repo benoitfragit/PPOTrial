@@ -390,12 +390,16 @@ Options ParseOptions(int argc, char** argv)
         throw UsageError("--threads applies only to train");
     if (!std::isfinite(options.stepSeconds) || options.stepSeconds <= 0.0 || options.stepSeconds > 86400.0)
         throw UsageError("--step-seconds must be finite and in (0, 86400]");
-    bool const curriculumOption = !options.curriculum.empty() || options.untilCurriculum || options.noCurriculum
-        || !options.curriculumStage.empty() || options.oneCurriculumStage || !options.curriculumLastStage.empty()
+    // play and eval may name the stage they play (--curriculum-stage); the other curriculum
+    // options drive a training.
+    bool const trainingCurriculumOption = !options.curriculum.empty() || options.untilCurriculum
+        || options.noCurriculum || options.oneCurriculumStage || !options.curriculumLastStage.empty()
         || options.curriculumThreshold || options.curriculumHostileZones
         || !options.curriculumObjectiveLayout.empty();
-    if (curriculumOption && options.command != "train")
-        throw UsageError("curriculum options apply only to train");
+    if (trainingCurriculumOption && options.command != "train")
+        throw UsageError("curriculum options apply only to train, except --curriculum-stage NAME for play and eval");
+    if (!options.curriculumStage.empty() && options.command == "transfer")
+        throw UsageError("--curriculum-stage applies to train, play and eval");
     if (options.noCurriculum && (!options.curriculum.empty() || options.untilCurriculum
         || !options.curriculumStage.empty() || options.oneCurriculumStage || !options.curriculumLastStage.empty()))
         throw UsageError("--no-curriculum cannot be combined with curriculum selection");
@@ -412,8 +416,9 @@ void PrintUsage(std::ostream& stream)
               "                 [--no-curriculum | --curriculum FILE]\n"
               "                 [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage]\n"
               "ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--environment-state FILE]\n"
+              "                 [--curriculum-stage NAME]\n"
               "ppokit-run play  --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE]\n"
-              "                 [--realtime [--step-seconds S]]\n"
+              "                 [--realtime [--step-seconds S]] [--curriculum-stage NAME]\n"
               "ppokit-run transfer --project DIR --from FILE\n"
               "train, eval, play: [--control PORT/SESSION] from the Studio\n";
 }
@@ -1435,6 +1440,31 @@ struct CurriculumEvaluationContext final
     std::string name;
     std::string payload;
 };
+
+/**
+ * @brief The stage play or eval was asked to play (--curriculum-stage NAME), read from the
+ *        project's curriculum whether it is switched on or not; nothing without the option.
+ * @details The policy keeps its saved context (the environment's training state); the stage
+ * is applied on top of it, as a training applies it between two episodes.
+ * @throws UsageError when the project declares no curriculum or has no such stage.
+ */
+std::optional<CurriculumEvaluationContext> RequestedStage(RunSetup const& setup, Options const& options)
+{
+    if (options.curriculumStage.empty()) return std::nullopt;
+    if (setup.project.externalCurriculum.empty())
+        throw UsageError("--curriculum-stage needs a curriculum declared by project.json (\"externalCurriculum\")");
+    runtime::OrchestrationPlan const plan =
+        runtime::LoadOrchestrationPlan(setup.project.root / setup.project.externalCurriculum);
+    for (runtime::OrchestrationStage const& stage : plan.stages)
+    {
+        if (stage.name == options.curriculumStage)
+        {
+            std::cout << "Curriculum stage '" << stage.name << "' selected.\n";
+            return CurriculumEvaluationContext{stage.name, stage.payload};
+        }
+    }
+    throw UsageError("unknown --curriculum-stage '" + options.curriculumStage + "'");
+}
 
 /**
  * @brief One campaign of `suite`: for each seed, an environment created with it; each episode
@@ -2800,6 +2830,10 @@ int Play(RunSetup const& setup, Options const& options, ipc::Worker* control)
     {
         environment.RestoreTrainingState(DecodeTrainingState(*selected.state).environment);
     }
+    if (auto const stage = RequestedStage(setup, options))
+    {
+        environment.ApplyCurriculumStage(stage->name, stage->payload);
+    }
     (void)EffectiveWeights(environment, setup.task.rewards.size(), selected.weights);
     runtime::ObserverSet observers(
         setup.task, setup.graphs.observers, setup.environment->Info().agentCapacity, setup.settings.seed);
@@ -2853,6 +2887,7 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
     }
     runtime::ObserverSet observers(
         setup.task, setup.graphs.observers, setup.environment->Info().agentCapacity, setup.settings.seed);
+    std::optional<CurriculumEvaluationContext> const stage = RequestedStage(setup, options);
     bool passed = true;
     for (eval::EvaluationSuite const& suite : setup.suites)
     {
@@ -2864,7 +2899,8 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
         auto const& policyFile = selected.file;
         std::unique_ptr<Actor> const actor = OpenActor(setup, policyFile, selected.digest);
         nlohmann::json context = nlohmann::json::object();
-        auto report = RunCampaign(setup, suite, *actor, observers, selected.state, selected.weights, control, &context);
+        auto report = RunCampaign(setup, suite, *actor, observers, selected.state, selected.weights, control, &context,
+            stage ? &*stage : nullptr);
         report.policySha256 = selected.digest;
         PrintCampaign(report, selected.update, false);
         fs::path const file = eval::EvaluationReportPath(setup.project.Checkpoints(), suite.name);

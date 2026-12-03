@@ -1,11 +1,30 @@
 {
   "schema": "ppokit.curriculum/1",
   "id": "cloudbreak",
+  "block_updates": 10,
   "stages": [
     {
       "name": "1v0-fly",
       "payload": { "blue": 1, "mission": "fly", "arena_km": 15, "max_seconds": 60 },
-      "promotion": { "source": "episode", "metric": "flight_held", "window": 40, "threshold": 0.8 },
+      "promotion": { "source": "episode", "metric": "flight_held", "window": 40, "threshold": 0.8 }
+    },
+    {
+      "name": "1v0-patrol",
+      "payload": { "blue": 1, "mission": "patrol", "arena_km": 15, "max_seconds": 300 },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.75 },
+      "rehearsal_weights": { "1v0-fly": 1, "1v0-patrol": 4 }
+    },
+    {
+      "name": "2v0",
+      "payload": { "blue": 2, "mission": "patrol", "arena_km": 15, "max_seconds": 300 },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.75 },
+      "rehearsal_weights": { "1v0-fly": 1, "1v0-patrol": 2, "2v0": 6 }
+    },
+    {
+      "name": "3v0",
+      "payload": { "blue": 3, "mission": "patrol", "arena_km": 15, "max_seconds": 300 },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.75 },
+      "rehearsal_weights": { "1v0-fly": 1, "1v0-patrol": 1, "2v0": 2, "3v0": 6 },
       "auto_advance": false
     }
   ]
