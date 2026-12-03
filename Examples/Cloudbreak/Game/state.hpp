@@ -185,6 +185,8 @@ struct GameState final
     double seconds = 0.0;
     double limitSeconds = 0.0;
     Outcome outcome = Outcome::Running;
+    /** @brief The Reds of this episode are flown by a frozen policy of the learned team (self-play). */
+    bool frozenOpponent = false;
     std::array<Team, 2> teams{};
     std::array<Tracer, MaximumBullets> tracers{};
     /** @brief Ground objectives, by camp. */

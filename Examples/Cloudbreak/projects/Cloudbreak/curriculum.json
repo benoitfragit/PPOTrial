@@ -138,7 +138,25 @@
       "name": "9v9",
       "payload": { "blue": 9, "red": 9, "mission": "combat", "opponent": "scripted", "red_types": {"escort": 1, "fighter": 2, "pc7_fighter": 2, "striker": 2, "wolf": 2}, "objective": true, "hostile_zones": 4, "arena_km": 25, "max_seconds": 600 },
       "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.75 },
-      "rehearsal_weights": { "8v7": 1, "8v8": 1, "9v8": 2, "9v9": 6 },
+      "rehearsal_weights": { "8v7": 1, "8v8": 1, "9v8": 2, "9v9": 6 }
+    },
+    {
+      "name": "sp-3v3",
+      "payload": { "blue": 3, "red": 3, "mission": "combat", "opponent": "frozen", "red_types": {"escort": 1, "fighter": 1, "striker": 1}, "objective": true, "hostile_zones": 2, "arena_km": 15, "max_seconds": 300 },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "selfplay_stage_generation.mean", "threshold": 3 },
+      "rehearsal_weights": { "9v8": 1, "9v9": 2, "sp-3v3": 6 }
+    },
+    {
+      "name": "sp-6v6",
+      "payload": { "blue": 6, "red": 6, "mission": "combat", "opponent": "frozen", "red_types": {"escort": 1, "fighter": 2, "pc7_fighter": 2, "striker": 2, "wolf": 2}, "objective": true, "hostile_zones": 2, "arena_km": 20, "max_seconds": 450 },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "selfplay_stage_generation.mean", "threshold": 3 },
+      "rehearsal_weights": { "9v9": 2, "sp-3v3": 1, "sp-6v6": 6 }
+    },
+    {
+      "name": "sp-9v9",
+      "payload": { "blue": 9, "red": 9, "mission": "combat", "opponent": "frozen", "red_types": {"escort": 1, "fighter": 2, "pc7_fighter": 2, "striker": 2, "wolf": 2}, "objective": true, "hostile_zones": 4, "arena_km": 25, "max_seconds": 600 },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "selfplay_stage_generation.mean", "threshold": 3 },
+      "rehearsal_weights": { "9v9": 2, "sp-6v6": 1, "sp-9v9": 6 },
       "auto_advance": false
     }
   ]

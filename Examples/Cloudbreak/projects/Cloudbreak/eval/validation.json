@@ -5,10 +5,12 @@
   "episodes": 1,
   "policy": "deterministic",
   "gates": {
-    "success.rate": ">= 0.75"
+    "scripted_success.mean": ">= 0.75",
+    "duel.mean": ">= 0.56"
   },
   "during_training": { "every_updates": 10 },
   "best": [
+    { "metric": "selfplay_generation.mean", "prefer": "higher" },
     { "metric": "success.rate", "prefer": "higher" },
     { "metric": "blue_survival.mean", "prefer": "higher" }
   ]

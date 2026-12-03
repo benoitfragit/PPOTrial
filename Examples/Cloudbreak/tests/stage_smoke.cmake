@@ -1,7 +1,10 @@
 # Smoke of one curriculum stage of Cloudbreak under ppokit-run, on a copy of the project with
-# a small rollout and a single evaluation episode: a fresh training of a few updates at that
+# a small rollout and EPISODES evaluation episodes: a fresh training of a few updates at that
 # stage, without a non-finite value, then a resumed one. CTest runs it for every stage of curriculum.json.
-# Arguments: RUN (ppokit-run), PROJECT (projects/Cloudbreak), WORK (scratch folder), STAGE.
+# A self-play stage starts without a policy file, against its scripted Reds; the resumed run
+# finds the LATEST and trains against it, frozen.
+# Arguments: RUN (ppokit-run), PROJECT (projects/Cloudbreak), WORK (scratch folder), STAGE,
+# EPISODES (evaluation episodes).
 cmake_minimum_required(VERSION 3.19)
 
 file(REMOVE_RECURSE "${WORK}")
@@ -11,10 +14,10 @@ string(JSON training SET "${training}" ppo rollout_steps 256)
 string(JSON training SET "${training}" ppo environments 2)
 string(JSON training SET "${training}" ppo minibatch 128)
 file(WRITE "${WORK}/training.json" "${training}")
-# One evaluation episode instead of the suite's ten: the campaign at the end of a training
+# A few evaluation episodes instead of the suite's ten: the campaign at the end of a training
 # plays whole episodes, which at nine against nine are long.
 file(READ "${WORK}/eval/validation.json" suite)
-string(JSON suite SET "${suite}" seeds count 1)
+string(JSON suite SET "${suite}" seeds count ${EPISODES})
 file(WRITE "${WORK}/eval/validation.json" "${suite}")
 
 # Runs ppokit-run train and fails with its output on an error or a non-finite value.

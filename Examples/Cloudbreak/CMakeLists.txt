@@ -76,15 +76,24 @@ add_library(CloudbreakPilots STATIC
 target_include_directories(CloudbreakPilots PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Pilots/ScriptedPilot")
 target_link_libraries(CloudbreakPilots PUBLIC CloudbreakGame)
 
+# Self-play: a frozen policy of the learned team flies the other camp, through the inference
+# API of PPOKit and the project's own network library.
+add_library(CloudbreakFrozenPilot STATIC
+    Pilots/FrozenPolicyPilot/frozen_policy_pilot.hpp Pilots/FrozenPolicyPilot/frozen_policy_pilot.cpp)
+target_include_directories(CloudbreakFrozenPilot PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Pilots/FrozenPolicyPilot")
+target_link_libraries(CloudbreakFrozenPilot PUBLIC CloudbreakObservation
+    PRIVATE PPOKit::Network PPOKit::Schema PPOKit::Artifacts)
+
 # The environment DLL: the only assembler of the game, the observation, the rewards and the
 # PPOKit adaptation. ppokit-run owns PPO, evaluation and inference.
 add_library(cloudbreak_environment SHARED Environment/environment.cpp
     Environment/world_writer.hpp Environment/world_writer.cpp World/world_ports.hpp)
 target_include_directories(cloudbreak_environment PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/World")
 target_link_libraries(cloudbreak_environment PRIVATE CloudbreakObservation CloudbreakRewards CloudbreakPilots
-    PPOKit::Core)
+    CloudbreakFrozenPilot PPOKit::Core)
 target_compile_definitions(cloudbreak_environment PRIVATE
-    CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}")
+    CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}"
+    CLOUDBREAK_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
 set_target_properties(cloudbreak_environment PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
     PREFIX "")
 ppokit_bind_task_contract(TARGET cloudbreak_environment TASK projects/Cloudbreak/task.json HEADER cloudbreak_layout.hpp)
@@ -101,8 +110,10 @@ ppokit_register_program(cloudbreak_visualiser)
 
 # Steps per second of the environment's work, with one environment per thread.
 add_executable(cloudbreak_benchmark Tools/cloudbreak_benchmark.cpp)
-target_link_libraries(cloudbreak_benchmark PRIVATE CloudbreakObservation CloudbreakRewards CloudbreakPilots)
-target_compile_definitions(cloudbreak_benchmark PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}")
+target_link_libraries(cloudbreak_benchmark PRIVATE CloudbreakObservation CloudbreakRewards CloudbreakPilots
+    CloudbreakFrozenPilot)
+target_compile_definitions(cloudbreak_benchmark PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}"
+    CLOUDBREAK_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
 find_package(Threads REQUIRED)
 target_link_libraries(cloudbreak_benchmark PRIVATE Threads::Threads)
 
@@ -143,6 +154,17 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
         CLOUDBREAK_NETWORK_LIBRARY="$<TARGET_FILE:ppokit_graph_network>"
         CLOUDBREAK_VISUALISER_LIBRARY="$<TARGET_FILE:cloudbreak_visualiser>")
     set_tests_properties(CloudbreakVisualiserTests PROPERTIES TIMEOUT 600)
+    # Self-play end to end: ppokit-run trains at a self-play stage, and the policy it saved
+    # flies the Reds as the frozen opponent.
+    cloudbreak_add_test(CloudbreakSelfplayTests selfplay_tests.cpp CloudbreakFrozenPilot PPOKit::Artifacts
+        nlohmann_json::nlohmann_json)
+    add_dependencies(CloudbreakSelfplayTests ppokit-run cloudbreak_environment ppokit_graph_network)
+    target_compile_definitions(CloudbreakSelfplayTests PRIVATE
+        CLOUDBREAK_PPOKIT_RUN="$<TARGET_FILE:ppokit-run>"
+        CLOUDBREAK_ENVIRONMENT_LIBRARY="$<TARGET_FILE:cloudbreak_environment>"
+        CLOUDBREAK_NETWORK_LIBRARY="$<TARGET_FILE:ppokit_graph_network>"
+        CLOUDBREAK_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
+    set_tests_properties(CloudbreakSelfplayTests PROPERTIES TIMEOUT 600)
     # ppokit-run trains, resumes, evaluates and plays the project; one or two collection
     # threads give the same checkpoints.
     add_test(NAME Cloudbreak_train_smoke
@@ -156,9 +178,18 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     math(EXPR cloudbreak_last_stage "${cloudbreak_stage_count} - 1")
     foreach(index RANGE ${cloudbreak_last_stage})
         string(JSON cloudbreak_stage GET "${cloudbreak_curriculum}" stages ${index} name)
+        # A self-play stage evaluates two episodes: one against the frozen opponent, one
+        # against its scripted Reds, so that both gates of the suite have a match.
+        string(JSON cloudbreak_opponent ERROR_VARIABLE cloudbreak_no_opponent
+            GET "${cloudbreak_curriculum}" stages ${index} payload opponent)
+        set(cloudbreak_episodes 1)
+        if (cloudbreak_opponent STREQUAL "frozen")
+            set(cloudbreak_episodes 2)
+        endif()
         add_test(NAME Cloudbreak_stage_smoke_${cloudbreak_stage}
             COMMAND ${CMAKE_COMMAND} -DRUN=$<TARGET_FILE:ppokit-run> -DPROJECT=${CLOUDBREAK_PROJECT}
                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/stage_smoke/${cloudbreak_stage} -DSTAGE=${cloudbreak_stage}
+                -DEPISODES=${cloudbreak_episodes}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/stage_smoke.cmake)
         set_tests_properties(Cloudbreak_stage_smoke_${cloudbreak_stage} PROPERTIES TIMEOUT 600)
     endforeach()

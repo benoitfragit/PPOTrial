@@ -45,9 +45,16 @@ void ReadReds(ConfigNode& root, StageSettings& stage)
     if (root.Has("opponent"))
     {
         std::string const opponent = root.Text("opponent");
-        if (opponent != "scripted")
+        if (opponent != "scripted" && opponent != "frozen")
         {
-            root.Fail("opponent", "'" + opponent + "' is not scripted");
+            root.Fail("opponent", "'" + opponent + "' is not one of scripted, frozen");
+        }
+        stage.frozenOpponent = opponent == "frozen";
+        // A frozen policy flies as many aircraft as the learned team can have, and fights.
+        if (stage.frozenOpponent && (stage.red == 0 || stage.red > MaximumBlues || stage.mission != Mission::Combat))
+        {
+            root.Fail("opponent", "a frozen opponent needs a combat stage with 1 to "
+                + std::to_string(MaximumBlues) + " Reds");
         }
     }
     if (stage.red == 0)
@@ -115,7 +122,7 @@ std::string StagePayload(StageSettings const& stage)
     if (stage.red > 0)
     {
         payload["red"] = stage.red;
-        payload["opponent"] = "scripted";
+        payload["opponent"] = stage.frozenOpponent ? "frozen" : "scripted";
         nlohmann::json types = nlohmann::json::object();
         for (RedTypeShare const& share : stage.redTypes)
         {

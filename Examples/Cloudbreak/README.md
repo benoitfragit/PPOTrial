@@ -21,7 +21,7 @@ Le cahier des charges est le prompt `claude/cloudbreak-prompt.md` du projet (ver
 | M5 | Workflow CI `cloudbreak-training.yml` (smoke et entraînement reprenable en trois jobs), script `tools/cloudbreak/train_segment.sh` commun à la CI et au local | fait | Script lancé en local (Release Linux) : mode `smoke` (stage `3v0`, 3 updates puis reprise), deux segments enchaînés d'une minute avec reprise par les checkpoints du précédent (promotion `1v0-fly` → `1v0-patrol`, verdict des gates), `confirm_only`, refus des demandes incohérentes. Job `smoke` sur GitHub : **vert** (label `cloudbreak-smoke`, run 47147835288 : build et tests Linux, smoke du stage `3v0`, artefact publié) |
 | M6 | Ballistics (balle, `TracerGun`, `RangeTable`), Combat (segment contre sphères), règles du tir dans le jeu, `ScriptedPilot` (tactiques et lois de pilotage), types de Rouges `drone`, `sentinel`, `fighter`, rewards de combat, observation des ennemis et du canon, stages B (`1v1`, `2v1`, `2v2`) | fait | Debug et Release Linux, CTest entier (123 tests) : balistique (avantage de l'altitude et de la vitesse, traînée, armement, létalité), cadence imposée, touches, tir ami, avion abattu, portée du canon, lois de pilotage sur le vrai modèle de vol (tenue, virage, montée, domaine de vol), tactiques (qui tire et quand, poursuite, riposte, retour dans l'arène), épisodes entiers, un test par canal de combat, cohérence des poids, symétrie des camps (observation et rewards), erreurs de configuration des armes et des types ; smoke de chaque stage ; TSan (`2v2`, 2 environnements, 2 threads) sans alerte après correction (décision 49) |
 | M7 | Objectif au sol détruit au tir, zones hostiles (`ZoneHazard`), tactique `striker`, coordinations `pincer` et `cover`, PC-7 et arme légère, types `striker`, `escort`, `wolf`, `pc7_fighter`, stages C à E (de `2v2-objective` à `9v9`, arène et durée selon la taille), rewards d'objectif et de zone, observation des objectifs, lidar des zones, métriques ; **trim par altitude** et propulsion stabilisée au départ ; 26 portes par tour | fait | Debug et Release Linux, CTest entier : règles de l'objectif et des zones, validation des placements, un test par canal, symétrie des camps, frappes d'objectif et coordinations sur le vrai modèle de vol (domaine de vol tenu), trim tenu à toute altitude pour le T-6 et le PC-7, smoke de chacun des 23 stages dont `9v9` ; pas par seconde mesurés (voir Mesures) |
-| M8 | Self-play : `FrozenPolicyPilot`, objectif par camp, stages F | à faire | |
+| M8 | Self-play : `FrozenPolicyPilot` (BEST figé, sinon LATEST figé), objectif par camp et zones symétriques, suite de promotion à deux gates, métriques `duel`, `scripted_success`, `selfplay_generation`, `selfplay_stage_generation`, stages F (`sp-3v3`, `sp-6v6`, `sp-9v9`) | fait | Debug et Release Linux, CTest entier (143 tests) : payload `frozen`, disposition symétrique contre le figé, choix et gel de l'adversaire sur fichiers, puis de bout en bout avec une politique entraînée par `ppokit-run` (empreinte dans l'état des deux environnements, décisions déterministes et symétriques entre les camps, changement d'adversaire quand un BEST apparaît, refus d'un BEST modifié, d'une politique d'un autre contrat et d'un fichier quelconque, rapport d'évaluation). Smoke des 26 stages, `sp-9v9` compris. TSan : `sp-3v3` (2 environnements, 2 threads, adversaire figé), `3v3-zones`, le smoke d'entraînement et le test de self-play, sans alerte. `ppokit-run play --curriculum-stage sp-9v9` joue un épisode |
 
 Non vérifié à ce stade : ouverture dans `ppokit-studio` et rendu dans `ppokit-viewer` (ces
 deux programmes ne se construisent que sous Windows dans ce dépôt ; la CI les compile, mais
@@ -96,8 +96,22 @@ l'option la plus simple et réversible).
 | 60 | M7 | Métrique `red_type` : le type des Rouges quand ils ont tous le même, vide pour un mélange. Les types sont tirés par Rouge selon les poids du stage | Un épisode mélangé n'a pas un type ; les résultats par type s'obtiennent en évaluant un stage à un seul type (`--curriculum-stage`) |
 | 61 | M7 | Répétition des stages : le stage courant (poids 6), le précédent (2), les deux d'avant (1) | Avec 23 stages, répéter tous les précédents ne laissait qu'un quart des épisodes au stage courant |
 | 62 | M7 | Le smoke d'un stage n'évalue qu'un épisode au lieu de dix | À 9 contre 9 un épisode dure 600 s : dix épisodes par évaluation rendaient les smokes trop longs, surtout en Debug |
+| 63 | M8 | Adversaire figé : le BEST du projet (`checkpoints/best/policy.ppokit`, SHA-256 comparé à celui de son manifeste), sinon le LATEST tel qu'il est quand le stage est appliqué. Il est d'abord copié dans `checkpoints/opponent/<SHA-256>.ppokit`, et c'est la copie qui est chargée ; seule la copie courante reste sur le disque (dossier ignoré par git) | L'entraînement réécrit le LATEST et promeut d'autres BEST : l'empreinte doit être celle des octets réellement chargés |
+| 64 | M8 | Sans aucun fichier de politique (stage F lancé avec `--fresh`), le stage joue ses Rouges scriptés jusqu'à la prochaine application du stage (au plus tard la reprise) | Écart au prompt (« la politique initiale s'il n'y a pas de LATEST ») : la politique initiale n'existe dans aucun fichier avant le premier update, et l'API d'inférence charge un fichier |
+| 65 | M8 | L'adversaire ne change que lorsque `ppokit-run` applique un stage : début ou reprise d'un run, changement de stage actif (la répétition alterne par blocs de 10 updates), promotion | C'est le seul moment où tous les environnements changent au même update et entre deux épisodes. Conséquence : un BEST promu devient l'adversaire d'entraînement au prochain changement de stage actif (60 updates au plus avec les poids 6/2/1) ; l'évaluation, elle, le prend tout de suite |
+| 66 | M8 | L'adversaire figé décide de façon déterministe, à l'entraînement comme en évaluation | Écart au prompt (« échantillonne en entraînement ») : l'API d'inférence d'équipe de PPOKit (`TeamPolicy`) ne sait que décider de façon déterministe ; échantillonner demanderait une extension de l'ABI réseau commune à tous les exemples. À relire |
+| 67 | M8 | À l'entraînement, un épisode d'un stage F est toujours contre le figé ; la part scriptée vient de la répétition (`9v9` au poids 2 dans chaque stage F) | « Une part des épisodes reste jouée contre des Rouges scriptés (répétition) » : le moteur natif s'en charge, sans tirage propre à l'environnement |
+| 68 | M8 | Évaluation d'un stage F : les places paires de la campagne contre le figé, les impaires contre les Rouges scriptés du stage (ses `red_types`, avec les règles des stages scriptés : objectif bleu seul, zones hostiles aux Bleus). `duel` (1, 0,5 ou 0) est vide pour un match scripté, `scripted_success` vide pour un match figé ; hors self-play, `duel` vaut 1 | Une seule suite porte les deux gates. L'alternance suit la place dans la campagne et non la graine : des graines consécutives et des places consécutives auraient toujours la même parité de somme |
+| 69 | M8 | Gates de la suite `validation` : `scripted_success.mean >= 0.75` (à la place de `success.rate >= 0.75` : la même valeur dans un stage scripté) et `duel.mean >= 0.56` | Les gates de PPOKit ne connaissent que `>=` et `<=`. « Score > 0,55 » s'écrit `>= 0.56`, ce qui revient au même tant que la suite joue au plus 50 matchs contre le figé (le score avance par pas de 1/(2N)). Un comparateur strict toucherait l'évaluation, l'éditeur et le Studio. Avec 10 graines : 5 matchs de chaque sorte, un échantillon court, à revoir avant le long entraînement. À relire |
+| 70 | M8 | `selfplay_generation` = génération de l'adversaire + 1 dans un stage F, 0 ailleurs. La génération d'un BEST est celle que son rapport de promotion a enregistrée (lue dans son manifeste) : 0 pour un BEST des stages scriptés, 0 pour un LATEST. Le classement `best` préfère d'abord `selfplay_generation.mean` | §16. Aucun compteur dans l'environnement : la génération se relit dans les fichiers, elle ne peut pas dériver entre l'entraînement et l'évaluation |
+| 71 | M8 | Nouvelle métrique `selfplay_stage_generation` : générations gagnées depuis la première application du stage (mémorisée par stage dans l'état de l'environnement). `sp-3v3`, `sp-6v6` et `sp-9v9` se franchissent quand elle atteint 3 | §16 : « après 3 BEST successifs promus dans le stage » |
+| 72 | M8 | Sans BEST (smoke, stage F lancé de zéro), l'évaluation oppose le LATEST à lui-même | C'est un smoke, pas une mesure. En marche normale, le BEST de `9v9` existe avant le bloc F |
+| 73 | M8 | Stages F : `sp-3v3` (réglages de `3v3-zones`), `sp-6v6` (`6v6`), `sp-9v9` (`9v9`), avec `"opponent": "frozen"`. Contre le figé : les Rouges volent l'avion et l'arme de l'équipe apprise, chaque camp a son objectif, chaque zone a son image par le demi-tour. `sp-9v9` est le dernier stage (`auto_advance: false`), `9v9` ne l'est plus | 26 stages. Le mode `smoke` de la CI prend le dernier stage : c'est maintenant `sp-9v9` |
+| 74 | M8 | Le smoke d'un stage F évalue deux épisodes au lieu d'un | Un match de chaque sorte : sinon une des deux gates n'a aucun match et s'affiche `nan` |
+| 75 | M8 | État sauvé par l'environnement (`cloudbreak.training_state/2`) : l'empreinte de l'adversaire (`sha256`, `best`, `generation`, ou `null`) et la génération de départ de chaque stage F. À chaque reprise l'adversaire est rechoisi d'après les fichiers | L'empreinte publiée dit contre qui l'environnement s'entraînait ; les fichiers disent contre qui il s'entraîne |
+| 76 | M8 | `red_type` est vide pour un match contre le figé | Ses Rouges volent l'avion de l'équipe apprise : ils n'ont pas de type |
 
-## Carte des modules (état M7)
+## Carte des modules (état M8)
 
 ```
 Examples/Shared/            briques 3D sans RL ni PPOKit
@@ -115,7 +129,9 @@ Examples/Cloudbreak/
                 (données simples), règles (fonctions de l'état, tir compris), Game (avions
                 JSBSim + règles dans l'ordre, les mêmes pour les deux camps), payload d'un stage
   Pilots/       ScriptedPilot : une tactique par type de Rouge, puis des lois de pilotage
-                simples qui donnent la commande du jeu
+                simples qui donnent la commande du jeu ;
+                FrozenPolicyPilot : le self-play, une politique figée de l'équipe apprise
+                (API d'inférence de PPOKit) qui observe et commande depuis le camp rouge
   Observation/  les groupes de task.json du point de vue d'un camp
   Rewards/      un canal = une fonction (état avant, état après, réglages)
   Environment/  la DLL pour ppokit-run : seul assembleur (reset, pas, fins, rewards par canal,
@@ -124,7 +140,8 @@ Examples/Cloudbreak/
                 et le Visualiseur
   Visualiser/   la DLL cloudbreak_visualiser : l'observateur cloudbreak_watch de network.json
                 et la vue 3D cloudbreak de ppokit-viewer (elle ne lit que les ports world)
-  Tools/        cloudbreak_benchmark : pas par seconde de l'environnement ;
+  Tools/        cloudbreak_benchmark : pas par seconde de l'environnement, Rouges scriptés
+                ou politique figée ;
                 cloudbreak_trim : la table de trims d'un avion, à enregistrer dans son fichier
   projects/Cloudbreak/   le projet PPOKit : task.json (contrat cloudbreak@1), network.json,
                          training.json, curriculum.json, eval/, config/, aircraft/,
@@ -136,7 +153,8 @@ tools/cloudbreak/train_segment.sh          un segment reprenable d'entraînement
 
 Dépendances dans un seul sens : Shared ← Game ← (Observation, Rewards, Pilots) ← Environment.
 Le Game ne connaît ni observation, ni reward, ni pilote ; l'observation, les rewards et les
-pilotes s'ignorent.
+pilotes scriptés s'ignorent. Le pilote figé lit l'observation de son camp, comme le fait
+l'équipe apprise, et il est le seul module du jeu à parler à l'inférence de PPOKit.
 
 Repère monde : plan tangent (nord, est, haut) en mètres, origine au centre de l'arène, au
 sol. Repère avion : (avant, droite, haut). Le camp rouge est l'image du camp bleu par un
@@ -159,7 +177,7 @@ build/release/PPOKit/ppokit-run eval  --project Examples/Cloudbreak/projects/Clo
 build/release/PPOKit/ppokit-run play  --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 3v0
 ```
 
-`train` suit `curriculum.json` (blocs A à E à ce jalon, 23 stages de `1v0-fly` à `9v9`) et
+`train` suit `curriculum.json` (blocs A à F, 26 stages de `1v0-fly` à `sp-9v9`) et
 écrit le LATEST dans `checkpoints/latest/` ; `--threads auto|N` règle la collecte. `play` et
 `eval` jouent le stage où en est l'entraînement, ou celui nommé par `--curriculum-stage`.
 Sous Windows, les mêmes commandes avec le build bureau (`build/release`), ou depuis
@@ -234,17 +252,47 @@ ctest --test-dir build/release -R "Cloudbreak_stage_smoke|Cloudbreak_train_smoke
 `ppokit-run train --project <copie> --fresh --curriculum-stage <stage> --one-curriculum-stage --updates 2`,
 suivi de `ppokit-run train --project <copie> --resume --updates 1`.
 
+### Self-play (bloc F)
+
+Dans un stage `sp-*`, les Rouges sont une politique figée de l'équipe apprise : le BEST du
+projet, vérifié contre son manifeste, sinon le LATEST figé au moment où le stage est
+appliqué. Le jeu est alors le même pour les deux camps, à un demi-tour près : même avion,
+même arme, un objectif par camp, des zones symétriques.
+
+- L'adversaire ne change qu'à l'application d'un stage, pour tous les environnements au même
+  update. Son empreinte (SHA-256) est dans l'état sauvé de chaque environnement.
+- La suite `validation` alterne un match contre le figé et un match contre les Rouges
+  scriptés du stage. Un nouveau BEST demande les deux gates : `duel.mean >= 0.56` (score =
+  (victoires + 0,5 × nuls) / matchs) et `scripted_success.mean >= 0.75`.
+- Le BEST promu porte `selfplay_generation` = génération de l'adversaire battu + 1, et
+  devient l'adversaire. Après trois générations gagnées dans le stage, le curriculum passe au
+  suivant.
+- Un fichier qui n'est pas une politique du contrat du projet est refusé avec la raison de
+  la bibliothèque réseau ; l'adversaire précédent reste en place.
+
+```
+ppokit-run play --project <projet> --curriculum-stage sp-9v9     # le LATEST contre lui-même tant qu'il n'y a pas de BEST
+cloudbreak_benchmark --project <projet> --blue 9 --red 9 --opponent frozen
+```
+
 ### Mesures (conteneur Linux à 2 cœurs, Release)
 
-`cloudbreak_benchmark --project <projet> --blue N [--red N] --threads T` : pas de décision par
-seconde du travail de l'environnement (snapshot, pilotes scriptés, pas de jeu à 120 Hz avec
-les balles en vol, observations, rewards). Avec des Rouges, les Bleus tirent en continu.
+`cloudbreak_benchmark --project <projet> --blue N [--red N [--opponent frozen]] --threads T` :
+pas de décision par seconde du travail de l'environnement (snapshot, pilotes des Rouges, pas
+de jeu à 120 Hz avec les balles en vol, observations, rewards). Avec des Rouges, les Bleus
+tirent en continu.
 
 | Équipe | 1 thread | 2 threads (total) | Par environnement, en temps réel |
 |---|---|---|---|
 | 1v0 | 11 000 à 14 000 pas/s | 28 200 pas/s | × 1 100 à × 1 400 |
 | 4v4 (Rouges `fighter`) | 2 020 pas/s | 3 710 pas/s | × 200 |
 | 9v9 (Rouges `fighter`) | 660 pas/s | 1 210 pas/s | × 65 |
+
+| 9v9 en self-play (`--opponent frozen`) | 460 pas/s | 930 pas/s | × 46 |
+
+Le 9v9 en self-play compte l'inférence de la politique figée des neuf Rouges (M8) ;
+`ppokit-run play --curriculum-stage sp-9v9`, qui ajoute l'inférence des Bleus, joue 1 613 pas
+en 4,4 s sur un cœur, soit 37 fois le temps réel.
 
 Mesures de M7 (les valeurs de M3, sans Rouges ni balles, étaient 14 500 pas/s à 1v0 et
 1 650 à 9v0). Un 9v9 tourne donc à 65 fois le temps réel sur un seul cœur : le jouer en
