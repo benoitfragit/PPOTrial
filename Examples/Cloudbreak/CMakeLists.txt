@@ -63,16 +63,28 @@ add_library(CloudbreakObservation STATIC Observation/observation.hpp Observation
 target_include_directories(CloudbreakObservation PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Observation")
 target_link_libraries(CloudbreakObservation PUBLIC CloudbreakGame CloudbreakTaskLayout)
 
-# The environment DLL: the only assembler of the game, the observation and the PPOKit
-# adaptation. ppokit-run owns PPO, evaluation and inference.
+# Rewards: one function per channel of task.json, of the states before and after a step.
+add_library(CloudbreakRewards STATIC Rewards/rewards.hpp Rewards/rewards.cpp)
+target_include_directories(CloudbreakRewards PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Rewards")
+target_link_libraries(CloudbreakRewards PUBLIC CloudbreakGame CloudbreakTaskLayout)
+
+# The environment DLL: the only assembler of the game, the observation, the rewards and the
+# PPOKit adaptation. ppokit-run owns PPO, evaluation and inference.
 add_library(cloudbreak_environment SHARED Environment/environment.cpp)
-target_link_libraries(cloudbreak_environment PRIVATE CloudbreakObservation PPOKit::Core)
+target_link_libraries(cloudbreak_environment PRIVATE CloudbreakObservation CloudbreakRewards PPOKit::Core)
 target_compile_definitions(cloudbreak_environment PRIVATE
     CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}")
 set_target_properties(cloudbreak_environment PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
     PREFIX "")
 ppokit_bind_task_contract(TARGET cloudbreak_environment TASK projects/Cloudbreak/task.json HEADER cloudbreak_layout.hpp)
 ppokit_register_program(cloudbreak_environment)
+
+# Steps per second of the environment's work, with one environment per thread.
+add_executable(cloudbreak_benchmark Tools/cloudbreak_benchmark.cpp)
+target_link_libraries(cloudbreak_benchmark PRIVATE CloudbreakObservation CloudbreakRewards)
+target_compile_definitions(cloudbreak_benchmark PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}")
+find_package(Threads REQUIRED)
+target_link_libraries(cloudbreak_benchmark PRIVATE Threads::Threads)
 
 # Adds the test program <name> from tests/<source>, linked to <libraries>; it knows the
 # repository's project and the JSBSim data.
@@ -93,4 +105,24 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     cloudbreak_add_test(CloudbreakRulesTests rules_tests.cpp CloudbreakGame)
     cloudbreak_add_test(CloudbreakGameTests game_tests.cpp CloudbreakGame)
     cloudbreak_add_test(CloudbreakObservationTests observation_tests.cpp CloudbreakObservation)
+    cloudbreak_add_test(CloudbreakRewardsTests rewards_tests.cpp CloudbreakRewards)
+    # ppokit-run trains, resumes, evaluates and plays the project; one or two collection
+    # threads give the same checkpoints.
+    add_test(NAME Cloudbreak_train_smoke
+        COMMAND ${CMAKE_COMMAND} -DRUN=$<TARGET_FILE:ppokit-run> -DPROJECT=${CLOUDBREAK_PROJECT}
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/train_smoke -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/train_smoke.cmake)
+    set_tests_properties(Cloudbreak_train_smoke PROPERTIES TIMEOUT 600)
+    # Every stage of curriculum.json trains for a few updates and resumes.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CLOUDBREAK_PROJECT}/curriculum.json")
+    file(READ "${CLOUDBREAK_PROJECT}/curriculum.json" cloudbreak_curriculum)
+    string(JSON cloudbreak_stage_count LENGTH "${cloudbreak_curriculum}" stages)
+    math(EXPR cloudbreak_last_stage "${cloudbreak_stage_count} - 1")
+    foreach(index RANGE ${cloudbreak_last_stage})
+        string(JSON cloudbreak_stage GET "${cloudbreak_curriculum}" stages ${index} name)
+        add_test(NAME Cloudbreak_stage_smoke_${cloudbreak_stage}
+            COMMAND ${CMAKE_COMMAND} -DRUN=$<TARGET_FILE:ppokit-run> -DPROJECT=${CLOUDBREAK_PROJECT}
+                -DWORK=${CMAKE_CURRENT_BINARY_DIR}/stage_smoke/${cloudbreak_stage} -DSTAGE=${cloudbreak_stage}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/stage_smoke.cmake)
+        set_tests_properties(Cloudbreak_stage_smoke_${cloudbreak_stage} PROPERTIES TIMEOUT 600)
+    endforeach()
 endif()

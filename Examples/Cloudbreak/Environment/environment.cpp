@@ -1,7 +1,7 @@
 /**
  * @file Examples/Cloudbreak/Environment/environment.cpp
  * @brief The Cloudbreak environment DLL for ppokit-run: the only place that assembles the
- *        game, the observation and the adaptation to PPOKit.
+ *        game, the observation, the rewards and the adaptation to PPOKit.
  * @details Rows of agents are the blue slots 0..8; the first `blue` of the stage are the
  * episode's Blues, and a lost Blue stops being available until the episode ends. The Reds
  * live in the environment: they are not PPOKit agents.
@@ -11,6 +11,9 @@
  *   config/arena.json.
  * - Episode ends: a defeat or an accomplished mission terminates the team's episode; the
  *   time limit truncates it (the learner bootstraps the value).
+ * - Rewards: each channel is a function of the state before the step and the state after it
+ *   (Rewards/rewards.hpp); a Blue receives them for a step when it acted in it. The channels
+ *   are reported weighted; the step's total is bounded by config/rewards.json.
  * - Determinism: one random generator per environment, seeded by ppokit-run; an evaluation
  *   episode draws from a generator made of its seed and its place in the campaign, so the
  *   same arguments give the same episode. The training state (stage and generator) is saved
@@ -20,6 +23,7 @@
 #include "cloudbreak_layout.hpp"
 #include "game.hpp"
 #include "observation.hpp"
+#include "rewards.hpp"
 
 #include "ppokit/environment/sdk.hpp"
 
@@ -115,6 +119,7 @@ public:
         : settings_(std::make_shared<GameSettings const>(LoadGameSettings(project))),
           game_(settings_, CLOUDBREAK_JSBSIM_DATA_ROOT),
           observer_(settings_),
+          rewards_(LoadRewardSettings(project)),
           seed_(static_cast<std::uint32_t>(seed)),
           random_(seed_),
           weights_(Layout::Reward::DefaultWeights)
@@ -139,9 +144,10 @@ public:
     ppokit::runtime::StepEnd Step(float const* actions, float* observations, std::uint8_t* available, float* world,
         double* rewards, double* rewardChannels)
     {
-        game_.Step(ReadCommands(actions, game_.State().TeamOf(Side::Blue).count));
-        std::fill(rewards, rewards + Agents, 0.0);
-        std::fill(rewardChannels, rewardChannels + Agents * Channels, 0.0);
+        // The snapshot before the step: rewards compare it with the state after the step.
+        before_ = game_.State();
+        game_.Step(ReadCommands(actions, before_.TeamOf(Side::Blue).count));
+        WriteRewards(rewards, rewardChannels);
         WriteTeam(observations, available, world);
         switch (game_.State().outcome)
         {
@@ -253,6 +259,24 @@ public:
     }
 
 private:
+    /** @brief Each blue row's bounded reward and weighted channels for the step just played. */
+    void WriteRewards(double* rewards, double* rewardChannels) const noexcept
+    {
+        std::fill(rewards, rewards + Agents, 0.0);
+        std::fill(rewardChannels, rewardChannels + Agents * Channels, 0.0);
+        std::size_t const blues = before_.TeamOf(Side::Blue).count;
+        for (std::size_t slot = 0; slot < blues; ++slot)
+        {
+            RewardContext const context{before_, game_.State(), Side::Blue, slot, *settings_, rewards_};
+            ChannelValues const raw = AllChannels(context);
+            rewards[slot] = WeightedReward(raw, weights_, rewards_);
+            for (std::size_t channel = 0; channel < Channels; ++channel)
+            {
+                rewardChannels[slot * Channels + channel] = weights_[channel] * raw[channel];
+            }
+        }
+    }
+
     /** @brief Observations and availability of the blue rows; the world rows are not filled yet. */
     void WriteTeam(float* observations, std::uint8_t* available, float* world) const noexcept
     {
@@ -272,6 +296,9 @@ private:
     std::shared_ptr<GameSettings const> settings_;
     Game game_;
     Observer observer_;
+    RewardSettings rewards_;
+    /** @brief State before the step in progress. */
+    GameState before_{};
     std::uint32_t seed_;
     /** @brief Generator of the training episodes; an evaluation episode uses its own. */
     std::mt19937 random_;
