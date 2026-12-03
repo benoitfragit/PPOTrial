@@ -167,9 +167,11 @@ struct Aircraft::Impl final
         : model(aircraftModel), timeStep(step), reference(ReferenceLocation())
     {
         std::lock_guard<std::mutex> const loading(ModelLoadLock());
-        // The debug level is a static of JSBSim: zero before the executive exists silences
-        // its start-up banner as well as the messages of the load.
-        JSBSim::FGJSBBase::debug_lvl = 0;
+        // The debug level is a static of JSBSim: zero before the first executive exists
+        // silences its start-up banner as well as the messages of every load. Written once
+        // for the process: running aircraft of other threads read it at every step.
+        static std::once_flag silenced;
+        std::call_once(silenced, [] { JSBSim::FGJSBBase::debug_lvl = 0; });
         executive = std::make_unique<JSBSim::FGFDMExec>();
         JSBSim::FGFDMExec& fdm = *executive;
         // Checked here so that the error names the file; JSBSim would only print to the console.

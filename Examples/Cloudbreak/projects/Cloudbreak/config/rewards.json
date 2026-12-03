@@ -1,6 +1,6 @@
 {
   "schema": "cloudbreak.rewards/1",
-  "gamma": 0.995,
+  "gamma": 0.999,
   "step_clamp": 100,
   "band": {
     "airspeed_mps": [70, 130],

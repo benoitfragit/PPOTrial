@@ -14,6 +14,7 @@
 #include "game.hpp"
 #include "observation.hpp"
 #include "rewards.hpp"
+#include "scripted_pilot.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -31,6 +32,9 @@ struct Options final
 {
     std::string project;
     std::size_t blue = 1;
+    /** @brief Scripted Reds; with some, the stage is a combat against the red type `redType`. */
+    std::size_t red = 0;
+    std::string redType = "fighter";
     std::size_t threads = 1;
     double seconds = 3.0;
 };
@@ -50,6 +54,14 @@ Options ParseOptions(int argc, char** argv)
         {
             options.blue = std::stoul(value);
         }
+        else if (option == "--red")
+        {
+            options.red = std::stoul(value);
+        }
+        else if (option == "--red-type")
+        {
+            options.redType = value;
+        }
         else if (option == "--threads")
         {
             options.threads = std::stoul(value);
@@ -65,7 +77,7 @@ Options ParseOptions(int argc, char** argv)
     }
     if (options.project.empty() || options.blue == 0 || options.threads == 0 || options.seconds <= 0.0)
     {
-        throw std::invalid_argument("usage: cloudbreak_benchmark --project DIR [--blue N] [--threads N] [--seconds S]");
+        throw std::invalid_argument("usage: cloudbreak_benchmark --project DIR [--blue N] [--red N [--red-type NAME]] [--threads N] [--seconds S]");
     }
     return options;
 }
@@ -77,10 +89,21 @@ std::uint64_t StepFor(Options const& options, std::uint32_t seed)
     RewardSettings const rewards = LoadRewardSettings(options.project);
     Game game(settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
     Observer const observer(settings);
-    game.Configure(ParseStage("benchmark",
-        "{\"blue\":" + std::to_string(options.blue) + ",\"mission\":\"patrol\",\"arena_km\":15,\"max_seconds\":300}"));
+    ScriptedPilot redPilot(settings);
+    std::string stage = "{\"blue\":" + std::to_string(options.blue) + ",\"arena_km\":15,\"max_seconds\":300,";
+    if (options.red > 0)
+    {
+        stage += "\"mission\":\"combat\",\"red\":" + std::to_string(options.red) + ",\"red_types\":{\""
+            + options.redType + "\":1}}";
+    }
+    else
+    {
+        stage += "\"mission\":\"patrol\"}";
+    }
+    game.Configure(ParseStage("benchmark", stage));
     std::mt19937 random(seed);
     game.Reset(random);
+    redPilot.Reset(game.State(), Side::Red, random);
     std::vector<float> observation(ObservationSize());
     std::uint64_t steps = 0;
     double sink = 0.0;
@@ -95,8 +118,12 @@ std::uint64_t StepFor(Options const& options, std::uint32_t seed)
             {
                 control = UniformDraw(random, -0.2, 0.2);
             }
+            // Blues that fire whenever their gun allows: the bullets in flight are part of the work.
+            commands[slot].fire = options.red > 0;
         }
-        game.Step(commands);
+        TeamCommands red{};
+        redPilot.Decide(before, Side::Red, red);
+        game.Step(commands, red);
         for (std::size_t slot = 0; slot < options.blue; ++slot)
         {
             observer.Observe(game.State(), Side::Blue, slot, observation.data());
@@ -107,6 +134,7 @@ std::uint64_t StepFor(Options const& options, std::uint32_t seed)
         if (game.State().outcome != Outcome::Running)
         {
             game.Reset(random);
+            redPilot.Reset(game.State(), Side::Red, random);
         }
     }
     // The sum keeps the compiler from dropping the observation and the rewards.

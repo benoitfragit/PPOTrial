@@ -41,6 +41,7 @@ void WriteAircraft(Team const& team, Side side, std::size_t firstEntry, std::siz
         entry[world::aircraft::Patrol] = static_cast<float>(unit.patrol);
         entry[world::aircraft::Leader] = Flag(unit.role == Role::Leader);
         entry[world::aircraft::Engaged] = Flag(team.patrols[unit.patrol].mode == PatrolMode::Engaged);
+        entry[world::aircraft::Firing] = Flag(unit.events.fired);
     }
 }
 
@@ -66,6 +67,30 @@ void WritePatrols(Team const& team, std::size_t firstEntry, std::size_t patrols,
     }
 }
 
+/** @brief The first bullets in flight, as many as the "tracers" port holds. */
+void WriteTracers(GameState const& state, float* row) noexcept
+{
+    std::size_t shown = 0;
+    for (Tracer const& tracer : state.tracers)
+    {
+        if (!tracer.active)
+        {
+            continue;
+        }
+        if (shown == world::TracerSlots)
+        {
+            break;
+        }
+        float* const entry = row + world::TracersAt + shown * world::tracer::Size;
+        entry[world::tracer::Active] = 1.0F;
+        entry[world::tracer::North] = static_cast<float>(tracer.bullet.position.x);
+        entry[world::tracer::East] = static_cast<float>(tracer.bullet.position.y);
+        entry[world::tracer::Up] = static_cast<float>(tracer.bullet.position.z);
+        entry[world::tracer::Side] = static_cast<float>(TeamIndex(tracer.side));
+        ++shown;
+    }
+}
+
 /** @brief The scene, in the first row: arena, clock, lidar grid, aircraft and patrols of both teams. */
 void WriteScene(GameState const& state, shared::sensors3d::LidarSettings const& lidar, float* row) noexcept
 {
@@ -88,6 +113,7 @@ void WriteScene(GameState const& state, shared::sensors3d::LidarSettings const& 
     WriteAircraft(state.TeamOf(Side::Red), Side::Red, world::BlueSlots, world::RedSlots, row);
     WritePatrols(state.TeamOf(Side::Blue), 0, world::BluePatrols, row);
     WritePatrols(state.TeamOf(Side::Red), world::BluePatrols, world::RedPatrols, row);
+    WriteTracers(state, row);
 }
 
 } // namespace

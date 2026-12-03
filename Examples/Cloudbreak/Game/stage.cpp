@@ -17,6 +17,7 @@ char const* MissionName(Mission mission) noexcept
     {
     case Mission::Fly: return "fly";
     case Mission::Patrol: return "patrol";
+    case Mission::Combat: return "combat";
     }
     return "fly";
 }
@@ -24,14 +25,53 @@ char const* MissionName(Mission mission) noexcept
 Mission ReadMission(ConfigNode& root)
 {
     std::string const text = root.Text("mission");
-    for (Mission const mission : {Mission::Fly, Mission::Patrol})
+    for (Mission const mission : {Mission::Fly, Mission::Patrol, Mission::Combat})
     {
         if (text == MissionName(mission))
         {
             return mission;
         }
     }
-    root.Fail("mission", "'" + text + "' is not one of fly, patrol");
+    root.Fail("mission", "'" + text + "' is not one of fly, patrol, combat");
+}
+
+/** @brief The Reds of a stage: their number, who plays them and the types they are drawn from. */
+void ReadReds(ConfigNode& root, StageSettings& stage)
+{
+    if (root.Has("red"))
+    {
+        stage.red = static_cast<std::size_t>(root.Integer("red", 0, static_cast<int>(MaximumReds)));
+    }
+    if (root.Has("opponent"))
+    {
+        std::string const opponent = root.Text("opponent");
+        if (opponent != "scripted")
+        {
+            root.Fail("opponent", "'" + opponent + "' is not scripted");
+        }
+    }
+    if (stage.red == 0)
+    {
+        if (stage.mission == Mission::Combat)
+        {
+            root.Fail("mission", "a combat stage needs at least one Red (red)");
+        }
+        return;
+    }
+    // Weights by type name; the JSON object lists them in name order.
+    constexpr double LargestWeight = 1000.0;
+    ConfigNode types = root.Object("red_types");
+    double total = 0.0;
+    for (std::string const& type : types.Keys())
+    {
+        double const weight = types.Number(type.c_str(), 0.0, LargestWeight);
+        stage.redTypes.push_back({type, weight});
+        total += weight;
+    }
+    if (total <= 0.0)
+    {
+        root.Fail("red_types", "at least one red type needs a positive weight");
+    }
 }
 
 } // namespace
@@ -53,6 +93,7 @@ StageSettings ParseStage(std::string const& name, std::string const& payload)
     stage.name = name;
     stage.blue = static_cast<std::size_t>(root.Integer("blue", 1, static_cast<int>(MaximumBlues)));
     stage.mission = ReadMission(root);
+    ReadReds(root, stage);
     stage.arenaSide = root.Number("arena_km", 5.0, 100.0) * MetresPerKilometre;
     stage.maximumSeconds = root.Number("max_seconds", 5.0, 3600.0);
     root.Finish();
@@ -61,8 +102,19 @@ StageSettings ParseStage(std::string const& name, std::string const& payload)
 
 std::string StagePayload(StageSettings const& stage)
 {
-    nlohmann::json const payload{{"blue", stage.blue}, {"mission", MissionName(stage.mission)},
+    nlohmann::json payload{{"blue", stage.blue}, {"mission", MissionName(stage.mission)},
         {"arena_km", stage.arenaSide / MetresPerKilometre}, {"max_seconds", stage.maximumSeconds}};
+    if (stage.red > 0)
+    {
+        payload["red"] = stage.red;
+        payload["opponent"] = "scripted";
+        nlohmann::json types = nlohmann::json::object();
+        for (RedTypeShare const& share : stage.redTypes)
+        {
+            types[share.type] = share.weight;
+        }
+        payload["red_types"] = std::move(types);
+    }
     return payload.dump();
 }
 

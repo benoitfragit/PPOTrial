@@ -65,6 +65,16 @@ bool ConfigNode::Has(char const* key) const
     return value_->contains(key);
 }
 
+std::vector<std::string> ConfigNode::Keys() const
+{
+    std::vector<std::string> keys;
+    for (auto const& item : value_->items())
+    {
+        keys.push_back(item.key());
+    }
+    return keys;
+}
+
 double ConfigNode::Number(char const* key, double minimum, double maximum)
 {
     nlohmann::json const& field = Field(key);

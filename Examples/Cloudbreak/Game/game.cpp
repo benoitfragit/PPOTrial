@@ -4,6 +4,7 @@
  */
 #include "game.hpp"
 
+#include "combat_rules.hpp"
 #include "config_reader.hpp"
 #include "rules.hpp"
 
@@ -42,11 +43,26 @@ GameSettings LoadGameSettings(std::filesystem::path const& project)
 {
     GameSettings settings{};
     settings.arena = LoadArenaSettings(project);
-    settings.blueAircraft = LoadAircraftType(project, settings.arena.blueAircraft);
+    double const physicsStep = settings.arena.timing.physicsStep;
+    settings.blue.aircraft = LoadAircraftType(project, settings.arena.blueAircraft);
+    settings.blue.weapon = LoadWeapon(project, settings.arena.blueWeapon, physicsStep);
+    settings.redTypes = LoadRedTypes(project, physicsStep);
     // The default stage is checked with the project, not at the first episode.
     StageSettings const stage = ParseStage("default_stage", settings.arena.defaultStage);
     RequireLayoutFits(settings.arena, MakeArena(settings.arena, stage.arenaSide), "arena.json: default_stage");
     return settings;
+}
+
+int RedTypeIndex(GameSettings const& settings, std::string const& name) noexcept
+{
+    for (std::size_t index = 0; index < settings.redTypes.size(); ++index)
+    {
+        if (settings.redTypes[index].name == name)
+        {
+            return static_cast<int>(index);
+        }
+    }
+    return -1;
 }
 
 shared::aircraft3d::FlightControls ControlsOfAction(std::array<double, ControlActions> const& action,
@@ -85,15 +101,30 @@ void Game::Configure(StageSettings const& stage)
 {
     RequireLayoutFits(settings_->arena, MakeArena(settings_->arena, stage.arenaSide),
         "curriculum stage '" + stage.name + "'");
-    for (std::size_t slot = 0; slot < stage.blue; ++slot)
+    for (RedTypeShare const& share : stage.redTypes)
     {
-        if (!blueAircraft_[slot])
+        if (RedTypeIndex(*settings_, share.type) < 0)
         {
-            blueAircraft_[slot] = std::make_unique<shared::aircraft3d::Aircraft>(settings_->blueAircraft.model,
-                dataRoot_, settings_->arena.timing.physicsStep);
+            throw ConfigError("curriculum stage '" + stage.name + "': red_types." + share.type
+                + ": no red_types/" + share.type + ".json in the project");
         }
     }
     stage_ = stage;
+}
+
+shared::aircraft3d::Aircraft& Game::AircraftOf(Side side, std::size_t slot, AircraftType const& type)
+{
+    std::vector<ModelAircraft>& known = aircraft_[TeamIndex(side)][slot];
+    for (ModelAircraft& entry : known)
+    {
+        if (entry.model == type.name)
+        {
+            return *entry.aircraft;
+        }
+    }
+    known.push_back({type.name, std::make_unique<shared::aircraft3d::Aircraft>(type.model, dataRoot_,
+        settings_->arena.timing.physicsStep)});
+    return *known.back().aircraft;
 }
 
 shared::aircraft3d::StartCondition Game::DrawStart(std::mt19937& random, Side side, std::size_t placed) const
@@ -124,21 +155,52 @@ shared::aircraft3d::StartCondition Game::DrawStart(std::mt19937& random, Side si
     return condition;
 }
 
+int Game::DrawRedType(std::mt19937& random) const
+{
+    double total = 0.0;
+    for (RedTypeShare const& share : stage_.redTypes)
+    {
+        total += share.weight;
+    }
+    double draw = UniformDraw(random, 0.0, total);
+    int drawn = -1;
+    for (RedTypeShare const& share : stage_.redTypes)
+    {
+        if (share.weight <= 0.0)
+        {
+            continue;
+        }
+        // The last type with a weight takes what rounding leaves.
+        drawn = RedTypeIndex(*settings_, share.type);
+        if (draw < share.weight)
+        {
+            break;
+        }
+        draw -= share.weight;
+    }
+    return drawn;
+}
+
 void Game::StartTeam(std::mt19937& random, Side side, std::size_t count)
 {
     Team& team = state_.TeamOf(side);
     team = Team{};
     team.count = count;
-    AircraftType const& type = settings_->blueAircraft;
     for (std::size_t slot = 0; slot < count; ++slot)
     {
         Unit& unit = team.units[slot];
         unit.present = true;
         unit.alive = true;
-        unit.hitPoints = type.hitPoints;
-        unit.maximumHitPoints = type.hitPoints;
-        unit.controls = ControlsOfAction({}, type, settings_->arena.control);
-        unit.flight = blueAircraft_[slot]->Reset(DrawStart(random, side, slot), type.trim);
+        // Scripted Reds are drawn among the stage's red types; the learned team has its loadout.
+        unit.redType = side == Side::Red ? DrawRedType(random) : -1;
+        Loadout const& loadout = LoadoutOf(*settings_, unit);
+        unit.hitPoints = loadout.aircraft.hitPoints;
+        unit.maximumHitPoints = loadout.aircraft.hitPoints;
+        unit.gun = shared::ballistics::Loaded(loadout.weapon.gun);
+        unit.controls = ControlsOfAction({}, loadout.aircraft, settings_->arena.control);
+        shared::aircraft3d::Aircraft& aircraft = AircraftOf(side, slot, loadout.aircraft);
+        flying_[TeamIndex(side)][slot] = &aircraft;
+        unit.flight = aircraft.Reset(DrawStart(random, side, slot), loadout.aircraft.trim);
     }
     std::array<double, MaximumPatrols> leaderDraws{};
     for (double& draw : leaderDraws)
@@ -155,36 +217,16 @@ void Game::Reset(std::mt19937& random)
     state_.mission = stage_.mission;
     state_.limitSeconds = stage_.maximumSeconds;
     StartTeam(random, Side::Blue, stage_.blue);
+    StartTeam(random, Side::Red, stage_.red);
 }
 
-void Game::AdvancePhysics()
+void Game::TakeCommands(Side side, TeamCommands const& commands)
 {
     ArenaSettings const& arena = settings_->arena;
-    double const gain = FilterGain(arena.timing.physicsStep, arena.control.filterSeconds);
-    Team& blue = state_.TeamOf(Side::Blue);
-    for (std::size_t slot = 0; slot < blue.count; ++slot)
-    {
-        Unit& unit = blue.units[slot];
-        if (!unit.alive)
-        {
-            continue;
-        }
-        FilterControls(unit.controls, ControlsOfAction(unit.action, settings_->blueAircraft, arena.control), gain);
-        unit.flight = blueAircraft_[slot]->Advance(unit.controls);
-    }
-    ResolveCollisions(state_, arena.collisionDistance);
-    ResolveArenaLimits(state_);
-}
-
-void Game::Step(TeamCommands const& blue)
-{
-    ArenaSettings const& arena = settings_->arena;
-    Team& team = state_.TeamOf(Side::Blue);
-    team.lossesThisStep = 0;
+    Team& team = state_.TeamOf(side);
     for (std::size_t slot = 0; slot < team.count; ++slot)
     {
         Unit& unit = team.units[slot];
-        unit.events = UnitStepEvents{};
         if (!unit.alive)
         {
             continue;
@@ -192,18 +234,42 @@ void Game::Step(TeamCommands const& blue)
         unit.previousAction = unit.action;
         for (std::size_t axis = 0; axis < ControlActions; ++axis)
         {
-            unit.action[axis] = std::clamp(blue[slot].controls[axis], -1.0, 1.0);
+            unit.action[axis] = std::clamp(commands[slot].controls[axis], -1.0, 1.0);
         }
-        ChoosePatrolMode(state_, Side::Blue, slot, blue[slot].engage, arena.patrol);
+        ChoosePatrolMode(state_, side, slot, commands[slot].engage, arena.patrol);
+        OperateGun(state_, side, slot, commands[slot].fire, *settings_, arena.timing.DecisionStep());
     }
-    for (int substep = 0; substep < arena.timing.substeps; ++substep)
+}
+
+void Game::AdvancePhysics()
+{
+    ArenaSettings const& arena = settings_->arena;
+    double const gain = FilterGain(arena.timing.physicsStep, arena.control.filterSeconds);
+    for (Side const side : {Side::Blue, Side::Red})
     {
-        AdvancePhysics();
+        Team& team = state_.TeamOf(side);
+        for (std::size_t slot = 0; slot < team.count; ++slot)
+        {
+            Unit& unit = team.units[slot];
+            if (!unit.alive)
+            {
+                continue;
+            }
+            AircraftType const& type = LoadoutOf(*settings_, unit).aircraft;
+            FilterControls(unit.controls, ControlsOfAction(unit.action, type, arena.control), gain);
+            unit.flight = flying_[TeamIndex(side)][slot]->Advance(unit.controls);
+        }
     }
+    AdvanceBullets(state_, *settings_, arena.timing.physicsStep);
+    ResolveCollisions(state_, arena.collisionDistance);
+    ResolveArenaLimits(state_);
+}
+
+void Game::CloseStep(Side side)
+{
+    ArenaSettings const& arena = settings_->arena;
     double const step = arena.timing.DecisionStep();
-    // Time is a count of steps, not a sum: it does not drift.
-    ++state_.steps;
-    state_.seconds = static_cast<double>(state_.steps) * step;
+    Team& team = state_.TeamOf(side);
     for (Patrol& patrol : team.patrols)
     {
         patrol.modeSeconds += step;
@@ -218,6 +284,30 @@ void Game::Step(TeamCommands const& blue)
     }
     PromoteLeaders(team);
     TrackLaps(team, arena.patrol);
+}
+
+void Game::Step(TeamCommands const& blue, TeamCommands const& red)
+{
+    ArenaSettings const& arena = settings_->arena;
+    for (Team& team : state_.teams)
+    {
+        team.lossesThisStep = 0;
+        for (std::size_t slot = 0; slot < team.count; ++slot)
+        {
+            team.units[slot].events = UnitStepEvents{};
+        }
+    }
+    TakeCommands(Side::Blue, blue);
+    TakeCommands(Side::Red, red);
+    for (int substep = 0; substep < arena.timing.substeps; ++substep)
+    {
+        AdvancePhysics();
+    }
+    // Time is a count of steps, not a sum: it does not drift.
+    ++state_.steps;
+    state_.seconds = static_cast<double>(state_.steps) * arena.timing.DecisionStep();
+    CloseStep(Side::Blue);
+    CloseStep(Side::Red);
     DecideOutcome(state_, arena.patrol);
 }
 

@@ -24,7 +24,25 @@
       "name": "3v0",
       "payload": { "blue": 3, "mission": "patrol", "arena_km": 15, "max_seconds": 300 },
       "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.75 },
-      "rehearsal_weights": { "1v0-fly": 1, "1v0-patrol": 1, "2v0": 2, "3v0": 6 },
+      "rehearsal_weights": { "1v0-fly": 1, "1v0-patrol": 1, "2v0": 2, "3v0": 6 }
+    },
+    {
+      "name": "1v1",
+      "payload": { "blue": 1, "red": 1, "mission": "combat", "opponent": "scripted", "red_types": {"drone": 1}, "arena_km": 15, "max_seconds": 300 },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.75 },
+      "rehearsal_weights": { "1v0-fly": 1, "1v0-patrol": 1, "2v0": 1, "3v0": 2, "1v1": 6 }
+    },
+    {
+      "name": "2v1",
+      "payload": { "blue": 2, "red": 1, "mission": "combat", "opponent": "scripted", "red_types": {"sentinel": 1}, "arena_km": 15, "max_seconds": 300 },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.75 },
+      "rehearsal_weights": { "1v0-fly": 1, "1v0-patrol": 1, "2v0": 1, "3v0": 1, "1v1": 2, "2v1": 6 }
+    },
+    {
+      "name": "2v2",
+      "payload": { "blue": 2, "red": 2, "mission": "combat", "opponent": "scripted", "red_types": {"fighter": 1}, "arena_km": 15, "max_seconds": 300 },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.75 },
+      "rehearsal_weights": { "1v0-fly": 1, "1v0-patrol": 1, "2v0": 1, "3v0": 1, "1v1": 1, "2v1": 2, "2v2": 6 },
       "auto_advance": false
     }
   ]

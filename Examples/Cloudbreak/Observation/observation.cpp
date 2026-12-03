@@ -4,6 +4,8 @@
  */
 #include "observation.hpp"
 
+#include "combat_rules.hpp"
+
 #include "cloudbreak_layout.hpp"
 #include "obsnorm.hpp"
 #include "rules.hpp"
@@ -107,12 +109,18 @@ void WriteFlight(Viewer const& viewer, AircraftType const& type, FeatureWriter c
     writer.Set<Layout::Flight>(Layout::Flight::Feature::East, Scaled(place.y, viewer.state.arena.halfEast));
 }
 
-void WriteSelf(Viewer const& viewer, FeatureWriter const& writer) noexcept
+/** @brief Share of the interval between two shots still to wait before the unit's gun can fire: 0 when ready. */
+double Cooldown(Unit const& unit, shared::ballistics::GunSettings const& gun) noexcept
+{
+    return 1.0 - std::clamp(unit.gun.sinceShot / gun.shotInterval, 0.0, 1.0);
+}
+
+void WriteSelf(Viewer const& viewer, shared::ballistics::GunSettings const& gun, FeatureWriter const& writer) noexcept
 {
     writer.Set<Layout::Self>(Layout::Self::Feature::Damage, DamageShare(viewer.unit));
-    // No weapon yet: a full, ready gun.
-    writer.Set<Layout::Self>(Layout::Self::Feature::Ammunition, 1.0);
-    writer.Set<Layout::Self>(Layout::Self::Feature::Cooldown, 0.0);
+    writer.Set<Layout::Self>(Layout::Self::Feature::Ammunition,
+        static_cast<double>(viewer.unit.gun.rounds) / static_cast<double>(gun.rounds));
+    writer.Set<Layout::Self>(Layout::Self::Feature::Cooldown, Cooldown(viewer.unit, gun));
     writer.Set<Layout::Self>(Layout::Self::Feature::PitchControl, viewer.unit.controls.pitch);
     writer.Set<Layout::Self>(Layout::Self::Feature::RollControl, viewer.unit.controls.roll);
     writer.Set<Layout::Self>(Layout::Self::Feature::YawControl, viewer.unit.controls.yaw);
@@ -224,6 +232,56 @@ void WriteMates(Viewer const& viewer, ObservationScales const& scales, float* ob
     }
 }
 
+/**
+ * @brief The living enemies, one entity each, in slot order; lost ones are left masked.
+ * @details Perfect information at any distance: place and velocity relative to the viewer,
+ * damage, where the enemy stands in the reach of the viewer's own gun, and whether it fires.
+ * Nothing about the enemy's own gun or type; bullets are never observed.
+ */
+void WriteEnemies(Viewer const& viewer, GameSettings const& settings, float* observation) noexcept
+{
+    using Feature = Layout::Enemies::Feature;
+    ObservationScales const& scales = settings.arena.observation;
+    Team const& enemies = viewer.state.TeamOf(shared::world3d::Opponent(viewer.side));
+    for (std::size_t slot = 0; slot < std::min(enemies.count, std::size_t{Layout::Enemies::Capacity}); ++slot)
+    {
+        Unit const& enemy = enemies.units[slot];
+        if (!enemy.alive)
+        {
+            continue;
+        }
+        float* const features = observation + Layout::Enemies::Offset + slot * Layout::Enemies::Features;
+        Vec3 const position =
+            ScaledVector(viewer.ToBody(enemy.flight.position - viewer.unit.flight.position), scales.relativePosition);
+        Vec3 const velocity =
+            ScaledVector(viewer.ToBody(enemy.flight.velocity - viewer.unit.flight.velocity), scales.relativeVelocity);
+        auto const set = [features](Feature feature, double value) {
+            features[static_cast<std::size_t>(feature)] = static_cast<float>(value);
+        };
+        set(Feature::Forward, position.x);
+        set(Feature::Right, position.y);
+        set(Feature::Up, position.z);
+        set(Feature::VelocityForward, velocity.x);
+        set(Feature::VelocityRight, velocity.y);
+        set(Feature::VelocityUp, velocity.z);
+        set(Feature::Damage, DamageShare(enemy));
+        // Reach of the viewer's gun: -1 at the arming distance, +1 at the lethal range, softly beyond.
+        set(Feature::Range, shared::obsnorm::SoftSaturate(2.0 * GunReach(settings, viewer.unit, enemy.flight.position) - 1.0));
+        set(Feature::Firing, enemy.events.fired ? 1.0 : 0.0);
+        set(Feature::SinceShot, Scaled(enemy.gun.sinceShot, scales.shotMemory));
+        set(Feature::Present, 1.0);
+    }
+}
+
+/** @brief How far the viewer's gun reaches along its nose now, as a share of the longest range of its weapon. */
+void WriteGun(Viewer const& viewer, Weapon const& weapon, FeatureWriter const& writer) noexcept
+{
+    Vec3 const nose = viewer.rotation.Forward();
+    double const range = weapon.range->MaximumRange(viewer.unit.flight.airspeed, shared::math3d::ElevationOf(nose),
+        viewer.unit.flight.airDensity);
+    writer.Set<Layout::Gun>(Layout::Gun::Feature::NoseRange, range / weapon.range->LongestRange());
+}
+
 } // namespace
 
 std::size_t ObservationSize() noexcept
@@ -272,13 +330,15 @@ void Observer::Observe(GameState const& state, Side side, std::size_t slot, floa
     }
     Viewer const viewer{state, team, team.units[slot], side, slot, Rotation(team.units[slot].flight.attitude)};
     FeatureWriter const writer(observation);
-    WriteFlight(viewer, settings_->blueAircraft, writer);
-    WriteSelf(viewer, writer);
+    Loadout const& loadout = LoadoutOf(*settings_, viewer.unit);
+    WriteFlight(viewer, loadout.aircraft, writer);
+    WriteSelf(viewer, loadout.weapon.gun, writer);
     WritePatrol(viewer, *settings_, writer);
     WriteClockAndTeam(viewer, writer);
     WriteMates(viewer, settings_->arena.observation, observation);
-    // Enemies, objectives and the gun's range are masked: the stages of this contract that
-    // have them fill their groups.
+    WriteEnemies(viewer, *settings_, observation);
+    WriteGun(viewer, loadout.weapon, writer);
+    // Objectives are masked: the stages of this contract that have them fill their group.
     ScanLidar(state, side, slot, observation + Layout::Lidar::Offset);
 }
 

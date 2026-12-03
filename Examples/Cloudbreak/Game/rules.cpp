@@ -302,9 +302,15 @@ bool PatrolMissionAccomplished(Team const& team, PatrolSettings const& settings)
 void DecideOutcome(GameState& state, PatrolSettings const& settings) noexcept
 {
     Team const& blue = state.TeamOf(Side::Blue);
+    Team const& red = state.TeamOf(Side::Red);
     if (LivingCount(blue) == 0)
     {
+        // Both teams out at the same step is a defeat: nobody is left to hold the sky.
         state.outcome = Outcome::Defeat;
+    }
+    else if (state.mission == Mission::Combat && LivingCount(red) == 0)
+    {
+        state.outcome = Outcome::Victory;
     }
     else if (state.mission == Mission::Patrol && PatrolMissionAccomplished(blue, settings))
     {

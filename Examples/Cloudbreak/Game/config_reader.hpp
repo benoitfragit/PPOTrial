@@ -60,6 +60,8 @@ public:
     std::vector<ConfigNode> Objects(char const* key, std::size_t minimumCount, std::size_t maximumCount);
     /** @brief Whether the object has the field (it then must be read). */
     bool Has(char const* key) const;
+    /** @brief Names of the fields of this object, in name order: for an object used as a map. */
+    std::vector<std::string> Keys() const;
 
     /** @brief Throws a ConfigError at this object's field `key` (or at the object when empty). */
     [[noreturn]] void Fail(std::string const& key, std::string const& reason) const;
