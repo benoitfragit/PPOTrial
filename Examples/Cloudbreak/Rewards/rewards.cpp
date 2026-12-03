@@ -147,11 +147,11 @@ double Shaping(Channel channel, RewardContext const& context) noexcept
 
 // ---- Events ---------------------------------------------------------------------------
 
-/** @brief -1 when the unit is lost by a collision or shot down. */
+/** @brief -1 when the unit is lost by a collision, shot down or worn away in a hostile zone. */
 double OwnLoss(RewardContext const& context) noexcept
 {
     LossCause const cause = UnitOf(context.after, context.side, context.slot).loss;
-    bool const struck = cause == LossCause::Collision || cause == LossCause::Shot;
+    bool const struck = cause == LossCause::Collision || cause == LossCause::Shot || cause == LossCause::Zone;
     return LostNow(context) && struck ? -1.0 : 0.0;
 }
 
@@ -211,6 +211,21 @@ double ShotCost(RewardContext const& context) noexcept
     return UnitOf(context.after, context.side, context.slot).events.fired ? -1.0 : 0.0;
 }
 
+/** @brief +1 per hit of the unit's bullets on the enemy's ground objective during the step. */
+double ObjectiveStrike(RewardContext const& context) noexcept
+{
+    return static_cast<double>(UnitOf(context.after, context.side, context.slot).events.objectiveHits);
+}
+
+/** @brief -1 to the whole team at the step its ground objective is destroyed. */
+double ObjectiveSurvival(RewardContext const& context) noexcept
+{
+    Objective const& before = context.before.objectives[TeamIndex(context.side)];
+    Objective const& after = context.after.objectives[TeamIndex(context.side)];
+    bool const destroyedNow = after.present && shared::world3d::Alive(before.target) && !shared::world3d::Alive(after.target);
+    return destroyedNow ? -1.0 : 0.0;
+}
+
 /** @brief Enemies put out of the game during the step over the enemies of the episode, to the whole team. */
 double RedNeutralization(RewardContext const& context) noexcept
 {
@@ -230,6 +245,53 @@ double Timeout(RewardContext const& context) noexcept
 }
 
 // ---- Running costs --------------------------------------------------------------------
+
+/**
+ * @brief -(how deep the deepest living enemy is within the threat radius of the team's
+ *        objective) per second: 0 on the edge of the radius or without objective, 1 above it.
+ */
+double ThreatContainment(RewardContext const& context) noexcept
+{
+    Objective const& objective = context.after.objectives[TeamIndex(context.side)];
+    if (!objective.present || !shared::world3d::Alive(objective.target))
+    {
+        return 0.0;
+    }
+    Team const& enemies = context.after.TeamOf(shared::world3d::Opponent(context.side));
+    double const radius = context.game.arena.objective.threatRadius;
+    double deepest = 0.0;
+    for (std::size_t slot = 0; slot < enemies.count; ++slot)
+    {
+        if (!enemies.units[slot].alive)
+        {
+            continue;
+        }
+        double const distance =
+            shared::math3d::HorizontalNorm(enemies.units[slot].flight.position - objective.target.position);
+        deepest = std::max(deepest, 1.0 - distance / radius);
+    }
+    return -deepest * context.game.arena.timing.DecisionStep();
+}
+
+/** @brief -(depth of the unit in the hostile zone it is deepest in) per second; 0 outside every zone hostile to it. */
+double RedZoneDepth(RewardContext const& context) noexcept
+{
+    Unit const& unit = UnitOf(context.after, context.side, context.slot);
+    if (!unit.alive)
+    {
+        return 0.0;
+    }
+    double deepest = 0.0;
+    for (std::size_t index = 0; index < context.after.zoneCount; ++index)
+    {
+        shared::world3d::CylinderZone const& zone = context.after.zones[index];
+        if (zone.hostileTo == context.side)
+        {
+            deepest = std::max(deepest, shared::world3d::NormalizedDepth(zone, unit.flight.position));
+        }
+    }
+    return -deepest * context.game.arena.timing.DecisionStep();
+}
 
 /** @brief -min(largest excess of a flight quantity outside its domain, 1) per second. */
 double FlightEnvelope(RewardContext const& context) noexcept
@@ -376,11 +438,10 @@ double ChannelValue(Channel channel, RewardContext const& context) noexcept
     case Channel::HitTaken: return HitTaken(context);
     case Channel::FriendlyFire: return FriendlyFire(context);
     case Channel::ShotCost: return ShotCost(context);
-    // Channels of the objective and zone stages: no signal until their rules exist.
-    case Channel::ObjectiveStrike:
-    case Channel::ThreatContainment:
-    case Channel::ObjectiveSurvival:
-    case Channel::RedZoneDepth:
+    case Channel::ObjectiveStrike: return ObjectiveStrike(context);
+    case Channel::ThreatContainment: return ThreatContainment(context);
+    case Channel::ObjectiveSurvival: return ObjectiveSurvival(context);
+    case Channel::RedZoneDepth: return RedZoneDepth(context);
     case Channel::Count: return 0.0;
     }
     return 0.0;

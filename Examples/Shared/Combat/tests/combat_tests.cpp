@@ -47,6 +47,31 @@ void NearestFirst()
     Check(FirstSphereHit({0.0, 0.0, 0.0}, {400.0, 0.0, 0.0}, same.data(), same.size()) == 0, "a tie goes to the lowest index");
 }
 
+/** @brief A hostile zone takes one hit point every interval spent inside; leaving starts the count again. */
+void ZoneHazard()
+{
+    double exposure = 0.0;
+    int lost = 0;
+    for (int step = 0; step < 149; ++step)
+    {
+        lost += ZoneHazardDamage(exposure, true, 0.1, 5.0);
+    }
+    Check(lost == 2, "14.9 s inside: two hit points");
+    lost += ZoneHazardDamage(exposure, true, 0.1, 5.0);
+    Check(lost == 3, "15 s inside: the third hit point");
+    for (int step = 0; step < 40; ++step)
+    {
+        lost += ZoneHazardDamage(exposure, true, 0.1, 5.0);
+    }
+    Check(ZoneHazardDamage(exposure, false, 0.1, 5.0) == 0 && exposure == 0.0, "outside costs nothing and forgets the time inside");
+    for (int step = 0; step < 49; ++step)
+    {
+        Check(ZoneHazardDamage(exposure, true, 0.1, 5.0) == 0, "back inside, the interval starts again");
+    }
+    Check(ZoneHazardDamage(exposure, true, 0.1, 5.0) == 1, "and costs a hit point once it is spent");
+    Check(ZoneHazardDamage(exposure, true, 12.0, 5.0) == 2, "a long step costs every interval it holds");
+}
+
 } // namespace
 
 int main()
@@ -55,5 +80,6 @@ int main()
         HitAndMiss();
         CrossedWithinOneStep();
         NearestFirst();
+        ZoneHazard();
     });
 }

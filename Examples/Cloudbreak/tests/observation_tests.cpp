@@ -290,6 +290,54 @@ void EnemiesAndGun()
         "half the rounds left, half the interval to wait");
 }
 
+/** @brief Objectives: mine first, the enemy's when the game has one; a hostile zone is seen by the lidar of the camp it threatens. */
+void ObjectivesAndZones()
+{
+    using Target = Layout::Objectives::Feature;
+    Observer const observer(Settings);
+    GameState state = CombatState(*Settings, 1, 1);
+    Unit& blue = state.TeamOf(Side::Blue).units[0];
+    blue.flight.position = {0.0, 0.0, 1500.0};
+    blue.flight.attitude = {0.0, 0.0, 0.0};
+    auto const target = [](std::vector<float> const& seen, std::size_t entity, Target feature) {
+        return seen[Layout::Objectives::Offset + entity * Layout::Objectives::Features + static_cast<std::size_t>(feature)];
+    };
+    std::vector<float> const none = ObservationOf(observer, state, Side::Blue, 0);
+    Check(target(none, 0, Target::Present) == 0.0F && target(none, 1, Target::Present) == 0.0F, "no objective: both masked");
+    state.objectives[TeamIndex(Side::Blue)] = {true, MakeObjective(Settings->arena.objective, state.arena, Side::Blue)};
+    state.objectives[TeamIndex(Side::Blue)].target.hitPoints = 4;
+    std::vector<float> const mine = ObservationOf(observer, state, Side::Blue, 0);
+    ppo::shared::world3d::GroundObjective const& objective = state.objectives[TeamIndex(Side::Blue)].target;
+    double const scale = Settings->arena.observation.relativePosition;
+    Check(target(mine, 0, Target::Present) == 1.0F && target(mine, 0, Target::Mine) == 1.0F
+            && Near(target(mine, 0, Target::Damage), 0.6, 1e-6),
+        "my objective, with its damage");
+    Check(target(mine, 0, Target::Forward) < 0.0F && Near(target(mine, 0, Target::Up), -1500.0 / scale, 1e-6)
+            && Near(target(mine, 0, Target::Forward), ppo::shared::obsnorm::SoftSaturate(objective.position.x / scale), 1e-6),
+        "it is behind and below a Blue that flies north over the centre");
+    Check(target(mine, 1, Target::Present) == 0.0F, "the enemy has none: masked");
+    std::vector<float> const seenByRed = ObservationOf(observer, state, Side::Red, 0);
+    Check(target(seenByRed, 0, Target::Present) == 0.0F && target(seenByRed, 1, Target::Present) == 1.0F
+            && target(seenByRed, 1, Target::Mine) == 0.0F,
+        "a Red sees the blue objective as the enemy's");
+    // A zone hostile to the Blues, 1 km ahead of the Blue: its lidar sees the wall, a Red's does not.
+    state.zones[0] = {1000.0 + Settings->arena.hostileZones.radius, 0.0, Settings->arena.hostileZones.radius, Side::Blue};
+    state.zoneCount = 1;
+    ppo::shared::sensors3d::LidarSettings const& lidar = Settings->arena.lidar.lidar;
+    // A ray of the row nearest to the horizon, in the middle column: the nose.
+    std::size_t const nose = (lidar.elevationRays / 2) * lidar.azimuthRays + lidar.azimuthRays / 2;
+    std::vector<float> const zoned = ObservationOf(observer, state, Side::Blue, 0);
+    float const ahead = zoned[Layout::Lidar::Offset + nose];
+    Check(ahead > 0.3F && ahead < 0.4F, "the Blue's lidar sees the hostile zone about 1 km ahead");
+    Check(mine[Layout::Lidar::Offset + nose] == 1.0F, "without the zone the nose ray sees nothing");
+    Unit& red = state.TeamOf(Side::Red).units[0];
+    red.flight.position = blue.flight.position;
+    red.flight.attitude = blue.flight.attitude;
+    blue.flight.position = {-5000.0, -5000.0, 1500.0};
+    Check(ObservationOf(observer, state, Side::Red, 0)[Layout::Lidar::Offset + nose] == 1.0F,
+        "a Red at the same place does not see a zone that is not hostile to it");
+}
+
 /** @brief A combat seen by a Red is what a Blue sees in the game with the camps exchanged. */
 void CombatSymmetry()
 {
@@ -307,6 +355,14 @@ void CombatSymmetry()
     reds.units[3].gun.sinceShot = 1.3;
     LoseUnit(reds, 1, LossCause::Shot);
     state.seconds = 77.0;
+    // An objective for each camp, one damaged, and zones hostile to one camp or the other.
+    state.objectives[TeamIndex(Side::Blue)] = {true, MakeObjective(Settings->arena.objective, state.arena, Side::Blue)};
+    state.objectives[TeamIndex(Side::Red)] = {true, MakeObjective(Settings->arena.objective, state.arena, Side::Red)};
+    state.objectives[TeamIndex(Side::Red)].target.hitPoints = 3;
+    // Placed so that no aircraft flies along a zone's edge, where a ray grazes the wall.
+    state.zones[0] = {800.0, 2600.0, 1500.0, Side::Red};
+    state.zones[1] = {-500.0, -1500.0, 1500.0, Side::Blue};
+    state.zoneCount = 2;
     GameState const swapped = SwapCamps(*Settings, state);
     for (std::size_t slot = 0; slot < reds.count; ++slot)
     {
@@ -359,6 +415,7 @@ int main()
         Masks();
         CampSymmetry();
         EnemiesAndGun();
+        ObjectivesAndZones();
         CombatSymmetry();
         Lidar();
     });

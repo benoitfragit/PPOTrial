@@ -273,6 +273,36 @@ void WriteEnemies(Viewer const& viewer, GameSettings const& settings, float* obs
     }
 }
 
+/**
+ * @brief The ground objectives: the viewer's own first, then the enemy's; an objective the
+ *        stage does not have is left masked.
+ */
+void WriteObjectives(Viewer const& viewer, ObservationScales const& scales, float* observation) noexcept
+{
+    using Feature = Layout::Objectives::Feature;
+    std::array<Side, 2> const order{viewer.side, shared::world3d::Opponent(viewer.side)};
+    for (std::size_t entity = 0; entity < order.size(); ++entity)
+    {
+        Objective const& objective = viewer.state.objectives[TeamIndex(order[entity])];
+        if (!objective.present)
+        {
+            continue;
+        }
+        float* const features = observation + Layout::Objectives::Offset + entity * Layout::Objectives::Features;
+        Vec3 const position =
+            ScaledVector(viewer.ToBody(objective.target.position - viewer.unit.flight.position), scales.relativePosition);
+        auto const set = [features](Feature feature, double value) {
+            features[static_cast<std::size_t>(feature)] = static_cast<float>(value);
+        };
+        set(Feature::Forward, position.x);
+        set(Feature::Right, position.y);
+        set(Feature::Up, position.z);
+        set(Feature::Damage, shared::world3d::DamageShare(objective.target));
+        set(Feature::Mine, entity == 0 ? 1.0 : 0.0);
+        set(Feature::Present, 1.0);
+    }
+}
+
 /** @brief How far the viewer's gun reaches along its nose now, as a share of the longest range of its weapon. */
 void WriteGun(Viewer const& viewer, Weapon const& weapon, FeatureWriter const& writer) noexcept
 {
@@ -313,8 +343,20 @@ void Observer::ScanLidar(GameState const& state, Side side, std::size_t slot, fl
             mates[mateCount++] = {team.units[other].flight.position, settings_->arena.lidar.mateEnvelope};
         }
     }
+    // The zones hostile to the unit's camp: the others are open sky for it.
+    std::array<shared::world3d::CylinderZone, MaximumZones> hostile{};
+    std::size_t hostileCount = 0;
+    for (std::size_t index = 0; index < state.zoneCount; ++index)
+    {
+        if (state.zones[index].hostileTo == side)
+        {
+            hostile[hostileCount++] = state.zones[index];
+        }
+    }
     shared::sensors3d::LidarScene scene{};
     scene.arena = state.arena;
+    scene.zones = hostile.data();
+    scene.zoneCount = hostileCount;
     scene.spheres = mates.data();
     scene.sphereCount = mateCount;
     lidar_.Scan(unit.flight.position, Rotation(unit.flight.attitude), scene, ranges);
@@ -338,7 +380,7 @@ void Observer::Observe(GameState const& state, Side side, std::size_t slot, floa
     WriteMates(viewer, settings_->arena.observation, observation);
     WriteEnemies(viewer, *settings_, observation);
     WriteGun(viewer, loadout.weapon, writer);
-    // Objectives are masked: the stages of this contract that have them fill their group.
+    WriteObjectives(viewer, settings_->arena.observation, observation);
     ScanLidar(state, side, slot, observation + Layout::Lidar::Offset);
 }
 

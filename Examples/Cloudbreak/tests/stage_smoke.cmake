@@ -1,6 +1,6 @@
 # Smoke of one curriculum stage of Cloudbreak under ppokit-run, on a copy of the project with
-# a small rollout: a fresh training of a few updates at that stage, without a non-finite
-# value, then a resumed one. CTest runs it for every stage of curriculum.json.
+# a small rollout and a single evaluation episode: a fresh training of a few updates at that
+# stage, without a non-finite value, then a resumed one. CTest runs it for every stage of curriculum.json.
 # Arguments: RUN (ppokit-run), PROJECT (projects/Cloudbreak), WORK (scratch folder), STAGE.
 cmake_minimum_required(VERSION 3.19)
 
@@ -11,6 +11,11 @@ string(JSON training SET "${training}" ppo rollout_steps 256)
 string(JSON training SET "${training}" ppo environments 2)
 string(JSON training SET "${training}" ppo minibatch 128)
 file(WRITE "${WORK}/training.json" "${training}")
+# One evaluation episode instead of the suite's ten: the campaign at the end of a training
+# plays whole episodes, which at nine against nine are long.
+file(READ "${WORK}/eval/validation.json" suite)
+string(JSON suite SET "${suite}" seeds count 1)
+file(WRITE "${WORK}/eval/validation.json" "${suite}")
 
 # Runs ppokit-run train and fails with its output on an error or a non-finite value.
 function(train what)

@@ -49,7 +49,8 @@ GameSettings LoadGameSettings(std::filesystem::path const& project)
     settings.redTypes = LoadRedTypes(project, physicsStep);
     // The default stage is checked with the project, not at the first episode.
     StageSettings const stage = ParseStage("default_stage", settings.arena.defaultStage);
-    RequireLayoutFits(settings.arena, MakeArena(settings.arena, stage.arenaSide), "arena.json: default_stage");
+    RequireLayoutFits(settings.arena, MakeArena(settings.arena, stage.arenaSide), stage.hostileZones,
+        "arena.json: default_stage");
     return settings;
 }
 
@@ -66,19 +67,20 @@ int RedTypeIndex(GameSettings const& settings, std::string const& name) noexcept
 }
 
 shared::aircraft3d::FlightControls ControlsOfAction(std::array<double, ControlActions> const& action,
-    AircraftType const& type, ControlSettings const& settings) noexcept
+    AircraftType const& type, ControlSettings const& settings, double altitude) noexcept
 {
     double const pitch = std::clamp(action[0], -1.0, 1.0);
     double const roll = std::clamp(action[1], -1.0, 1.0);
     double const yaw = std::clamp(action[2], -1.0, 1.0);
     double const power = std::clamp(action[3], -1.0, 1.0);
+    shared::aircraft3d::LevelFlightTrim const trim = type.trim.At(altitude);
     shared::aircraft3d::FlightControls controls{};
-    controls.pitch = std::clamp(type.trim.pitchControl + pitch, -1.0, 1.0);
-    controls.roll = roll;
+    controls.pitch = std::clamp(trim.pitchControl + pitch, -1.0, 1.0);
+    controls.roll = std::clamp(trim.rollControl + roll, -1.0, 1.0);
     controls.yaw = yaw * settings.yawAuthority;
     // Power: 0 is the trim throttle; +1 reaches the model's limit and -1 reaches idle.
-    double const room = power >= 0.0 ? type.model.throttleLimit - type.trim.throttle : type.trim.throttle;
-    controls.throttle = type.trim.throttle + power * room;
+    double const room = power >= 0.0 ? type.model.throttleLimit - trim.throttle : trim.throttle;
+    controls.throttle = trim.throttle + power * room;
     return controls;
 }
 
@@ -99,7 +101,7 @@ Game::~Game() = default;
 
 void Game::Configure(StageSettings const& stage)
 {
-    RequireLayoutFits(settings_->arena, MakeArena(settings_->arena, stage.arenaSide),
+    RequireLayoutFits(settings_->arena, MakeArena(settings_->arena, stage.arenaSide), stage.hostileZones,
         "curriculum stage '" + stage.name + "'");
     for (RedTypeShare const& share : stage.redTypes)
     {
@@ -197,10 +199,12 @@ void Game::StartTeam(std::mt19937& random, Side side, std::size_t count)
         unit.hitPoints = loadout.aircraft.hitPoints;
         unit.maximumHitPoints = loadout.aircraft.hitPoints;
         unit.gun = shared::ballistics::Loaded(loadout.weapon.gun);
-        unit.controls = ControlsOfAction({}, loadout.aircraft, settings_->arena.control);
         shared::aircraft3d::Aircraft& aircraft = AircraftOf(side, slot, loadout.aircraft);
         flying_[TeamIndex(side)][slot] = &aircraft;
-        unit.flight = aircraft.Reset(DrawStart(random, side, slot), loadout.aircraft.trim);
+        // The start is the level flight of its own altitude: nothing moves until a pilot acts.
+        shared::aircraft3d::StartCondition const start = DrawStart(random, side, slot);
+        unit.controls = ControlsOfAction({}, loadout.aircraft, settings_->arena.control, start.position.z);
+        unit.flight = aircraft.Reset(start, loadout.aircraft.trim.At(start.position.z));
     }
     std::array<double, MaximumPatrols> leaderDraws{};
     for (double& draw : leaderDraws)
@@ -216,6 +220,15 @@ void Game::Reset(std::mt19937& random)
     state_.arena = MakeArena(settings_->arena, stage_.arenaSide);
     state_.mission = stage_.mission;
     state_.limitSeconds = stage_.maximumSeconds;
+    // Against scripted Reds only the Blues have an objective, and the zones are hostile to them.
+    if (stage_.objective)
+    {
+        state_.objectives[TeamIndex(Side::Blue)] = {true, MakeObjective(settings_->arena.objective, state_.arena, Side::Blue)};
+    }
+    for (std::size_t place = 0; place < stage_.hostileZones; ++place)
+    {
+        state_.zones[state_.zoneCount++] = MakeHostileZone(settings_->arena.hostileZones, state_.arena, place);
+    }
     StartTeam(random, Side::Blue, stage_.blue);
     StartTeam(random, Side::Red, stage_.red);
 }
@@ -256,7 +269,7 @@ void Game::AdvancePhysics()
                 continue;
             }
             AircraftType const& type = LoadoutOf(*settings_, unit).aircraft;
-            FilterControls(unit.controls, ControlsOfAction(unit.action, type, arena.control), gain);
+            FilterControls(unit.controls, ControlsOfAction(unit.action, type, arena.control, unit.flight.position.z), gain);
             unit.flight = flying_[TeamIndex(side)][slot]->Advance(unit.controls);
         }
     }
@@ -282,6 +295,7 @@ void Game::CloseStep(Side side)
             unit.engagedSeconds += step;
         }
     }
+    ApplyZoneHazards(state_, side, arena.hostileZones.damageInterval, step);
     PromoteLeaders(team);
     TrackLaps(team, arena.patrol);
 }

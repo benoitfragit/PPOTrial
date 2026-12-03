@@ -41,9 +41,9 @@ enum class Outcome : std::uint8_t
     Running,
     /** @brief A patrol mission was accomplished. */
     MissionSuccess,
-    /** @brief The learned team won: every Red is out of the game. */
+    /** @brief The learned team won: every Red is out of the game, or the Reds' objective is destroyed. */
     Victory,
-    /** @brief Every aircraft of the learned team was lost. */
+    /** @brief Every aircraft of the learned team was lost, or its objective was destroyed. */
     Defeat,
     /** @brief The time limit was reached: a draw, a truncation for the learner. */
     TimeLimit,
@@ -56,6 +56,8 @@ enum class LossCause : std::uint8_t
     Collision,
     /** @brief Its last hit point was taken by a bullet. */
     Shot,
+    /** @brief Its last hit point was worn away in a hostile zone. */
+    Zone,
     /** @brief Crossed a limit of the arena, or its flight model left its valid domain. */
     Boundary,
 };
@@ -89,6 +91,8 @@ struct UnitStepEvents final
     int friendlyHits = 0;
     /** @brief Hits the unit received during this step, whoever fired. */
     int hitsTaken = 0;
+    /** @brief Hits of the unit's bullets on the enemy's ground objective during this step. */
+    int objectiveHits = 0;
 };
 
 /** @brief One aircraft of a team. */
@@ -117,6 +121,15 @@ struct Unit final
     /** @brief Scripted red type of the unit (index in GameSettings::redTypes), or -1: the learned team's loadout. */
     int redType = -1;
     shared::ballistics::TracerGun gun{};
+    /** @brief Time spent in a hostile zone since it last cost a hit point, in seconds; 0 outside. */
+    double zoneSeconds = 0.0;
+};
+
+/** @brief The ground objective of a camp, when the stage has one. */
+struct Objective final
+{
+    bool present = false;
+    shared::world3d::GroundObjective target{};
 };
 
 /** @brief A bullet in flight, and who fired it. */
@@ -174,6 +187,11 @@ struct GameState final
     Outcome outcome = Outcome::Running;
     std::array<Team, 2> teams{};
     std::array<Tracer, MaximumBullets> tracers{};
+    /** @brief Ground objectives, by camp. */
+    std::array<Objective, 2> objectives{};
+    /** @brief Hostile zones of the episode: the first zoneCount. */
+    std::array<shared::world3d::CylinderZone, MaximumZones> zones{};
+    std::size_t zoneCount = 0;
 
     Team const& TeamOf(Side side) const noexcept { return teams[TeamIndex(side)]; }
     Team& TeamOf(Side side) noexcept { return teams[TeamIndex(side)]; }

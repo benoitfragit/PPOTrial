@@ -303,12 +303,16 @@ void DecideOutcome(GameState& state, PatrolSettings const& settings) noexcept
 {
     Team const& blue = state.TeamOf(Side::Blue);
     Team const& red = state.TeamOf(Side::Red);
-    if (LivingCount(blue) == 0)
+    Objective const& blueObjective = state.objectives[TeamIndex(Side::Blue)];
+    Objective const& redObjective = state.objectives[TeamIndex(Side::Red)];
+    bool const blueObjectiveLost = blueObjective.present && !shared::world3d::Alive(blueObjective.target);
+    bool const redObjectiveLost = redObjective.present && !shared::world3d::Alive(redObjective.target);
+    if (LivingCount(blue) == 0 || blueObjectiveLost)
     {
         // Both teams out at the same step is a defeat: nobody is left to hold the sky.
         state.outcome = Outcome::Defeat;
     }
-    else if (state.mission == Mission::Combat && LivingCount(red) == 0)
+    else if (state.mission == Mission::Combat && (LivingCount(red) == 0 || redObjectiveLost))
     {
         state.outcome = Outcome::Victory;
     }

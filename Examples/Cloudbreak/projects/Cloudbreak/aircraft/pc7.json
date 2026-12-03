@@ -1,0 +1,44 @@
+{
+  "schema": "cloudbreak.aircraft/1",
+  "jsbsim_model": "pc7",
+  "throttle_limit": 1.0,
+  "fuel_share": 1.0,
+  "hit_radius_m": 15,
+  "hit_points": 3,
+  "flight_laws": {
+    "bank_per_heading_error": 1.5,
+    "maximum_bank_rad": 1.0,
+    "roll_per_bank_error": 2.0,
+    "roll_rate_damping": 0.5,
+    "climb_per_altitude_error": 0.002,
+    "maximum_climb_rad": 0.25,
+    "maximum_dive_rad": 0.6,
+    "pitch_per_climb_error": 3.0,
+    "pitch_rate_damping": 1.0,
+    "maximum_pitch_action": 0.34,
+    "power_per_speed_error": 0.1,
+    "yaw_per_sideslip": 0.0
+  },
+  "trim": {
+    "airspeed_mps": 80,
+    "points": [
+      { "altitude_m": 300, "pitch_rad": -0.0100, "pitch_control": -0.0220, "roll_control": 0.0215, "throttle": 0.7420 },
+      { "altitude_m": 1040, "pitch_rad": -0.0045, "pitch_control": -0.0030, "roll_control": 0.0215, "throttle": 0.7436 },
+      { "altitude_m": 1780, "pitch_rad": 0.0014, "pitch_control": 0.0183, "roll_control": 0.0218, "throttle": 0.7514 },
+      { "altitude_m": 2520, "pitch_rad": 0.0081, "pitch_control": 0.0392, "roll_control": 0.0244, "throttle": 0.7909 },
+      { "altitude_m": 3260, "pitch_rad": 0.0151, "pitch_control": 0.0609, "roll_control": 0.0275, "throttle": 0.8383 },
+      { "altitude_m": 4000, "pitch_rad": 0.0226, "pitch_control": 0.0845, "roll_control": 0.0310, "throttle": 0.8840 }
+    ]
+  },
+  "domains": {
+    "airspeed_mps": [35, 115],
+    "altitude_m": [300, 4000],
+    "angle_of_attack_rad": [-0.15, 0.35],
+    "sideslip_rad": [-0.3, 0.3],
+    "load_factor_g": [-2, 6],
+    "roll_rate_rps": [-3, 3],
+    "pitch_rate_rps": [-1.5, 1.5],
+    "yaw_rate_rps": [-1, 1],
+    "throttle": [0, 1]
+  }
+}

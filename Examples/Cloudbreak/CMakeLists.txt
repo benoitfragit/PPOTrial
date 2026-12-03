@@ -106,6 +106,11 @@ target_compile_definitions(cloudbreak_benchmark PRIVATE CLOUDBREAK_JSBSIM_DATA_R
 find_package(Threads REQUIRED)
 target_link_libraries(cloudbreak_benchmark PRIVATE Threads::Threads)
 
+# Computes the trim table of an aircraft type, to record in aircraft/<name>.json.
+add_executable(cloudbreak_trim Tools/cloudbreak_trim.cpp)
+target_link_libraries(cloudbreak_trim PRIVATE CloudbreakGame)
+target_compile_definitions(cloudbreak_trim PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}")
+
 # Adds the test program <name> from tests/<source>, linked to <libraries>; it knows the
 # repository's project and the JSBSim data.
 function(cloudbreak_add_test name source)

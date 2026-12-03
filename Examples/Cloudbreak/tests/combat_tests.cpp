@@ -10,6 +10,8 @@
 #include "rules.hpp"
 #include "test_state.hpp"
 
+#include <cmath>
+
 namespace {
 
 using namespace ppo::examples::cloudbreak;
@@ -215,6 +217,99 @@ void CombatOutcomes()
     Check(patrol.outcome == Outcome::Running, "a patrol mission is not won by the guns");
 }
 
+/** @brief A ground objective is destroyed by gunfire only, whoever fires; its destruction is its camp's defeat. */
+void ObjectiveUnderFire()
+{
+    GameState state = CombatState(*Settings, 1, 1);
+    state.objectives[TeamIndex(Side::Blue)] = {true, MakeObjective(Settings->arena.objective, state.arena, Side::Blue)};
+    ppo::shared::world3d::GroundObjective const& objective = state.objectives[TeamIndex(Side::Blue)].target;
+    Check(objective.hitPoints == Settings->arena.objective.hitPoints && objective.position.z == 0.0
+            && objective.position.x < 0.0,
+        "the blue objective stands on the ground in the Blues' half, with all its hit points");
+    // A Red flying level, low, straight at the objective from 600 m.
+    Unit& red = state.TeamOf(Side::Red).units[0];
+    red.flight.position = {objective.position.x - 600.0, objective.position.y, 80.0};
+    red.flight.attitude = {0.0, 0.0, 0.0};
+    red.flight.velocity = {100.0, 0.0, 0.0};
+    Unit& blue = state.TeamOf(Side::Blue).units[0];
+    blue.flight.position = {objective.position.x + 600.0, objective.position.y, 80.0};
+    blue.flight.attitude = {0.0, 0.0, ppo::shared::math3d::Pi};
+    blue.flight.velocity = {-100.0, 0.0, 0.0};
+    OperateGun(state, Side::Red, 0, true, *Settings, DecisionStep);
+    FlyBullets(state);
+    Check(objective.hitPoints == Settings->arena.objective.hitPoints - 1 && red.events.objectiveHits == 1,
+        "a Red's bullet takes a hit point from the blue objective, and the Red knows it");
+    OperateGun(state, Side::Blue, 0, true, *Settings, DecisionStep);
+    FlyBullets(state);
+    Check(objective.hitPoints == Settings->arena.objective.hitPoints - 2 && blue.events.objectiveHits == 0
+            && blue.events.friendlyHits == 0,
+        "a Blue's bullet harms its own objective too, without being a strike");
+    DecideOutcome(state, Settings->arena.patrol);
+    Check(state.outcome == Outcome::Running, "a damaged objective still stands");
+    while (ppo::shared::world3d::Alive(objective))
+    {
+        red.gun.sinceShot = Settings->blue.weapon.gun.shotInterval;
+        OperateGun(state, Side::Red, 0, true, *Settings, DecisionStep);
+        FlyBullets(state);
+    }
+    DecideOutcome(state, Settings->arena.patrol);
+    Check(objective.hitPoints == 0 && state.outcome == Outcome::Defeat, "the blue objective destroyed is the Blues' defeat");
+    int const strikes = red.events.objectiveHits;
+    red.gun.sinceShot = Settings->blue.weapon.gun.shotInterval;
+    OperateGun(state, Side::Red, 0, true, *Settings, DecisionStep);
+    FlyBullets(state);
+    Check(red.events.objectiveHits == strikes && objective.hitPoints == 0, "a destroyed objective is no longer hit");
+    // The Reds' objective, when a game has one, is the Blues' way to win.
+    GameState mirrored = CombatState(*Settings, 1, 1);
+    mirrored.objectives[TeamIndex(Side::Red)] = {true, MakeObjective(Settings->arena.objective, mirrored.arena, Side::Red)};
+    Check(Near(mirrored.objectives[TeamIndex(Side::Red)].target.position.x, -objective.position.x, 1e-9),
+        "the red objective is the blue one turned by half a turn");
+    mirrored.objectives[TeamIndex(Side::Red)].target.hitPoints = 0;
+    DecideOutcome(mirrored, Settings->arena.patrol);
+    Check(mirrored.outcome == Outcome::Victory, "the red objective destroyed is the Blues' victory");
+}
+
+/** @brief A hostile zone wears down the aircraft of the camp it is hostile to, and only them. */
+void HostileZones()
+{
+    GameState state = CombatState(*Settings, 1, 1);
+    state.zones[0] = MakeHostileZone(Settings->arena.hostileZones, state.arena, 0);
+    state.zoneCount = 1;
+    double const interval = Settings->arena.hostileZones.damageInterval;
+    Unit& blue = state.TeamOf(Side::Blue).units[0];
+    Unit& red = state.TeamOf(Side::Red).units[0];
+    blue.flight.position = {state.zones[0].north, state.zones[0].east + 200.0, 1500.0};
+    red.flight.position = {state.zones[0].north, state.zones[0].east - 200.0, 1500.0};
+    Check(InHostileZone(state, Side::Blue, blue.flight.position) && !InHostileZone(state, Side::Red, red.flight.position),
+        "the zone is hostile to the Blues, not to the Reds");
+    int const steps = static_cast<int>(std::lround(interval / DecisionStep));
+    for (int step = 0; step < steps - 1; ++step)
+    {
+        ApplyZoneHazards(state, Side::Blue, interval, DecisionStep);
+        ApplyZoneHazards(state, Side::Red, interval, DecisionStep);
+    }
+    Check(blue.hitPoints == 3, "just under the interval inside: no damage yet");
+    ApplyZoneHazards(state, Side::Blue, interval, DecisionStep);
+    Check(blue.hitPoints == 2 && blue.alive && red.hitPoints == 3, "one hit point per interval inside, for the Blue only");
+    // Out and back in: the interval starts again.
+    Vec3 const inside = blue.flight.position;
+    blue.flight.position = {state.zones[0].north, state.zones[0].east + state.zones[0].radius + 50.0, 1500.0};
+    ApplyZoneHazards(state, Side::Blue, interval, DecisionStep);
+    blue.flight.position = inside;
+    for (int step = 0; step < 2 * steps - 1; ++step)
+    {
+        ApplyZoneHazards(state, Side::Blue, interval, DecisionStep);
+    }
+    Check(blue.hitPoints == 1 && blue.alive, "leaving the zone forgets the time spent in it");
+    ApplyZoneHazards(state, Side::Blue, interval, DecisionStep);
+    Check(!blue.alive && blue.loss == LossCause::Zone && blue.hitPoints == 0 && blue.events.lost,
+        "three intervals inside lose the aircraft to the zone");
+    // The image of the zone for the other camp is hostile to the Reds.
+    state.zones[1] = ppo::shared::world3d::MirroredZone(state.zones[0]);
+    state.zoneCount = 2;
+    Check(InHostileZone(state, Side::Red, ppo::shared::math3d::HalfTurn(inside)), "a mirrored zone is hostile to the other camp");
+}
+
 } // namespace
 
 int main()
@@ -226,5 +321,7 @@ int main()
         FriendlyFire();
         Reach();
         CombatOutcomes();
+        ObjectiveUnderFire();
+        HostileZones();
     });
 }

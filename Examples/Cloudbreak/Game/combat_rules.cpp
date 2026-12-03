@@ -16,43 +16,67 @@ namespace {
 using shared::combat::HitSphere;
 using shared::math3d::Rotation;
 
-/** @brief The aircraft a bullet can hit at this instant, and whose they are. */
+/** @brief Entries of the targets: every aircraft of both teams, and the objective of each camp. */
+constexpr std::size_t TargetCapacity = 2 * TeamCapacity + 2;
+
+/** @brief What a bullet can hit at this instant, and whose it is. */
 struct Targets final
 {
-    std::array<HitSphere, 2 * TeamCapacity> spheres{};
-    std::array<Side, 2 * TeamCapacity> sides{};
-    std::array<std::uint8_t, 2 * TeamCapacity> slots{};
+    std::array<HitSphere, TargetCapacity> spheres{};
+    std::array<Side, TargetCapacity> sides{};
+    /** @brief Slot of the aircraft, or ObjectiveSlot for the camp's ground objective. */
+    std::array<std::uint8_t, TargetCapacity> slots{};
     std::size_t count = 0;
 };
 
-Targets LivingAircraft(GameState const& state, GameSettings const& settings) noexcept
+/** @brief Value of Targets::slots that names a camp's ground objective. */
+constexpr std::uint8_t ObjectiveSlot = static_cast<std::uint8_t>(TeamCapacity);
+
+Targets LivingTargets(GameState const& state, GameSettings const& settings) noexcept
 {
     Targets targets{};
+    auto const add = [&targets](HitSphere sphere, Side side, std::size_t slot) {
+        targets.spheres[targets.count] = sphere;
+        targets.sides[targets.count] = side;
+        targets.slots[targets.count] = static_cast<std::uint8_t>(slot);
+        ++targets.count;
+    };
     for (Side const side : {Side::Blue, Side::Red})
     {
         Team const& team = state.TeamOf(side);
         for (std::size_t slot = 0; slot < team.count; ++slot)
         {
             Unit const& unit = team.units[slot];
-            if (!unit.alive)
+            if (unit.alive)
             {
-                continue;
+                add({unit.flight.position, LoadoutOf(settings, unit).aircraft.hitRadius}, side, slot);
             }
-            targets.spheres[targets.count] = {unit.flight.position, LoadoutOf(settings, unit).aircraft.hitRadius};
-            targets.sides[targets.count] = side;
-            targets.slots[targets.count] = static_cast<std::uint8_t>(slot);
-            ++targets.count;
+        }
+        Objective const& objective = state.objectives[TeamIndex(side)];
+        if (objective.present && shared::world3d::Alive(objective.target))
+        {
+            add({objective.target.position, objective.target.hitRadius}, side, ObjectiveSlot);
         }
     }
     return targets;
 }
 
-/** @brief Takes one hit point from an aircraft and records who is concerned. */
+/** @brief Takes one hit point from an aircraft or an objective and records who is concerned. */
 void ApplyHit(GameState& state, Tracer const& tracer, Side targetSide, std::size_t targetSlot) noexcept
 {
+    Unit& shooter = state.TeamOf(tracer.side).units[tracer.slot];
+    if (targetSlot == ObjectiveSlot)
+    {
+        // A ground objective is destroyed by gunfire only, whoever fires.
+        --state.objectives[TeamIndex(targetSide)].target.hitPoints;
+        if (targetSide != tracer.side)
+        {
+            ++shooter.events.objectiveHits;
+        }
+        return;
+    }
     Team& targetTeam = state.TeamOf(targetSide);
     Unit& target = targetTeam.units[targetSlot];
-    Unit& shooter = state.TeamOf(tracer.side).units[tracer.slot];
     ++target.events.hitsTaken;
     if (targetSide == tracer.side)
     {
@@ -70,11 +94,11 @@ void ApplyHit(GameState& state, Tracer const& tracer, Side targetSide, std::size
     }
 }
 
-/** @brief Index in `targets` of the aircraft a bullet's path of the step enters first, its own shooter excepted, or NoHit. */
+/** @brief Index in `targets` of what a bullet's path of the step enters first, its own shooter excepted, or NoHit. */
 int FirstTargetHit(Tracer const& tracer, shared::math3d::Vec3 from, Targets const& targets) noexcept
 {
-    std::array<HitSphere, 2 * TeamCapacity> others{};
-    std::array<int, 2 * TeamCapacity> indices{};
+    std::array<HitSphere, TargetCapacity> others{};
+    std::array<int, TargetCapacity> indices{};
     std::size_t count = 0;
     for (std::size_t index = 0; index < targets.count; ++index)
     {
@@ -136,7 +160,7 @@ void OperateGun(GameState& state, Side side, std::size_t slot, bool fireRequeste
 
 void AdvanceBullets(GameState& state, GameSettings const& settings, double step) noexcept
 {
-    Targets targets = LivingAircraft(state, settings);
+    Targets targets = LivingTargets(state, settings);
     for (Tracer& tracer : state.tracers)
     {
         if (!tracer.active)
@@ -155,8 +179,8 @@ void AdvanceBullets(GameState& state, GameSettings const& settings, double step)
                 auto const index = static_cast<std::size_t>(hit);
                 ApplyHit(state, tracer, targets.sides[index], targets.slots[index]);
                 tracer.active = false;
-                // An aircraft shot down by this bullet is no longer there for the next ones.
-                targets = LivingAircraft(state, settings);
+                // What this bullet put out of the game is no longer there for the next ones.
+                targets = LivingTargets(state, settings);
                 continue;
             }
         }
@@ -177,6 +201,38 @@ double GunReach(GameSettings const& settings, Unit const& unit, shared::math3d::
     // A weapon whose table would not reach past its arming distance reaches nothing.
     double const span = std::max(longest - shortest, 1.0);
     return (shared::math3d::Norm(line) - shortest) / span;
+}
+
+bool InHostileZone(GameState const& state, Side side, shared::math3d::Vec3 point) noexcept
+{
+    for (std::size_t index = 0; index < state.zoneCount; ++index)
+    {
+        if (state.zones[index].hostileTo == side && shared::world3d::Contains(state.zones[index], point))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void ApplyZoneHazards(GameState& state, Side side, double interval, double step) noexcept
+{
+    Team& team = state.TeamOf(side);
+    for (std::size_t slot = 0; slot < team.count; ++slot)
+    {
+        Unit& unit = team.units[slot];
+        if (!unit.alive)
+        {
+            continue;
+        }
+        bool const inside = InHostileZone(state, side, unit.flight.position);
+        unit.hitPoints -= shared::combat::ZoneHazardDamage(unit.zoneSeconds, inside, step, interval);
+        if (unit.hitPoints <= 0)
+        {
+            unit.hitPoints = 0;
+            LoseUnit(team, slot, LossCause::Zone);
+        }
+    }
 }
 
 std::size_t BulletsInFlight(GameState const& state) noexcept

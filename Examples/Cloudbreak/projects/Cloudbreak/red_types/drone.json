@@ -4,6 +4,7 @@
   "weapon": "m3",
   "behaviour": {
     "tactic": "passive",
+    "coordination": "none",
     "cruise_speed_mps": 100,
     "pursuit_range_m": 0,
     "fire_cone_rad": 0.03,

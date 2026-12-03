@@ -20,7 +20,7 @@ Le cahier des charges est le prompt `claude/cloudbreak-prompt.md` du projet (ver
 | M4 | Visualiser 3D (observateur `cloudbreak_watch` et vue `cloudbreak`), trois caméras, replays génériques (`ppokit-run eval --replay`, `ppokit-viewer --replay`) | fait | Debug et Release Linux, CTest entier (116 tests) : la vue reçoit les trames d'un entraînement, rejoue le replay d'une évaluation, change de caméra à la souris (table de dessin enregistreuse) ; format du replay, compaction et lecteur testés dans `PPOKitViewTests` et `PPOKitRunTests`. **Non vérifié : le rendu à l'écran** (`ppokit-viewer` ne se construit que sous Windows ; sa compilation est vérifiée par la CI) |
 | M5 | Workflow CI `cloudbreak-training.yml` (smoke et entraînement reprenable en trois jobs), script `tools/cloudbreak/train_segment.sh` commun à la CI et au local | fait | Script lancé en local (Release Linux) : mode `smoke` (stage `3v0`, 3 updates puis reprise), deux segments enchaînés d'une minute avec reprise par les checkpoints du précédent (promotion `1v0-fly` → `1v0-patrol`, verdict des gates), `confirm_only`, refus des demandes incohérentes. Job `smoke` sur GitHub : **vert** (label `cloudbreak-smoke`, run 47147835288 : build et tests Linux, smoke du stage `3v0`, artefact publié) |
 | M6 | Ballistics (balle, `TracerGun`, `RangeTable`), Combat (segment contre sphères), règles du tir dans le jeu, `ScriptedPilot` (tactiques et lois de pilotage), types de Rouges `drone`, `sentinel`, `fighter`, rewards de combat, observation des ennemis et du canon, stages B (`1v1`, `2v1`, `2v2`) | fait | Debug et Release Linux, CTest entier (123 tests) : balistique (avantage de l'altitude et de la vitesse, traînée, armement, létalité), cadence imposée, touches, tir ami, avion abattu, portée du canon, lois de pilotage sur le vrai modèle de vol (tenue, virage, montée, domaine de vol), tactiques (qui tire et quand, poursuite, riposte, retour dans l'arène), épisodes entiers, un test par canal de combat, cohérence des poids, symétrie des camps (observation et rewards), erreurs de configuration des armes et des types ; smoke de chaque stage ; TSan (`2v2`, 2 environnements, 2 threads) sans alerte après correction (décision 49) |
-| M7 | Objectif au tir, `ZoneHazard`, types de Rouges, arène variable, stages C à E | à faire | |
+| M7 | Objectif au sol détruit au tir, zones hostiles (`ZoneHazard`), tactique `striker`, coordinations `pincer` et `cover`, PC-7 et arme légère, types `striker`, `escort`, `wolf`, `pc7_fighter`, stages C à E (de `2v2-objective` à `9v9`, arène et durée selon la taille), rewards d'objectif et de zone, observation des objectifs, lidar des zones, métriques ; **trim par altitude** et propulsion stabilisée au départ ; 26 portes par tour | fait | Debug et Release Linux, CTest entier : règles de l'objectif et des zones, validation des placements, un test par canal, symétrie des camps, frappes d'objectif et coordinations sur le vrai modèle de vol (domaine de vol tenu), trim tenu à toute altitude pour le T-6 et le PC-7, smoke de chacun des 23 stages dont `9v9` ; pas par seconde mesurés (voir Mesures) |
 | M8 | Self-play : `FrozenPolicyPilot`, objectif par camp, stages F | à faire | |
 
 Non vérifié à ce stade : ouverture dans `ppokit-studio` et rendu dans `ppokit-viewer` (ces
@@ -85,8 +85,19 @@ l'option la plus simple et réversible).
 | 49 | M6 | Correctif trouvé par TSan : le niveau de trace de JSBSim (une variable statique) était réécrit à chaque création d'avion, en concurrence avec les avions des autres environnements. Il est écrit une seule fois par processus | Depuis M6 les avions sont créés au premier épisode qui en a besoin, donc pendant la collecte parallèle |
 | 50 | M6 | Métrique `red_type` : index (ordre des noms) du type du premier Rouge de l'épisode | Suffit tant qu'un stage n'a qu'un type ; à revoir en M7 avec les mélanges |
 | 51 | M6 | Mesure avec γ = 0,999, hors critère de PR : `1v0-fly` promu, puis environ 255 updates de `1v0-patrol` sans aucun tour (`laps` 0, l'avion tient 300 s) | Sur une demi-heure et un cœur, γ seul ne suffit pas à faire apparaître le tour. L'option A (payer `LapCompleted` porte par porte) reste ouverte : à décider par Benoît |
+| 52 | M7 | **Trim par altitude** (demande de Benoît) : chaque avion a une table de trims (assiette, profondeur, **roulis**, gaz) du plancher au plafond, calculée par l'outil `cloudbreak_trim` et enregistrée dans `aircraft/*.json`. Le départ prend le trim de son altitude, et l'action nulle est le trim de l'altitude courante | Mesuré avant : le trim unique du T-6 dérivait de 2,5 m/s à 400 m de son altitude, et le PC-7 partait en cabré et en roulis. Après : au départ rien ne bouge (testé à six altitudes pour les deux avions) |
+| 53 | M7 | `Aircraft3D` stabilise la propulsion au départ : l'avion vole 4 s avec ses commandes de trim, puis reprend sa condition de départ | Un moteur et une hélice qui viennent d'être démarrés ne sont pas au régime du trim : le PC-7 prenait 10 m/s de vitesse verticale en une seconde. Coût : environ 3 ms par avion et par épisode |
+| 54 | M7 | **26 portes par tour** au lieu de 8, comme les 26 waypoints de BlueDefense | Remarque de Benoît. La validation du tour est plus fine. Le paiement de `LapCompleted` porte par porte (option A) attend son accord : BlueDefense paie la progression le long de la piste à chaque pas, Cloudbreak non |
+| 55 | M7 | Objectif au sol : toute balle armée l'abîme, y compris celles de son propre camp ; seules les touches de l'adversaire comptent pour `ObjectiveStrike` | « Détruite uniquement au tir », tir ami actif : pas de cas particulier |
+| 56 | M7 | Zones hostiles : 4 emplacements dans `arena.json` (fractions de l'arène), un stage en allume les premiers (`hostile_zones`). Un point de vie toutes les 5 s passées dedans, le compteur repart de zéro à la sortie. Une zone qui sort de l'arène ou recouvre un objectif, un hippodrome ou une aire de départ est refusée à l'application du stage | §5 ; vérifié pour les arènes de 15, 20 et 25 km |
+| 57 | M7 | `ThreatContainment` : profondeur de l'ennemi le plus engagé dans un rayon de 3 km autour de mon objectif (`threat_radius_m`), entre 0 et 1 | « Profondeur des ennemis dans le rayon de mon objectif » : le rayon n'était pas donné ; le maximum garde le coût dans [−1, 0] |
+| 58 | M7 | Frappe d'objectif des Rouges : approche à 1100 m, piqué à 2,6 km de l'objectif, tir, ressource, dégagement jusqu'à 3,5 km, retour. Le plancher (300 m) et la sphère de 100 m laissent une fenêtre de tir courte : les lois de pilotage ont une limite de piqué, une limite d'action en tangage (facteur de charge) et un regard vertical plus court que l'horizontal | Réglé sur le vrai modèle de vol : deux `striker` détruisent l'objectif en un épisode sans sortir du domaine de vol |
+| 59 | M7 | Coordination interne aux Rouges : `pincer` (la patrouille prend la cible de son leader, les équipiers arrivent par les côtés), `cover` (l'équipier attaque ce qui approche de son leader). Deux Rouges à moins de 120 m s'écartent, l'un monte, l'autre descend | §5 ; sans cet écart deux chasseurs sur la même cible se percutaient |
+| 60 | M7 | Métrique `red_type` : le type des Rouges quand ils ont tous le même, vide pour un mélange. Les types sont tirés par Rouge selon les poids du stage | Un épisode mélangé n'a pas un type ; les résultats par type s'obtiennent en évaluant un stage à un seul type (`--curriculum-stage`) |
+| 61 | M7 | Répétition des stages : le stage courant (poids 6), le précédent (2), les deux d'avant (1) | Avec 23 stages, répéter tous les précédents ne laissait qu'un quart des épisodes au stage courant |
+| 62 | M7 | Le smoke d'un stage n'évalue qu'un épisode au lieu de dix | À 9 contre 9 un épisode dure 600 s : dix épisodes par évaluation rendaient les smokes trop longs, surtout en Debug |
 
-## Carte des modules (état M6)
+## Carte des modules (état M7)
 
 ```
 Examples/Shared/            briques 3D sans RL ni PPOKit
@@ -97,7 +108,8 @@ Examples/Shared/            briques 3D sans RL ni PPOKit
   Sensors3D   lidar 3D azimut x site sur une scène World3D
   Ballistics  balle (gravité, traînée selon la densité, létalité), canon à cadence imposée,
               table de portée
-  Combat      ce qu'une balle touche pendant un pas : segment contre sphères
+  Combat      ce qu'une balle touche pendant un pas (segment contre sphères) et ce que coûte
+              une zone hostile
 Examples/Cloudbreak/
   Game/         réglages validés (arène, avions, armes, types de Rouges), hippodrome, état
                 (données simples), règles (fonctions de l'état, tir compris), Game (avions
@@ -112,7 +124,8 @@ Examples/Cloudbreak/
                 et le Visualiseur
   Visualiser/   la DLL cloudbreak_visualiser : l'observateur cloudbreak_watch de network.json
                 et la vue 3D cloudbreak de ppokit-viewer (elle ne lit que les ports world)
-  Tools/        cloudbreak_benchmark : pas par seconde de l'environnement
+  Tools/        cloudbreak_benchmark : pas par seconde de l'environnement ;
+                cloudbreak_trim : la table de trims d'un avion, à enregistrer dans son fichier
   projects/Cloudbreak/   le projet PPOKit : task.json (contrat cloudbreak@1), network.json,
                          training.json, curriculum.json, eval/, config/, aircraft/,
                          weapons/, red_types/
@@ -146,8 +159,7 @@ build/release/PPOKit/ppokit-run eval  --project Examples/Cloudbreak/projects/Clo
 build/release/PPOKit/ppokit-run play  --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 3v0
 ```
 
-`train` suit `curriculum.json` (blocs A et B à ce jalon : `1v0-fly`, `1v0-patrol`, `2v0`, `3v0`,
-`1v1`, `2v1`, `2v2`) et
+`train` suit `curriculum.json` (blocs A à E à ce jalon, 23 stages de `1v0-fly` à `9v9`) et
 écrit le LATEST dans `checkpoints/latest/` ; `--threads auto|N` règle la collecte. `play` et
 `eval` jouent le stage où en est l'entraînement, ou celui nommé par `--curriculum-stage`.
 Sous Windows, les mêmes commandes avec le build bureau (`build/release`), ou depuis
@@ -224,14 +236,20 @@ suivi de `ppokit-run train --project <copie> --resume --updates 1`.
 
 ### Mesures (conteneur Linux à 2 cœurs, Release)
 
-`cloudbreak_benchmark --project <projet> --blue N --threads T` : pas de décision par seconde
-du travail de l'environnement (snapshot, pas de jeu à 120 Hz, observations, rewards).
+`cloudbreak_benchmark --project <projet> --blue N [--red N] --threads T` : pas de décision par
+seconde du travail de l'environnement (snapshot, pilotes scriptés, pas de jeu à 120 Hz avec
+les balles en vol, observations, rewards). Avec des Rouges, les Bleus tirent en continu.
 
 | Équipe | 1 thread | 2 threads (total) | Par environnement, en temps réel |
 |---|---|---|---|
-| 1v0 | 14 500 pas/s | 26 200 pas/s | × 1 450 |
-| 3v0 | 6 500 pas/s | — | × 650 |
-| 9v0 | 1 650 pas/s | 3 480 pas/s | × 165 |
+| 1v0 | 11 000 à 14 000 pas/s | 28 200 pas/s | × 1 100 à × 1 400 |
+| 4v4 (Rouges `fighter`) | 2 020 pas/s | 3 710 pas/s | × 200 |
+| 9v9 (Rouges `fighter`) | 660 pas/s | 1 210 pas/s | × 65 |
+
+Mesures de M7 (les valeurs de M3, sans Rouges ni balles, étaient 14 500 pas/s à 1v0 et
+1 650 à 9v0). Un 9v9 tourne donc à 65 fois le temps réel sur un seul cœur : le jouer en
+temps réel avec le viewer ne dépend pas du nombre de cœurs. Cette dernière affirmation
+reste à constater sous Windows avec `ppokit-viewer`.
 
 Smoke local du premier stage (`training.json` du dépôt, 2 threads) : `1v0-fly` passe de
 −19,6 à +1,8 de retour moyen et est promu à l'update 15 (environ 90 s).

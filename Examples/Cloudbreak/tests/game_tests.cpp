@@ -82,6 +82,37 @@ void StagePayloads()
     Check(game.Stage().name == "default_stage", "a refused stage leaves the game as it was");
 }
 
+/** @brief A stage with an objective and hostile zones: the game places them; a faulty layout is refused. */
+void ObjectiveAndZones()
+{
+    Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
+    StageSettings const stage = ParseStage("3v3-zones",
+        R"({"blue":3,"red":3,"mission":"combat","red_types":{"fighter":1},"objective":true,"hostile_zones":2,"arena_km":15,"max_seconds":300})");
+    Check(stage.objective && stage.hostileZones == 2, "a stage reads its objective and its hostile zones");
+    StageSettings const again = ParseStage("3v3-zones", StagePayload(stage));
+    Check(again.objective && again.hostileZones == 2, "written back, the payload gives the same stage");
+    game.Configure(stage);
+    std::mt19937 random(5);
+    game.Reset(random);
+    GameState const& state = game.State();
+    Check(state.objectives[TeamIndex(Side::Blue)].present && !state.objectives[TeamIndex(Side::Red)].present,
+        "against scripted Reds only the Blues have an objective");
+    Check(state.zoneCount == 2 && state.zones[0].hostileTo == Side::Blue && state.zones[1].hostileTo == Side::Blue
+            && Near(state.zones[0].radius, Settings->arena.hostileZones.radius),
+        "the stage's zones are there, hostile to the Blues");
+    game.Configure(ParseStage("1v0", R"({"blue":1,"mission":"patrol","arena_km":15,"max_seconds":300})"));
+    game.Reset(random);
+    Check(game.State().zoneCount == 0 && !game.State().objectives[TeamIndex(Side::Blue)].present,
+        "a stage without them has neither objective nor zone");
+    RejectsNaming([] { ParseStage("many", R"({"blue":1,"mission":"fly","hostile_zones":5,"arena_km":15,"max_seconds":60})"); },
+        "curriculum stage 'many': hostile_zones: 5 is outside [0, 4]", "more zones than a stage can place are refused");
+    // Every arena size of the curriculum holds the four zones without covering what a camp needs.
+    for (double const side : {15000.0, 20000.0, 25000.0})
+    {
+        RequireLayoutFits(Settings->arena, MakeArena(Settings->arena, side), MaximumZonePlaces, "test");
+    }
+}
+
 /** @brief A combat episode: the Reds start in their half, mirrored, typed and armed; guns fire through the game. */
 void CombatEpisode()
 {
@@ -180,14 +211,23 @@ void ZeroActionHoldsFlight()
 {
     AircraftType const& type = Settings->blue.aircraft;
     ControlSettings const& control = Settings->arena.control;
-    ppo::shared::aircraft3d::FlightControls const zero = ControlsOfAction({}, type, control);
-    Check(Near(zero.pitch, type.trim.pitchControl) && Near(zero.throttle, type.trim.throttle) && Near(zero.roll, 0.0),
-        "the zero action is the trim");
-    ppo::shared::aircraft3d::FlightControls const full = ControlsOfAction({1.0, 1.0, 1.0, 1.0}, type, control);
-    Check(Near(full.throttle, type.model.throttleLimit) && Near(full.roll, 1.0) && Near(full.yaw, control.yawAuthority),
+    constexpr double Altitude = 1500.0;
+    ppo::shared::aircraft3d::LevelFlightTrim const trim = type.trim.At(Altitude);
+    ppo::shared::aircraft3d::FlightControls const zero = ControlsOfAction({}, type, control, Altitude);
+    Check(Near(zero.pitch, trim.pitchControl) && Near(zero.throttle, trim.throttle) && Near(zero.roll, trim.rollControl),
+        "the zero action is the trim of the altitude");
+    ppo::shared::aircraft3d::LevelFlightTrim const high = type.trim.At(3500.0);
+    Check(Near(ControlsOfAction({}, type, control, 3500.0).pitch, high.pitchControl) && high.pitchControl > trim.pitchControl + 0.01,
+        "higher up, the zero action is another trim: thinner air asks for more pitch control");
+    Check(Near(type.trim.At(-50.0).throttle, type.trim.points.front().trim.throttle)
+            && Near(type.trim.At(9000.0).throttle, type.trim.points.back().trim.throttle),
+        "outside the table the trim is the nearest point's");
+    ppo::shared::aircraft3d::FlightControls const full = ControlsOfAction({1.0, 1.0, 1.0, 1.0}, type, control, Altitude);
+    Check(Near(full.throttle, type.model.throttleLimit) && Near(full.roll, std::min(1.0, 1.0 + trim.rollControl))
+            && Near(full.yaw, control.yawAuthority),
         "full power reaches the throttle limit, full yaw its authority");
-    Check(Near(ControlsOfAction({0.0, 0.0, 0.0, -1.0}, type, control).throttle, 0.0), "power -1 is idle");
-    Check(Near(ControlsOfAction({9.0, -9.0, 0.0, 0.0}, type, control).roll, -1.0), "actions are clamped to [-1, 1]");
+    Check(Near(ControlsOfAction({0.0, 0.0, 0.0, -1.0}, type, control, Altitude).throttle, 0.0), "power -1 is idle");
+    Check(Near(ControlsOfAction({9.0, -9.0, 0.0, 0.0}, type, control, Altitude).roll, -1.0), "actions are clamped to [-1, 1]");
     Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
     game.Configure(Stage(1, "fly", 60.0));
     std::mt19937 random(3);
@@ -199,7 +239,9 @@ void ZeroActionHoldsFlight()
     }
     Unit const& unit = game.State().TeamOf(Side::Blue).units[0];
     Check(unit.alive && game.State().outcome == Outcome::Running, "twenty seconds of zero actions keep the Blue flying");
-    Check(Near(unit.flight.position.z, height, 60.0), "the zero action holds the height");
+    Check(Near(unit.flight.position.z, height, 10.0) && Near(unit.flight.airspeed, type.trim.airspeed, 1.5)
+            && std::abs(unit.flight.attitude.roll) < 0.1,
+        "the zero action holds the height within 10 m, the speed and the wings level for twenty seconds");
     Check(Near(game.State().seconds, 20.0, 1e-9), "two hundred decisions are twenty seconds");
 }
 
@@ -299,6 +341,7 @@ int main()
     return ppo::shared::testing::Run("CloudbreakGameTests", [] {
         StagePayloads();
         CombatEpisode();
+        ObjectiveAndZones();
         EpisodeStart();
         ZeroActionHoldsFlight();
         SameSeedSameEpisode();
