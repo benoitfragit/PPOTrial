@@ -124,6 +124,19 @@ struct LidarConfiguration final
     double mateEnvelope{};
 };
 
+/** @brief Scales that bring relative quantities of the observation to about [-1, 1]. */
+struct ObservationScales final
+{
+    /** @brief Relative position of another aircraft or of an objective, in metres. */
+    double relativePosition{};
+    /** @brief Relative velocity of another aircraft, in metres per second. */
+    double relativeVelocity{};
+    /** @brief Offset to the patrol's racetrack, in metres. */
+    double trackOffset{};
+    /** @brief Offset to the wingman's place in the wedge, in metres. */
+    double wedgeOffset{};
+};
+
 /** @brief config/arena.json: limits, timing, starts, controls and patrols common to every stage. */
 struct ArenaSettings final
 {
@@ -135,8 +148,13 @@ struct ArenaSettings final
     ControlSettings control{};
     PatrolSettings patrol{};
     LidarConfiguration lidar{};
+    ObservationScales observation{};
     /** @brief Aircraft type (aircraft/<name>.json) of the learned team. */
     std::string blueAircraft;
+    /** @brief Two aircraft closer than this are both lost, in metres. */
+    double collisionDistance{};
+    /** @brief Payload of the stage played when ppokit-run applies none (JSON text). */
+    std::string defaultStage;
 };
 
 /**

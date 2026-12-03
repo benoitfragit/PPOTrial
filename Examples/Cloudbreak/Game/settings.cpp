@@ -166,7 +166,17 @@ ArenaSettings LoadArenaSettings(std::filesystem::path const& project)
     control.Finish();
     settings.patrol = ReadPatrol(root.Object("patrol"), settings.floor, settings.ceiling);
     settings.lidar = ReadLidar(root.Object("lidar"));
+    ConfigNode observation = root.Object("observation");
+    settings.observation.relativePosition = observation.Number("relative_position_m", 100.0, 100000.0);
+    settings.observation.relativeVelocity = observation.Number("relative_velocity_mps", 1.0, 1000.0);
+    settings.observation.trackOffset = observation.Number("track_offset_m", 100.0, 100000.0);
+    settings.observation.wedgeOffset = observation.Number("wedge_offset_m", 10.0, 10000.0);
+    observation.Finish();
     settings.blueAircraft = root.Text("blue_aircraft");
+    settings.collisionDistance = root.Number("collision_distance_m", 1.0, 500.0);
+    // Kept as text: stage.hpp validates it like any stage of curriculum.json.
+    (void)root.Object("default_stage");
+    settings.defaultStage = document.at("default_stage").dump();
     root.Finish();
     return settings;
 }

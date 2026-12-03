@@ -2,22 +2,77 @@
   "schema": "ppokit.graph/2",
   "actor": {
     "nodes": {
-      "target":   { "type": "input", "from": "observation.target" },
-      "clock":    { "type": "input", "from": "observation.clock" },
-      "features": { "type": "concat" },
-      "trunk":    { "type": "mlp", "layers": 2, "width": 32, "activation": "tanh" },
-      "policy":   { "type": "gaussian_head" }
+      "flight":          {"type": "input", "from": "observation.flight"},
+      "self":            {"type": "input", "from": "observation.self"},
+      "patrol":          {"type": "input", "from": "observation.patrol"},
+      "gun":             {"type": "input", "from": "observation.gun"},
+      "clock":           {"type": "input", "from": "observation.clock"},
+      "team":            {"type": "input", "from": "observation.team"},
+      "mates":           {"type": "input", "from": "observation.mates"},
+      "enemies":         {"type": "input", "from": "observation.enemies"},
+      "objectives":      {"type": "input", "from": "observation.objectives"},
+      "lidar":           {"type": "input", "from": "observation.lidar"},
+      "own":             {"type": "concat"},
+      "enemy_embed":     {"type": "entity_encoder", "width": 16, "activation": "tanh"},
+      "enemy_query":     {"type": "dense", "width": 16, "activation": "tanh"},
+      "enemy_attend":    {"type": "masked_attention"},
+      "enemy_mean":      {"type": "masked_pool", "mode": "mean"},
+      "enemy_max":       {"type": "masked_pool", "mode": "max"},
+      "mate_embed":      {"type": "entity_encoder", "width": 16, "activation": "tanh"},
+      "mate_query":      {"type": "dense", "width": 16, "activation": "tanh"},
+      "mate_attend":     {"type": "masked_attention"},
+      "mate_mean":       {"type": "masked_pool", "mode": "mean"},
+      "mate_max":        {"type": "masked_pool", "mode": "max"},
+      "objective_embed": {"type": "entity_encoder", "width": 8, "activation": "tanh"},
+      "objective_mean":  {"type": "masked_pool", "mode": "mean"},
+      "objective_max":   {"type": "masked_pool", "mode": "max"},
+      "lidar_scan":      {"type": "conv2d", "height": 8, "width": 16, "filters": 4, "kernel": 3, "padding": "circular_width", "activation": "tanh"},
+      "lidar_deeper":    {"type": "conv2d", "channels": 4, "height": 8, "width": 16, "filters": 4, "kernel": 3, "stride": 2, "padding": "circular_width", "activation": "tanh"},
+      "lidar_code":      {"type": "dense", "width": 32, "activation": "tanh"},
+      "features":        {"type": "concat"},
+      "trunk":           {"type": "mlp", "layers": 2, "width": 128, "activation": "tanh"},
+      "control_head":    {"type": "gaussian_head"},
+      "switch_head":     {"type": "bernoulli_head"}
     },
-    "edges": [ ["target", "features.in1"], ["clock", "features.in2"], ["features", "trunk"], ["trunk", "policy"] ]
+    "edges": [
+      ["flight", "own.in1"], ["self", "own.in2"], ["patrol", "own.in3"],
+      ["gun", "own.in4"], ["clock", "own.in5"], ["team", "own.in6"],
+      ["enemies", "enemy_embed"], ["own", "enemy_query"], ["enemy_query", "enemy_attend.query"],
+      ["enemy_embed", "enemy_attend.set"], ["enemy_embed", "enemy_mean"], ["enemy_embed", "enemy_max"],
+      ["mates", "mate_embed"], ["own", "mate_query"], ["mate_query", "mate_attend.query"],
+      ["mate_embed", "mate_attend.set"], ["mate_embed", "mate_mean"], ["mate_embed", "mate_max"],
+      ["objectives", "objective_embed"], ["objective_embed", "objective_mean"], ["objective_embed", "objective_max"],
+      ["lidar", "lidar_scan"], ["lidar_scan", "lidar_deeper"], ["lidar_deeper", "lidar_code"],
+      ["own", "features.in1"], ["enemy_attend", "features.in2"], ["enemy_mean", "features.in3"],
+      ["enemy_max", "features.in4"], ["mate_attend", "features.in5"], ["mate_mean", "features.in6"],
+      ["mate_max", "features.in7"], ["objective_mean", "features.in8"], ["objective_max", "features.in9"],
+      ["lidar_code", "features.in10"], ["features", "trunk"], ["trunk", "control_head"],
+      ["trunk", "switch_head"]
+    ]
   },
   "critic": {
     "nodes": {
-      "target":   { "type": "input", "from": "observation.target" },
-      "clock":    { "type": "input", "from": "observation.clock" },
-      "features": { "type": "concat" },
-      "trunk":    { "type": "mlp", "layers": 2, "width": 32, "activation": "tanh" },
-      "value":    { "type": "value" }
+      "own":             {"type": "input", "from": "critic.own"},
+      "team_mean":       {"type": "input", "from": "critic.team_mean"},
+      "team_max":        {"type": "input", "from": "critic.team_max"},
+      "living_fraction": {"type": "input", "from": "critic.living_fraction"},
+      "team_fraction":   {"type": "input", "from": "critic.team_fraction"},
+      "all":             {"type": "concat"},
+      "trunk":           {"type": "mlp", "layers": 2, "width": 256, "activation": "tanh"},
+      "value":           {"type": "value"}
     },
-    "edges": [ ["target", "features.in1"], ["clock", "features.in2"], ["features", "trunk"], ["trunk", "value"] ]
+    "edges": [
+      ["own", "all.in1"], ["team_mean", "all.in2"], ["team_max", "all.in3"],
+      ["living_fraction", "all.in4"], ["team_fraction", "all.in5"], ["all", "trunk"],
+      ["trunk", "value"]
+    ]
+  },
+  "team_critic": {
+      "features": "features",
+      "own": "critic.own",
+      "mean": "critic.team_mean",
+      "max": "critic.team_max",
+      "living_fraction": "critic.living_fraction",
+      "team_fraction": "critic.team_fraction"
   }
 }

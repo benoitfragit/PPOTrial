@@ -41,19 +41,36 @@ set(CLOUDBREAK_PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/projects/Cloudbreak")
 add_library(CloudbreakGame STATIC
     Game/capacities.hpp
     Game/config_reader.hpp Game/config_reader.cpp
+    Game/game.hpp Game/game.cpp
     Game/racetrack.hpp Game/racetrack.cpp
-    Game/settings.hpp Game/settings.cpp)
+    Game/rules.hpp Game/rules.cpp
+    Game/settings.hpp Game/settings.cpp
+    Game/stage.hpp Game/stage.cpp
+    Game/state.hpp)
 target_compile_features(CloudbreakGame PUBLIC cxx_std_17)
 target_include_directories(CloudbreakGame PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Game")
 target_link_libraries(CloudbreakGame PUBLIC SharedMath3D SharedWorld3D SharedAircraft3D SharedSensors3D
     SharedObsNorm nlohmann_json::nlohmann_json)
 
-# The environment DLL: the simulation only; ppokit-run owns PPO, evaluation and inference.
-add_library(cloudbreak_environment SHARED Environment/environment.cpp Environment/task.hpp)
-target_link_libraries(cloudbreak_environment PRIVATE PPOKit::Core nlohmann_json::nlohmann_json)
+# The layout of task.json (offsets, feature and channel names), generated from the project's
+# file: the single source of the contract for the observation, the rewards and their tests.
+add_library(CloudbreakTaskLayout INTERFACE)
+ppokit_generate_task_layout(TARGET CloudbreakTaskLayout TASK "${CLOUDBREAK_PROJECT}/task.json"
+    HEADER cloudbreak_layout.hpp)
+
+# Observation: the groups of task.json from the point of view of a camp.
+add_library(CloudbreakObservation STATIC Observation/observation.hpp Observation/observation.cpp)
+target_include_directories(CloudbreakObservation PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Observation")
+target_link_libraries(CloudbreakObservation PUBLIC CloudbreakGame CloudbreakTaskLayout)
+
+# The environment DLL: the only assembler of the game, the observation and the PPOKit
+# adaptation. ppokit-run owns PPO, evaluation and inference.
+add_library(cloudbreak_environment SHARED Environment/environment.cpp)
+target_link_libraries(cloudbreak_environment PRIVATE CloudbreakObservation PPOKit::Core)
+target_compile_definitions(cloudbreak_environment PRIVATE
+    CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}")
 set_target_properties(cloudbreak_environment PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
     PREFIX "")
-# Sizes, channel and scenario names of task.json, regenerated whenever task.json changes.
 ppokit_bind_task_contract(TARGET cloudbreak_environment TASK projects/Cloudbreak/task.json HEADER cloudbreak_layout.hpp)
 ppokit_register_program(cloudbreak_environment)
 
@@ -73,4 +90,7 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     enable_testing()
     cloudbreak_add_test(CloudbreakSettingsTests settings_tests.cpp CloudbreakGame)
     cloudbreak_add_test(CloudbreakRacetrackTests racetrack_tests.cpp CloudbreakGame)
+    cloudbreak_add_test(CloudbreakRulesTests rules_tests.cpp CloudbreakGame)
+    cloudbreak_add_test(CloudbreakGameTests game_tests.cpp CloudbreakGame)
+    cloudbreak_add_test(CloudbreakObservationTests observation_tests.cpp CloudbreakObservation)
 endif()

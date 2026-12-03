@@ -1,89 +1,283 @@
 /**
- * @file environment.cpp
- * @brief cloudbreak simulation adapter for the common ppokit-run learner.
+ * @file Examples/Cloudbreak/Environment/environment.cpp
+ * @brief The Cloudbreak environment DLL for ppokit-run: the only place that assembles the
+ *        game, the observation and the adaptation to PPOKit.
+ * @details Rows of agents are the blue slots 0..8; the first `blue` of the stage are the
+ * episode's Blues, and a lost Blue stops being available until the episode ends. The Reds
+ * live in the environment: they are not PPOKit agents.
+ *
+ * - Stages: ppokit-run owns the curriculum; the environment applies the payload it is given
+ *   (apply_curriculum_stage) between two episodes. Without one it plays the default stage of
+ *   config/arena.json.
+ * - Episode ends: a defeat or an accomplished mission terminates the team's episode; the
+ *   time limit truncates it (the learner bootstraps the value).
+ * - Determinism: one random generator per environment, seeded by ppokit-run; an evaluation
+ *   episode draws from a generator made of its seed and its place in the campaign, so the
+ *   same arguments give the same episode. The training state (stage and generator) is saved
+ *   with each checkpoint and restored with it.
+ * - Parallel collection: environments share no state a reset or a step changes.
  */
-#include "task.hpp"
+#include "cloudbreak_layout.hpp"
+#include "game.hpp"
+#include "observation.hpp"
 
 #include "ppokit/environment/sdk.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <filesystem>
+#include <limits>
+#include <memory>
 #include <random>
-#include <vector>
+#include <sstream>
+#include <stdexcept>
+#include <string>
 
 namespace {
-using namespace cloudbreak_example;
+
+using namespace ppo::examples::cloudbreak;
+using Layout = task::TaskLayout;
+
+/** @brief Episode metrics, in the order of task.json "metrics". */
+enum class Metric : std::size_t
+{
+    Success,
+    Victory,
+    Draw,
+    Defeat,
+    FlightHeld,
+    ScriptedSuccess,
+    Duel,
+    SelfplayGeneration,
+    BlueSurvival,
+    RedNeutralization,
+    HitsDealt,
+    HitsTaken,
+    AmmunitionEfficiency,
+    ObjectiveSurvived,
+    EnemyObjectiveDestroyed,
+    LossesShot,
+    LossesCollision,
+    LossesZone,
+    LossesBoundary,
+    EngagedShare,
+    Laps,
+    BlueCount,
+    RedCount,
+    RedType,
+    Count
+};
+
+constexpr std::size_t Agents = MaximumBlues;
+constexpr std::size_t ObservationValues = Layout::Observation::Size;
+constexpr std::size_t ActionValues = Layout::Action::Size;
+constexpr std::size_t Channels = Layout::Reward::Count;
+/** @brief Values of one row of task.json "world": the sum of its groups, in their order. */
+constexpr std::size_t WorldValues = 12 + 19 * 14 + 7 * 8 + 2 * 6 + (8 * 4 + 1) + 64 * 5 + 128;
+constexpr char TrainingStateSchema[] = "cloudbreak.training_state/1";
+/** @brief A Bernoulli decision of the policy is 1 above this value. */
+constexpr float DecisionThreshold = 0.5F;
+/** @brief Multiplier that spreads an evaluation seed before its episode index is added. */
+constexpr std::uint32_t EvaluationSeedSpread = 0x9e3779b9U;
+
+static_assert(Layout::MaximumAgents == Agents, "task.json agents.max is the largest blue team");
+
+/** @brief The commands of the blue team, read from the policy's action rows. */
+TeamCommands ReadCommands(float const* actions, std::size_t blues) noexcept
+{
+    TeamCommands commands{};
+    for (std::size_t slot = 0; slot < blues; ++slot)
+    {
+        float const* const row = actions + slot * ActionValues;
+        for (std::size_t axis = 0; axis < ControlActions; ++axis)
+        {
+            commands[slot].controls[axis] = row[Layout::Action::Controls::Offset + axis];
+        }
+        commands[slot].engage = row[Layout::Action::Engage::Offset] > DecisionThreshold;
+    }
+    return commands;
+}
 
 class CloudbreakEnvironment final
 {
 public:
-    static constexpr std::size_t MetricCount = 1;
+    static constexpr std::size_t Agents = ::Agents;
+    static constexpr std::size_t MetricCount = static_cast<std::size_t>(Metric::Count);
+    static constexpr bool ParallelInstances = true;
 
-    CloudbreakEnvironment(std::filesystem::path const& /*project*/, std::uint64_t seed)
-        : task_(static_cast<std::uint32_t>(seed)), scenarioRng_(static_cast<std::uint32_t>(seed ^ 0x9e3779b9U))
+    /**
+     * @param project Cloudbreak project folder (config/, aircraft/).
+     * @param seed Seed of the training episodes of this environment.
+     */
+    CloudbreakEnvironment(std::filesystem::path const& project, std::uint64_t seed)
+        : settings_(std::make_shared<GameSettings const>(LoadGameSettings(project))),
+          game_(settings_, CLOUDBREAK_JSBSIM_DATA_ROOT),
+          observer_(settings_),
+          seed_(static_cast<std::uint32_t>(seed)),
+          random_(seed_),
+          weights_(Layout::Reward::DefaultWeights)
     {
     }
 
-    /** @brief Start an episode and publish its first observation. */
-    void Reset(float* observation, float* /*world*/)
+    void Reset(float* observations, std::uint8_t* available, float* world)
     {
-        task_.Configure({std::uniform_real_distribution<double>(minimumDistance_, maximumDistance_)(scenarioRng_)});
-        Observation const value = task_.Reset();
-        std::copy(value.begin(), value.end(), observation);
+        game_.Reset(random_);
+        WriteTeam(observations, available, world);
     }
 
-    /** @brief Report the stage promotion metric declared by task.json. */
-    void EpisodeMetrics(double* metrics) const { metrics[0] = task_.Succeeded() ? 1.0 : 0.0; }
-
-    /** @brief Apply the distance range selected by PPOKit's common curriculum. */
-    void ApplyCurriculumStage(std::string const& name, std::string const& payload)
+    /** @brief The same seed and place in the campaign start the same episode. */
+    void ResetEvaluation(std::uint32_t seed, std::uint32_t episode, std::uint32_t /*episodes*/, float* observations,
+        std::uint8_t* available, float* world)
     {
-        auto const stage = nlohmann::json::parse(payload);
-        if (!stage.contains("start_distance") || !stage.at("start_distance").is_array()
-            || stage.at("start_distance").size() != 2)
-            throw std::invalid_argument("curriculum stage '" + name + "' requires start_distance [min,max]");
-        double const minimum = stage.at("start_distance").at(0).get<double>();
-        double const maximum = stage.at("start_distance").at(1).get<double>();
-        if (!std::isfinite(minimum) || !std::isfinite(maximum) || minimum <= 0.0 || minimum > maximum)
-            throw std::invalid_argument("curriculum stage '" + name + "' has an invalid distance range");
-        minimumDistance_ = minimum;
-        maximumDistance_ = maximum;
+        std::mt19937 random(seed * EvaluationSeedSpread + episode);
+        game_.Reset(random);
+        WriteTeam(observations, available, world);
     }
 
-    /** @brief Apply one action through the task without owning any PPO logic. */
-    ppokit::runtime::StepEnd Step(float const* action, float* observation, float* /*world*/,
-        double* rewardChannels)
+    ppokit::runtime::StepEnd Step(float const* actions, float* observations, std::uint8_t* available, float* world,
+        double* rewards, double* rewardChannels)
     {
-        Action applied{};
-        std::copy_n(action, applied.size(), applied.begin());
-        Observation next{};
-        auto const outcome = task_.Step(applied, next);
-        std::copy(next.begin(), next.end(), observation);
-        std::copy_n(task_.LastRewardChannels(), Layout::Reward::Count, rewardChannels);
-        return outcome.end;
+        game_.Step(ReadCommands(actions, game_.State().TeamOf(Side::Blue).count));
+        std::fill(rewards, rewards + Agents, 0.0);
+        std::fill(rewardChannels, rewardChannels + Agents * Channels, 0.0);
+        WriteTeam(observations, available, world);
+        switch (game_.State().outcome)
+        {
+        case Outcome::Running: return ppokit::runtime::StepEnd::Running;
+        case Outcome::TimeLimit: return ppokit::runtime::StepEnd::Truncated;
+        case Outcome::Defeat:
+        case Outcome::MissionSuccess: return ppokit::runtime::StepEnd::Terminated;
+        }
+        return ppokit::runtime::StepEnd::Running;
     }
 
-    /** @brief Apply task.json reward-channel weights. */
+    /** @brief Results of the episode that just ended, in task.json order; NaN where a metric does not apply. */
+    void EpisodeMetrics(double* metrics) const
+    {
+        GameState const& state = game_.State();
+        Team const& blue = state.TeamOf(Side::Blue);
+        std::fill(metrics, metrics + MetricCount, std::numeric_limits<double>::quiet_NaN());
+        auto const set = [metrics](Metric metric, double value) { metrics[static_cast<std::size_t>(metric)] = value; };
+        std::size_t const living = LivingCount(blue);
+        bool const flightHeld = living == blue.count;
+        bool const missionSuccess = state.outcome == Outcome::MissionSuccess;
+        bool const success = state.mission == Mission::Fly ? flightHeld : missionSuccess;
+        set(Metric::Success, success ? 1.0 : 0.0);
+        set(Metric::Victory, missionSuccess ? 1.0 : 0.0);
+        set(Metric::Draw, state.outcome == Outcome::TimeLimit ? 1.0 : 0.0);
+        set(Metric::Defeat, state.outcome == Outcome::Defeat ? 1.0 : 0.0);
+        set(Metric::FlightHeld, flightHeld ? 1.0 : 0.0);
+        set(Metric::ScriptedSuccess, success ? 1.0 : 0.0);
+        // No frozen opponent at this stage: the duel condition holds, generation 0.
+        set(Metric::Duel, 1.0);
+        set(Metric::SelfplayGeneration, 0.0);
+        set(Metric::BlueSurvival, static_cast<double>(living) / static_cast<double>(blue.count));
+        double collisions = 0.0;
+        double boundaries = 0.0;
+        double engaged = 0.0;
+        double laps = 0.0;
+        for (std::size_t slot = 0; slot < blue.count; ++slot)
+        {
+            collisions += blue.units[slot].loss == LossCause::Collision ? 1.0 : 0.0;
+            boundaries += blue.units[slot].loss == LossCause::Boundary ? 1.0 : 0.0;
+            engaged += blue.units[slot].engagedSeconds;
+        }
+        for (Patrol const& patrol : blue.patrols)
+        {
+            laps += patrol.laps;
+        }
+        set(Metric::LossesCollision, collisions);
+        set(Metric::LossesBoundary, boundaries);
+        if (state.seconds > 0.0)
+        {
+            set(Metric::EngagedShare, engaged / (state.seconds * static_cast<double>(blue.count)));
+        }
+        set(Metric::Laps, laps);
+        set(Metric::BlueCount, static_cast<double>(blue.count));
+        set(Metric::RedCount, 0.0);
+    }
+
     void SetWeights(double const* weights)
     {
-        task_.SetRewardWeights(std::vector<double>(weights, weights + Layout::Reward::Count));
+        for (std::size_t channel = 0; channel < Channels; ++channel)
+        {
+            if (!std::isfinite(weights[channel]))
+            {
+                throw std::invalid_argument("reward weights must be finite numbers");
+            }
+        }
+        std::copy(weights, weights + Channels, weights_.begin());
     }
 
-    /** @brief Return task.json reward-channel weights. */
-    void Weights(double* weights) const
+    void Weights(double* weights) const { std::copy(weights_.begin(), weights_.end(), weights); }
+
+    /** @brief Applies the payload of a stage of curriculum.json; the next call is a reset. */
+    void ApplyCurriculumStage(std::string const& name, std::string const& payload)
     {
-        std::vector<double> const values = task_.RewardWeights();
-        std::copy(values.begin(), values.end(), weights);
+        game_.Configure(ParseStage(name, payload));
+    }
+
+    /** @brief The stage and the generator of the training episodes, for the run's checkpoint. */
+    std::string TrainingState() const
+    {
+        std::ostringstream random;
+        random << random_;
+        nlohmann::json const state{{"schema", TrainingStateSchema}, {"stage", game_.Stage().name},
+            {"payload", StagePayload(game_.Stage())}, {"random", random.str()}};
+        return state.dump();
+    }
+
+    /** @brief Restores a state written by TrainingState; the empty state is a run that starts afresh. */
+    void RestoreTrainingState(std::string const& text)
+    {
+        if (text.empty())
+        {
+            random_.seed(seed_);
+            game_.Configure(ParseStage("default_stage", settings_->arena.defaultStage));
+            return;
+        }
+        nlohmann::json const state = nlohmann::json::parse(text);
+        if (state.value("schema", std::string()) != TrainingStateSchema)
+        {
+            throw std::runtime_error("Cloudbreak: the training state is not a " + std::string(TrainingStateSchema));
+        }
+        game_.Configure(ParseStage(state.at("stage").get<std::string>(), state.at("payload").get<std::string>()));
+        std::istringstream random(state.at("random").get<std::string>());
+        random >> random_;
+        if (random.fail())
+        {
+            throw std::runtime_error("Cloudbreak: the training state holds no valid random generator");
+        }
     }
 
 private:
-    CloudbreakTask task_;
-    std::mt19937 scenarioRng_;
-    double minimumDistance_ = CloudbreakTask::DefaultStartDistance;
-    double maximumDistance_ = CloudbreakTask::DefaultStartDistance;
+    /** @brief Observations and availability of the blue rows; the world rows are not filled yet. */
+    void WriteTeam(float* observations, std::uint8_t* available, float* world) const noexcept
+    {
+        GameState const& state = game_.State();
+        Team const& blue = state.TeamOf(Side::Blue);
+        for (std::size_t slot = 0; slot < Agents; ++slot)
+        {
+            observer_.Observe(state, Side::Blue, slot, observations + slot * ObservationValues);
+            available[slot] = slot < blue.count && blue.units[slot].alive ? 1 : 0;
+        }
+        if (world != nullptr)
+        {
+            std::fill(world, world + Agents * WorldValues, 0.0F);
+        }
+    }
+
+    std::shared_ptr<GameSettings const> settings_;
+    Game game_;
+    Observer observer_;
+    std::uint32_t seed_;
+    /** @brief Generator of the training episodes; an evaluation episode uses its own. */
+    std::mt19937 random_;
+    std::array<double, Channels> weights_;
 };
+
 } // namespace
 
-PPOKIT_ENVIRONMENT(CloudbreakEnvironment, "cloudbreak", ObservationSize, ActionSize, Layout::Reward::Count, 0)
+PPOKIT_ENVIRONMENT(CloudbreakEnvironment, "cloudbreak", ObservationValues, ActionValues, Channels, WorldValues)
