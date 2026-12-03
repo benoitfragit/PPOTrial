@@ -64,6 +64,8 @@ public:
 
     /** @brief Hands every datagram waiting to the view. @return Datagrams received. */
     std::size_t Poll();
+    /** @brief Hands one recorded frame to the view (a replay), as if it had just arrived. */
+    void Show(unsigned char const* frame, std::size_t size);
     void Input(PpokitViewInput const& input);
     void Render(PpokitDraw const& draw);
 

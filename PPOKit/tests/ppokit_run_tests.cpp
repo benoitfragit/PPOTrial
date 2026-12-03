@@ -33,6 +33,7 @@
 #include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/runtime/run_log.hpp"
 #include "ppokit/ipc/control.hpp"
+#include "ppokit/view/replay.hpp"
 
 namespace {
 
@@ -1303,6 +1304,53 @@ void TeamCurriculumChangesTheTeam(fs::path const& root)
 }
 
 /**
+ * @brief eval --replay records the world groups of every step of the campaign beside its
+ *        report; without the option nothing is written, and a task without world is refused.
+ */
+void EvaluationReplay(fs::path const& root)
+{
+    fs::path const project = MakeProject(root / "replay", 100.0);
+    WriteSuite(project, "smoke", ">= 0", 1000);
+    std::string const at = " --project \"" + project.string() + "\"";
+    Check(Run("train --fresh --updates 2" + at).code == 0, "the reach project trains");
+    fs::path const file = project / "checkpoints" / "evaluation_smoke.ppkr";
+    Outcome const plain = Run("eval --suite smoke" + at);
+    Check((plain.code == 0 || plain.code == 3) && !fs::exists(file), "without --replay no replay is written");
+    Outcome const recorded = Run("eval --suite smoke --replay" + at);
+    Check((recorded.code == 0 || recorded.code == 3) && Contains(recorded.output, "Replay of")
+            && fs::exists(file),
+        "eval --replay writes the replay beside the report: " + recorded.output);
+    if (fs::exists(file))
+    {
+        std::vector<ppokit::view::ReplayFrame> const frames = ppokit::view::ReadReplay(file);
+        Json const report = ReadJson(project / "checkpoints" / "evaluation_smoke.json");
+        std::size_t steps = 0;
+        for (Json const& episode : report.at("episodes")) steps += episode.at("length").get<std::size_t>();
+        std::size_t const episodes = report.at("episodes").size();
+        Check(!frames.empty() && frames.size() == steps + episodes,
+            "the replay holds the first state and every step of every episode");
+        Check(frames.front().episode == 0 && frames.front().step == 0 && frames.back().episode == episodes - 1,
+            "frames name their episode and their step");
+        std::vector<unsigned char> bytes;
+        frames.back().Unpack(bytes);
+        auto const frame = ppokit::view::ReadFrame(bytes.data(), bytes.size());
+        Check(frame && frame->agents == 1 && frame->ports.size() == 2 && frame->ports[0].name == "agent"
+                && frame->ports[1].name == "target" && frame->ports[1].size == 2,
+            "a frame carries the world groups of task.json under their names");
+    }
+    Outcome const elsewhere = Run("play --episodes 1 --replay" + at);
+    Check(elsewhere.code == 2 && Contains(elsewhere.output, "--replay applies only to eval"),
+        "--replay is an option of eval: " + elsewhere.output);
+    // The team_line task declares no world: there is nothing to record.
+    fs::path const team = MakeTeamProject(root / "replay_without_world", 3);
+    std::string const teamAt = " --project \"" + team.string() + "\"";
+    Check(Run("train --fresh --updates 2" + teamAt).code == 0, "the team project trains");
+    Outcome const noWorld = Run("eval --replay" + teamAt);
+    Check(noWorld.code == 2 && Contains(noWorld.output, "this task declares none"),
+        "a task without world section cannot be replayed: " + noWorld.output);
+}
+
+/**
  * @brief play and eval play the stage they are asked (--curriculum-stage NAME), whatever the
  *        stage the training run stands at; the other curriculum options stay training options.
  */
@@ -2093,6 +2141,7 @@ int main()
         Team(root);
         TeamCurriculumChangesTheTeam(root);
         PlayAndEvalAtAStage(root);
+        EvaluationReplay(root);
         OneEnvironmentIsUnchanged(root);
         SeveralEnvironmentsThreads(root);
         SeveralEnvironmentsResume(root);

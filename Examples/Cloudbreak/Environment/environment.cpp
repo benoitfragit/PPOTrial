@@ -18,12 +18,16 @@
  *   episode draws from a generator made of its seed and its place in the campaign, so the
  *   same arguments give the same episode. The training state (stage and generator) is saved
  *   with each checkpoint and restored with it.
+ * - World: the rows of task.json "world" show the scene to the observers (the Visualiseur);
+ *   the learner never reads them. Their layout is World/world_ports.hpp.
  * - Parallel collection: environments share no state a reset or a step changes.
  */
 #include "cloudbreak_layout.hpp"
 #include "game.hpp"
 #include "observation.hpp"
 #include "rewards.hpp"
+#include "world_ports.hpp"
+#include "world_writer.hpp"
 
 #include "ppokit/environment/sdk.hpp"
 
@@ -78,8 +82,7 @@ constexpr std::size_t Agents = MaximumBlues;
 constexpr std::size_t ObservationValues = Layout::Observation::Size;
 constexpr std::size_t ActionValues = Layout::Action::Size;
 constexpr std::size_t Channels = Layout::Reward::Count;
-/** @brief Values of one row of task.json "world": the sum of its groups, in their order. */
-constexpr std::size_t WorldValues = 12 + 19 * 14 + 7 * 8 + 2 * 6 + (8 * 4 + 1) + 64 * 5 + 128;
+constexpr std::size_t WorldValues = world::RowValues;
 constexpr char TrainingStateSchema[] = "cloudbreak.training_state/1";
 /** @brief A Bernoulli decision of the policy is 1 above this value. */
 constexpr float DecisionThreshold = 0.5F;
@@ -277,7 +280,7 @@ private:
         }
     }
 
-    /** @brief Observations and availability of the blue rows; the world rows are not filled yet. */
+    /** @brief Observations and availability of the blue rows, and the world rows for the observers. */
     void WriteTeam(float* observations, std::uint8_t* available, float* world) const noexcept
     {
         GameState const& state = game_.State();
@@ -289,7 +292,7 @@ private:
         }
         if (world != nullptr)
         {
-            std::fill(world, world + Agents * WorldValues, 0.0F);
+            WriteWorldRows(state, observer_, settings_->arena.lidar.lidar, world);
         }
     }
 

@@ -17,14 +17,15 @@ Le cahier des charges est le prompt `claude/cloudbreak-prompt.md` du projet (ver
 | M1 | Math3D, ObsNorm, World3D, Aircraft3D, Sensors3D (lidar), hippodrome, configurations validées | fait | Debug et Release Linux, CTest entier (106 tests) : repère et signes, saturation douce, rayons, trim JSBSim tenu, reset identique bit à bit, erreurs de configuration nommant le champ, tour validé par portes |
 | M2 | `task.json` `cloudbreak@1`, état du jeu, règles (patrouilles, wedge, mode engagé, succession, collisions, limites, tours), observation par camp, `network.json`, environnement sans rewards | fait | Debug et Release Linux, CTest entier (109 tests) : repère avion, symétrie des camps valeur par valeur, masques (P = 1, équipier perdu, sans ennemi), valeurs finies et bornées, même graine = même épisode bit à bit ; `ppokit-run train --updates 2` sur une copie |
 | M3 | Rewards (un canal = une fonction des états avant et après le pas), stages du bloc A (`1v0-fly`, `1v0-patrol`, `2v0`, `3v0`), suite `validation`, smokes sous `ppokit-run`, `play` et `eval` à un stage choisi | fait | Debug et Release Linux, CTest entier (115 tests) : un test par canal, cohérence des rewards, checkpoints identiques avec 1 et 2 threads, reprise, évaluation, inférence, smoke de chaque stage ; TSan (2 environnements, 2 threads, 3v0) sans alerte ; smoke local : `1v0-fly` appris et promu en 15 updates |
-| M4 | Visualiser 3D, trois caméras, replays génériques | à faire | |
+| M4 | Visualiser 3D (observateur `cloudbreak_watch` et vue `cloudbreak`), trois caméras, replays génériques (`ppokit-run eval --replay`, `ppokit-viewer --replay`) | fait | Debug et Release Linux, CTest entier (116 tests) : la vue reçoit les trames d'un entraînement, rejoue le replay d'une évaluation, change de caméra à la souris (table de dessin enregistreuse) ; format du replay, compaction et lecteur testés dans `PPOKitViewTests` et `PPOKitRunTests`. **Non vérifié : le rendu à l'écran** (`ppokit-viewer` ne se construit que sous Windows ; sa compilation est vérifiée par la CI) |
 | M5 | Workflow CI (smoke et entraînement reprenable) | à faire | |
 | M6 | Ballistics, `RangeTable`, Combat, Lidar3D, `ScriptedPilot`, stages B | à faire | |
 | M7 | Objectif au tir, `ZoneHazard`, types de Rouges, arène variable, stages C à E | à faire | |
 | M8 | Self-play : `FrozenPolicyPilot`, objectif par camp, stages F | à faire | |
 
-Non vérifié à ce stade : build Windows (MSVC), ouverture dans `ppokit-studio`,
-`ppokit-viewer` (ces deux programmes ne se construisent que sous Windows dans ce dépôt).
+Non vérifié à ce stade : ouverture dans `ppokit-studio` et rendu dans `ppokit-viewer` (ces
+deux programmes ne se construisent que sous Windows dans ce dépôt ; la CI les compile, mais
+personne n'a encore regardé l'écran).
 
 ## Journal des décisions
 
@@ -61,8 +62,14 @@ l'option la plus simple et réversible).
 | 26 | M3 | Promotion de `1v0-fly` sur une fenêtre de 40 épisodes d'entraînement (`flight_held` ≥ 0,8) ; des stages suivants par la suite `validation` (`success.rate` ≥ 0,75, 10 graines) | §9 du prompt ; seuils à confirmer à la calibration |
 | 27 | M3 | Chaque stage du `curriculum.json` a son smoke CTest, généré depuis le fichier (`Cloudbreak_stage_smoke_<stage>`) | §14 : « un smoke passe à chaque stage » ; un stage ajouté est couvert sans rien écrire |
 | 28 | M3 | **À relire avant le long entraînement** : avec γ = 0,995 à 10 Hz l'horizon est d'environ 20 s, alors qu'un tour d'hippodrome dure environ 2 min. `LapCompleted` et `MissionOutcome` ne se voient donc qu'en fin de tour, et les potentiels (`PatrolTracking`) ne poussent pas à avancer le long de la piste | Constat de conception, pas un bug : le test « le comportement attendu rapporte plus » n'est vrai en retour actualisé qu'une fois le tour à portée d'horizon. Pistes, sans décision prise : γ plus proche de 1 (le T6 est à 0,999), ou un signal de progression à valider par Benoît (aucun canal n'a été ajouté) |
+| 29 | M4 | Lignes `world` : la scène (arène, horloge, avions, patrouilles, objectifs, zones, traçantes) est dans la première ligne seulement ; chaque ligne porte le lidar de son Bleu. La scène porte aussi la grille du lidar (rayons, sites, ouverture, portée). La ligne fait 830 valeurs | Répéter la scène dans les 9 lignes alourdissait trames et replays sans rien apporter ; la vue n'a aucune constante du lidar en dur. Révise la taille annoncée à la décision 17 (aucun poids publié ne dépend de `world`) |
+| 30 | M4 | Replays, extension générique : `ppokit-run eval --replay` écrit `checkpoints/evaluation_<suite>.ppkr` à côté du rapport, une trame par pas, un port par groupe `world` sous le nom du groupe ; `ppokit-viewer --replay FICHIER` le rejoue (Espace, flèches, Début). Les ports de la vue portent donc les noms des groupes `world` | §11 du prompt. Sans l'option rien ne change ; testé dans `PPOKitRunTests` et `PPOKitViewTests` ; les autres exemples sont intacts |
+| 31 | M4 | Dans le fichier de replay, les suites de zéros d'une trame sont comptées au lieu d'être écrites | Les lignes `world` sont surtout des emplacements vides : 10 épisodes de `1v0` passent de 136 Mo à 3,8 Mo. Le lecteur garde les trames compactées en mémoire |
+| 32 | M4 | Caméras à la souris : bouton droit pour passer à la suivante (ensemble, poursuite, libre), clic gauche sur un avion pour le suivre, glisser pour tourner, molette pour le zoom | Le prompt dit « une touche » ; l'ABI des vues ne transmet que la souris. Choix réversible sans toucher à l'ABI ; à revoir si Benoît veut le clavier (extension de `PpokitViewInput`) |
+| 33 | M4 | Axes de la vue : x = est, y = nord, z = haut (les deux premiers axes du jeu échangés) | La caméra 3D du viewer est directe : l'est reste à droite de qui regarde vers le nord |
+| 34 | M4 | Mesure de calibration, hors critère de PR : après `1v0-fly` (promu à l'update 15), 265 updates de `1v0-patrol` (25 min, 1 thread) donnent 0 tour : l'avion tient 300 s en vol sans jamais boucler l'hippodrome (`success.rate` 0, `laps` 0, `flight_held` 1) | Confirme la décision 28 : en l'état, le bloc A ne passera pas `1v0-patrol`. À trancher par Benoît avant le long entraînement (γ, ou signal de progression le long de la piste) |
 
-## Carte des modules (état M3)
+## Carte des modules (état M4)
 
 ```
 Examples/Shared/            briques 3D sans RL ni PPOKit
@@ -77,7 +84,11 @@ Examples/Cloudbreak/
   Observation/  les groupes de task.json du point de vue d'un camp
   Rewards/      un canal = une fonction (état avant, état après, réglages)
   Environment/  la DLL pour ppokit-run : seul assembleur (reset, pas, fins, rewards par canal,
-                métriques, état sauvé)
+                métriques, état sauvé, lignes world pour les observateurs)
+  World/        la disposition des ports world : seul fichier partagé entre l'environnement
+                et le Visualiseur
+  Visualiser/   la DLL cloudbreak_visualiser : l'observateur cloudbreak_watch de network.json
+                et la vue 3D cloudbreak de ppokit-viewer (elle ne lit que les ports world)
   Tools/        cloudbreak_benchmark : pas par seconde de l'environnement
   projects/Cloudbreak/   le projet PPOKit : task.json (contrat cloudbreak@1), network.json,
                          training.json, curriculum.json, eval/, config/, aircraft/
@@ -112,6 +123,29 @@ build/release/PPOKit/ppokit-run play  --project Examples/Cloudbreak/projects/Clo
 `eval` jouent le stage où en est l'entraînement, ou celui nommé par `--curriculum-stage`.
 Sous Windows, les mêmes commandes avec le build bureau (`build/release`), ou depuis
 `ppokit-studio` en ouvrant `Examples/Cloudbreak/projects/Cloudbreak`.
+
+### Voir un épisode, voir un replay
+
+Sous Windows (build bureau), le Visualiseur est la DLL `cloudbreak_visualiser`. En direct,
+`ppokit-viewer` écoute le port de l'observateur `watch` de `network.json` (47002) pendant
+qu'un `play` ou un `train` tourne ; le Studio l'ouvre de lui-même.
+
+```
+ppokit-run play --project Examples/Cloudbreak/projects/Cloudbreak --realtime
+ppokit-viewer --view build/release/Examples/Cloudbreak/Release/cloudbreak_visualiser.dll --port 47002
+```
+
+Un replay s'enregistre pendant une évaluation et se rejoue sans rien lancer d'autre :
+
+```
+ppokit-run eval --project Examples/Cloudbreak/projects/Cloudbreak --replay
+ppokit-viewer --view build/release/Examples/Cloudbreak/Release/cloudbreak_visualiser.dll --replay Examples/Cloudbreak/projects/Cloudbreak/checkpoints/evaluation_validation.ppkr
+```
+
+Dans la vue : bouton droit pour changer de caméra (ensemble, poursuite, libre), clic gauche
+sur un avion pour le suivre, glisser pour tourner, molette pour le zoom. La poursuite d'un
+Bleu montre son lidar. Dans un replay : Espace pour la pause, Droite et Gauche image par
+image, Haut et Bas pour la vitesse, Début pour recommencer.
 
 ### Smoke d'un stage
 

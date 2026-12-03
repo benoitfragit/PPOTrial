@@ -70,7 +70,9 @@ target_link_libraries(CloudbreakRewards PUBLIC CloudbreakGame CloudbreakTaskLayo
 
 # The environment DLL: the only assembler of the game, the observation, the rewards and the
 # PPOKit adaptation. ppokit-run owns PPO, evaluation and inference.
-add_library(cloudbreak_environment SHARED Environment/environment.cpp)
+add_library(cloudbreak_environment SHARED Environment/environment.cpp
+    Environment/world_writer.hpp Environment/world_writer.cpp World/world_ports.hpp)
+target_include_directories(cloudbreak_environment PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/World")
 target_link_libraries(cloudbreak_environment PRIVATE CloudbreakObservation CloudbreakRewards PPOKit::Core)
 target_compile_definitions(cloudbreak_environment PRIVATE
     CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}")
@@ -78,6 +80,15 @@ set_target_properties(cloudbreak_environment PROPERTIES CXX_VISIBILITY_PRESET hi
     PREFIX "")
 ppokit_bind_task_contract(TARGET cloudbreak_environment TASK projects/Cloudbreak/task.json HEADER cloudbreak_layout.hpp)
 ppokit_register_program(cloudbreak_environment)
+
+# The Cloudbreak Visualiseur: an observer block of network.json and a 3D view for ppokit-viewer.
+# It shares the world ports' layout with the environment, and nothing else.
+add_library(cloudbreak_visualiser MODULE Visualiser/cloudbreak_visualiser.cpp World/world_ports.hpp)
+target_include_directories(cloudbreak_visualiser PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/World")
+target_link_libraries(cloudbreak_visualiser PRIVATE PPOKit::ComponentSdk PPOKit::Live)
+set_target_properties(cloudbreak_visualiser PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
+    PREFIX "")
+ppokit_register_program(cloudbreak_visualiser)
 
 # Steps per second of the environment's work, with one environment per thread.
 add_executable(cloudbreak_benchmark Tools/cloudbreak_benchmark.cpp)
@@ -106,6 +117,16 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     cloudbreak_add_test(CloudbreakGameTests game_tests.cpp CloudbreakGame)
     cloudbreak_add_test(CloudbreakObservationTests observation_tests.cpp CloudbreakObservation)
     cloudbreak_add_test(CloudbreakRewardsTests rewards_tests.cpp CloudbreakRewards)
+    # The Visualiseur end to end: training sends frames to the view, and a replay plays back.
+    cloudbreak_add_test(CloudbreakVisualiserTests visualiser_tests.cpp PPOKit::View nlohmann_json::nlohmann_json)
+    add_dependencies(CloudbreakVisualiserTests ppokit-run cloudbreak_environment cloudbreak_visualiser
+        ppokit_graph_network)
+    target_compile_definitions(CloudbreakVisualiserTests PRIVATE
+        CLOUDBREAK_PPOKIT_RUN="$<TARGET_FILE:ppokit-run>"
+        CLOUDBREAK_ENVIRONMENT_LIBRARY="$<TARGET_FILE:cloudbreak_environment>"
+        CLOUDBREAK_NETWORK_LIBRARY="$<TARGET_FILE:ppokit_graph_network>"
+        CLOUDBREAK_VISUALISER_LIBRARY="$<TARGET_FILE:cloudbreak_visualiser>")
+    set_tests_properties(CloudbreakVisualiserTests PROPERTIES TIMEOUT 600)
     # ppokit-run trains, resumes, evaluates and plays the project; one or two collection
     # threads give the same checkpoints.
     add_test(NAME Cloudbreak_train_smoke

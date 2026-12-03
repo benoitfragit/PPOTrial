@@ -8,10 +8,15 @@
  *
  * @verbatim
  * ppokit-viewer --view LIBRARY [--view-name NAME] [--port 47000] [--config JSON]
+ * ppokit-viewer --view LIBRARY --replay FILE [--replay-rate FRAMES_PER_SECOND]
  * @endverbatim
+ * With --replay it plays back a file recorded by ppokit-run eval --replay instead of
+ * listening: Space pauses and resumes, Right and Left step one frame, Up and Down double and
+ * halve the speed, Home starts again.
  */
 #include "raylib_draw.hpp"
 
+#include "ppokit/view/replay.hpp"
 #include "ppokit/view/view_library.hpp"
 
 #include <raylib.h>
@@ -22,6 +27,7 @@
 #include <exception>
 #include <iostream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -32,6 +38,10 @@ struct Options final
     std::string viewName;
     std::uint16_t port = 47000;
     std::string config = "{}";
+    /** @brief Replay file to play back; empty to listen to a run. */
+    std::string replay;
+    /** @brief Recorded steps shown per second at speed 1. */
+    double replayRate = 10.0;
 };
 
 Options ParseOptions(int argc, char** argv)
@@ -57,6 +67,14 @@ Options ParseOptions(int argc, char** argv)
         else if (option == "--config")
         {
             options.config = value;
+        }
+        else if (option == "--replay")
+        {
+            options.replay = value;
+        }
+        else if (option == "--replay-rate")
+        {
+            options.replayRate = std::stod(value);
         }
         else
         {
@@ -114,6 +132,46 @@ void DrawStatus(ppokit::view::ViewerSession const& session)
     DrawText(text, 10, GetScreenHeight() - 24, 16, Color{200, 200, 200, 255});
 }
 
+/** @brief Applies the playback keys pressed since the previous frame. */
+void ReadReplayKeys(ppokit::view::ReplayPlayer& player) noexcept
+{
+    constexpr double SpeedStep = 2.0;
+    if (IsKeyPressed(KEY_SPACE))
+    {
+        player.TogglePause();
+    }
+    if (IsKeyPressed(KEY_RIGHT) || IsKeyPressedRepeat(KEY_RIGHT))
+    {
+        player.Step(1);
+    }
+    if (IsKeyPressed(KEY_LEFT) || IsKeyPressedRepeat(KEY_LEFT))
+    {
+        player.Step(-1);
+    }
+    if (IsKeyPressed(KEY_UP))
+    {
+        player.ScaleSpeed(SpeedStep);
+    }
+    if (IsKeyPressed(KEY_DOWN))
+    {
+        player.ScaleSpeed(1.0 / SpeedStep);
+    }
+    if (IsKeyPressed(KEY_HOME))
+    {
+        player.Restart();
+    }
+}
+
+/** @brief One line at the bottom: where the playback is, and its keys. */
+void DrawReplayStatus(ppokit::view::ReplayPlayer const& player, ppokit::view::ReplayFrame const& frame)
+{
+    char text[200];
+    std::snprintf(text, sizeof(text), "replay  |  episode %u step %u  |  frame %zu/%zu  |  %s x%.3g  |  Space, arrows, Home",
+        static_cast<unsigned>(frame.episode + 1), static_cast<unsigned>(frame.step), player.Index() + 1, player.Count(),
+        player.Paused() ? "paused" : (player.AtEnd() ? "ended" : "playing"), player.Speed());
+    DrawText(text, 10, GetScreenHeight() - 24, 16, Color{200, 200, 200, 255});
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -128,18 +186,50 @@ int main(int argc, char** argv)
         InitWindow(1280, 720, "PPOKit viewer");
         SetTargetFPS(60);
         {
-            ppokit::view::ViewerSession session(library, options.viewName, options.port, options.config);
+            // A replay is read before the window opens; it listens on no fixed port.
+            std::vector<ppokit::view::ReplayFrame> replay;
+            std::vector<unsigned char> replayBytes;
+            std::unique_ptr<ppokit::view::ReplayPlayer> player;
+            if (!options.replay.empty())
+            {
+                replay = ppokit::view::ReadReplay(options.replay);
+                player = std::make_unique<ppokit::view::ReplayPlayer>(replay.size(), options.replayRate);
+            }
+            std::uint16_t const port = player ? std::uint16_t{0} : options.port;
+            ppokit::view::ViewerSession session(library, options.viewName, port, options.config);
             SetWindowTitle((std::string("PPOKit viewer - ") + session.ViewName()).c_str());
             ppokit::viewer::RaylibDrawing drawing;
+            std::size_t shown = replay.size();
             while (!WindowShouldClose() && (!control || control->Continue()))
             {
-                session.Poll();
+                if (player)
+                {
+                    ReadReplayKeys(*player);
+                    player->Advance(GetFrameTime());
+                    if (player->Index() != shown)
+                    {
+                        shown = player->Index();
+                        replay[shown].Unpack(replayBytes);
+                        session.Show(replayBytes.data(), replayBytes.size());
+                    }
+                }
+                else
+                {
+                    session.Poll();
+                }
                 session.Input(ReadInput());
                 BeginDrawing();
                 PpokitDraw const draw =
                     drawing.Table(static_cast<float>(GetScreenWidth()), static_cast<float>(GetScreenHeight()));
                 session.Render(draw);
-                DrawStatus(session);
+                if (player)
+                {
+                    DrawReplayStatus(*player, replay[shown]);
+                }
+                else
+                {
+                    DrawStatus(session);
+                }
                 EndDrawing();
             }
         }

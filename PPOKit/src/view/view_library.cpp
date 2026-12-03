@@ -95,6 +95,13 @@ std::size_t ViewerSession::Poll()
     return count;
 }
 
+void ViewerSession::Show(unsigned char const* frame, std::size_t size)
+{
+    api_->receive(view_, frame, size);
+    ++received_;
+    last_ = std::chrono::steady_clock::now();
+}
+
 void ViewerSession::Input(PpokitViewInput const& input)
 {
     api_->input(view_, &input);

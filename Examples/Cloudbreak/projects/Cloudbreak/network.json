@@ -74,5 +74,23 @@
       "max": "critic.team_max",
       "living_fraction": "critic.living_fraction",
       "team_fraction": "critic.team_fraction"
+  },
+  "components": ["cloudbreak_visualiser"],
+  "observers": {
+    "nodes": {
+      "scene":      {"type": "input", "from": "world.scene"},
+      "aircraft":   {"type": "input", "from": "world.aircraft"},
+      "patrols":    {"type": "input", "from": "world.patrols"},
+      "objectives": {"type": "input", "from": "world.objectives"},
+      "zones":      {"type": "input", "from": "world.zones"},
+      "tracers":    {"type": "input", "from": "world.tracers"},
+      "lidar":      {"type": "input", "from": "world.lidar"},
+      "watch":      {"type": "component:cloudbreak_watch@1", "config": {"port": 47002, "rate": 30}}
+    },
+    "edges": [
+      ["scene", "watch.scene"], ["aircraft", "watch.aircraft"], ["patrols", "watch.patrols"],
+      ["objectives", "watch.objectives"], ["zones", "watch.zones"], ["tracers", "watch.tracers"],
+      ["lidar", "watch.lidar"]
+    ]
   }
 }
