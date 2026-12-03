@@ -7,6 +7,8 @@
  */
 #include "game.hpp"
 
+#include "combat_rules.hpp"
+
 #include "check.hpp"
 #include "rules.hpp"
 #include "test_state.hpp"
@@ -48,12 +50,93 @@ void StagePayloads()
         "curriculum stage 'typo': mission: missing field", "a misspelt field is refused");
     RejectsNaming([] { ParseStage("extra", R"({"blue":1,"mission":"fly","arena_km":15,"max_seconds":60,"wind":3})"); },
         "curriculum stage 'extra': wind: unknown field", "an unknown field is refused");
+    // Reds: their number, the types they are drawn from; a combat needs some.
+    StageSettings const combat = ParseStage("2v2",
+        R"({"blue":2,"red":2,"mission":"combat","opponent":"scripted","red_types":{"fighter":3,"drone":1},"arena_km":15,"max_seconds":300})");
+    Check(combat.red == 2 && combat.mission == Mission::Combat && combat.redTypes.size() == 2
+            && combat.redTypes[0].type == "drone" && combat.redTypes[1].weight == 3.0,
+        "a combat stage reads its Reds and their types, in name order");
+    StageSettings const combatAgain = ParseStage("2v2", StagePayload(combat));
+    Check(combatAgain.red == 2 && combatAgain.redTypes.size() == 2 && combatAgain.redTypes[1].type == "fighter"
+            && combatAgain.redTypes[1].weight == 3.0 && combatAgain.mission == Mission::Combat,
+        "a combat payload written back parses to the same stage");
+    RejectsNaming([] { ParseStage("alone", R"({"blue":1,"mission":"combat","arena_km":15,"max_seconds":60})"); },
+        "curriculum stage 'alone': mission: a combat stage needs at least one Red", "a combat without Reds is refused");
+    RejectsNaming([] { ParseStage("crowd", R"({"blue":1,"red":11,"mission":"combat","red_types":{"drone":1},"arena_km":15,"max_seconds":60})"); },
+        "curriculum stage 'crowd': red:", "more Reds than the capacity are refused");
+    RejectsNaming([] { ParseStage("untyped", R"({"blue":1,"red":1,"mission":"combat","arena_km":15,"max_seconds":60})"); },
+        "curriculum stage 'untyped': red_types: missing field", "Reds without types are refused");
+    RejectsNaming([] { ParseStage("weightless", R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":0},"arena_km":15,"max_seconds":60})"); },
+        "curriculum stage 'weightless': red_types: at least one red type needs a positive weight", "types without weight are refused");
+    RejectsNaming([] { ParseStage("frozen", R"({"blue":1,"red":1,"mission":"combat","opponent":"robot","red_types":{"drone":1},"arena_km":15,"max_seconds":60})"); },
+        "curriculum stage 'frozen': opponent: 'robot' is not scripted", "an unknown opponent is refused");
     RejectsNaming([] { ParseStage("broken", "{"); }, "curriculum stage 'broken': the payload is not valid JSON",
         "a payload that is not JSON is refused");
     Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
     RejectsNaming([&] { game.Configure(ParseStage("tiny", R"({"blue":1,"mission":"fly","arena_km":6,"max_seconds":60})")); },
         "curriculum stage 'tiny'", "an arena too small for the racetracks is refused");
+    RejectsNaming([&] { game.Configure(ParseStage("ghosts",
+        R"({"blue":1,"red":1,"mission":"combat","red_types":{"ghost":1},"arena_km":15,"max_seconds":60})")); },
+        "curriculum stage 'ghosts': red_types.ghost: no red_types/ghost.json in the project",
+        "a red type the project does not have is refused");
     Check(game.Stage().name == "default_stage", "a refused stage leaves the game as it was");
+}
+
+/** @brief A combat episode: the Reds start in their half, mirrored, typed and armed; guns fire through the game. */
+void CombatEpisode()
+{
+    Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
+    game.Configure(ParseStage("3v4",
+        R"({"blue":3,"red":4,"mission":"combat","red_types":{"drone":1,"fighter":0},"arena_km":15,"max_seconds":300})"));
+    std::mt19937 random(21);
+    game.Reset(random);
+    GameState const start = game.State();
+    Team const& blues = start.TeamOf(Side::Blue);
+    Team const& reds = start.TeamOf(Side::Red);
+    Check(blues.count == 3 && reds.count == 4 && start.mission == Mission::Combat, "both teams of the stage are there");
+    for (std::size_t slot = 0; slot < reds.count; ++slot)
+    {
+        Unit const& red = reds.units[slot];
+        Check(red.alive && red.redType == RedTypeIndex(*Settings, "drone"), "a type without weight is never drawn");
+        Check(red.flight.position.x > 0.0 && std::cos(red.flight.attitude.heading) < 0.0,
+            "a Red starts in the northern half, heading south: the Blues' start turned by half a turn");
+        Check(red.gun.rounds == Settings->redTypes[static_cast<std::size_t>(red.redType)].loadout.weapon.gun.rounds
+                && red.hitPoints == red.maximumHitPoints && red.hitPoints > 0,
+            "a Red starts with a full gun and all its hit points");
+    }
+    for (std::size_t slot = 0; slot < blues.count; ++slot)
+    {
+        Check(blues.units[slot].redType == -1 && blues.units[slot].flight.position.x < 0.0
+                && blues.units[slot].gun.rounds == Settings->blue.weapon.gun.rounds,
+            "a Blue has the learned team's loadout and starts in the southern half");
+    }
+    Check(reds.patrols[0].present && reds.patrols[1].present && !reds.patrols[2].present && reds.patrols[0].leader >= 0,
+        "the Reds form their patrols like the Blues");
+    // Blues that ask for a shot at every step: the gun fires every other step, bullets fly.
+    TeamCommands firing{};
+    firing[0].fire = true;
+    int shots = 0;
+    for (int step = 0; step < 10; ++step)
+    {
+        game.Step(firing, TeamCommands{});
+        shots += game.State().TeamOf(Side::Blue).units[0].events.fired ? 1 : 0;
+    }
+    Check(shots == 5 && BulletsInFlight(game.State()) == 5, "a second of requests is five shots, still in flight");
+    Check(!game.State().TeamOf(Side::Blue).units[1].events.fired
+            && game.State().TeamOf(Side::Blue).units[1].gun.rounds == Settings->blue.weapon.gun.rounds,
+        "an aircraft that does not ask does not fire");
+    // The same seed and the same commands give the same episode, bullets included.
+    Game again(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
+    again.Configure(game.Stage());
+    std::mt19937 sameRandom(21);
+    again.Reset(sameRandom);
+    for (int step = 0; step < 10; ++step)
+    {
+        again.Step(firing, TeamCommands{});
+    }
+    Check(again.State().TeamOf(Side::Red).units[3].flight.position.x == game.State().TeamOf(Side::Red).units[3].flight.position.x
+            && again.State().tracers[4].bullet.position.z == game.State().tracers[4].bullet.position.z,
+        "same seed, same commands: the same episode bit for bit, both teams and bullets");
 }
 
 /** @brief An episode starts in the blue start box, separated, in level flight, patrols formed. */
@@ -78,8 +161,8 @@ void EpisodeStart()
                 && position.z >= start.altitude.minimum - 1.0 && position.z <= start.altitude.maximum + 1.0,
             "a Blue starts in its start box");
         Check(std::abs(unit.flight.attitude.heading) <= start.headingSpread + 1e-6, "a Blue starts heading about north");
-        Check(Near(unit.flight.airspeed, Settings->blueAircraft.trim.airspeed, 0.1), "a Blue starts at its trim speed");
-        Check(unit.hitPoints == Settings->blueAircraft.hitPoints, "a Blue starts with all its hit points");
+        Check(Near(unit.flight.airspeed, Settings->blue.aircraft.trim.airspeed, 0.1), "a Blue starts at its trim speed");
+        Check(unit.hitPoints == Settings->blue.aircraft.hitPoints, "a Blue starts with all its hit points");
         for (std::size_t other = 0; other < slot; ++other)
         {
             Check(ppo::shared::math3d::Distance(position, blue.units[other].flight.position)
@@ -95,7 +178,7 @@ void EpisodeStart()
 /** @brief The zero action holds the trimmed level flight; a full action is a full deflection. */
 void ZeroActionHoldsFlight()
 {
-    AircraftType const& type = Settings->blueAircraft;
+    AircraftType const& type = Settings->blue.aircraft;
     ControlSettings const& control = Settings->arena.control;
     ppo::shared::aircraft3d::FlightControls const zero = ControlsOfAction({}, type, control);
     Check(Near(zero.pitch, type.trim.pitchControl) && Near(zero.throttle, type.trim.throttle) && Near(zero.roll, 0.0),
@@ -112,7 +195,7 @@ void ZeroActionHoldsFlight()
     double const height = game.State().TeamOf(Side::Blue).units[0].flight.position.z;
     for (int step = 0; step < 200; ++step)
     {
-        game.Step(TeamCommands{});
+        game.Step(TeamCommands{}, TeamCommands{});
     }
     Unit const& unit = game.State().TeamOf(Side::Blue).units[0];
     Check(unit.alive && game.State().outcome == Outcome::Running, "twenty seconds of zero actions keep the Blue flying");
@@ -134,7 +217,7 @@ GameState Play(Game& game, std::uint32_t seed, int steps)
             commands[slot].controls = {0.2 * std::sin(phase), 0.3 * std::cos(1.3 * phase), 0.1 * std::sin(0.7 * phase),
                 0.5 * std::cos(0.4 * phase)};
         }
-        game.Step(commands);
+        game.Step(commands, TeamCommands{});
     }
     return game.State();
 }
@@ -183,7 +266,7 @@ void FloorEndsTheFlight()
     int steps = 0;
     while (game.State().outcome == Outcome::Running && steps < 600)
     {
-        game.Step(dive);
+        game.Step(dive, TeamCommands{});
         ++steps;
     }
     Unit const& unit = game.State().TeamOf(Side::Blue).units[0];
@@ -202,10 +285,10 @@ void TimeLimit()
     game.Reset(random);
     for (int step = 0; step < 49; ++step)
     {
-        game.Step(TeamCommands{});
+        game.Step(TeamCommands{}, TeamCommands{});
     }
     Check(game.State().outcome == Outcome::Running, "4.9 s: still running");
-    game.Step(TeamCommands{});
+    game.Step(TeamCommands{}, TeamCommands{});
     Check(game.State().outcome == Outcome::TimeLimit, "5 s: the time limit");
 }
 
@@ -215,6 +298,7 @@ int main()
 {
     return ppo::shared::testing::Run("CloudbreakGameTests", [] {
         StagePayloads();
+        CombatEpisode();
         EpisodeStart();
         ZeroActionHoldsFlight();
         SameSeedSameEpisode();

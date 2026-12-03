@@ -1,7 +1,7 @@
 /**
  * @file Examples/Cloudbreak/tests/rewards_tests.cpp
  * @brief Regressions of the reward channels on states built by hand: one test per channel
- *        of the flight and patrol stages, then the coherence of the whole: potentials
+ *        of the flight, patrol and combat stages, then the coherence of the whole: potentials
  *        telescope and stay within their weight, running costs are bounded, the expected
  *        behaviour pays more than its shortcuts, both camps are valued alike, the step
  *        clamp, and the discount shared with training.json.
@@ -81,7 +81,7 @@ void FlightEnvelope()
 {
     GameState const before = PatrolInPlace();
     Check(Near(Value(Channel::FlightEnvelope, before, before, Side::Blue, 0), 0.0), "inside the domain: no cost");
-    FlightDomains const& domains = Settings->blueAircraft.domains;
+    FlightDomains const& domains = Settings->blue.aircraft.domains;
     GameState fast = before;
     // One whole half-domain above the maximum: an excess of 1, the full cost.
     fast.TeamOf(Side::Blue).units[0].flight.airspeed =
@@ -396,6 +396,155 @@ void BothCampsAreValuedAlike()
     }
 }
 
+/** @brief A two-against-two combat: the first Blue on the first Red's tail, within the reach of its gun. */
+GameState Dogfight()
+{
+    GameState state = CombatState(*Settings, 2, 2);
+    Unit& blue = state.TeamOf(Side::Blue).units[0];
+    Unit& red = state.TeamOf(Side::Red).units[0];
+    blue.flight.position = {0.0, 0.0, 1500.0};
+    blue.flight.attitude = {0.0, 0.0, 0.0};
+    blue.flight.velocity = {100.0, 0.0, 0.0};
+    red.flight.position = {500.0, 0.0, 1500.0};
+    red.flight.attitude = {0.0, 0.0, 0.0};
+    red.flight.velocity = {100.0, 0.0, 0.0};
+    return state;
+}
+
+/** @brief The events of the guns: hits dealt and taken, friendly fire, the cost of a shot, a Red out of the game. */
+void CombatEvents()
+{
+    GameState const before = Dogfight();
+    GameState after = before;
+    Team& blues = after.TeamOf(Side::Blue);
+    blues.units[0].events.fired = true;
+    blues.units[0].events.hitsDealt = 2;
+    blues.units[0].events.friendlyHits = 1;
+    blues.units[1].events.hitsTaken = 1;
+    Check(Near(Value(Channel::HitDealt, before, after, Side::Blue, 0), 2.0), "+1 per hit on an enemy aircraft");
+    Check(Near(Value(Channel::HitDealt, before, after, Side::Blue, 1), 0.0), "a teammate's hits are not mine");
+    Check(Near(Value(Channel::FriendlyFire, before, after, Side::Blue, 0), -1.0), "-1 per hit on a teammate, for the shooter");
+    Check(Near(Value(Channel::HitTaken, before, after, Side::Blue, 1), -1.0), "-1 per hit received");
+    Check(Near(Value(Channel::HitTaken, before, after, Side::Blue, 0), 0.0), "the shooter did not receive the hit");
+    Check(Near(Value(Channel::ShotCost, before, after, Side::Blue, 0), -1.0), "-1 per round that left the gun");
+    Check(Near(Value(Channel::ShotCost, before, after, Side::Blue, 1), 0.0), "no shot, no cost");
+    Check(Near(Value(Channel::RedNeutralization, before, after, Side::Blue, 0), 0.0), "no Red lost, nothing");
+
+    GameState down = before;
+    LoseUnit(down.TeamOf(Side::Red), 0, LossCause::Shot);
+    Check(Near(Value(Channel::RedNeutralization, before, down, Side::Blue, 0), 0.5)
+            && Near(Value(Channel::RedNeutralization, before, down, Side::Blue, 1), 0.5),
+        "a Red out of the game pays 1 / Reds to every Blue that acted");
+    GameState next = down;
+    next.TeamOf(Side::Red).lossesThisStep = 0;
+    Check(Near(Value(Channel::RedNeutralization, down, next, Side::Blue, 0), 0.0), "the loss pays at the step it happened, once");
+    GameState shotDown = before;
+    LoseUnit(shotDown.TeamOf(Side::Blue), 1, LossCause::Shot);
+    Check(Near(Value(Channel::OwnLoss, before, shotDown, Side::Blue, 1), -1.0)
+            && Near(Value(Channel::OutOfArena, before, shotDown, Side::Blue, 1), 0.0),
+        "being shot down is an own loss, not an arena exit");
+    GameState won = before;
+    won.outcome = Outcome::Victory;
+    Check(Near(Value(Channel::MissionOutcome, before, won, Side::Blue, 0), 1.0), "+1 for a victory");
+    Check(Near(Value(Channel::Timeout, before, won, Side::Blue, 0), 0.0), "no timeout penalty on a victory");
+    GameState draw = before;
+    draw.outcome = Outcome::TimeLimit;
+    Check(Near(Value(Channel::Timeout, before, draw, Side::Blue, 0), -1.0)
+            && Near(Value(Channel::MissionOutcome, before, draw, Side::Blue, 0), 0.0),
+        "a draw at the time limit: the timeout penalty, no outcome");
+}
+
+/** @brief Engagement: how well the nose points at the best enemy within the gun's reach; no target is assigned. */
+void EngagementShaping()
+{
+    GameState const tail = Dogfight();
+    Check(Near(Potential(Channel::Engagement, tail, 0), 1.0, 1e-9), "nose on an enemy within reach: 1");
+    GameState aside = tail;
+    aside.TeamOf(Side::Blue).units[0].flight.attitude.heading = 0.5;
+    Check(Near(Potential(Channel::Engagement, aside, 0), std::cos(0.5), 1e-9), "the cosine of the angle off the nose");
+    GameState behind = tail;
+    behind.TeamOf(Side::Blue).units[0].flight.attitude.heading = ppo::shared::math3d::Pi;
+    Check(Potential(Channel::Engagement, behind, 0) == 0.0, "an enemy behind: 0");
+    GameState far = tail;
+    far.TeamOf(Side::Red).units[0].flight.position = {2500.0, 0.0, 1500.0};
+    Check(Potential(Channel::Engagement, far, 0) == 0.0, "an enemy out of reach: 0");
+    GameState tooClose = tail;
+    tooClose.TeamOf(Side::Red).units[0].flight.position = {20.0, 0.0, 1500.0};
+    Check(Potential(Channel::Engagement, tooClose, 0) == 0.0, "an enemy under the arming distance: 0");
+    // The best of the enemies counts: a second Red, off the nose, changes nothing.
+    GameState two = tail;
+    two.TeamOf(Side::Red).units[1].flight.position = {300.0, 300.0, 1500.0};
+    Check(Near(Potential(Channel::Engagement, two, 0), 1.0, 1e-9), "the best enemy within reach is the one that counts");
+    GameState lost = tail;
+    LoseUnit(lost.TeamOf(Side::Red), 0, LossCause::Shot);
+    Check(Potential(Channel::Engagement, lost, 0) == 0.0, "a lost enemy is no target");
+    // The shaping telescopes like every potential: closing in pays, breaking away costs.
+    Check(Value(Channel::Engagement, far, tail, Side::Blue, 0) > 0.9 && Value(Channel::Engagement, tail, far, Side::Blue, 0) < -0.9,
+        "gaining a firing position pays what losing it costs");
+    GameState over = tail;
+    over.outcome = Outcome::Victory;
+    Check(Near(Value(Channel::Engagement, tail, over, Side::Blue, 0), -1.0, 1e-9), "a terminal state carries no potential");
+}
+
+/** @brief The combat channels weigh against each other as intended (default weights of task.json). */
+void CombatCoherence()
+{
+    auto const weight = [](Channel channel) { return task::TaskLayout::Reward::DefaultWeights[static_cast<std::size_t>(channel)]; };
+    int const hitPoints = Settings->blue.aircraft.hitPoints;
+    // An elimination, its hits and the Red's neutralization, is worth more than all the
+    // Engagement shaping of an episode, whose discounted sum is bounded by its weight.
+    double const elimination = hitPoints * weight(Channel::HitDealt) + weight(Channel::RedNeutralization);
+    Check(elimination > weight(Channel::Engagement), "an elimination outweighs the Engagement shaping of an episode");
+    // Spraying: a shot that misses costs; shots pay beyond about one hit in a hundred.
+    GameState const before = Dogfight();
+    GameState miss = before;
+    miss.TeamOf(Side::Blue).units[0].events.fired = true;
+    GameState hit = miss;
+    hit.TeamOf(Side::Blue).units[0].events.hitsDealt = 1;
+    auto const total = [&](GameState const& after) {
+        RewardContext const context{before, after, Side::Blue, 0, *Settings, Rewards};
+        return WeightedReward(AllChannels(context), task::TaskLayout::Reward::DefaultWeights, Rewards);
+    };
+    double const idle = total(before);
+    Check(total(miss) < idle, "a shot that misses pays less than not firing");
+    Check(total(hit) > idle, "a shot that hits pays more than not firing");
+    double const breakEven = weight(Channel::ShotCost) / weight(Channel::HitDealt);
+    Check(breakEven > 0.005 && breakEven < 0.02, "firing pays beyond about one hit per hundred rounds");
+    // Hitting a teammate costs the shooter as much as a hit on an enemy pays.
+    Check(Near(weight(Channel::FriendlyFire), weight(Channel::HitDealt)), "friendly fire undoes a hit");
+}
+
+/** @brief A combat seen from the other camp gives the same values: the functions do not know the camp. */
+void CombatSeenByBothCamps()
+{
+    GameState const before = Dogfight();
+    GameState after = before;
+    Team& blues = after.TeamOf(Side::Blue);
+    blues.units[0].flight.attitude.heading = 0.2;
+    blues.units[0].events.fired = true;
+    blues.units[0].events.hitsDealt = 1;
+    blues.units[1].events.hitsTaken = 2;
+    blues.units[1].events.friendlyHits = 1;
+    LoseUnit(after.TeamOf(Side::Red), 1, LossCause::Shot);
+    LoseUnit(after.TeamOf(Side::Red), 0, LossCause::Shot);
+    after.outcome = Outcome::Victory;
+    GameState const swappedBefore = SwapCamps(*Settings, before);
+    GameState const swappedAfter = SwapCamps(*Settings, after);
+    for (std::size_t slot = 0; slot < 2; ++slot)
+    {
+        for (std::size_t channel = 0; channel < ChannelCount; ++channel)
+        {
+            Check(Near(Value(static_cast<Channel>(channel), before, after, Side::Blue, slot),
+                      Value(static_cast<Channel>(channel), swappedBefore, swappedAfter, Side::Red, slot), 1e-9),
+                std::string("channel ") + task::TaskLayout::Reward::Names[channel] + " values a combat alike for both camps");
+        }
+    }
+    // The losing camp reads the same outcome reversed.
+    GameState defeat = before;
+    defeat.outcome = Outcome::Victory;
+    Check(Near(Value(Channel::MissionOutcome, before, defeat, Side::Red, 0), -1.0), "a blue victory is a red defeat");
+}
+
 /** @brief The step's total is clamped; the discount is the learner's. */
 void ClampAndDiscount()
 {
@@ -437,6 +586,10 @@ int main()
         PotentialsTelescope();
         ExpectedBehaviourPaysMore();
         BothCampsAreValuedAlike();
+        CombatEvents();
+        EngagementShaping();
+        CombatCoherence();
+        CombatSeenByBothCamps();
         ClampAndDiscount();
     });
 }

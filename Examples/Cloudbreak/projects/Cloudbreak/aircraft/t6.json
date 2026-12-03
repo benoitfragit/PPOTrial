@@ -5,6 +5,18 @@
   "fuel_share": 1.0,
   "hit_radius_m": 15,
   "hit_points": 3,
+  "flight_laws": {
+    "bank_per_heading_error": 1.5,
+    "maximum_bank_rad": 1.0,
+    "roll_per_bank_error": 2.0,
+    "roll_rate_damping": 0.5,
+    "climb_per_altitude_error": 0.002,
+    "maximum_climb_rad": 0.25,
+    "pitch_per_climb_error": 3.0,
+    "pitch_rate_damping": 1.0,
+    "power_per_speed_error": 0.1,
+    "yaw_per_sideslip": 0.0
+  },
   "trim": { "airspeed_mps": 100, "pitch_rad": 0.0128, "pitch_control": -0.0353, "throttle": 0.5763 },
   "domains": {
     "airspeed_mps": [40, 160],

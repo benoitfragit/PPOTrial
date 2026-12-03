@@ -74,6 +74,51 @@ void AircraftRejected(std::function<void(Json&)> const& edit, std::string const&
     RejectsNaming([&] { LoadAircraftType(project.Path(), "t6"); }, fragment, message);
 }
 
+/** @brief Loads the whole project after an edit of one of its files and expects an error naming `fragment`. */
+void ProjectRejected(char const* file, std::function<void(Json&)> const& edit, std::string const& fragment,
+    std::string const& message)
+{
+    TemporaryProject const project;
+    project.Edit(file, edit);
+    RejectsNaming([&] { LoadGameSettings(project.Path()); }, fragment, message);
+}
+
+/** @brief Weapons and red types are validated like the rest: the file and the field are named. */
+void FaultyWeaponsAndRedTypesAreRefused()
+{
+    GameSettings const settings = LoadGameSettings(RepositoryProject());
+    Check(settings.blue.weapon.name == "m3" && settings.blue.weapon.range
+            && settings.blue.weapon.range->LongestRange() > 500.0,
+        "the learned team's weapon is loaded with its range table");
+    Check(settings.redTypes.size() >= 3 && RedTypeIndex(settings, "drone") == 0 && RedTypeIndex(settings, "ghost") == -1,
+        "the red types are loaded in name order");
+    Check(settings.redTypes[static_cast<std::size_t>(RedTypeIndex(settings, "fighter"))].behaviour.tactic == Tactic::Fighter
+            && settings.redTypes[static_cast<std::size_t>(RedTypeIndex(settings, "drone"))].behaviour.tactic == Tactic::Passive,
+        "each red type has its tactic");
+    ProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["lethal_speed_mps"] = 400; },
+        "m3.json: lethal_speed_mps: the lethal speed must be under the muzzle speed", "a bullet that is never lethal");
+    ProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["lifetime_s"] = 6; }, "m3.json: lifetime_s: more than",
+        "more bullets in flight than the game keeps");
+    ProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["range_table"]["speed_samples"] = 1; },
+        "m3.json: range_table.speed_samples", "a range table with a single sample");
+    ProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["range_table"]["elevation_rad"] = {1.0, -1.0}; },
+        "m3.json: range_table.elevation_rad", "a range table whose bounds are reversed");
+    ProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["calibre"] = 12.7; }, "m3.json: calibre: unknown field",
+        "an unknown field of a weapon");
+    ProjectRejected("red_types/fighter.json", [](Json& type) { type["behaviour"]["tactic"] = "kamikaze"; },
+        "fighter.json: behaviour.tactic: 'kamikaze' is not one of passive, patrol, fighter", "an unknown tactic");
+    ProjectRejected("red_types/fighter.json", [](Json& type) { type["behaviour"]["cruise_speed_mps"] = 400; },
+        "fighter.json: behaviour.cruise_speed_mps", "a cruise speed outside the aircraft's domain");
+    ProjectRejected("red_types/fighter.json", [](Json& type) { type["weapon"] = "laser"; }, "laser.json",
+        "a red type that names a weapon the project does not have");
+    ProjectRejected("aircraft/t6.json", [](Json& aircraft) { aircraft.erase("flight_laws"); },
+        "t6.json: flight_laws: missing field", "an aircraft without flight laws");
+    ProjectRejected("config/arena.json", [](Json& arena) { arena.erase("blue_weapon"); },
+        "arena.json: blue_weapon: missing field", "an arena without the learned team's weapon");
+    ProjectRejected("config/arena.json", [](Json& arena) { arena["scripted_pilot"]["lookahead_s"] = 0; },
+        "arena.json: scripted_pilot.lookahead_s", "a scripted pilot that does not look ahead");
+}
+
 /** @brief Every kind of fault names its file and its field. */
 void FaultyFilesAreRefused()
 {
@@ -145,6 +190,7 @@ int main()
     return ppo::shared::testing::Run("CloudbreakSettingsTests", [] {
         RepositoryConfigurationLoads();
         FaultyFilesAreRefused();
+        FaultyWeaponsAndRedTypesAreRefused();
         RecordedTrimHoldsLevelFlight("t6");
     });
 }

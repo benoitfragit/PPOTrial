@@ -11,6 +11,7 @@
 
 #include <array>
 #include <memory>
+#include <utility>
 
 namespace ppo::examples::cloudbreak::tests {
 
@@ -40,25 +41,77 @@ inline Unit FlyingUnit(Vec3 position, double heading, double speed = 100.0)
 }
 
 /**
- * @brief A running game of a 15 km arena whose `side` team holds `count` units, in a line
- *        heading north (blue layout), patrols formed with the first slot of each as leader.
+ * @brief Gives the `side` team of a state `count` units in a line heading north (blue
+ *        layout), with a full gun, patrols formed with the first slot of each as leader.
  */
-inline GameState StateWithTeam(GameSettings const& settings, Side side, std::size_t count)
+inline void PlaceTeam(GameState& state, GameSettings const& settings, Side side, std::size_t count)
 {
-    GameState state{};
-    state.arena = MakeArena(settings.arena, 15000.0);
-    state.mission = Mission::Patrol;
-    state.limitSeconds = 300.0;
     Team& team = state.TeamOf(side);
+    team = Team{};
     team.count = count;
     for (std::size_t slot = 0; slot < count; ++slot)
     {
         Vec3 const blueLayout{-3000.0, -2000.0 + 500.0 * static_cast<double>(slot), 1500.0};
         team.units[slot] = FlyingUnit(shared::world3d::PlaceForSide(blueLayout, side),
             shared::world3d::HeadingForSide(0.0, side));
+        team.units[slot].gun = shared::ballistics::Loaded(settings.blue.weapon.gun);
     }
     FormPatrols(team, side, state.arena, settings.arena.patrol, std::array<double, MaximumPatrols>{});
+}
+
+/** @brief A running patrol game of a 15 km arena whose `side` team holds `count` units (PlaceTeam). */
+inline GameState StateWithTeam(GameSettings const& settings, Side side, std::size_t count)
+{
+    GameState state{};
+    state.arena = MakeArena(settings.arena, 15000.0);
+    state.mission = Mission::Patrol;
+    state.limitSeconds = 300.0;
+    PlaceTeam(state, settings, side, count);
     return state;
+}
+
+/** @brief A running combat game of a 15 km arena with `blues` Blues and `reds` Reds, each in its half. */
+inline GameState CombatState(GameSettings const& settings, std::size_t blues, std::size_t reds)
+{
+    GameState state = StateWithTeam(settings, Side::Blue, blues);
+    state.mission = Mission::Combat;
+    PlaceTeam(state, settings, Side::Red, reds);
+    return state;
+}
+
+/**
+ * @brief The same game seen from the other camp: the teams exchanged and turned by half a
+ *        turn about the vertical axis, each patrol on its new camp's racetrack, and the
+ *        outcome, told for the Blues, reversed.
+ */
+inline GameState SwapCamps(GameSettings const& settings, GameState const& state)
+{
+    GameState swapped = state;
+    std::swap(swapped.teams[TeamIndex(Side::Blue)], swapped.teams[TeamIndex(Side::Red)]);
+    for (Side const side : {Side::Blue, Side::Red})
+    {
+        Team& team = swapped.TeamOf(side);
+        for (std::size_t slot = 0; slot < team.count; ++slot)
+        {
+            shared::aircraft3d::AircraftState& flight = team.units[slot].flight;
+            flight.position = shared::math3d::HalfTurn(flight.position);
+            flight.velocity = shared::math3d::HalfTurn(flight.velocity);
+            flight.attitude.heading = shared::math3d::HalfTurnHeading(flight.attitude.heading);
+        }
+        for (std::size_t patrol = 0; patrol < MaximumPatrols; ++patrol)
+        {
+            team.patrols[patrol].track = MakeRacetrack(settings.arena.patrol, swapped.arena, side, patrol);
+        }
+    }
+    if (state.outcome == Outcome::Victory)
+    {
+        swapped.outcome = Outcome::Defeat;
+    }
+    else if (state.outcome == Outcome::Defeat)
+    {
+        swapped.outcome = Outcome::Victory;
+    }
+    return swapped;
 }
 
 } // namespace ppo::examples::cloudbreak::tests

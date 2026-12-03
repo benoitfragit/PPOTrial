@@ -18,8 +18,8 @@ Le cahier des charges est le prompt `claude/cloudbreak-prompt.md` du projet (ver
 | M2 | `task.json` `cloudbreak@1`, état du jeu, règles (patrouilles, wedge, mode engagé, succession, collisions, limites, tours), observation par camp, `network.json`, environnement sans rewards | fait | Debug et Release Linux, CTest entier (109 tests) : repère avion, symétrie des camps valeur par valeur, masques (P = 1, équipier perdu, sans ennemi), valeurs finies et bornées, même graine = même épisode bit à bit ; `ppokit-run train --updates 2` sur une copie |
 | M3 | Rewards (un canal = une fonction des états avant et après le pas), stages du bloc A (`1v0-fly`, `1v0-patrol`, `2v0`, `3v0`), suite `validation`, smokes sous `ppokit-run`, `play` et `eval` à un stage choisi | fait | Debug et Release Linux, CTest entier (115 tests) : un test par canal, cohérence des rewards, checkpoints identiques avec 1 et 2 threads, reprise, évaluation, inférence, smoke de chaque stage ; TSan (2 environnements, 2 threads, 3v0) sans alerte ; smoke local : `1v0-fly` appris et promu en 15 updates |
 | M4 | Visualiser 3D (observateur `cloudbreak_watch` et vue `cloudbreak`), trois caméras, replays génériques (`ppokit-run eval --replay`, `ppokit-viewer --replay`) | fait | Debug et Release Linux, CTest entier (116 tests) : la vue reçoit les trames d'un entraînement, rejoue le replay d'une évaluation, change de caméra à la souris (table de dessin enregistreuse) ; format du replay, compaction et lecteur testés dans `PPOKitViewTests` et `PPOKitRunTests`. **Non vérifié : le rendu à l'écran** (`ppokit-viewer` ne se construit que sous Windows ; sa compilation est vérifiée par la CI) |
-| M5 | Workflow CI `cloudbreak-training.yml` (smoke et entraînement reprenable en trois jobs), script `tools/cloudbreak/train_segment.sh` commun à la CI et au local | fait | Script lancé en local (Release Linux) : mode `smoke` (stage `3v0`, 3 updates puis reprise), deux segments enchaînés d'une minute avec reprise par les checkpoints du précédent (promotion `1v0-fly` → `1v0-patrol`, verdict des gates), `confirm_only`, refus des demandes incohérentes. Job `smoke` sur GitHub : voir la PR |
-| M6 | Ballistics, `RangeTable`, Combat, Lidar3D, `ScriptedPilot`, stages B | à faire | |
+| M5 | Workflow CI `cloudbreak-training.yml` (smoke et entraînement reprenable en trois jobs), script `tools/cloudbreak/train_segment.sh` commun à la CI et au local | fait | Script lancé en local (Release Linux) : mode `smoke` (stage `3v0`, 3 updates puis reprise), deux segments enchaînés d'une minute avec reprise par les checkpoints du précédent (promotion `1v0-fly` → `1v0-patrol`, verdict des gates), `confirm_only`, refus des demandes incohérentes. Job `smoke` sur GitHub : **vert** (label `cloudbreak-smoke`, run 47147835288 : build et tests Linux, smoke du stage `3v0`, artefact publié) |
+| M6 | Ballistics (balle, `TracerGun`, `RangeTable`), Combat (segment contre sphères), règles du tir dans le jeu, `ScriptedPilot` (tactiques et lois de pilotage), types de Rouges `drone`, `sentinel`, `fighter`, rewards de combat, observation des ennemis et du canon, stages B (`1v1`, `2v1`, `2v2`) | fait | Debug et Release Linux, CTest entier (123 tests) : balistique (avantage de l'altitude et de la vitesse, traînée, armement, létalité), cadence imposée, touches, tir ami, avion abattu, portée du canon, lois de pilotage sur le vrai modèle de vol (tenue, virage, montée, domaine de vol), tactiques (qui tire et quand, poursuite, riposte, retour dans l'arène), épisodes entiers, un test par canal de combat, cohérence des poids, symétrie des camps (observation et rewards), erreurs de configuration des armes et des types ; smoke de chaque stage ; TSan (`2v2`, 2 environnements, 2 threads) sans alerte après correction (décision 49) |
 | M7 | Objectif au tir, `ZoneHazard`, types de Rouges, arène variable, stages C à E | à faire | |
 | M8 | Self-play : `FrozenPolicyPilot`, objectif par camp, stages F | à faire | |
 
@@ -66,14 +66,27 @@ l'option la plus simple et réversible).
 | 30 | M4 | Replays, extension générique : `ppokit-run eval --replay` écrit `checkpoints/evaluation_<suite>.ppkr` à côté du rapport, une trame par pas, un port par groupe `world` sous le nom du groupe ; `ppokit-viewer --replay FICHIER` le rejoue (Espace, flèches, Début). Les ports de la vue portent donc les noms des groupes `world` | §11 du prompt. Sans l'option rien ne change ; testé dans `PPOKitRunTests` et `PPOKitViewTests` ; les autres exemples sont intacts |
 | 31 | M4 | Dans le fichier de replay, les suites de zéros d'une trame sont comptées au lieu d'être écrites | Les lignes `world` sont surtout des emplacements vides : 10 épisodes de `1v0` passent de 136 Mo à 3,8 Mo. Le lecteur garde les trames compactées en mémoire |
 | 32 | M4 | Caméras à la souris : bouton droit pour passer à la suivante (ensemble, poursuite, libre), clic gauche sur un avion pour le suivre, glisser pour tourner, molette pour le zoom | Le prompt dit « une touche » ; l'ABI des vues ne transmet que la souris. Choix réversible sans toucher à l'ABI ; à revoir si Benoît veut le clavier (extension de `PpokitViewInput`) |
-| 33 | M4 | Axes de la vue : x = est, y = nord, z = haut (les deux premiers axes du jeu échangés) | La caméra 3D du viewer est directe : l'est reste à droite de qui regarde vers le nord |
+| 33 | M4 | Axes de la vue : x = est, y = nord, z = haut (les deux premiers axes du jeu échangés) | §16 demande les axes du repère monde, documentés. La caméra 3D du viewer est directe : tracer (nord, est, haut) tel quel donnerait une image miroir. L'échange garde l'est à droite de qui regarde vers le nord |
 | 34 | M4 | Mesure de calibration, hors critère de PR : après `1v0-fly` (promu à l'update 15), 265 updates de `1v0-patrol` (25 min, 1 thread) donnent 0 tour : l'avion tient 300 s en vol sans jamais boucler l'hippodrome (`success.rate` 0, `laps` 0, `flight_held` 1) | Confirme la décision 28 : en l'état, le bloc A ne passera pas `1v0-patrol`. À trancher par Benoît avant le long entraînement (γ, ou signal de progression le long de la piste) |
 | 35 | M5 | Le workflow se déclenche par `workflow_dispatch` et, en plus, par le label `cloudbreak-smoke` posé sur une PR (mode `smoke` seulement, dernier stage du curriculum) | Le prompt demande `workflow_dispatch` seul, mais GitHub ne peut pas lancer ainsi un workflow absent de `master` : sans le label, le smoke de M5 ne pouvait pas tourner avant la fusion. Même mécanisme que le label `flight-curriculum`. Réversible : retirer le déclencheur une fois la PR fusionnée |
 | 36 | M5 | Un run d'entraînement est découpé en trois jobs enchaînés par `needs` (300 min chacun, 900 au plus) ; chacun reprend l'artefact `cloudbreak-training` du précédent. Toute la logique est dans `tools/cloudbreak/train_segment.sh`, que la CI et un shell Linux lancent de la même façon | §12 : jobs reprenables de moins de 350 min. GitHub n'a pas de boucle de jobs : trois segments fixes. Le script n'appelle que des options existantes de `ppokit-run` ; c'est le moteur natif qui enchaîne les stages |
 | 37 | M5 | « Build en cache » : le job `prepare` construit et teste, puis met en cache le runtime (`ppokit-run`, les bibliothèques de Cloudbreak, les données JSBSim) sous une clé qui est le hash des sources. Sources identiques : ni build ni tests | Un cache du dossier de build ne sert à rien après un checkout (toutes les dates changent) ; le runtime est petit et suffit aux jobs d'entraînement |
 | 38 | M5 | Verdict d'un run : à la fin du dernier segment, la suite `validation` est jouée sur le LATEST (avec son replay) ; gates non tenues = job en échec (code 3), valeur non finie = job en échec. Le mode `smoke` et les segments intermédiaires ne font que les rapporter | §12 : « le job échoue sur une valeur non finie ou des gates non tenues » ; un smoke de quelques updates ne peut pas tenir les gates |
+| 39 | M6 | **γ = 0,999** (au lieu de 0,995), dans `training.json` et `config/rewards.json` | Décision de Benoît (3 décembre, option B) face au constat des décisions 28 et 34. Mesure depuis : voir la décision 51 |
+| 40 | M6 | Une seule commande `AircraftCommand` (gouvernes, gaz, demande de tir, mode de patrouille voulu) ; `Game::Step` reçoit les commandes des deux camps et applique les mêmes règles aux deux. Le jeu ne connaît pas les pilotes : l'environnement interroge `ScriptedPilot` puis avance le jeu | Principe 3 du prompt ; dépendances du §4 (les pilotes lisent le jeu, jamais l'inverse) |
+| 41 | M6 | `Shared/Combat` ne contient que le test segment contre sphères. Points de vie, tir ami et collisions restent des règles du jeu (`Game/combat_rules`, `Game/rules`) ; `ZoneHazard` arrivera avec les zones (M7) | Ces règles ont besoin des équipes ; une brique sans camp ne peut pas les porter sans abstraction de plus |
+| 42 | M6 | Balle : traînée quadratique avec la densité de l'air **au départ du coup**, gardée pour tout le vol ; `RangeTable` calculée au chargement de `weapons/*.json` (vitesse du tireur × site × densité), pour un tireur qui vole dans son axe de tir | 3 s de vol au plus : la densité change peu. La table reste une fonction pure et partagée |
+| 43 | M6 | Le canon est servi au pas de décision (0,1 s) : avec `shot_interval_s` = 0,2 une demande continue tire un pas sur deux. Au plus 16 balles en vol par avion, vérifié au chargement de l'arme (`lifetime_s / shot_interval_s`) | Capacités fixes, pas d'allocation dans le pas |
+| 44 | M6 | Trois types de Rouges : `drone` (passif : vol droit, demi-tour aux murs), `sentinel` (hippodrome en formation, ne tire pas), `fighter` (patrouille, attaque un Bleu dans son rayon de poursuite ou dès que les Bleus ont tiré). Les gains des lois de pilotage sont dans `aircraft/*.json` (`flight_laws`), les réglages communs des pilotes dans `config/arena.json` (`scripted_pilot`) | « Passifs, puis en patrouille, puis qui ripostent » (§9). L'attaque d'objectif, la coordination et le PC-7 arrivent en M7 |
+| 45 | M6 | `RedNeutralization` paie tout Rouge sorti du jeu pendant le pas, quelle qu'en soit la cause | « +1 par élimination » ; un Rouge scripté ne sort pas seul de l'arène par construction |
+| 46 | M6 | `Engagement` : Φ = cosinus de l'angle entre le nez et le meilleur ennemi situé dans la portée du canon (0 ≤ P ≤ 1), 0 sinon | Lecture littérale du tableau du §8 ; le potentiel est discontinu aux bords de la portée, comme spécifié |
+| 47 | M6 | Observation : `range` d'un ennemi = 2·P − 1 avec saturation douce ; `nose_range` = portée dans l'axe du nez / plus longue portée de l'arme ; `since_shot` rapporté à `shot_memory_s` (5 s) | P du §6 mis à la même échelle que les autres grandeurs ; « P dans l'axe du nez » n'a pas de distance : c'est la portée elle-même qui est donnée |
+| 48 | M6 | Fins d'un combat : tous les Rouges hors jeu = victoire ; tous les Bleus hors jeu = défaite, y compris si les deux équipes tombent au même pas | Cas limite non couvert par le prompt ; le plus prudent pour le camp appris |
+| 49 | M6 | Correctif trouvé par TSan : le niveau de trace de JSBSim (une variable statique) était réécrit à chaque création d'avion, en concurrence avec les avions des autres environnements. Il est écrit une seule fois par processus | Depuis M6 les avions sont créés au premier épisode qui en a besoin, donc pendant la collecte parallèle |
+| 50 | M6 | Métrique `red_type` : index (ordre des noms) du type du premier Rouge de l'épisode | Suffit tant qu'un stage n'a qu'un type ; à revoir en M7 avec les mélanges |
+| 51 | M6 | Mesure avec γ = 0,999, hors critère de PR : `1v0-fly` promu, puis environ 255 updates de `1v0-patrol` sans aucun tour (`laps` 0, l'avion tient 300 s) | Sur une demi-heure et un cœur, γ seul ne suffit pas à faire apparaître le tour. L'option A (payer `LapCompleted` porte par porte) reste ouverte : à décider par Benoît |
 
-## Carte des modules (état M5)
+## Carte des modules (état M6)
 
 ```
 Examples/Shared/            briques 3D sans RL ni PPOKit
@@ -82,9 +95,15 @@ Examples/Shared/            briques 3D sans RL ni PPOKit
   World3D     camps, arène, zones cylindriques, objectifs au sol, requêtes de rayons
   Aircraft3D  un avion JSBSim : seul endroit qui parle à JSBSim (pieds, NED, géodésie)
   Sensors3D   lidar 3D azimut x site sur une scène World3D
+  Ballistics  balle (gravité, traînée selon la densité, létalité), canon à cadence imposée,
+              table de portée
+  Combat      ce qu'une balle touche pendant un pas : segment contre sphères
 Examples/Cloudbreak/
-  Game/         réglages validés, hippodrome, état (données simples), règles (fonctions de
-                l'état), Game (avions JSBSim + règles dans l'ordre), payload d'un stage
+  Game/         réglages validés (arène, avions, armes, types de Rouges), hippodrome, état
+                (données simples), règles (fonctions de l'état, tir compris), Game (avions
+                JSBSim + règles dans l'ordre, les mêmes pour les deux camps), payload d'un stage
+  Pilots/       ScriptedPilot : une tactique par type de Rouge, puis des lois de pilotage
+                simples qui donnent la commande du jeu
   Observation/  les groupes de task.json du point de vue d'un camp
   Rewards/      un canal = une fonction (état avant, état après, réglages)
   Environment/  la DLL pour ppokit-run : seul assembleur (reset, pas, fins, rewards par canal,
@@ -95,14 +114,16 @@ Examples/Cloudbreak/
                 et la vue 3D cloudbreak de ppokit-viewer (elle ne lit que les ports world)
   Tools/        cloudbreak_benchmark : pas par seconde de l'environnement
   projects/Cloudbreak/   le projet PPOKit : task.json (contrat cloudbreak@1), network.json,
-                         training.json, curriculum.json, eval/, config/, aircraft/
+                         training.json, curriculum.json, eval/, config/, aircraft/,
+                         weapons/, red_types/
 tools/cloudbreak/train_segment.sh          un segment reprenable d'entraînement (CI et Linux)
 .github/workflows/cloudbreak-training.yml  le run CI : prepare, puis trois segments
 .github/actions/cloudbreak-segment/        les étapes d'un segment (runtime, artefact, script)
 ```
 
-Dépendances dans un seul sens : Shared ← Game ← (Observation, Rewards) ← Environment. Le Game
-ne connaît ni observation ni reward ; l'observation et les rewards s'ignorent.
+Dépendances dans un seul sens : Shared ← Game ← (Observation, Rewards, Pilots) ← Environment.
+Le Game ne connaît ni observation, ni reward, ni pilote ; l'observation, les rewards et les
+pilotes s'ignorent.
 
 Repère monde : plan tangent (nord, est, haut) en mètres, origine au centre de l'arène, au
 sol. Repère avion : (avant, droite, haut). Le camp rouge est l'image du camp bleu par un
@@ -125,7 +146,8 @@ build/release/PPOKit/ppokit-run eval  --project Examples/Cloudbreak/projects/Clo
 build/release/PPOKit/ppokit-run play  --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 3v0
 ```
 
-`train` suit `curriculum.json` (bloc A à ce jalon : `1v0-fly`, `1v0-patrol`, `2v0`, `3v0`) et
+`train` suit `curriculum.json` (blocs A et B à ce jalon : `1v0-fly`, `1v0-patrol`, `2v0`, `3v0`,
+`1v1`, `2v1`, `2v2`) et
 écrit le LATEST dans `checkpoints/latest/` ; `--threads auto|N` règle la collecte. `play` et
 `eval` jouent le stage où en est l'entraînement, ou celui nommé par `--curriculum-stage`.
 Sous Windows, les mêmes commandes avec le build bureau (`build/release`), ou depuis

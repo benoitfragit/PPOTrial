@@ -681,8 +681,10 @@ private:
         constexpr float Left = 16.F;
         constexpr float LineHeight = 22.F;
         constexpr float Size = 18.F;
-        static constexpr std::array<char const*, 2> Missions{"fly", "patrol"};
-        static constexpr std::array<char const*, 4> Outcomes{"running", "mission accomplished", "defeat", "time limit"};
+        // In the order the game numbers them (Game/state.hpp).
+        static constexpr std::array<char const*, 3> Missions{"fly", "patrol", "combat"};
+        static constexpr std::array<char const*, 5> Outcomes{"running", "mission accomplished", "victory", "defeat",
+            "time limit"};
         auto const mission = static_cast<std::size_t>(Scene(world::scene::Mission));
         auto const outcome = static_cast<std::size_t>(Scene(world::scene::Outcome));
         std::size_t blueAlive = 0;

@@ -49,7 +49,7 @@ void OwnFlight()
     Observer const observer(Settings);
     GameState state = StateWithTeam(*Settings, Side::Blue, 1);
     Unit& unit = state.TeamOf(Side::Blue).units[0];
-    FlightDomains const& domains = Settings->blueAircraft.domains;
+    FlightDomains const& domains = Settings->blue.aircraft.domains;
     unit.flight.airspeed = 0.5 * (domains.airspeed.minimum + domains.airspeed.maximum);
     unit.flight.position = {3750.0, -7500.0, domains.altitude.maximum};
     unit.flight.attitude = {0.5, 0.2, Pi / 2.0};
@@ -222,6 +222,105 @@ void CampSymmetry()
     }
 }
 
+float EnemyFeature(std::vector<float> const& observation, std::size_t entity, Layout::Enemies::Feature feature)
+{
+    return observation[Layout::Enemies::Offset + entity * Layout::Enemies::Features + static_cast<std::size_t>(feature)];
+}
+
+/** @brief Enemies, own gun and ammunition: perfect information on the living enemies, the reach of my gun on each. */
+void EnemiesAndGun()
+{
+    using Enemy = Layout::Enemies::Feature;
+    Observer const observer(Settings);
+    GameState state = CombatState(*Settings, 1, 3);
+    Unit& blue = state.TeamOf(Side::Blue).units[0];
+    blue.flight.position = {0.0, 0.0, 1500.0};
+    blue.flight.attitude = {0.0, 0.0, 0.0};
+    blue.flight.velocity = {100.0, 0.0, 0.0};
+    Team& reds = state.TeamOf(Side::Red);
+    // One Red ahead within reach, flying away faster; one lost; one far on the right, firing.
+    reds.units[0].flight.position = {600.0, 0.0, 1500.0};
+    reds.units[0].flight.velocity = {130.0, 0.0, 0.0};
+    reds.units[0].hitPoints = 2;
+    LoseUnit(reds, 1, LossCause::Shot);
+    reds.units[2].flight.position = {0.0, 6000.0, 1500.0};
+    reds.units[2].events.fired = true;
+    reds.units[2].gun.sinceShot = 0.0;
+    reds.units[0].gun.sinceShot = 2.5;
+    std::vector<float> const seen = ObservationOf(observer, state, Side::Blue, 0);
+    ObservationScales const& scales = Settings->arena.observation;
+    Check(EnemyFeature(seen, 0, Enemy::Present) == 1.0F && Near(EnemyFeature(seen, 0, Enemy::Forward), 600.0 / scales.relativePosition, 1e-6)
+            && Near(EnemyFeature(seen, 0, Enemy::Right), 0.0, 1e-6),
+        "an enemy ahead, in the viewer's body axes");
+    Check(Near(EnemyFeature(seen, 0, Enemy::VelocityForward), 30.0 / scales.relativeVelocity, 1e-6), "its relative velocity");
+    Check(Near(EnemyFeature(seen, 0, Enemy::Damage), 1.0 / 3.0, 1e-6), "its damage");
+    float const range = EnemyFeature(seen, 0, Enemy::Range);
+    Check(range > -1.0F && range < 1.0F, "an enemy within the reach of my gun is between -1 and 1");
+    Check(EnemyFeature(seen, 0, Enemy::Firing) == 0.0F && Near(EnemyFeature(seen, 0, Enemy::SinceShot), 2.5 / scales.shotMemory, 1e-6),
+        "it is not firing, and when it last fired");
+    for (std::size_t feature = 0; feature < Layout::Enemies::Features; ++feature)
+    {
+        Check(seen[Layout::Enemies::Offset + Layout::Enemies::Features + feature] == 0.0F, "a lost enemy is masked");
+    }
+    Check(EnemyFeature(seen, 2, Enemy::Present) == 1.0F && EnemyFeature(seen, 2, Enemy::Right) > 1.0F
+            && EnemyFeature(seen, 2, Enemy::Right) < 2.0F,
+        "an enemy far away is seen, softly saturated");
+    Check(EnemyFeature(seen, 2, Enemy::Range) > 1.0F && EnemyFeature(seen, 2, Enemy::Range) <= 2.0F,
+        "out of reach: above 1, softly saturated");
+    Check(EnemyFeature(seen, 2, Enemy::Firing) == 1.0F && EnemyFeature(seen, 2, Enemy::SinceShot) == 0.0F, "it fires now");
+    Check(EnemyFeature(seen, 3, Enemy::Present) == 0.0F, "no fourth enemy");
+    Check(Near(Feature<Layout::Team>(seen, Layout::Team::Feature::EnemiesAlive), 2.0 / Layout::Enemies::Capacity, 1e-6),
+        "the living enemies are counted");
+    // My gun: its reach along my nose, larger nose down than nose up; rounds and cooldown.
+    float const level = Feature<Layout::Gun>(seen, Layout::Gun::Feature::NoseRange);
+    Check(level > 0.3F && level <= 1.0F, "the reach along the nose is a share of the weapon's longest range");
+    blue.flight.attitude.pitch = -0.6;
+    float const down = Feature<Layout::Gun>(ObservationOf(observer, state, Side::Blue, 0), Layout::Gun::Feature::NoseRange);
+    blue.flight.attitude.pitch = 0.6;
+    float const up = Feature<Layout::Gun>(ObservationOf(observer, state, Side::Blue, 0), Layout::Gun::Feature::NoseRange);
+    Check(down > level && level > up, "nose down reaches farther than nose up");
+    Check(Feature<Layout::Self>(seen, Layout::Self::Feature::Ammunition) == 1.0F
+            && Feature<Layout::Self>(seen, Layout::Self::Feature::Cooldown) == 0.0F,
+        "a full gun, ready");
+    blue.gun.rounds = Settings->blue.weapon.gun.rounds / 2;
+    blue.gun.sinceShot = 0.5 * Settings->blue.weapon.gun.shotInterval;
+    std::vector<float> const fired = ObservationOf(observer, state, Side::Blue, 0);
+    Check(Near(Feature<Layout::Self>(fired, Layout::Self::Feature::Ammunition), 0.5, 1e-6)
+            && Near(Feature<Layout::Self>(fired, Layout::Self::Feature::Cooldown), 0.5, 1e-6),
+        "half the rounds left, half the interval to wait");
+}
+
+/** @brief A combat seen by a Red is what a Blue sees in the game with the camps exchanged. */
+void CombatSymmetry()
+{
+    Observer const observer(Settings);
+    GameState state = CombatState(*Settings, 3, 4);
+    Team& blues = state.TeamOf(Side::Blue);
+    Team& reds = state.TeamOf(Side::Red);
+    blues.units[0].flight.attitude = {0.3, 0.1, 0.7};
+    blues.units[1].gun.rounds = 40;
+    blues.units[1].events.fired = true;
+    blues.units[1].gun.sinceShot = 0.0;
+    reds.units[0].flight.position = {1200.0, -800.0, 2100.0};
+    reds.units[0].flight.attitude = {-0.5, 0.2, 2.9};
+    reds.units[2].hitPoints = 1;
+    reds.units[3].gun.sinceShot = 1.3;
+    LoseUnit(reds, 1, LossCause::Shot);
+    state.seconds = 77.0;
+    GameState const swapped = SwapCamps(*Settings, state);
+    for (std::size_t slot = 0; slot < reds.count; ++slot)
+    {
+        std::vector<float> const seenByRed = ObservationOf(observer, state, Side::Red, slot);
+        std::vector<float> const seenByBlue = ObservationOf(observer, swapped, Side::Blue, slot);
+        for (std::size_t index = 0; index < seenByRed.size(); ++index)
+        {
+            Check(Near(seenByRed[index], seenByBlue[index], 2e-5),
+                "value " + std::to_string(index) + " of slot " + std::to_string(slot)
+                    + " differs between a Red and the Blue of the game with the camps exchanged");
+        }
+    }
+}
+
 /** @brief The lidar sees the arena's limits and the safety sphere of a living teammate only. */
 void Lidar()
 {
@@ -259,6 +358,8 @@ int main()
         BodyAxesAndPatrol();
         Masks();
         CampSymmetry();
+        EnemiesAndGun();
+        CombatSymmetry();
         Lidar();
     });
 }

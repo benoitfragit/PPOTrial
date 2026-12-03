@@ -5,6 +5,10 @@
  * of the stage it is given, for example
  *
  *     { "blue": 1, "mission": "patrol", "arena_km": 15, "max_seconds": 300 }
+ *     { "blue": 2, "red": 2, "mission": "combat", "opponent": "scripted",
+ *       "red_types": { "fighter": 1 }, "arena_km": 15, "max_seconds": 300 }
+ *
+ * "red_types" gives each red type its weight in the draw of every Red of an episode.
  *
  * A faulty payload is refused with an error naming the stage and the field.
  */
@@ -14,15 +18,26 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
 
 namespace ppo::examples::cloudbreak {
+
+/** @brief A red type of a stage and its weight in the draw of each Red. */
+struct RedTypeShare final
+{
+    std::string type;
+    double weight = 0.0;
+};
 
 /** @brief Validated payload of a stage. */
 struct StageSettings final
 {
     std::string name;
     std::size_t blue = 1;
+    std::size_t red = 0;
     Mission mission = Mission::Fly;
+    /** @brief Red types the Reds are drawn from, in name order; empty without Reds. */
+    std::vector<RedTypeShare> redTypes;
     /** @brief Side of the square arena, in metres. */
     double arenaSide = 0.0;
     /** @brief Time limit of an episode, in seconds. */

@@ -1,4 +1,4 @@
-# The shared 3D bricks (Math3D, ObsNorm, World3D, Aircraft3D, Sensors3D):
+# The shared 3D bricks (Math3D, ObsNorm, World3D, Aircraft3D, Sensors3D, Ballistics, Combat):
 # small static libraries without reinforcement learning or PPOKit, for 3D examples.
 # An example includes this file once; SharedAircraft3D needs the libJSBSim target, which the
 # example fetches itself (pinned version) before including this file.
@@ -17,7 +17,7 @@ function(ppo_add_shared_bricks_3d)
     endif()
     set(PPO_SHARED_JSBSIM_DATA_ROOT "${BRICKS_JSBSIM_DATA_ROOT}")
     set(shared "${CMAKE_SOURCE_DIR}/Examples/Shared")
-    foreach(brick IN ITEMS Math3D ObsNorm World3D Aircraft3D Sensors3D)
+    foreach(brick IN ITEMS Math3D ObsNorm World3D Aircraft3D Sensors3D Ballistics Combat)
         add_subdirectory("${shared}/${brick}" "${CMAKE_BINARY_DIR}/Examples/Shared/${brick}")
     endforeach()
 endfunction()

@@ -27,6 +27,7 @@
     "yaw_authority": 0.5
   },
   "blue_aircraft": "t6",
+  "blue_weapon": "m3",
   "patrol": {
     "racetrack": {
       "straight_m": 3000,
@@ -85,6 +86,17 @@
     "relative_position_m": 5000,
     "relative_velocity_mps": 100,
     "track_offset_m": 2000,
-    "wedge_offset_m": 500
+    "wedge_offset_m": 500,
+    "shot_memory_s": 5
+  },
+  "scripted_pilot": {
+    "lookahead_s": 10,
+    "wall_margin_m": 500,
+    "altitude_margin_m": 300,
+    "recovery_climb_rad": 0.15,
+    "track_lead_m": 600,
+    "formation_lead_m": 400,
+    "formation_speed_gain": 0.1,
+    "formation_speed_range_mps": 30
   }
 }

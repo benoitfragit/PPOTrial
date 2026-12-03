@@ -20,5 +20,9 @@ inline constexpr std::size_t TeamCapacity = MaximumReds;
 inline constexpr std::size_t PatrolSize = 3;
 /** @brief Patrols of the largest team: ceil(TeamCapacity / PatrolSize). */
 inline constexpr std::size_t MaximumPatrols = (TeamCapacity + PatrolSize - 1) / PatrolSize;
+/** @brief Bullets one aircraft can have in flight: a weapon's lifetime holds at most that many shots. */
+inline constexpr std::size_t BulletsPerAircraft = 16;
+/** @brief Bullets in flight in a game, both camps together. */
+inline constexpr std::size_t MaximumBullets = (MaximumBlues + MaximumReds) * BulletsPerAircraft;
 
 } // namespace ppo::examples::cloudbreak

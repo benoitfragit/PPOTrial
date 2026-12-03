@@ -1,7 +1,7 @@
 {
   "schema": "ppokit.train/1",
   "ppo": {
-    "gamma": 0.995,
+    "gamma": 0.999,
     "lambda": 0.95,
     "rollout_steps": 4096,
     "environments": 4,

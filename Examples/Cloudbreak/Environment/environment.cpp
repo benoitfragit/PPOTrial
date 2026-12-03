@@ -26,6 +26,7 @@
 #include "game.hpp"
 #include "observation.hpp"
 #include "rewards.hpp"
+#include "scripted_pilot.hpp"
 #include "world_ports.hpp"
 #include "world_writer.hpp"
 
@@ -102,6 +103,7 @@ TeamCommands ReadCommands(float const* actions, std::size_t blues) noexcept
         {
             commands[slot].controls[axis] = row[Layout::Action::Controls::Offset + axis];
         }
+        commands[slot].fire = row[Layout::Action::Fire::Offset] > DecisionThreshold;
         commands[slot].engage = row[Layout::Action::Engage::Offset] > DecisionThreshold;
     }
     return commands;
@@ -122,6 +124,7 @@ public:
         : settings_(std::make_shared<GameSettings const>(LoadGameSettings(project))),
           game_(settings_, CLOUDBREAK_JSBSIM_DATA_ROOT),
           observer_(settings_),
+          redPilot_(settings_),
           rewards_(LoadRewardSettings(project)),
           seed_(static_cast<std::uint32_t>(seed)),
           random_(seed_),
@@ -131,7 +134,7 @@ public:
 
     void Reset(float* observations, std::uint8_t* available, float* world)
     {
-        game_.Reset(random_);
+        StartEpisode(random_);
         WriteTeam(observations, available, world);
     }
 
@@ -140,7 +143,7 @@ public:
         std::uint8_t* available, float* world)
     {
         std::mt19937 random(seed * EvaluationSeedSpread + episode);
-        game_.Reset(random);
+        StartEpisode(random);
         WriteTeam(observations, available, world);
     }
 
@@ -149,7 +152,11 @@ public:
     {
         // The snapshot before the step: rewards compare it with the state after the step.
         before_ = game_.State();
-        game_.Step(ReadCommands(actions, before_.TeamOf(Side::Blue).count));
+        // The scripted Reds decide on the same state as the Blues: the one before the step.
+        TeamCommands red{};
+        redPilot_.Decide(before_, Side::Red, red);
+        game_.Step(ReadCommands(actions, before_.TeamOf(Side::Blue).count), red);
+        CountShots();
         WriteRewards(rewards, rewardChannels);
         WriteTeam(observations, available, world);
         switch (game_.State().outcome)
@@ -157,6 +164,7 @@ public:
         case Outcome::Running: return ppokit::runtime::StepEnd::Running;
         case Outcome::TimeLimit: return ppokit::runtime::StepEnd::Truncated;
         case Outcome::Defeat:
+        case Outcome::Victory:
         case Outcome::MissionSuccess: return ppokit::runtime::StepEnd::Terminated;
         }
         return ppokit::runtime::StepEnd::Running;
@@ -167,14 +175,15 @@ public:
     {
         GameState const& state = game_.State();
         Team const& blue = state.TeamOf(Side::Blue);
+        Team const& red = state.TeamOf(Side::Red);
         std::fill(metrics, metrics + MetricCount, std::numeric_limits<double>::quiet_NaN());
         auto const set = [metrics](Metric metric, double value) { metrics[static_cast<std::size_t>(metric)] = value; };
         std::size_t const living = LivingCount(blue);
         bool const flightHeld = living == blue.count;
-        bool const missionSuccess = state.outcome == Outcome::MissionSuccess;
-        bool const success = state.mission == Mission::Fly ? flightHeld : missionSuccess;
+        bool const won = state.outcome == Outcome::MissionSuccess || state.outcome == Outcome::Victory;
+        bool const success = state.mission == Mission::Fly ? flightHeld : won;
         set(Metric::Success, success ? 1.0 : 0.0);
-        set(Metric::Victory, missionSuccess ? 1.0 : 0.0);
+        set(Metric::Victory, won ? 1.0 : 0.0);
         set(Metric::Draw, state.outcome == Outcome::TimeLimit ? 1.0 : 0.0);
         set(Metric::Defeat, state.outcome == Outcome::Defeat ? 1.0 : 0.0);
         set(Metric::FlightHeld, flightHeld ? 1.0 : 0.0);
@@ -183,12 +192,14 @@ public:
         set(Metric::Duel, 1.0);
         set(Metric::SelfplayGeneration, 0.0);
         set(Metric::BlueSurvival, static_cast<double>(living) / static_cast<double>(blue.count));
+        double shot = 0.0;
         double collisions = 0.0;
         double boundaries = 0.0;
         double engaged = 0.0;
         double laps = 0.0;
         for (std::size_t slot = 0; slot < blue.count; ++slot)
         {
+            shot += blue.units[slot].loss == LossCause::Shot ? 1.0 : 0.0;
             collisions += blue.units[slot].loss == LossCause::Collision ? 1.0 : 0.0;
             boundaries += blue.units[slot].loss == LossCause::Boundary ? 1.0 : 0.0;
             engaged += blue.units[slot].engagedSeconds;
@@ -205,7 +216,22 @@ public:
         }
         set(Metric::Laps, laps);
         set(Metric::BlueCount, static_cast<double>(blue.count));
-        set(Metric::RedCount, 0.0);
+        set(Metric::RedCount, static_cast<double>(red.count));
+        if (red.count > 0)
+        {
+            // What only exists against Reds: the fight's counts, and who the Reds were.
+            set(Metric::RedNeutralization,
+                static_cast<double>(red.count - LivingCount(red)) / static_cast<double>(red.count));
+            set(Metric::HitsDealt, static_cast<double>(episode_.hitsDealt));
+            set(Metric::HitsTaken, static_cast<double>(episode_.hitsTaken));
+            set(Metric::LossesShot, shot);
+            if (episode_.shots > 0)
+            {
+                set(Metric::AmmunitionEfficiency,
+                    static_cast<double>(episode_.hitsDealt) / static_cast<double>(episode_.shots));
+            }
+            set(Metric::RedType, static_cast<double>(red.units[0].redType));
+        }
     }
 
     void SetWeights(double const* weights)
@@ -262,6 +288,35 @@ public:
     }
 
 private:
+    /** @brief What the learned team did with its guns during the episode, for the metrics. */
+    struct EpisodeCounts final
+    {
+        int shots = 0;
+        int hitsDealt = 0;
+        int hitsTaken = 0;
+    };
+
+    /** @brief Starts an episode of the game and of its scripted pilots, with the same generator. */
+    void StartEpisode(std::mt19937& random)
+    {
+        game_.Reset(random);
+        redPilot_.Reset(game_.State(), Side::Red, random);
+        episode_ = EpisodeCounts{};
+    }
+
+    /** @brief Adds the step's shots and hits of the blue team to the episode's counts. */
+    void CountShots() noexcept
+    {
+        Team const& blue = game_.State().TeamOf(Side::Blue);
+        for (std::size_t slot = 0; slot < blue.count; ++slot)
+        {
+            UnitStepEvents const& events = blue.units[slot].events;
+            episode_.shots += events.fired ? 1 : 0;
+            episode_.hitsDealt += events.hitsDealt;
+            episode_.hitsTaken += events.hitsTaken;
+        }
+    }
+
     /** @brief Each blue row's bounded reward and weighted channels for the step just played. */
     void WriteRewards(double* rewards, double* rewardChannels) const noexcept
     {
@@ -299,6 +354,9 @@ private:
     std::shared_ptr<GameSettings const> settings_;
     Game game_;
     Observer observer_;
+    /** @brief The scripted pilots of this environment's Reds. */
+    ScriptedPilot redPilot_;
+    EpisodeCounts episode_{};
     RewardSettings rewards_;
     /** @brief State before the step in progress. */
     GameState before_{};

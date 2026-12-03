@@ -11,6 +11,7 @@
 #pragma once
 
 #include "aircraft3d.hpp"
+#include "ballistics.hpp"
 #include "capacities.hpp"
 #include "racetrack.hpp"
 #include "world3d.hpp"
@@ -30,6 +31,8 @@ enum class Mission : std::uint8_t
     Fly,
     /** @brief Patrol: every living leader validates its laps. */
     Patrol,
+    /** @brief Combat: the learned team wins by putting every Red out of the game. */
+    Combat,
 };
 
 /** @brief How an episode stands or ended. */
@@ -38,6 +41,8 @@ enum class Outcome : std::uint8_t
     Running,
     /** @brief A patrol mission was accomplished. */
     MissionSuccess,
+    /** @brief The learned team won: every Red is out of the game. */
+    Victory,
     /** @brief Every aircraft of the learned team was lost. */
     Defeat,
     /** @brief The time limit was reached: a draw, a truncation for the learner. */
@@ -49,6 +54,8 @@ enum class LossCause : std::uint8_t
 {
     None,
     Collision,
+    /** @brief Its last hit point was taken by a bullet. */
+    Shot,
     /** @brief Crossed a limit of the arena, or its flight model left its valid domain. */
     Boundary,
 };
@@ -75,6 +82,13 @@ struct UnitStepEvents final
     bool lost = false;
     /** @brief The unit, a leader in patrol mode, validated a lap. */
     bool lapCompleted = false;
+    /** @brief A round left the unit's gun at this step. */
+    bool fired = false;
+    /** @brief Hits of the unit's bullets on enemy aircraft, and on its teammates, during this step. */
+    int hitsDealt = 0;
+    int friendlyHits = 0;
+    /** @brief Hits the unit received during this step, whoever fired. */
+    int hitsTaken = 0;
 };
 
 /** @brief One aircraft of a team. */
@@ -100,6 +114,18 @@ struct Unit final
     UnitStepEvents events{};
     /** @brief Seconds of this episode spent while its patrol was engaged. */
     double engagedSeconds = 0.0;
+    /** @brief Scripted red type of the unit (index in GameSettings::redTypes), or -1: the learned team's loadout. */
+    int redType = -1;
+    shared::ballistics::TracerGun gun{};
+};
+
+/** @brief A bullet in flight, and who fired it. */
+struct Tracer final
+{
+    bool active = false;
+    shared::ballistics::Bullet bullet{};
+    Side side = Side::Blue;
+    std::uint8_t slot = 0;
 };
 
 /** @brief One patrol of a team. */
@@ -147,6 +173,7 @@ struct GameState final
     double limitSeconds = 0.0;
     Outcome outcome = Outcome::Running;
     std::array<Team, 2> teams{};
+    std::array<Tracer, MaximumBullets> tracers{};
 
     Team const& TeamOf(Side side) const noexcept { return teams[TeamIndex(side)]; }
     Team& TeamOf(Side side) noexcept { return teams[TeamIndex(side)]; }

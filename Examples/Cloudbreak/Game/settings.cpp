@@ -7,6 +7,7 @@
 #include "config_reader.hpp"
 #include "math3d.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -17,6 +18,8 @@ using shared::math3d::DegreesToRadians;
 
 constexpr char AircraftSchema[] = "cloudbreak.aircraft/1";
 constexpr char ArenaSchema[] = "cloudbreak.arena/1";
+constexpr char WeaponSchema[] = "cloudbreak.weapon/1";
+constexpr char RedTypeSchema[] = "cloudbreak.red_type/1";
 
 /** @brief Checks the "schema" field of a file's root object. */
 void RequireSchema(ConfigNode& root, char const* expected)
@@ -41,6 +44,55 @@ FlightDomains ReadDomains(ConfigNode domains)
     result.yawRate = domains.Domain("yaw_rate_rps", -20.0, 20.0);
     result.throttle = domains.Domain("throttle", 0.0, 1.0);
     domains.Finish();
+    return result;
+}
+
+FlightLaws ReadFlightLaws(ConfigNode laws)
+{
+    FlightLaws result{};
+    result.bankPerHeadingError = laws.Number("bank_per_heading_error", 0.0, 20.0);
+    result.maximumBank = laws.Number("maximum_bank_rad", 0.05, 1.5);
+    result.rollPerBankError = laws.Number("roll_per_bank_error", 0.0, 50.0);
+    result.rollRateDamping = laws.Number("roll_rate_damping", 0.0, 50.0);
+    result.climbPerAltitudeError = laws.Number("climb_per_altitude_error", 0.0, 1.0);
+    result.maximumClimb = laws.Number("maximum_climb_rad", 0.02, 1.2);
+    result.pitchPerClimbError = laws.Number("pitch_per_climb_error", 0.0, 50.0);
+    result.pitchRateDamping = laws.Number("pitch_rate_damping", 0.0, 50.0);
+    result.powerPerSpeedError = laws.Number("power_per_speed_error", 0.0, 10.0);
+    result.yawPerSideslip = laws.Number("yaw_per_sideslip", -50.0, 50.0);
+    laws.Finish();
+    return result;
+}
+
+/** @brief One sampled interval of a range table: its bounds in [minimum, maximum] and its sample count. */
+shared::ballistics::Sampling ReadSampling(ConfigNode& table, char const* range, char const* samples, double minimum,
+    double maximum)
+{
+    constexpr int MostSamples = 64;
+    shared::obsnorm::Domain const bounds = table.Domain(range, minimum, maximum);
+    return {bounds.minimum, bounds.maximum, static_cast<std::size_t>(table.Integer(samples, 2, MostSamples))};
+}
+
+Tactic ReadTactic(ConfigNode& behaviour)
+{
+    std::string const text = behaviour.Text("tactic");
+    if (text == "passive") return Tactic::Passive;
+    if (text == "patrol") return Tactic::Patrol;
+    if (text == "fighter") return Tactic::Fighter;
+    behaviour.Fail("tactic", "'" + text + "' is not one of passive, patrol, fighter");
+}
+
+ScriptedBehaviour ReadBehaviour(ConfigNode behaviour, shared::obsnorm::Domain airspeedDomain)
+{
+    ScriptedBehaviour result{};
+    result.tactic = ReadTactic(behaviour);
+    result.cruiseSpeed = behaviour.Number("cruise_speed_mps", airspeedDomain.minimum, airspeedDomain.maximum);
+    result.pursuitRange = behaviour.Number("pursuit_range_m", 0.0, 100000.0);
+    result.fireCone = behaviour.Number("fire_cone_rad", 0.001, 1.0);
+    result.fireRangeShare = behaviour.Number("fire_range_share", 0.05, 1.0);
+    result.reaction = behaviour.Number("reaction_s", 0.0, 30.0);
+    result.aimError = behaviour.Number("aim_error_rad", 0.0, 0.5);
+    behaviour.Finish();
     return result;
 }
 
@@ -129,12 +181,83 @@ AircraftType LoadAircraftType(std::filesystem::path const& project, std::string 
     type.hitPoints = root.Integer("hit_points", 1, 100);
     type.domains = ReadDomains(root.Object("domains"));
     type.trim = ReadTrim(root.Object("trim"), type.domains.airspeed);
+    type.laws = ReadFlightLaws(root.Object("flight_laws"));
     if (type.trim.throttle > type.model.throttleLimit)
     {
         root.Fail("trim.throttle", "the trim throttle is above throttle_limit");
     }
     root.Finish();
     return type;
+}
+
+Weapon LoadWeapon(std::filesystem::path const& project, std::string const& name, double physicsStep)
+{
+    std::filesystem::path const file = project / "weapons" / (name + ".json");
+    nlohmann::json const document = ReadJsonFile(file);
+    ConfigNode root(document, file.filename().string(), "");
+    RequireSchema(root, WeaponSchema);
+    Weapon weapon{};
+    weapon.name = name;
+    weapon.gun.muzzleSpeed = root.Number("muzzle_speed_mps", 50.0, 2000.0);
+    weapon.gun.lethalSpeed = root.Number("lethal_speed_mps", 10.0, 2000.0);
+    weapon.gun.lifetime = root.Number("lifetime_s", 0.1, 30.0);
+    weapon.gun.dragFactor = root.Number("drag_factor_m2_per_kg", 0.0, 0.1);
+    weapon.gun.shotInterval = root.Number("shot_interval_s", 0.01, 60.0);
+    weapon.gun.rounds = root.Integer("rounds", 1, 100000);
+    weapon.gun.armingDistance = root.Number("arming_distance_m", 0.0, 5000.0);
+    if (weapon.gun.lethalSpeed >= weapon.gun.muzzleSpeed)
+    {
+        root.Fail("lethal_speed_mps", "the lethal speed must be under the muzzle speed");
+    }
+    // The game keeps a fixed number of bullets in flight per aircraft.
+    if (weapon.gun.lifetime > weapon.gun.shotInterval * static_cast<double>(BulletsPerAircraft))
+    {
+        root.Fail("lifetime_s", "more than " + std::to_string(BulletsPerAircraft)
+            + " bullets of one aircraft would be in flight (lifetime_s / shot_interval_s)");
+    }
+    ConfigNode table = root.Object("range_table");
+    shared::ballistics::RangeGrid grid{};
+    grid.shooterSpeed = ReadSampling(table, "shooter_speed_mps", "speed_samples", 0.0, 1000.0);
+    grid.elevation = ReadSampling(table, "elevation_rad", "elevation_samples", -1.5, 1.5);
+    grid.airDensity = ReadSampling(table, "air_density_kgm3", "density_samples", 0.05, 2.0);
+    grid.step = physicsStep;
+    table.Finish();
+    root.Finish();
+    weapon.range = std::make_shared<shared::ballistics::RangeTable const>(weapon.gun, grid);
+    return weapon;
+}
+
+std::vector<RedType> LoadRedTypes(std::filesystem::path const& project, double physicsStep)
+{
+    std::vector<std::filesystem::path> files;
+    std::filesystem::path const folder = project / "red_types";
+    if (std::filesystem::is_directory(folder))
+    {
+        for (std::filesystem::directory_entry const& entry : std::filesystem::directory_iterator(folder))
+        {
+            if (entry.path().extension() == ".json")
+            {
+                files.push_back(entry.path());
+            }
+        }
+    }
+    // The order of a directory listing depends on the platform: the types are kept by name.
+    std::sort(files.begin(), files.end());
+    std::vector<RedType> types;
+    for (std::filesystem::path const& file : files)
+    {
+        nlohmann::json const document = ReadJsonFile(file);
+        ConfigNode root(document, file.filename().string(), "");
+        RequireSchema(root, RedTypeSchema);
+        RedType type{};
+        type.name = file.stem().string();
+        type.loadout.aircraft = LoadAircraftType(project, root.Text("aircraft"));
+        type.loadout.weapon = LoadWeapon(project, root.Text("weapon"), physicsStep);
+        type.behaviour = ReadBehaviour(root.Object("behaviour"), type.loadout.aircraft.domains.airspeed);
+        root.Finish();
+        types.push_back(std::move(type));
+    }
+    return types;
 }
 
 ArenaSettings LoadArenaSettings(std::filesystem::path const& project)
@@ -171,8 +294,20 @@ ArenaSettings LoadArenaSettings(std::filesystem::path const& project)
     settings.observation.relativeVelocity = observation.Number("relative_velocity_mps", 1.0, 1000.0);
     settings.observation.trackOffset = observation.Number("track_offset_m", 100.0, 100000.0);
     settings.observation.wedgeOffset = observation.Number("wedge_offset_m", 10.0, 10000.0);
+    settings.observation.shotMemory = observation.Number("shot_memory_s", 0.1, 600.0);
     observation.Finish();
+    ConfigNode pilot = root.Object("scripted_pilot");
+    settings.scriptedPilot.lookahead = pilot.Number("lookahead_s", 1.0, 120.0);
+    settings.scriptedPilot.wallMargin = pilot.Number("wall_margin_m", 0.0, 10000.0);
+    settings.scriptedPilot.altitudeMargin = pilot.Number("altitude_margin_m", 0.0, 5000.0);
+    settings.scriptedPilot.recoveryClimb = pilot.Number("recovery_climb_rad", 0.01, 1.0);
+    settings.scriptedPilot.trackLead = pilot.Number("track_lead_m", 50.0, 10000.0);
+    settings.scriptedPilot.formationLead = pilot.Number("formation_lead_m", 50.0, 10000.0);
+    settings.scriptedPilot.formationSpeedGain = pilot.Number("formation_speed_gain", 0.0, 10.0);
+    settings.scriptedPilot.formationSpeedRange = pilot.Number("formation_speed_range_mps", 0.0, 200.0);
+    pilot.Finish();
     settings.blueAircraft = root.Text("blue_aircraft");
+    settings.blueWeapon = root.Text("blue_weapon");
     settings.collisionDistance = root.Number("collision_distance_m", 1.0, 500.0);
     // Kept as text: stage.hpp validates it like any stage of curriculum.json.
     (void)root.Object("default_stage");

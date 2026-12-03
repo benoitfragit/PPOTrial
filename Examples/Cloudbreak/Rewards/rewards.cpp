@@ -4,6 +4,7 @@
  */
 #include "rewards.hpp"
 
+#include "combat_rules.hpp"
 #include "config_reader.hpp"
 #include "obsnorm.hpp"
 #include "rules.hpp"
@@ -39,7 +40,8 @@ bool LostNow(RewardContext const& context) noexcept
 /** @brief Whether an episode in this state is over for good (not by the time limit). */
 bool Terminal(GameState const& state) noexcept
 {
-    return state.outcome == Outcome::Defeat || state.outcome == Outcome::MissionSuccess;
+    return state.outcome == Outcome::Defeat || state.outcome == Outcome::MissionSuccess
+        || state.outcome == Outcome::Victory;
 }
 
 /** @brief How far a value is outside a band, in the band's unit (0 inside). */
@@ -69,7 +71,7 @@ double BandPotential(Unit const& unit, RewardSettings const& rewards) noexcept
 /** @brief Whether the patrol channels apply: the mission has racetracks and the patrol is not engaged. */
 bool PatrolChannelsActive(GameState const& state, Patrol const& patrol) noexcept
 {
-    return state.mission == Mission::Patrol && patrol.mode == PatrolMode::Patrol;
+    return state.mission != Mission::Fly && patrol.mode == PatrolMode::Patrol;
 }
 
 /** @brief tolerance / (tolerance + distance to the racetrack), for a leader in patrol mode. */
@@ -104,6 +106,35 @@ double FormationPotential(GameState const& state, Team const& team, std::size_t 
     return 1.0 / (1.0 + error);
 }
 
+/**
+ * @brief The best firing position the unit holds on a living enemy: for an enemy within the
+ *        reach of its gun (0 <= reach <= 1), how well its nose points at it, in [0, 1].
+ * @details The largest value over the enemies: no target is assigned, the unit is paid for
+ * the best one it has. 0 without an enemy within reach, or with every enemy behind.
+ */
+double EngagementPotential(GameState const& state, Side side, Unit const& unit, GameSettings const& game) noexcept
+{
+    Team const& enemies = state.TeamOf(shared::world3d::Opponent(side));
+    Vec3 const nose = shared::math3d::Rotation(unit.flight.attitude).Forward();
+    double best = 0.0;
+    for (std::size_t slot = 0; slot < enemies.count; ++slot)
+    {
+        Unit const& enemy = enemies.units[slot];
+        if (!enemy.alive)
+        {
+            continue;
+        }
+        double const reach = GunReach(game, unit, enemy.flight.position);
+        if (reach < 0.0 || reach > 1.0)
+        {
+            continue;
+        }
+        Vec3 const line = shared::math3d::Normalized(enemy.flight.position - unit.flight.position);
+        best = std::max(best, shared::math3d::Dot(nose, line));
+    }
+    return best;
+}
+
 /** @brief gamma Phi(after) - Phi(before) of a potential channel for the context's unit. */
 double Shaping(Channel channel, RewardContext const& context) noexcept
 {
@@ -116,11 +147,12 @@ double Shaping(Channel channel, RewardContext const& context) noexcept
 
 // ---- Events ---------------------------------------------------------------------------
 
-/** @brief -1 when the unit is lost by a collision. */
+/** @brief -1 when the unit is lost by a collision or shot down. */
 double OwnLoss(RewardContext const& context) noexcept
 {
-    bool const collided = UnitOf(context.after, context.side, context.slot).loss == LossCause::Collision;
-    return LostNow(context) && collided ? -1.0 : 0.0;
+    LossCause const cause = UnitOf(context.after, context.side, context.slot).loss;
+    bool const struck = cause == LossCause::Collision || cause == LossCause::Shot;
+    return LostNow(context) && struck ? -1.0 : 0.0;
 }
 
 /** @brief -1 when the unit is lost at a limit of the arena; never together with OwnLoss. */
@@ -136,18 +168,58 @@ double LapCompleted(RewardContext const& context) noexcept
     return UnitOf(context.after, context.side, context.slot).events.lapCompleted ? 1.0 : 0.0;
 }
 
-/** @brief +1 for an accomplished mission, -1 for a defeat, to every unit that acted. */
+/**
+ * @brief +1 for a victory or an accomplished mission, -1 for a defeat, to every unit that
+ *        acted; a draw is 0. The outcome is told for the learned (blue) team: the other camp
+ *        reads it reversed.
+ */
 double MissionOutcome(RewardContext const& context) noexcept
 {
-    if (context.after.outcome == Outcome::MissionSuccess)
+    double blue = 0.0;
+    if (context.after.outcome == Outcome::MissionSuccess || context.after.outcome == Outcome::Victory)
     {
-        return 1.0;
+        blue = 1.0;
     }
-    if (context.after.outcome == Outcome::Defeat)
+    else if (context.after.outcome == Outcome::Defeat)
     {
-        return -1.0;
+        blue = -1.0;
     }
-    return 0.0;
+    return context.side == Side::Blue ? blue : -blue;
+}
+
+/** @brief +1 per hit of the unit's bullets on an enemy aircraft during the step. */
+double HitDealt(RewardContext const& context) noexcept
+{
+    return static_cast<double>(UnitOf(context.after, context.side, context.slot).events.hitsDealt);
+}
+
+/** @brief -1 per hit the unit received during the step. */
+double HitTaken(RewardContext const& context) noexcept
+{
+    return -static_cast<double>(UnitOf(context.after, context.side, context.slot).events.hitsTaken);
+}
+
+/** @brief -1 per hit of the unit's bullets on a teammate during the step. */
+double FriendlyFire(RewardContext const& context) noexcept
+{
+    return -static_cast<double>(UnitOf(context.after, context.side, context.slot).events.friendlyHits);
+}
+
+/** @brief -1 when a round really left the unit's gun at this step. */
+double ShotCost(RewardContext const& context) noexcept
+{
+    return UnitOf(context.after, context.side, context.slot).events.fired ? -1.0 : 0.0;
+}
+
+/** @brief Enemies put out of the game during the step over the enemies of the episode, to the whole team. */
+double RedNeutralization(RewardContext const& context) noexcept
+{
+    Team const& enemies = context.after.TeamOf(shared::world3d::Opponent(context.side));
+    if (enemies.count == 0)
+    {
+        return 0.0;
+    }
+    return static_cast<double>(enemies.lossesThisStep) / static_cast<double>(enemies.count);
 }
 
 /** @brief -1 at the time limit when the stage had a mission and it is not accomplished. */
@@ -167,7 +239,7 @@ double FlightEnvelope(RewardContext const& context) noexcept
     {
         return 0.0;
     }
-    FlightDomains const& domains = context.game.blueAircraft.domains;
+    FlightDomains const& domains = LoadoutOf(context.game, unit).aircraft.domains;
     shared::aircraft3d::AircraftState const& flight = unit.flight;
     double const excess = std::max({Excess(Centre(flight.airspeed, domains.airspeed)),
         Excess(Centre(flight.position.z, domains.altitude)), Excess(Centre(flight.angleOfAttack, domains.angleOfAttack)),
@@ -274,6 +346,7 @@ double ChannelPotential(Channel channel, GameState const& state, Side side, std:
     case Channel::SpeedAltitudeBand: return BandPotential(team.units[slot], rewards);
     case Channel::PatrolTracking: return PatrolPotential(state, team, slot, rewards);
     case Channel::FormationKeeping: return FormationPotential(state, team, slot, game, rewards);
+    case Channel::Engagement: return EngagementPotential(state, side, team.units[slot], game);
     default: return 0.0;
     }
 }
@@ -291,19 +364,19 @@ double ChannelValue(Channel channel, RewardContext const& context) noexcept
     case Channel::FlightEnvelope: return FlightEnvelope(context);
     case Channel::SpeedAltitudeBand:
     case Channel::PatrolTracking:
-    case Channel::FormationKeeping: return Shaping(channel, context);
+    case Channel::FormationKeeping:
+    case Channel::Engagement: return Shaping(channel, context);
     case Channel::ControlEffort: return ControlEffort(context);
     case Channel::LapCompleted: return LapCompleted(context);
     case Channel::Separation: return Separation(context);
     case Channel::MissionOutcome: return MissionOutcome(context);
     case Channel::Timeout: return Timeout(context);
-    // Channels of the combat stages: no signal until their rules exist.
-    case Channel::Engagement:
-    case Channel::HitDealt:
-    case Channel::RedNeutralization:
-    case Channel::HitTaken:
-    case Channel::FriendlyFire:
-    case Channel::ShotCost:
+    case Channel::HitDealt: return HitDealt(context);
+    case Channel::RedNeutralization: return RedNeutralization(context);
+    case Channel::HitTaken: return HitTaken(context);
+    case Channel::FriendlyFire: return FriendlyFire(context);
+    case Channel::ShotCost: return ShotCost(context);
+    // Channels of the objective and zone stages: no signal until their rules exist.
     case Channel::ObjectiveStrike:
     case Channel::ThreatContainment:
     case Channel::ObjectiveSurvival:
