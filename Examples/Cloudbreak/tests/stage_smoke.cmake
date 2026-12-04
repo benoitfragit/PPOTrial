@@ -17,7 +17,7 @@ string(JSON training SET "${training}" ppo environments 2)
 string(JSON training SET "${training}" ppo minibatch 128)
 string(JSON training SET "${training}" ppo epochs 1)
 file(WRITE "${WORK}/training.json" "${training}")
-# A few evaluation episodes instead of the suite's ten, and episodes of 30 s at most: the
+# A few evaluation episodes instead of the suite's 26, and episodes of 30 s at most: the
 # campaign at the end of a training plays whole episodes, and at nine against nine an episode
 # of the stage's own length costs more than the smoke's training.
 file(READ "${WORK}/eval/validation.json" suite)

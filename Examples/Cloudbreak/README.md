@@ -114,6 +114,8 @@ l'option la plus simple et réversible).
 | 77 | Fin | Le LATEST commité est celui du smoke local du bloc A (voir « Tester sans entraîner »), avec `generation.json`, `environment_state/` et `curriculum-status.json`. Le BEST que ce smoke a produit (gate `1v0-patrol`) n'est pas commité | §14 demande un LATEST étiqueté ; tant qu'aucun BEST n'est commité, `play` joue ce LATEST (§12). Un clone sans `best/` reprend l'entraînement et joue (vérifié sur une copie) |
 | 78 | Fin | Mesure du smoke du bloc A (270 s, 2 threads, `training.json` du dépôt) : `1v0-fly` promu à l'update 10, puis `1v0-patrol` promu à l'update 53 avec 9 tours bouclés sur 10 épisodes d'évaluation | Le tour d'hippodrome s'apprend maintenant (γ = 0,999, 26 portes, départ trimé) : les n° 28, 34, 39, 51 et 54 décrivaient l'état d'avant M7. Payer `LapCompleted` porte par porte n'est plus nécessaire ; la reward n'a pas été modifiée |
 | 79 | Fin | Le smoke d'un stage optimise une seule époque et joue des épisodes de 30 s au plus | Au push de M8, le job Windows Debug de la CI a pris 50 min sur les 60 permises, dont 35 de smokes Cloudbreak ; en Debug, c'est l'optimisation qui coûte. Le smoke vérifie qu'un stage s'entraîne, se sauve et reprend, pas ce qu'il apprend |
+| 80 | Fin | À la demande de Benoît : seuil à 0,92 pour le BEST (`scripted_success.mean >= 0.92`) et pour passer d'un stage au suivant (`success.rate` ≥ 0,92, 22 stages), sur 26 épisodes d'évaluation au lieu de 10. Inchangés : `1v0-fly` (fenêtre d'épisodes d'entraînement, `flight_held` ≥ 0,8), la gate `duel.mean >= 0.56` et la promotion des stages F (3 générations) | Remplace les seuils à 0,75 des n° 26 et 69. Avec 10 épisodes, 0,92 exigeait 10 sur 10 ; 26 épisodes donnent 24 sur 26 dans un stage scripté et, dans un stage F, 13 matchs contre le figé et 12 sur 13 contre les Rouges scriptés (avec 25 épisodes, il aurait fallu 12 sur 12). Chaque évaluation coûte 2,6 fois plus ; `during_training.every_updates` reste à 10, à espacer si l'évaluation pèse trop aux grands formats |
+| 81 | Fin | Le LATEST commité est refait sous le nouveau plan (48 updates, stage `1v0-patrol`) | Changer un seuil change l'empreinte du plan du curriculum : `train` refuse de reprendre un état d'un autre plan. Le second smoke nuance le n° 78 : 2 tours sur 26 à l'update 48, contre 9 sur 10 à l'update 53 au premier. Le tour s'apprend, pas encore de façon régulière à ce budget |
 
 ## Carte des modules (état M8)
 
@@ -182,9 +184,10 @@ build/release/PPOKit/ppokit-run play --project Examples/Cloudbreak/projects/Clou
 ```
 
 `play` joue le BEST du projet, sinon son LATEST. **Le LATEST commité est celui d'un smoke
-local du bloc A, pas un modèle entraîné** : 270 s d'entraînement (53 updates, 2 threads,
-conteneur Linux), SHA-256 `3343c05de6cd…`, stage atteint `2v0`. Il sait voler et
-boucler l'hippodrome seul ; il n'a jamais vu un Rouge, un 9v9 est donc perdu d'avance. Il
+local du bloc A, pas un modèle entraîné** : 270 s d'entraînement (48 updates, 2 threads,
+conteneur Linux), SHA-256 `656a582d72e8…`, stage atteint `1v0-patrol`. Il sait voler et
+commence à boucler l'hippodrome (2 tours sur 26 épisodes d'évaluation) ; il n'a jamais vu
+un Rouge, un 9v9 est donc perdu d'avance. Il
 sert à vérifier que tout tourne : `--curriculum-stage` accepte chacun des 26 stages
 (`sp-9v9` oppose ce LATEST à lui-même), et `train` reprend de ce LATEST. Pour voir
 l'épisode, voir « Voir un épisode, voir un replay ».
@@ -287,7 +290,7 @@ même arme, un objectif par camp, des zones symétriques.
   update. Son empreinte (SHA-256) est dans l'état sauvé de chaque environnement.
 - La suite `validation` alterne un match contre le figé et un match contre les Rouges
   scriptés du stage. Un nouveau BEST demande les deux gates : `duel.mean >= 0.56` (score =
-  (victoires + 0,5 × nuls) / matchs) et `scripted_success.mean >= 0.75`.
+  (victoires + 0,5 × nuls) / matchs) et `scripted_success.mean >= 0.92`.
 - Le BEST promu porte `selfplay_generation` = génération de l'adversaire battu + 1, et
   devient l'adversaire. Après trois générations gagnées dans le stage, le curriculum passe au
   suivant.
@@ -323,8 +326,10 @@ Mesures de M7 (les valeurs de M3, sans Rouges ni balles, étaient 14 500 pas/s �
 temps réel avec le viewer ne dépend pas du nombre de cœurs. Cette dernière affirmation
 reste à constater sous Windows avec `ppokit-viewer`.
 
-Smoke local du bloc A (`training.json` du dépôt, 2 threads, 270 s) : `1v0-fly` est promu à
-l'update 10, `1v0-patrol` à l'update 53 (9 tours bouclés sur 10 épisodes d'évaluation). C'est
-le LATEST commité.
+Smoke local du bloc A (`training.json` du dépôt, 2 threads, 270 s), deux lancements :
+`1v0-fly` est promu à l'update 10 les deux fois ; à `1v0-patrol`, le premier boucle 9 tours
+sur 10 épisodes d'évaluation à l'update 53, le second (seuils à 0,92, celui du LATEST
+commité) 2 tours sur 26 à l'update 48. Le tour s'apprend, pas encore de façon régulière à ce
+budget.
 
 Tests de l'exemple : `ctest --test-dir build/release -R "Shared|Cloudbreak"`.
