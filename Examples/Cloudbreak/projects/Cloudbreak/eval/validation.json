@@ -1,11 +1,11 @@
 {
   "schema": "ppokit.eval/1",
   "suite": "validation",
-  "seeds": { "first": 910001, "count": 10 },
+  "seeds": { "first": 910001, "count": 26 },
   "episodes": 1,
   "policy": "deterministic",
   "gates": {
-    "scripted_success.mean": ">= 0.75",
+    "scripted_success.mean": ">= 0.92",
     "duel.mean": ">= 0.56"
   },
   "during_training": { "every_updates": 10 },
