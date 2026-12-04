@@ -82,8 +82,11 @@ struct UnitStepEvents final
 {
     /** @brief The unit was lost during this step (see Unit::loss). */
     bool lost = false;
-    /** @brief The unit, a leader in patrol mode, validated a lap. */
-    bool lapCompleted = false;
+    /**
+     * @brief Gates of its racetrack the unit, a leader in patrol mode, crossed in order during
+     *        this step, the gate that closes a lap included; the gate that opens a lap is not one.
+     */
+    int gatesValidated = 0;
     /** @brief A round left the unit's gun at this step. */
     bool fired = false;
     /** @brief Hits of the unit's bullets on enemy aircraft, and on its teammates, during this step. */
