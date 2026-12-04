@@ -199,6 +199,19 @@ void LapsAndMission()
     Check(!PatrolMissionAccomplished(team, Patrols()), "no lap yet: the mission is not accomplished");
     FlyLeaderAlongTrack(state, 0.0, 2.0 * lap);
     Check(team.patrols[0].laps == 1, "the leader validates its lap whatever its wingmen do");
+    // Gate by gate: the first gate opens the lap, each of the next ones in order counts once.
+    GameState counting = StateWithTeam(*Settings, Side::Blue, 1);
+    Team& counted = counting.TeamOf(Side::Blue);
+    double const spacing = lap / Patrols().lap.gates;
+    FlyLeaderAlongTrack(counting, 0.5 * spacing, spacing);
+    Check(counted.units[0].events.gatesValidated == 0, "the gate that opens a lap is not counted");
+    FlyLeaderAlongTrack(counting, 1.5 * spacing + 10.0, 3.0 * spacing);
+    Check(counted.units[0].events.gatesValidated == 3 && counted.patrols[0].lap.gatesCrossed == 3,
+        "each gate crossed in order is counted once");
+    counted.units[0].events = UnitStepEvents{};
+    FlyLeaderAlongTrack(counting, 4.5 * spacing + 20.0, (Patrols().lap.gates - 3) * spacing);
+    Check(counted.units[0].events.gatesValidated == Patrols().lap.gates - 3 && counted.patrols[0].laps == 1,
+        "a lap counts as many gates as it has, the one that closes it included");
     Check(PatrolMissionAccomplished(team, Patrols()), "one lap by each living leader accomplishes the mission");
     state.mission = Mission::Patrol;
     state.seconds = 100.0;

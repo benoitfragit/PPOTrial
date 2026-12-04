@@ -273,10 +273,16 @@ void TrackLaps(Team& team, PatrolSettings const& settings) noexcept
         }
         Unit& leader = team.units[static_cast<std::size_t>(patrol.leader)];
         TrackProjection const sample = ProjectOnTrack(patrol.track, leader.flight.position);
-        if (AdvanceLap(patrol.lap, patrol.track, sample, settings.lap))
+        int const crossedBefore = patrol.lap.gatesCrossed;
+        bool const completed = AdvanceLap(patrol.lap, patrol.track, sample, settings.lap);
+        // The expected gate was crossed when the lap's count grew, or when the lap closed.
+        if (completed || patrol.lap.gatesCrossed > crossedBefore)
+        {
+            ++leader.events.gatesValidated;
+        }
+        if (completed)
         {
             ++patrol.laps;
-            leader.events.lapCompleted = true;
         }
     }
 }

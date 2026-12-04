@@ -153,10 +153,12 @@ void PatrolTrackingAndLap()
     GameState flying = onTrack;
     flying.mission = Mission::Fly;
     Check(Near(Potential(Channel::PatrolTracking, flying, 0), 0.0), "a stage without mission has no patrol potential");
-    GameState lap = onTrack;
-    lap.TeamOf(Side::Blue).units[0].events.lapCompleted = true;
-    Check(Near(Value(Channel::LapCompleted, onTrack, lap, Side::Blue, 0), 1.0), "a validated lap is +1 for the leader");
-    Check(Near(Value(Channel::LapCompleted, onTrack, lap, Side::Blue, 1), 0.0), "and nothing for its wingmen");
+    GameState gate = onTrack;
+    gate.TeamOf(Side::Blue).units[0].events.gatesValidated = 1;
+    double const gateShare = 1.0 / Settings->arena.patrol.lap.gates;
+    Check(Near(Value(Channel::LapCompleted, onTrack, gate, Side::Blue, 0), gateShare),
+        "a gate crossed in order is its share of the lap's +1 for the leader");
+    Check(Near(Value(Channel::LapCompleted, onTrack, gate, Side::Blue, 1), 0.0), "and nothing for its wingmen");
 }
 
 void FormationKeeping()
@@ -334,6 +336,7 @@ void ExpectedBehaviourPaysMore()
         }
         // A tight orbit that touches the racetrack where the three flights start.
         GameState orbit = orbiting.back();
+        orbit.TeamOf(Side::Blue).units[0].events = UnitStepEvents{};
         orbit.TeamOf(Side::Blue).units[0].flight.position =
             from + Vec3{-300.0 * (1.0 - std::cos(0.03 * step)), 300.0 * std::sin(0.03 * step), 0.0};
         TrackLaps(orbit.TeamOf(Side::Blue), Settings->arena.patrol);
@@ -342,11 +345,25 @@ void ExpectedBehaviourPaysMore()
         GameState skim = skimming.back();
         Vec3 low = PointOnTrack(track, startArc + Spacing * step);
         low.z = start.arena.floor + 20.0;
+        skim.TeamOf(Side::Blue).units[0].events = UnitStepEvents{};
         skim.TeamOf(Side::Blue).units[0].flight.position = low;
         TrackLaps(skim.TeamOf(Side::Blue), Settings->arena.patrol);
         skimming.push_back(skim);
     }
     Check(lapping.back().outcome == Outcome::MissionSuccess, "finishing the lap accomplishes the mission");
+    // The lap's +1 is paid gate by gate: only the forward flight inside the corridor earns any of it.
+    auto const lapChannel = [&](std::vector<GameState> const& states) {
+        double sum = 0.0;
+        for (std::size_t index = 0; index + 1 < states.size(); ++index)
+        {
+            RewardContext const context{states[index], states[index + 1], Side::Blue, 0, *Settings, Rewards};
+            sum += ChannelValue(Channel::LapCompleted, context);
+        }
+        return sum;
+    };
+    Check(Near(lapChannel(lapping), 1.0 / Settings->arena.patrol.lap.gates), "the gate that closes the lap pays its share");
+    Check(Near(lapChannel(orbiting), 0.0) && Near(lapChannel(skimming), 0.0),
+        "an orbit and a path outside the corridor earn nothing of the lap");
     Check(orbiting.back().TeamOf(Side::Blue).patrols[0].laps == 0, "the orbit validates no lap");
     Check(skimming.back().TeamOf(Side::Blue).patrols[0].laps == 0, "a lap under the corridor is not validated");
     double const lap = discountedReturn(lapping);
@@ -364,7 +381,7 @@ void BothCampsAreValuedAlike()
     blues.units[1].flight.position = blues.units[1].flight.position + Vec3{-40.0, 30.0, 60.0};
     blues.units[1].flight.airspeed = 55.0;
     blues.units[0].action = {0.3, -0.2, 0.0, 0.1};
-    blues.units[0].events.lapCompleted = true;
+    blues.units[0].events.gatesValidated = 1;
     LoseUnit(blues, 2, LossCause::Collision);
     auto const mirror = [](GameState const& state) {
         GameState mirrored = state;

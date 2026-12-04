@@ -162,10 +162,15 @@ double OutOfArena(RewardContext const& context) noexcept
     return LostNow(context) && boundary ? -1.0 : 0.0;
 }
 
-/** @brief +1 when the unit, a leader in patrol mode, validated a lap in this step. */
+/**
+ * @brief +1 / gates for each gate the unit, a leader in patrol mode, crossed in order in this
+ *        step: the +1 of a validated lap, paid gate by gate.
+ */
 double LapCompleted(RewardContext const& context) noexcept
 {
-    return UnitOf(context.after, context.side, context.slot).events.lapCompleted ? 1.0 : 0.0;
+    int const gates = context.game.arena.patrol.lap.gates;
+    int const validated = UnitOf(context.after, context.side, context.slot).events.gatesValidated;
+    return static_cast<double>(validated) / static_cast<double>(gates);
 }
 
 /**

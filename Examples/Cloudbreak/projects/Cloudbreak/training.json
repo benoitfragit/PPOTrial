@@ -3,8 +3,8 @@
   "ppo": {
     "gamma": 0.999,
     "lambda": 0.95,
-    "rollout_steps": 4096,
-    "environments": 4,
+    "rollout_steps": 16384,
+    "environments": 16,
     "minibatch": 1024,
     "epochs": 4,
     "actor_learning_rate": 0.0003,

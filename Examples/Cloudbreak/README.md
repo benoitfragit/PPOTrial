@@ -116,6 +116,11 @@ l'option la plus simple et réversible).
 | 79 | Fin | Le smoke d'un stage optimise une seule époque et joue des épisodes de 30 s au plus | Au push de M8, le job Windows Debug de la CI a pris 50 min sur les 60 permises, dont 35 de smokes Cloudbreak ; en Debug, c'est l'optimisation qui coûte. Le smoke vérifie qu'un stage s'entraîne, se sauve et reprend, pas ce qu'il apprend |
 | 80 | Fin | À la demande de Benoît : seuil à 0,92 pour le BEST (`scripted_success.mean >= 0.92`) et pour passer d'un stage au suivant (`success.rate` ≥ 0,92, 22 stages), sur 26 épisodes d'évaluation au lieu de 10. Inchangés : `1v0-fly` (fenêtre d'épisodes d'entraînement, `flight_held` ≥ 0,8), la gate `duel.mean >= 0.56` et la promotion des stages F (3 générations) | Remplace les seuils à 0,75 des n° 26 et 69. Avec 10 épisodes, 0,92 exigeait 10 sur 10 ; 26 épisodes donnent 24 sur 26 dans un stage scripté et, dans un stage F, 13 matchs contre le figé et 12 sur 13 contre les Rouges scriptés (avec 25 épisodes, il aurait fallu 12 sur 12). Chaque évaluation coûte 2,6 fois plus ; `during_training.every_updates` reste à 10, à espacer si l'évaluation pèse trop aux grands formats |
 | 81 | Fin | Le LATEST commité est refait sous le nouveau plan (48 updates, stage `1v0-patrol`) | Changer un seuil change l'empreinte du plan du curriculum : `train` refuse de reprendre un état d'un autre plan. Le second smoke nuance le n° 78 : 2 tours sur 26 à l'update 48, contre 9 sur 10 à l'update 53 au premier. Le tour s'apprend, pas encore de façon régulière à ce budget |
+| 82 | Entraînement | Premier entraînement sur la CI (run 47249650308, de zéro, graine 1), arrêté après 5 h : `1v0-fly` promu à l'update 10 ; à `1v0-patrol`, des tours entre les updates 250 et 390 (jusqu'à 20 sur 26 en évaluation), puis plus aucun pendant 3 400 updates | Reproduit en local : même graine, 26 tours sur 26 à l'update 60, `2v0` franchi, puis le tour se perd à `3v0` ; graine 2, aucun tour en 230 updates. Cause mesurée : sous le bruit d'exploration un tour entier n'est presque jamais validé à l'entraînement (0 à 2 par update), donc `LapCompleted` n'est presque jamais payé ; et `PatrolTracking` est un potentiel, que le critique absorbe et qui ne pousse plus la politique une fois appris. Le tour apparaît par chance et rien ne l'entretient. Les politiques qui échouent suivent la piste dans le bon sens mais sortent une fois du couloir (le tour repart de zéro), ou la longent à l'envers, ou s'en éloignent |
+| 83 | Entraînement | Réglages de valeurs essayés sans effet (graine 2, 170 à 230 updates chacun, non commités) : `patrol_tolerance_m` 1500 → 600 ; `initial_log_std` −1 → −1,6 et −2 | Aucun tour dans les trois cas : le signal manque, ce n'est pas une question d'échelle |
+| 84 | Entraînement | **Accord de Benoît (4 décembre) : `LapCompleted` est payé porte par porte.** Chaque porte franchie dans l'ordre, vers l'avant et dans le couloir vaut 1/26 du +1 du tour ; la porte qui ouvre un tour ne compte pas, celle qui le ferme compte. Même total par tour (poids 10 inchangé), `MissionOutcome` reste payé au tour validé seulement | C'est l'option A des n° 51 et 54 ; le n° 78 était trop optimiste. Une redistribution d'un canal existant, demandée, de même amplitude et testée (AGENTS.md). Rien pour un vol à l'envers, une orbite, un passage hors couloir ou un ailier. Différence à connaître : les portes déjà franchies restent payées si le tour est ensuite invalidé ; ce qui n'est jamais accordé sans tour valide, c'est la mission |
+| 85 | Entraînement | **Accord de Benoît : 16 environnements** et `rollout_steps` 16 384 au lieu de 4 et 4 096 (toujours 1 024 pas par environnement) | Mesures locales avec le paiement par porte, un thread : à 4 environnements la graine 1 franchit tout le bloc A (`1v0-patrol` à l'update 360, `2v0` à 400, `3v0` à 475), mais les graines 2 et 3 ne décollent pas (610 et 286 updates) ; à 16 environnements les deux progressent (graine 3 : 14 tours sur 26 à l'update 170 ; graine 2 : part de tour payée par update de 0,01 à 0,55 en 188 updates, pas encore de tour entier). Trois graines, des essais courts : une tendance, pas une preuve. Comparé une demi-heure sur la graine 2 aux réglages PPO de FlightControl3D : le jeu complet (rollout 32 768, minibatch 4 096, λ 0,98, entropie 0,002, `initial_log_std` −2) est en retard, le bruit réduit seul fait jeu égal ; les réglages sont gardés |
+| 86 | Entraînement | Le LATEST commité est refait sous ces réglages (smoke de 270 s : 11 updates, `1v0-fly` promu à l'update 4, stage `1v0-patrol`) | L'état d'un entraînement à 4 environnements ne se reprend pas à 16, et la reward a changé |
 
 ## Carte des modules (état M8)
 
@@ -184,10 +189,9 @@ build/release/PPOKit/ppokit-run play --project Examples/Cloudbreak/projects/Clou
 ```
 
 `play` joue le BEST du projet, sinon son LATEST. **Le LATEST commité est celui d'un smoke
-local du bloc A, pas un modèle entraîné** : 270 s d'entraînement (48 updates, 2 threads,
-conteneur Linux), SHA-256 `656a582d72e8…`, stage atteint `1v0-patrol`. Il sait voler et
-commence à boucler l'hippodrome (2 tours sur 26 épisodes d'évaluation) ; il n'a jamais vu
-un Rouge, un 9v9 est donc perdu d'avance. Il
+local du bloc A, pas un modèle entraîné** : 270 s d'entraînement (11 updates, 2 threads,
+conteneur Linux), SHA-256 `8576907d6a87…`, stage atteint `1v0-patrol`. Il sait voler, pas
+encore boucler l'hippodrome ; il n'a jamais vu un Rouge, un 9v9 est donc perdu d'avance. Il
 sert à vérifier que tout tourne : `--curriculum-stage` accepte chacun des 26 stages
 (`sp-9v9` oppose ce LATEST à lui-même), et `train` reprend de ce LATEST. Pour voir
 l'épisode, voir « Voir un épisode, voir un replay ».
@@ -326,10 +330,8 @@ Mesures de M7 (les valeurs de M3, sans Rouges ni balles, étaient 14 500 pas/s �
 temps réel avec le viewer ne dépend pas du nombre de cœurs. Cette dernière affirmation
 reste à constater sous Windows avec `ppokit-viewer`.
 
-Smoke local du bloc A (`training.json` du dépôt, 2 threads, 270 s), deux lancements :
-`1v0-fly` est promu à l'update 10 les deux fois ; à `1v0-patrol`, le premier boucle 9 tours
-sur 10 épisodes d'évaluation à l'update 53, le second (seuils à 0,92, celui du LATEST
-commité) 2 tours sur 26 à l'update 48. Le tour s'apprend, pas encore de façon régulière à ce
-budget.
+Smoke local du bloc A (`training.json` du dépôt, 16 environnements, 2 threads, 270 s) :
+11 updates, `1v0-fly` promu à l'update 4. C'est le LATEST commité. Les mesures sur
+l'apprentissage du tour d'hippodrome sont aux n° 82 à 85 du journal.
 
 Tests de l'exemple : `ctest --test-dir build/release -R "Shared|Cloudbreak"`.

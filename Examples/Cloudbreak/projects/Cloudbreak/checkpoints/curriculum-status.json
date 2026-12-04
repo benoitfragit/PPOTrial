@@ -11,8 +11,8 @@
     "successes": 0
   },
   "updates": {
-    "stage_start": 10,
-    "last": 48
+    "stage_start": 4,
+    "last": 11
   },
   "criterion": {
     "source": "evaluation",
@@ -24,6 +24,6 @@
     "auto_advance": true,
     "max_seconds": 0.0
   },
-  "last_evaluation": "validation: success.rate=0.0769231, required=0.92",
-  "reason": "Maintained after independent evaluation: validation: success.rate=0.0769231, required=0.92."
+  "last_evaluation": "validation: success.rate=0, required=0.92",
+  "reason": "Maintained after independent evaluation: validation: success.rate=0, required=0.92."
 }
