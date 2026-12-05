@@ -14,8 +14,8 @@ livré par les releases PPOStudio de ce dépôt (tags `ppostudio-v<version>`) :
 ```powershell
 cmake -S . -B build/debug -G "Visual Studio 17 2022" -A x64 -DCMAKE_CONFIGURATION_TYPES=Debug -DPPO_BUILD_DESKTOP=ON
 cmake --build build/debug --config Debug
+cmake --install build/debug --config Debug --component projects
 $env:Path = "$PWD\build\debug\_deps\ppostudio-src\bin;$env:Path"
-$env:PPOKIT_PROGRAM_REGISTRY = "$PWD\build\debug\ppokit_programs_Debug.txt"
 ppokit-run train --project Examples/BlueDefense/projects/BluePatrol
 ppokit-run play  --project Examples/BlueDefense/projects/BluePatrol --realtime
 ppokit-run eval  --project Examples/Airspace/projects/RLMission
@@ -25,9 +25,10 @@ La configuration télécharge la release PPOStudio fixée dans `cmake/PPOStudio.
 (empreinte SHA-256 vérifiée) dans `build/<config>/_deps/ppostudio-src` : programmes dans
 `bin/`, SDK (`find_package(PPOStudio)`, cibles `PPOKit::*`), licences dans
 `share/doc/PPOStudio/`. `-DPPO_PPOSTUDIO_DIR=<dossier>` utilise à la place un PPOStudio
-installé. Le build écrit le registre `ppokit_programs_<config>.txt` des DLL des exemples ;
-la variable `PPOKIT_PROGRAM_REGISTRY` le donne aux programmes installés, qui trouvent ainsi
-ces DLL par leur nom (CTest, les lanceurs `.bat` et les workflows la posent).
+installé. Le projet est le point d'entrée : `project.json` nomme ses DLL, et
+`cmake --install <build> --component projects` les installe à côté de lui (DLL
+d'environnement, Visualiseur et `ppokit_graph_network` de PPOStudio, ignorées par git).
+CTest, les lanceurs `.bat` et les workflows font cette installation avant d'ouvrir un projet.
 
 Les builds x64 utilisent toujours `build/debug` et `build/release`, conformément
 à `AGENTS.md`. Chaque exemple est un projet PPOKit (`project.json` : DLL

@@ -50,6 +50,8 @@ add_library(flight_visualiser MODULE Visualiser/flight_visualiser.cpp)
 target_link_libraries(flight_visualiser PRIVATE FlightControlCore PPOKit::Core PPOKit::ComponentSdk PPOKit::Live PPOLayout)
 set_target_properties(flight_visualiser PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON PREFIX "")
 ppokit_register_program(flight_visualiser)
+ppo_install_beside_project(PROJECT projects/T6 TARGETS flight_environment flight_visualiser)
+ppo_install_beside_project(PROJECT projects/PC7 TARGETS flight_environment flight_visualiser)
 if (TARGET PPOKitPublishedModelsTests)
     add_dependencies(PPOKitPublishedModelsTests flight_environment flight_visualiser)
     add_test(NAME PPOKitPublishedModels_T6 COMMAND PPOKitPublishedModelsTests
@@ -57,6 +59,7 @@ if (TARGET PPOKitPublishedModelsTests)
     # PC7 has a published historical actor but no committed resumable LATEST.
     add_test(NAME PPOKitPublishedModels_PC7 COMMAND PPOKitPublishedModelsTests
         "${CMAKE_CURRENT_SOURCE_DIR}/projects/PC7" "${CMAKE_CURRENT_BINARY_DIR}/published_models_PC7" scratch)
+    ppo_requires_installed_projects(PPOKitPublishedModels_T6 PPOKitPublishedModels_PC7)
 endif()
 
 if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
@@ -89,6 +92,7 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/t6_evaluation_smoke
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/t6_evaluation_smoke.cmake)
     set_tests_properties(FlightControl_t6_evaluation_smoke PROPERTIES TIMEOUT 600)
+    ppo_requires_installed_projects(FlightControl_t6_evaluation_smoke)
     # The Visualiseur end to end: ppokit-run plays T6, FlightView draws its frames; and the
     # environment DLL starts its episodes up to the level a curriculum stage sets.
     add_executable(FlightControl_visualiser_tests tests/visualiser_tests.cpp)

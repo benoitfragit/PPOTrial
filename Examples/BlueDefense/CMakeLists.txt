@@ -40,11 +40,13 @@ add_library(blue_visualiser MODULE Visualiser/blue_visualiser.cpp)
 target_link_libraries(blue_visualiser PRIVATE PPOKit::ComponentSdk PPOKit::Live)
 set_target_properties(blue_visualiser PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON PREFIX "")
 ppokit_register_program(blue_visualiser)
+ppo_install_beside_project(PROJECT projects/BluePatrol TARGETS blue_environment blue_visualiser)
 
 if (TARGET PPOKitPublishedModelsTests)
     add_dependencies(PPOKitPublishedModelsTests blue_environment blue_visualiser ppokit_graph_network)
     add_test(NAME PPOKitPublishedModels_BluePatrol COMMAND PPOKitPublishedModelsTests
         "${CMAKE_CURRENT_SOURCE_DIR}/projects/BluePatrol" "${CMAKE_CURRENT_BINARY_DIR}/published_models_BluePatrol" resume)
+    ppo_requires_installed_projects(PPOKitPublishedModels_BluePatrol)
 endif()
 
 if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)

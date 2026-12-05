@@ -381,3 +381,7 @@ Examples/*/projects/*/checkpoints/evaluation_*.ppkr
 # Cloudbreak self-play: the frozen copy of the current opponent, made again whenever a stage is applied.
 Examples/*/projects/*/checkpoints/opponent/
 Examples/*/projects/*/checkpoints/.evaluation/
+
+# DLLs installed beside each project (cmake --install <build> --component projects).
+Examples/*/projects/*/*.dll
+Examples/*/projects/*/*.so
