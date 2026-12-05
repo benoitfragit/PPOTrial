@@ -394,6 +394,7 @@ ArenaSettings LoadArenaSettings(std::filesystem::path const& project)
     settings.blueAircraft = root.Text("blue_aircraft");
     settings.blueWeapon = root.Text("blue_weapon");
     settings.collisionDistance = root.Number("collision_distance_m", 1.0, 500.0);
+    settings.nearMissRadius = root.Number("near_miss_radius_m", 1.0, 5000.0);
     // Kept as text: stage.hpp validates it like any stage of curriculum.json.
     (void)root.Object("default_stage");
     settings.defaultStage = document.at("default_stage").dump();

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 
 namespace ppo::examples::cloudbreak {
 namespace {
@@ -94,6 +95,43 @@ void ApplyHit(GameState& state, Tracer const& tracer, Side targetSide, std::size
     }
 }
 
+/** @brief Distance from a point to the segment [from, to]. */
+double DistanceToSegment(shared::math3d::Vec3 point, shared::math3d::Vec3 from, shared::math3d::Vec3 to) noexcept
+{
+    shared::math3d::Vec3 const path = to - from;
+    double const lengthSquared = shared::math3d::Dot(path, path);
+    double along = 0.0;
+    if (lengthSquared > 0.0)
+    {
+        along = std::clamp(shared::math3d::Dot(point - from, path) / lengthSquared, 0.0, 1.0);
+    }
+    return shared::math3d::Distance(point, from + path * along);
+}
+
+/** @brief Keeps the closest a bullet's path of the step came to a living aircraft of the other camp. */
+void TrackClosestEnemy(Tracer& tracer, shared::math3d::Vec3 from, Targets const& targets) noexcept
+{
+    for (std::size_t index = 0; index < targets.count; ++index)
+    {
+        if (targets.sides[index] == tracer.side || targets.slots[index] == ObjectiveSlot)
+        {
+            continue;
+        }
+        tracer.closestEnemy = std::min(tracer.closestEnemy,
+            DistanceToSegment(targets.spheres[index].center, from, tracer.bullet.position));
+    }
+}
+
+/** @brief Records, for its shooter, how near a bullet that ends its flight without a hit came to an enemy. */
+void RecordNearMiss(GameState& state, Tracer const& tracer, double radius) noexcept
+{
+    double const nearness = 1.0 - tracer.closestEnemy / radius;
+    if (nearness > 0.0)
+    {
+        state.TeamOf(tracer.side).units[tracer.slot].events.nearMisses += nearness;
+    }
+}
+
 /** @brief Index in `targets` of what a bullet's path of the step enters first, its own shooter excepted, or NoHit. */
 int FirstTargetHit(Tracer const& tracer, shared::math3d::Vec3 from, Targets const& targets) noexcept
 {
@@ -149,6 +187,7 @@ void OperateGun(GameState& state, Side side, std::size_t slot, bool fireRequeste
         }
         shared::ballistics::TryFire(unit.gun, gun);
         tracer.active = true;
+        tracer.closestEnemy = std::numeric_limits<double>::infinity();
         tracer.side = side;
         tracer.slot = static_cast<std::uint8_t>(slot);
         tracer.bullet = shared::ballistics::Launch(unit.flight.position, unit.flight.velocity,
@@ -183,10 +222,12 @@ void AdvanceBullets(GameState& state, GameSettings const& settings, double step)
                 targets = LivingTargets(state, settings);
                 continue;
             }
+            TrackClosestEnemy(tracer, from, targets);
         }
         if (shared::ballistics::Spent(tracer.bullet, gun) || tracer.bullet.position.z <= 0.0)
         {
             tracer.active = false;
+            RecordNearMiss(state, tracer, settings.arena.nearMissRadius);
         }
     }
 }

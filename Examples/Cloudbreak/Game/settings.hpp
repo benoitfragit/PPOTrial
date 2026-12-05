@@ -360,6 +360,8 @@ struct ArenaSettings final
     std::string blueWeapon;
     /** @brief Two aircraft closer than this are both lost, in metres. */
     double collisionDistance{};
+    /** @brief A bullet that ends its flight without a hit was a near miss when it passed closer than this to an enemy aircraft, in metres. */
+    double nearMissRadius{};
     /** @brief Payload of the stage played when ppokit-run applies none (JSON text). */
     std::string defaultStage;
 };

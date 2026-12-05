@@ -119,13 +119,49 @@ double FormationPotential(GameState const& state, Team const& team, std::size_t 
     return 1.0 / (1.0 + error);
 }
 
+/** @brief Shortest and longest distance at which a shot of the unit, fired now towards a point, harms. */
+struct GunSpan final
+{
+    double shortest{};
+    double longest{};
+};
+
+GunSpan GunSpanTowards(GameSettings const& game, Unit const& unit, Vec3 line) noexcept
+{
+    shared::ballistics::RangeTable const& table = *LoadoutOf(game, unit).weapon.range;
+    double const shortest = table.MinimumRange();
+    double const longest = table.MaximumRange(unit.flight.airspeed, shared::math3d::ElevationOf(line),
+        unit.flight.airDensity);
+    return {shortest, std::max(longest, shortest)};
+}
+
 /**
- * @brief The best firing position the unit holds on a living enemy: for an enemy within the
- *        reach of its gun (0 <= reach <= 1), how well its nose points at it, in [0, 1].
- * @details The largest value over the enemies: no target is assigned, the unit is paid for
- * the best one it has. 0 without an enemy within reach, or with every enemy behind.
+ * @brief How near the gun's reach an enemy at `distance` is, in [0, 1]: 1 within the reach,
+ *        scale / (scale + metres beyond it) farther, and distance / arming distance closer.
  */
-double EngagementPotential(GameState const& state, Side side, Unit const& unit, GameSettings const& game) noexcept
+double EngagementProximity(double distance, GunSpan span, double scale) noexcept
+{
+    if (distance < span.shortest)
+    {
+        return distance / span.shortest;
+    }
+    if (distance <= span.longest)
+    {
+        return 1.0;
+    }
+    return scale / (scale + distance - span.longest);
+}
+
+/**
+ * @brief The best firing position the unit holds on a living enemy, in [0, 1]: how near the
+ *        reach of its gun the enemy is, times how well its nose points at it.
+ * @details The aim is linear in the angle off the nose (1 on the nose, 0 behind), so that the
+ * last degrees pay as much as the first ones. The proximity makes the potential continuous
+ * at the edge of the reach. The largest value over the enemies: no target is assigned. 0
+ * without a living enemy.
+ */
+double EngagementPotential(GameState const& state, Side side, Unit const& unit, GameSettings const& game,
+    RewardSettings const& rewards) noexcept
 {
     Team const& enemies = state.TeamOf(shared::world3d::Opponent(side));
     Vec3 const nose = shared::math3d::Rotation(unit.flight.attitude).Forward();
@@ -137,26 +173,34 @@ double EngagementPotential(GameState const& state, Side side, Unit const& unit, 
         {
             continue;
         }
-        double const reach = GunReach(game, unit, enemy.flight.position);
-        if (reach < 0.0 || reach > 1.0)
-        {
-            continue;
-        }
-        Vec3 const line = shared::math3d::Normalized(enemy.flight.position - unit.flight.position);
-        best = std::max(best, shared::math3d::Dot(nose, line));
+        Vec3 const line = enemy.flight.position - unit.flight.position;
+        double const distance = shared::math3d::Norm(line);
+        double const proximity =
+            EngagementProximity(distance, GunSpanTowards(game, unit, line), rewards.engagementScale);
+        double const cosine = std::clamp(shared::math3d::Dot(nose, shared::math3d::Normalized(line)), -1.0, 1.0);
+        double const aim = 1.0 - std::acos(cosine) / shared::math3d::Pi;
+        best = std::max(best, proximity * aim);
     }
     return best;
 }
 
+/** @brief Metres a unit still has to close before an enemy is within the reach of its gun; 0 within it. */
+double DistanceBeyondReach(GameSettings const& game, Unit const& unit, Unit const& enemy) noexcept
+{
+    Vec3 const line = enemy.flight.position - unit.flight.position;
+    return std::max(0.0, shared::math3d::Norm(line) - GunSpanTowards(game, unit, line).longest);
+}
+
 /**
- * @brief Progress of the team towards the living enemies, paid at every step as BlueDefense
- *        pays it: for each enemy alive before and after the step, the metres its nearest
- *        opponent gained on it, in three dimensions; the mean over those enemies, over the
- *        pursuit scale.
- * @details The enemy is held where it was before the step, so that only the team's own flight
- * pays. No target is assigned: the aircraft of the team compete to be the nearest, and the
- * same value goes to each of them. Positive closing in, negative opening out, 0 without a
- * living enemy.
+ * @brief Progress of the team towards the living enemies, paid at every step: for each enemy
+ *        alive before and after the step, the metres by which the aircraft of the team nearest
+ *        to a firing distance came nearer to it; the mean over those enemies, over the
+ *        engagement scale.
+ * @details Both aircraft are taken where they really are, so the progress of an episode is
+ * the distance really closed: following an enemy at the same distance pays nothing, opening
+ * out gives back what closing in paid, and nothing more is earned once within the gun's
+ * reach. No target is assigned: the aircraft of the team compete to be the nearest, and the
+ * same value goes to each of them. 0 without a living enemy.
  */
 double PursuitProgress(RewardContext const& context) noexcept
 {
@@ -173,7 +217,6 @@ double PursuitProgress(RewardContext const& context) noexcept
         {
             continue;
         }
-        Vec3 const place = enemiesBefore.units[enemy].flight.position;
         double nearestBefore = std::numeric_limits<double>::infinity();
         double nearestAfter = std::numeric_limits<double>::infinity();
         for (std::size_t slot = 0; slot < before.count; ++slot)
@@ -183,8 +226,10 @@ double PursuitProgress(RewardContext const& context) noexcept
             {
                 continue;
             }
-            nearestBefore = std::min(nearestBefore, shared::math3d::Distance(before.units[slot].flight.position, place));
-            nearestAfter = std::min(nearestAfter, shared::math3d::Distance(after.units[slot].flight.position, place));
+            nearestBefore = std::min(nearestBefore,
+                DistanceBeyondReach(context.game, before.units[slot], enemiesBefore.units[enemy]));
+            nearestAfter = std::min(nearestAfter,
+                DistanceBeyondReach(context.game, after.units[slot], enemiesAfter.units[enemy]));
         }
         if (std::isfinite(nearestBefore))
         {
@@ -192,7 +237,44 @@ double PursuitProgress(RewardContext const& context) noexcept
             ++pursued;
         }
     }
-    return pursued == 0 ? 0.0 : gained / (static_cast<double>(pursued) * context.rewards.pursuitScale);
+    return pursued == 0 ? 0.0 : gained / (static_cast<double>(pursued) * context.rewards.engagementScale);
+}
+
+/** @brief Height of energy of a unit, in metres, its speed and height taken within the band asked of it. */
+double BandEnergyHeight(Unit const& unit, RewardSettings const& rewards) noexcept
+{
+    double const speed = std::clamp(unit.flight.airspeed, rewards.airspeedBand.minimum, rewards.airspeedBand.maximum);
+    double const height = std::clamp(unit.flight.position.z, rewards.altitudeBand.minimum, rewards.altitudeBand.maximum);
+    return height + speed * speed / (2.0 * shared::math3d::StandardGravity);
+}
+
+/**
+ * @brief The energy the unit holds over its nearest living enemy, in [-1, 1]: the difference
+ *        of their heights of energy (height + speed squared / 2g) over the energy scale.
+ * @details Speeds and heights count within the band of SpeedAltitudeBand only: nothing is
+ * gained by climbing or accelerating out of it. 0 without a living enemy.
+ */
+double EnergyPotential(GameState const& state, Side side, Unit const& unit, RewardSettings const& rewards) noexcept
+{
+    Team const& enemies = state.TeamOf(shared::world3d::Opponent(side));
+    Unit const* nearest = nullptr;
+    double nearestDistance = std::numeric_limits<double>::infinity();
+    for (std::size_t slot = 0; slot < enemies.count; ++slot)
+    {
+        Unit const& enemy = enemies.units[slot];
+        double const distance = shared::math3d::Distance(enemy.flight.position, unit.flight.position);
+        if (enemy.alive && distance < nearestDistance)
+        {
+            nearest = &enemy;
+            nearestDistance = distance;
+        }
+    }
+    if (nearest == nullptr)
+    {
+        return 0.0;
+    }
+    double const advantage = BandEnergyHeight(unit, rewards) - BandEnergyHeight(*nearest, rewards);
+    return std::clamp(advantage / rewards.energyScale, -1.0, 1.0);
 }
 
 /** @brief gamma Phi(after) - Phi(before) of a potential channel for the context's unit. */
@@ -281,6 +363,15 @@ double ShotCost(RewardContext const& context) noexcept
         return 0.0;
     }
     return UnitOf(context.after, context.side, context.slot).events.fired ? -1.0 : 0.0;
+}
+
+/**
+ * @brief How near the unit's bullets that ended their flight in this step without a hit came
+ *        to an enemy aircraft: for each, 1 at the aircraft and 0 at the near-miss radius.
+ */
+double NearMiss(RewardContext const& context) noexcept
+{
+    return UnitOf(context.after, context.side, context.slot).events.nearMisses;
 }
 
 /** @brief +1 per hit of the unit's bullets on the enemy's ground objective during the step. */
@@ -459,7 +550,8 @@ RewardSettings LoadRewardSettings(std::filesystem::path const& project)
     band.Finish();
     settings.patrolTolerance = root.Number("patrol_tolerance_m", 10.0, 100000.0);
     settings.formationScale = root.Number("formation_scale_m", 1.0, 10000.0);
-    settings.pursuitScale = root.Number("pursuit_scale_m", 1.0, 100000.0);
+    settings.engagementScale = root.Number("engagement_scale_m", 1.0, 100000.0);
+    settings.energyScale = root.Number("energy_scale_m", 1.0, 100000.0);
     ConfigNode separation = root.Object("separation");
     settings.separationHorizon = separation.Number("horizon_s", 0.1, 120.0);
     settings.separationMinimum = separation.Number("minimum_m", 1.0, 10000.0);
@@ -481,7 +573,8 @@ double ChannelPotential(Channel channel, GameState const& state, Side side, std:
     case Channel::SpeedAltitudeBand: return BandPotential(team.units[slot], rewards);
     case Channel::PatrolTracking: return PatrolPotential(state, team, slot, rewards);
     case Channel::FormationKeeping: return FormationPotential(state, team, slot, game, rewards);
-    case Channel::Engagement: return EngagementPotential(state, side, team.units[slot], game);
+    case Channel::Engagement: return EngagementPotential(state, side, team.units[slot], game, rewards);
+    case Channel::EnergyAdvantage: return EnergyPotential(state, side, team.units[slot], rewards);
     default: return 0.0;
     }
 }
@@ -499,8 +592,9 @@ double ChannelValue(Channel channel, RewardContext const& context) noexcept
     case Channel::FlightEnvelope: return FlightEnvelope(context);
     case Channel::PatrolTracking: return RacetrackRewarded(context) ? Shaping(channel, context) : 0.0;
     case Channel::SpeedAltitudeBand:
-    case Channel::FormationKeeping: return Shaping(channel, context);
-    // The approach, from anywhere in the arena, then the firing position once within reach.
+    case Channel::FormationKeeping:
+    case Channel::EnergyAdvantage: return Shaping(channel, context);
+    // The distance closed, from anywhere in the arena, and the firing position gained.
     case Channel::Engagement: return PursuitProgress(context) + Shaping(channel, context);
     case Channel::ControlEffort: return ControlEffort(context);
     case Channel::LapCompleted: return RacetrackRewarded(context) ? LapCompleted(context) : 0.0;
@@ -512,6 +606,7 @@ double ChannelValue(Channel channel, RewardContext const& context) noexcept
     case Channel::HitTaken: return HitTaken(context);
     case Channel::FriendlyFire: return FriendlyFire(context);
     case Channel::ShotCost: return ShotCost(context);
+    case Channel::NearMiss: return NearMiss(context);
     case Channel::ObjectiveStrike: return ObjectiveStrike(context);
     case Channel::ThreatContainment: return ThreatContainment(context);
     case Channel::ObjectiveSurvival: return ObjectiveSurvival(context);

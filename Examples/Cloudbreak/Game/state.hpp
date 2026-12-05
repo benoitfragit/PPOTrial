@@ -19,6 +19,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace ppo::examples::cloudbreak {
 
@@ -96,6 +97,12 @@ struct UnitStepEvents final
     int hitsTaken = 0;
     /** @brief Hits of the unit's bullets on the enemy's ground objective during this step. */
     int objectiveHits = 0;
+    /**
+     * @brief Near misses of the unit's bullets whose flight ended during this step without a
+     *        hit: for each, 1 - (closest distance to an enemy aircraft / near-miss radius), 0
+     *        beyond the radius; their sum.
+     */
+    double nearMisses = 0.0;
 };
 
 /** @brief One aircraft of a team. */
@@ -142,6 +149,11 @@ struct Tracer final
     shared::ballistics::Bullet bullet{};
     Side side = Side::Blue;
     std::uint8_t slot = 0;
+    /**
+     * @brief Closest its armed path came to a living enemy aircraft so far, in metres;
+     *        infinite while it met none.
+     */
+    double closestEnemy = std::numeric_limits<double>::infinity();
 };
 
 /** @brief One patrol of a team. */
