@@ -62,9 +62,6 @@ BenchmarkDotNet.Artifacts/
 project.lock.json
 project.fragment.lock.json
 artifacts/
-# PPOKit source module named "artifacts", not a generated output.
-!PPOKit/include/ppokit/artifacts/
-!PPOKit/src/artifacts/
 
 # ASP.NET Scaffolding
 ScaffoldingReadMe.txt
@@ -380,3 +377,7 @@ Examples/*/projects/*/checkpoints/metrics.jsonl
 Examples/*/projects/*/checkpoints/archive/
 Examples/*/projects/*/checkpoints/evaluation_*.json
 Examples/*/projects/*/checkpoints/.evaluation/
+
+# DLLs installed beside each project (cmake --install <build> --component projects).
+Examples/*/projects/*/*.dll
+Examples/*/projects/*/*.so

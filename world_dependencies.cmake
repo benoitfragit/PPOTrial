@@ -1,6 +1,6 @@
 # Dependencies of the ECS world of the 2D examples (Framework/Simulation, Examples/Airspace,
-# Examples/BlueDefense): EnTT only. The desktop build adds its graphics in dependencies.cmake;
-# a build with PPO_BUILD_WORLD and without the desktop uses this file alone (environment DLLs).
+# Examples/BlueDefense): EnTT only. Used by the desktop build and by a build with
+# PPO_BUILD_WORLD and without the desktop (environment DLLs).
 include(FetchContent)
 
 if (NOT TARGET EnTT::EnTT)

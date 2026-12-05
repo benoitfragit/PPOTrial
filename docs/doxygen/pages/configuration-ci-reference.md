@@ -52,7 +52,7 @@ d'entraînement ni ne promeut de modèle à côté du moteur.
 - `Examples/BlueDefense/tests` : apprentissage, masques, géométrie, rewards, collision, spawn, campagne, acteur, smoke ECS.
 - `Examples/Airspace/tests` : règles du monde, sélection de pistes, types.
 - `Examples/Airspace/tests/policy_checkpoint_tests.cpp` : lecture de modèles historiques sans entraînement.
-- `PPOKit/tests` : projets, `ppokit-run`, artefacts, évaluation, studio.
+- `tests/published_models_tests.cpp` : BEST et LATEST versionnés de chaque projet, chargés par les ABI réseau et environnement (les tests de PPOKit lui-même sont dans la CI de PPOStudio).
 - `Examples/BlueDefense/tests/visualiser_tests.cpp`, `Examples/Airspace/tests/visualiser_tests.cpp` : Visualiseurs de bout en bout (ppokit-run, trames UDP, vue).
 
 ## Générer uniquement la documentation
