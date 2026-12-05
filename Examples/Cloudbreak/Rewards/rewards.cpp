@@ -353,8 +353,9 @@ double FriendlyFire(RewardContext const& context) noexcept
 }
 
 /**
- * @brief -1 when a round really left the unit's gun at this step, in an episode that has
- *        enemies: with no one to shoot at, a shot teaches nothing about shooting.
+ * @brief -1 when a round really left the unit's gun at this step at its pilot's request, in an
+ *        episode that has enemies: with no one to shoot at, a shot teaches nothing about
+ *        shooting, and a shot of an assisted gun is not the pilot's doing.
  */
 double ShotCost(RewardContext const& context) noexcept
 {
@@ -362,7 +363,8 @@ double ShotCost(RewardContext const& context) noexcept
     {
         return 0.0;
     }
-    return UnitOf(context.after, context.side, context.slot).events.fired ? -1.0 : 0.0;
+    UnitStepEvents const& events = UnitOf(context.after, context.side, context.slot).events;
+    return events.fired && !events.assistedShot ? -1.0 : 0.0;
 }
 
 /**

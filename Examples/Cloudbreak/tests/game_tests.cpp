@@ -260,6 +260,32 @@ void AssistedGun()
     }
     Check(shots == 0 && game.State().TeamOf(Side::Blue).units[0].gun.rounds == Settings->blue.weapon.gun.rounds,
         "an assisted gun does not read the pilot's request: without a firing solution it stays silent");
+    Check(game.State().assistedGuns && !FireAvailable(game.State(), Side::Blue, 0),
+        "the episode of such a stage tells its pilots that firing is not theirs to decide");
+    game.Configure(ParseStage("1v1", R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"arena_km":15,"max_seconds":300})"));
+    game.Reset(random);
+    Check(!game.State().assistedGuns && FireAvailable(game.State(), Side::Blue, 0),
+        "and the episode of a stage without assistance gives the trigger back");
+    // With a wide aim assist and no request at all, the gun fires by itself once the Red that
+    // flies towards the Blue comes in reach: the shot is marked as the gun's, the gun stays full.
+    StageSettings const wideStage = ParseStage("1v1",
+        R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"gun_assist":true,"aim_assist_deg":45,"arena_km":15,"max_seconds":300})");
+    // Seed 1: flying straight, the Blue meets the Red within the reach of its gun.
+    Game wide(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
+    wide.Configure(wideStage);
+    std::mt19937 wideRandom(1);
+    wide.Reset(wideRandom);
+    bool assistedShot = false;
+    for (int step = 0; step < 1500 && !assistedShot && wide.State().outcome == Outcome::Running; ++step)
+    {
+        wide.Step(TeamCommands{}, TeamCommands{});
+        UnitStepEvents const& events = wide.State().TeamOf(Side::Blue).units[0].events;
+        Check(!events.assistedShot || events.fired, "an assisted shot is a shot");
+        Check(!wide.State().TeamOf(Side::Red).units[0].events.assistedShot, "a scripted Red has no assisted gun");
+        assistedShot = events.assistedShot;
+    }
+    Check(assistedShot && wide.State().TeamOf(Side::Blue).units[0].gun.rounds == Settings->blue.weapon.gun.rounds,
+        "an assisted gun fires without any request once an enemy is in reach inside its cone, and stays full");
 }
 
 /** @brief An episode starts in the blue start box, separated, in level flight, patrols formed. */

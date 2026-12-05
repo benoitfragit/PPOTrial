@@ -464,6 +464,11 @@ void CombatEvents()
     Check(Near(Value(Channel::HitTaken, before, after, Side::Blue, 0), 0.0), "the shooter did not receive the hit");
     Check(Near(Value(Channel::ShotCost, before, after, Side::Blue, 0), -1.0), "-1 per round that left the gun");
     Check(Near(Value(Channel::ShotCost, before, after, Side::Blue, 1), 0.0), "no shot, no cost");
+    // A shot of an assisted gun is not the pilot's decision: it costs nothing.
+    GameState assisted = after;
+    assisted.TeamOf(Side::Blue).units[0].events.assistedShot = true;
+    Check(Near(Value(Channel::ShotCost, before, assisted, Side::Blue, 0), 0.0), "a shot fired by an assisted gun costs nothing");
+    Check(Near(Value(Channel::HitDealt, before, assisted, Side::Blue, 0), 2.0), "its hits pay like any other");
     // An episode without enemies: a shot has no one to miss, it costs nothing.
     GameState const alone = StateWithTeam(*Settings, Side::Blue, 2);
     GameState firing = alone;

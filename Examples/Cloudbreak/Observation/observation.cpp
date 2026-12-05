@@ -125,6 +125,7 @@ void WriteSelf(Viewer const& viewer, shared::ballistics::GunSettings const& gun,
     writer.Set<Layout::Self>(Layout::Self::Feature::RollControl, viewer.unit.controls.roll);
     writer.Set<Layout::Self>(Layout::Self::Feature::YawControl, viewer.unit.controls.yaw);
     writer.Set<Layout::Self>(Layout::Self::Feature::ThrottleControl, shared::obsnorm::Centre(viewer.unit.controls.throttle, Domain{0.0, 1.0}));
+    writer.Set<Layout::Self>(Layout::Self::Feature::FireAvailable, FireAvailable(viewer.state, viewer.side, viewer.slot) ? 1.0 : 0.0);
 }
 
 /** @brief Presence and mode of the team's other patrols, in patrol order. */

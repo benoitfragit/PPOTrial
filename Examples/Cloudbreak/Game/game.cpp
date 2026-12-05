@@ -219,6 +219,7 @@ void Game::Reset(std::mt19937& random, bool frozenReds)
     state_ = GameState{};
     state_.arena = MakeArena(settings_->arena, stage_.arenaSide);
     state_.mission = stage_.mission;
+    state_.assistedGuns = stage_.gunAssist;
     state_.limitSeconds = stage_.maximumSeconds;
     state_.frozenOpponent = frozenReds;
     // Against scripted Reds only the Blues have an objective, and the zones are hostile to
@@ -262,13 +263,14 @@ void Game::TakeCommands(Side side, TeamCommands const& commands)
         }
         ChoosePatrolMode(state_, side, slot, commands[slot].engage, arena.patrol);
         // An assisted gun, of the learned team's loadout, fires by itself and is kept full.
-        bool const assisted = stage_.gunAssist && unit.redType < 0;
+        bool const assisted = HasAssistedGun(state_, unit);
         shared::math3d::Vec3 line{};
         bool const fire = assisted ? AssistedFiringLine(state_, side, slot, *settings_, stage_.aimAssist, line)
                                    : commands[slot].fire;
         OperateGun(state_, side, slot, fire, *settings_, arena.timing.DecisionStep(), assisted ? &line : nullptr);
         if (assisted)
         {
+            unit.events.assistedShot = unit.events.fired;
             unit.gun.rounds = LoadoutOf(*settings_, unit).weapon.gun.rounds;
         }
     }

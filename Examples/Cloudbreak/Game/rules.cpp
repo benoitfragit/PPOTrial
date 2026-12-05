@@ -117,6 +117,21 @@ void PromoteLeaders(Team& team) noexcept
     }
 }
 
+bool HasAssistedGun(GameState const& state, Unit const& unit) noexcept
+{
+    return state.assistedGuns && unit.redType < 0;
+}
+
+bool FireAvailable(GameState const& state, Side side, std::size_t slot) noexcept
+{
+    Team const& team = state.TeamOf(side);
+    if (slot >= team.count || HasAssistedGun(state, team.units[slot]))
+    {
+        return false;
+    }
+    return state.TeamOf(shared::world3d::Opponent(side)).count > 0;
+}
+
 bool EngageAvailable(GameState const& state, Side side, std::size_t slot, PatrolSettings const& settings) noexcept
 {
     Team const& team = state.TeamOf(side);

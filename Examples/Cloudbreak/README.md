@@ -133,6 +133,11 @@ l'option la plus simple et réversible).
 | 96 | Jeu | **Demande de Benoît : canon assisté dans les premières portes seulement.** `"gun_assist": true` dans le payload d'un stage : les canons de l'équipe apprise tirent seuls dès qu'ils tiennent une solution de tir (`HasFiringSolution`) et ne se vident pas ; la demande de tir du pilote n'est pas lue. `"aim_assist_deg"` y ajoute une aide à la visée : un ennemi à portée, dans ce demi-angle autour du nez, est visé par le canon lui-même, avec l'avance et la chute de la balle (`AssistedFiringLine`). 12° dans `1v1`, 6° dans `2v1`, rien ensuite | Le pilote débutant apprend d'abord à amener l'ennemi à portée et devant lui ; la visée fine vient quand le cône se referme, puis le tir quand l'assistance disparaît. Cohérent avec `NearMiss` (n° 94) : un canon assisté ne tire que des balles qui visent juste, c'est donc la touche qui paie ; les balles frôlantes prennent le relais dès que le pilote tire lui-même. Le canon balistique est inchangé, et l'assistance n'existe dans aucun stage au-delà de `2v1` |
 | 97 | Jeu | Le drone vole à 70 m/s au lieu de 100 (`red_types/drone.json`) | Une première cible doit pouvoir être rattrapée : à vitesse égale, un croisement manqué était définitif. Le Bleu garde sa bande de 70 à 130 m/s |
 | 98 | Entraînement | Le modèle versionné (`checkpoints/latest`) est celui d'un essai local à l'update 144 : bloc A appris, placé sur `1v1` dans le curriculum arrêté à `1v1`. Avec les n° 96 et 97 il obtient sa première victoire en 40 mises à jour sur `1v1` (1 sur 26 à l'évaluation) | Demande de Benoît : repartir de la première porte de combat et tourner moins longtemps. Ce modèle se reprend avec `stage=1v1` (le plan sauvegardé est celui du curriculum arrêté à ce stage) ; un entraînement du curriculum entier repart avec `from_scratch` ou d'un run repris. `3v0` n'a pas été validé par ce modèle : il est seulement rejoué en rappel |
+| 99 | Entraînement | Run 47526042948 (stage `1v1`, depuis le modèle du n° 98, arrêté par Benoît après 274 mises à jour) : les victoires de `1v1` à l'évaluation passent de 0 sur 26 à l'update 150 à 5 sur 26 à 220, 9 à 290, 12 à 350, 15 à 400 et 17 sur 26 (65 %) à 410 | Le canon assisté et le drone rattrapable (n° 96 et 97) débloquent `1v1`. 28 s par mise à jour ; 11 blocs sur 22 ont rejoué un stage sans ennemi |
+| 100 | Entraînement | **Revue demandée par Benoît : un tir automatique ne coûte rien.** `ShotCost` ne compte que les tirs demandés par le pilote : le jeu marque le tir d'un canon assisté (`UnitStepEvents::assistedShot`) | Une récompense ne doit pas juger une action que la politique ne commande pas. Sans assistance, rien ne change |
+| 101 | Entraînement | **L'action `fire` est inactive quand elle n'est pas lue.** Nouvelle observation `fire_available` (bloc `self`) : 1 quand le canon du pilote n'est pas assisté et que l'épisode a des ennemis (`FireAvailable`) ; elle active la tête `fire` dans `task.json`, comme `engage_available` active `engage` | Sous assistance ou sans ennemi, la tête Bernoulli restait dans la log-probabilité, l'entropie et les gradients pour une action sans effet. La tête du réseau est conservée. Le contrat d'observation change (197 valeurs par avion au lieu de 196) : les anciens checkpoints ne se rechargent plus. Le modèle versionné redevient un départ de 11 mises à jour depuis zéro (il remplace celui du n° 98) |
+| 102 | Entraînement | Rappel de `1v1` à 10 % : poids 27 pour `1v1`, 1 pour chacun des trois stages de patrouille (avant : 6 contre 4) | BlueDefense V3 rejoue 3 mises à jour sur 30. À 40 % de rappel, la première porte de combat recevait à peine plus de la moitié des échantillons. À surveiller : l'oubli des patrouilles |
+| 103 | CI | **Demande de Benoît : des sessions courtes enchaînées.** Entrée `segment_minutes` du workflow (30 à 300, 300 par défaut) ; un run enchaîne jusqu'à dix jobs au lieu de trois, chacun reprenant l'artefact du précédent | Le journal d'un job n'est lisible qu'à sa fin : avec des jobs d'une heure, un résultat toutes les heures au lieu de toutes les cinq. Remplace le découpage fixe du n° 36 ; sans l'entrée, rien ne change pour un run de 900 minutes |
 
 ## Carte des modules (état M8)
 
@@ -184,10 +189,11 @@ sol. Repère avion : (avant, droite, haut). Le camp rouge est l'image du camp bl
 demi-tour autour de l'axe vertical passant par l'origine ; un Rouge observe exactement ce
 qu'observe un Bleu dans le jeu retourné (testé valeur par valeur).
 
-Contrat `cloudbreak@1` : 382 valeurs d'observation par avion (vol 20, soi 7, patrouille 21,
+Contrat `cloudbreak@1` : 383 valeurs d'observation par avion (vol 20, soi 8, patrouille 21,
 canon 1, horloge 1, équipe 2, équipiers 8 × 10, ennemis 10 × 11, objectifs 2 × 6, lidar
 8 × 16), 6 actions (tangage, roulis, lacet, puissance en gaussien ; `fire` et `engage` en
-Bernoulli, `engage` active seulement si `engage_available`), 21 canaux de reward. Tout existe
+Bernoulli, `engage` active seulement si `engage_available`, `fire` seulement si
+`fire_available`), 23 canaux de reward. Tout existe
 dès le premier stage ; ce qu'un stage n'a pas est masqué.
 
 ## Tester sans entraîner
@@ -257,7 +263,8 @@ travaille sur une copie du projet et ne pousse rien. Ses entrées :
 | Entrée | Rôle |
 |---|---|
 | `mode` | `train` : le curriculum, reprenable ; `smoke` : 3 updates à un stage puis une reprise |
-| `max_minutes` | budget d'entraînement du run (jobs de 300 min, 900 au plus) |
+| `max_minutes` | budget d'entraînement du run (900 au plus, et au plus dix jobs de `segment_minutes`) |
+| `segment_minutes` | minutes d'entraînement d'un job (30 à 300, 300 par défaut) : chaque job finit par une évaluation et un journal lisible, le suivant reprend |
 | `from_scratch` | repartir de rien au lieu du LATEST du dépôt |
 | `resume_run_id` | reprendre l'artefact `cloudbreak-training` d'un run précédent |
 | `confirm_only` | ne pas entraîner : jouer la suite `validation` sur le LATEST |

@@ -30,7 +30,7 @@
       "name": "1v1",
       "payload": { "blue": 1, "red": 1, "mission": "combat", "opponent": "scripted", "red_types": {"drone": 1}, "gun_assist": true, "aim_assist_deg": 12, "arena_km": 15, "max_seconds": 300 },
       "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.92 },
-      "rehearsal_weights": { "1v0-patrol": 1, "2v0": 1, "3v0": 2, "1v1": 6 }
+      "rehearsal_weights": { "1v0-patrol": 1, "2v0": 1, "3v0": 1, "1v1": 27 }
     },
     {
       "name": "2v1",

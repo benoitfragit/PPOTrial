@@ -288,6 +288,15 @@ void EnemiesAndGun()
     Check(Near(Feature<Layout::Self>(fired, Layout::Self::Feature::Ammunition), 0.5, 1e-6)
             && Near(Feature<Layout::Self>(fired, Layout::Self::Feature::Cooldown), 0.5, 1e-6),
         "half the rounds left, half the interval to wait");
+    // Whether my request for a shot is read: yes with enemies, not when my gun is assisted.
+    Check(Feature<Layout::Self>(fired, Layout::Self::Feature::FireAvailable) == 1.0F, "with enemies, firing is mine to decide");
+    state.assistedGuns = true;
+    Check(Feature<Layout::Self>(ObservationOf(observer, state, Side::Blue, 0), Layout::Self::Feature::FireAvailable) == 0.0F,
+        "with an assisted gun, firing is not mine to decide");
+    state.assistedGuns = false;
+    GameState const alone = StateWithTeam(*Settings, Side::Blue, 1);
+    Check(Feature<Layout::Self>(ObservationOf(observer, alone, Side::Blue, 0), Layout::Self::Feature::FireAvailable) == 0.0F,
+        "without enemies in the episode there is nothing to fire at");
 }
 
 /** @brief Objectives: mine first, the enemy's when the game has one; a hostile zone is seen by the lidar of the camp it threatens. */
