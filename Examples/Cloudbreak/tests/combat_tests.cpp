@@ -88,6 +88,58 @@ void RateOfFire()
     Check(BulletsInFlight(state) <= BulletsPerAircraft, "one aircraft never has more bullets in flight than its share");
 }
 
+/** @brief The firing solution an assisted gun fires on: an enemy in reach whose sphere the line of fire meets. */
+void FiringSolution()
+{
+    // A Red 400 m ahead, flying the same way at the same speed: the nose is on it.
+    GameState tail = Duel(400.0);
+    tail.TeamOf(Side::Red).units[0].flight.velocity = {100.0, 0.0, 0.0};
+    tail.TeamOf(Side::Red).units[0].flight.attitude = {0.0, 0.0, 0.0};
+    Check(HasFiringSolution(tail, Side::Blue, 0, *Settings), "an enemy in reach on the line of fire is a firing solution");
+    Check(!HasFiringSolution(tail, Side::Red, 0, *Settings), "the enemy, nose away, has none");
+    // A shot fired on the solution hits.
+    OperateGun(tail, Side::Blue, 0, true, *Settings, DecisionStep);
+    FlyBullets(tail);
+    Check(tail.TeamOf(Side::Red).units[0].hitPoints == 2, "a shot fired on a firing solution hits");
+    GameState aside = Duel(400.0, 60.0);
+    aside.TeamOf(Side::Red).units[0].flight.velocity = {100.0, 0.0, 0.0};
+    Check(!HasFiringSolution(aside, Side::Blue, 0, *Settings), "an enemy beside the line of fire by more than its radius is none");
+    GameState far = Duel(5000.0);
+    far.TeamOf(Side::Red).units[0].flight.velocity = {100.0, 0.0, 0.0};
+    Check(!HasFiringSolution(far, Side::Blue, 0, *Settings), "an enemy beyond the gun's range is none");
+    GameState close = Duel(0.5 * Settings->blue.weapon.gun.armingDistance);
+    close.TeamOf(Side::Red).units[0].flight.velocity = {100.0, 0.0, 0.0};
+    Check(!HasFiringSolution(close, Side::Blue, 0, *Settings), "an enemy under the arming distance is none");
+    GameState behind = Duel(-400.0);
+    Check(!HasFiringSolution(behind, Side::Blue, 0, *Settings), "an enemy behind is none");
+    // An enemy crossing the line of fire: the solution leads it.
+    GameState crossing = Duel(400.0);
+    crossing.TeamOf(Side::Red).units[0].flight.velocity = {100.0, 100.0, 0.0};
+    Check(!HasFiringSolution(crossing, Side::Blue, 0, *Settings), "the nose on a crossing enemy is behind it: no solution");
+    double const flight = 400.0 / Settings->blue.weapon.gun.muzzleSpeed;
+    crossing.TeamOf(Side::Red).units[0].flight.position.y = -100.0 * flight;
+    Check(HasFiringSolution(crossing, Side::Blue, 0, *Settings), "the nose ahead of it by its flight during the bullet's is one");
+    GameState lost = Duel(400.0);
+    LoseUnit(lost.TeamOf(Side::Red), 0, LossCause::Shot);
+    Check(!HasFiringSolution(lost, Side::Blue, 0, *Settings), "a lost enemy is no target");
+    // Aim assist: 60 m beside at 400 m is 8.5 degrees off the nose.
+    double const degree = ppo::shared::math3d::DegreesToRadians;
+    ppo::shared::math3d::Vec3 line{};
+    Check(!AssistedFiringLine(aside, Side::Blue, 0, *Settings, 0.0, line), "without an aim assist the gun fires on the nose only");
+    Check(!AssistedFiringLine(aside, Side::Blue, 0, *Settings, 5.0 * degree, line), "an enemy outside the cone is not led");
+    Check(AssistedFiringLine(aside, Side::Blue, 0, *Settings, 10.0 * degree, line) && Near(ppo::shared::math3d::Norm(line), 1.0)
+            && std::abs(line.y) > 0.1,
+        "an enemy inside the cone is led: the line leaves the nose towards it");
+    OperateGun(aside, Side::Blue, 0, true, *Settings, DecisionStep, &line);
+    FlyBullets(aside);
+    Check(aside.TeamOf(Side::Red).units[0].hitPoints == 2, "a shot fired along the assisted line hits");
+    Check(AssistedFiringLine(tail, Side::Blue, 0, *Settings, 10.0 * degree, line) && Near(line.x, 1.0),
+        "on a firing solution the assisted line is the nose");
+    Check(!AssistedFiringLine(far, Side::Blue, 0, *Settings, 10.0 * degree, line)
+            && !AssistedFiringLine(behind, Side::Blue, 0, *Settings, 10.0 * degree, line),
+        "the aim assist does not reach beyond the gun's range nor behind");
+}
+
 /** @brief A bullet hits what is on its path once armed; a hit takes one hit point and is recorded on both sides. */
 void HitsAndMisses()
 {
@@ -347,6 +399,7 @@ int main()
     return ppo::shared::testing::Run("Cloudbreak combat", [] {
         RateOfFire();
         HitsAndMisses();
+        FiringSolution();
         ShotDown();
         FriendlyFire();
         Reach();

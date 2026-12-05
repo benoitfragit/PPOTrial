@@ -168,7 +168,7 @@ Loadout const& LoadoutOf(GameSettings const& settings, Unit const& unit) noexcep
 }
 
 void OperateGun(GameState& state, Side side, std::size_t slot, bool fireRequested, GameSettings const& settings,
-    double step) noexcept
+    double step, shared::math3d::Vec3 const* line) noexcept
 {
     Unit& unit = state.TeamOf(side).units[slot];
     shared::ballistics::GunSettings const& gun = LoadoutOf(settings, unit).weapon.gun;
@@ -191,7 +191,7 @@ void OperateGun(GameState& state, Side side, std::size_t slot, bool fireRequeste
         tracer.side = side;
         tracer.slot = static_cast<std::uint8_t>(slot);
         tracer.bullet = shared::ballistics::Launch(unit.flight.position, unit.flight.velocity,
-            Rotation(unit.flight.attitude).Forward(), unit.flight.airDensity, gun);
+            line != nullptr ? *line : Rotation(unit.flight.attitude).Forward(), unit.flight.airDensity, gun);
         unit.events.fired = true;
         return;
     }
@@ -230,6 +230,63 @@ void AdvanceBullets(GameState& state, GameSettings const& settings, double step)
             RecordNearMiss(state, tracer, settings.arena.nearMissRadius);
         }
     }
+}
+
+bool AssistedFiringLine(GameState const& state, Side side, std::size_t slot, GameSettings const& settings, double cone,
+    shared::math3d::Vec3& line) noexcept
+{
+    using shared::math3d::Vec3;
+    Unit const& unit = state.TeamOf(side).units[slot];
+    Loadout const& loadout = LoadoutOf(settings, unit);
+    shared::ballistics::GunSettings const& gun = loadout.weapon.gun;
+    Vec3 const nose = Rotation(unit.flight.attitude).Forward();
+    Team const& enemies = state.TeamOf(shared::world3d::Opponent(side));
+    bool led = false;
+    for (std::size_t enemySlot = 0; enemySlot < enemies.count; ++enemySlot)
+    {
+        Unit const& enemy = enemies.units[enemySlot];
+        if (!enemy.alive)
+        {
+            continue;
+        }
+        Vec3 const offset = enemy.flight.position - unit.flight.position;
+        double const distance = shared::math3d::Norm(offset);
+        double const range = loadout.weapon.range->MaximumRange(unit.flight.airspeed,
+            shared::math3d::ElevationOf(offset), unit.flight.airDensity);
+        if (distance < gun.armingDistance || distance > range)
+        {
+            continue;
+        }
+        // Seen from the shooter the bullet leaves at the muzzle speed: where the enemy will be
+        // when it arrives, raised by what the bullet falls on the way.
+        double const flight = distance / gun.muzzleSpeed;
+        Vec3 aim = offset + (enemy.flight.velocity - unit.flight.velocity) * flight;
+        aim.z += 0.5 * shared::math3d::StandardGravity * flight * flight;
+        double const along = shared::math3d::Dot(aim, nose);
+        if (along <= 0.0)
+        {
+            continue;
+        }
+        double const miss = shared::math3d::Norm(aim - nose * along);
+        if (miss <= LoadoutOf(settings, enemy).aircraft.hitRadius)
+        {
+            // The nose itself is on the target: nothing to assist.
+            line = nose;
+            return true;
+        }
+        if (!led && cone > 0.0 && std::atan2(miss, along) <= cone)
+        {
+            line = aim * (1.0 / shared::math3d::Norm(aim));
+            led = true;
+        }
+    }
+    return led;
+}
+
+bool HasFiringSolution(GameState const& state, Side side, std::size_t slot, GameSettings const& settings) noexcept
+{
+    shared::math3d::Vec3 line{};
+    return AssistedFiringLine(state, side, slot, settings, 0.0, line);
 }
 
 double GunReach(GameSettings const& settings, Unit const& unit, shared::math3d::Vec3 point) noexcept

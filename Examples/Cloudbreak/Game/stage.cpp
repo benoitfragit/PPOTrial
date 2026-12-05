@@ -109,6 +109,22 @@ StageSettings ParseStage(std::string const& name, std::string const& payload)
     {
         stage.hostileZones = static_cast<std::size_t>(root.Integer("hostile_zones", 0, static_cast<int>(MaximumZonePlaces)));
     }
+    if (root.Has("gun_assist"))
+    {
+        stage.gunAssist = root.Flag("gun_assist");
+        if (stage.gunAssist && stage.red == 0)
+        {
+            root.Fail("gun_assist", "an assisted gun needs at least one Red to fire at (red)");
+        }
+    }
+    if (root.Has("aim_assist_deg"))
+    {
+        stage.aimAssist = root.Number("aim_assist_deg", 0.0, 45.0) * shared::math3d::DegreesToRadians;
+        if (stage.aimAssist > 0.0 && !stage.gunAssist)
+        {
+            root.Fail("aim_assist_deg", "an aim assist needs the assisted gun (gun_assist)");
+        }
+    }
     stage.arenaSide = root.Number("arena_km", 5.0, 100.0) * MetresPerKilometre;
     stage.maximumSeconds = root.Number("max_seconds", 5.0, 3600.0);
     root.Finish();
@@ -137,6 +153,14 @@ std::string StagePayload(StageSettings const& stage)
     if (stage.hostileZones > 0)
     {
         payload["hostile_zones"] = stage.hostileZones;
+    }
+    if (stage.gunAssist)
+    {
+        payload["gun_assist"] = true;
+    }
+    if (stage.aimAssist > 0.0)
+    {
+        payload["aim_assist_deg"] = stage.aimAssist / shared::math3d::DegreesToRadians;
     }
     return payload.dump();
 }

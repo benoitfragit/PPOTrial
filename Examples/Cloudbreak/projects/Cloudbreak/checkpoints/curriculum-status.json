@@ -1,18 +1,18 @@
 {
   "schema": "ppokit.curriculum-status/1",
   "plan": "cloudbreak",
-  "stage": "1v0-patrol",
-  "active_stage": "1v0-patrol",
-  "index": 1,
-  "count": 26,
+  "stage": "1v1",
+  "active_stage": "1v1",
+  "index": 4,
+  "count": 5,
   "completed": false,
   "window": {
     "episodes": 0,
     "successes": 0
   },
   "updates": {
-    "stage_start": 4,
-    "last": 11
+    "stage_start": 140,
+    "last": 144
   },
   "criterion": {
     "source": "evaluation",

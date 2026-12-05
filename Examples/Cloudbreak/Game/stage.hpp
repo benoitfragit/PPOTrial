@@ -10,6 +10,9 @@
  *
  * "red_types" gives each red type its weight in the draw of every Red of an episode.
  * "opponent": "frozen" is self-play: a frozen policy of the learned team flies the Reds.
+ * "gun_assist": true gives the learned team an assisted gun (automatic fire, unlimited rounds).
+ * "aim_assist_deg" adds an aim assist to it: the gun leads an enemy in reach found within
+ * that half-angle of the nose.
  *
  * A faulty payload is refused with an error naming the stage and the field.
  */
@@ -49,6 +52,18 @@ struct StageSettings final
     bool objective = false;
     /** @brief Hostile zones switched on: the first places of arena.json. */
     std::size_t hostileZones = 0;
+    /**
+     * @brief Assisted gun, for the first combat stages: the guns of the learned team's loadout
+     *        fire by themselves whenever they hold a firing solution (HasFiringSolution), and
+     *        never run out of rounds. The pilot's own fire request is not read.
+     */
+    bool gunAssist = false;
+    /**
+     * @brief Aim assist of an assisted gun: half-angle around the nose, in radians, within
+     *        which the gun leads an enemy in reach by itself (AssistedFiringLine). 0 for none:
+     *        the gun then fires along the nose only.
+     */
+    double aimAssist = 0.0;
     /** @brief Side of the square arena, in metres. */
     double arenaSide = 0.0;
     /** @brief Time limit of an episode, in seconds. */

@@ -23,9 +23,11 @@ Loadout const& LoadoutOf(GameSettings const& settings, Unit const& unit) noexcep
  * @details The gun, not the pilot, bounds the rate of fire and the rounds: an early request
  * or an empty gun fires nothing. A shot that leaves marks the unit's step events and puts a
  * bullet in flight, along the aircraft's nose and with its velocity.
+ * @param line Unit direction the bullet leaves along instead of the nose, seen from the
+ *        aircraft: what an aim assist gives (AssistedFiringLine). Null for the nose.
  */
 void OperateGun(GameState& state, Side side, std::size_t slot, bool fireRequested, GameSettings const& settings,
-    double step) noexcept;
+    double step, shared::math3d::Vec3 const* line = nullptr) noexcept;
 
 /**
  * @brief Advances every bullet by one physics step and resolves what it hits.
@@ -36,6 +38,30 @@ void OperateGun(GameState& state, Side side, std::size_t slot, bool fireRequeste
  * enemy aircraft (UnitStepEvents::nearMisses).
  */
 void AdvanceBullets(GameState& state, GameSettings const& settings, double step) noexcept;
+
+/**
+ * @brief Whether a shot fired now by a unit would meet a living enemy aircraft: the enemy is
+ *        between the arming distance and the lethal range of the gun, and the line of fire
+ *        passes within its hit radius of where it will be when the bullet arrives.
+ * @details A straight-line guess, as a pilot makes it: the enemy keeps its velocity, the
+ * bullet keeps its muzzle speed and falls with gravity; drag is left out. This is what an
+ * assisted gun fires on (StageSettings::gunAssist).
+ */
+bool HasFiringSolution(GameState const& state, Side side, std::size_t slot, GameSettings const& settings) noexcept;
+
+/**
+ * @brief The line an assisted gun fires along now, if it fires: the nose on a firing solution
+ *        (HasFiringSolution); otherwise, with an aim assist, the line that leads the first
+ *        living enemy in the gun's reach found within `cone` of the nose.
+ * @details The aim assist of the first combat stages (StageSettings::aimAssist): the pilot
+ * has to bring the enemy in reach and roughly ahead, the gun does the fine aiming. The lead
+ * is the straight-line guess of HasFiringSolution.
+ * @param cone Half-angle of the aim assist around the nose, in radians; 0 for no aim assist.
+ * @param line Receives the unit direction of the shot, seen from the aircraft.
+ * @return Whether the assisted gun fires.
+ */
+bool AssistedFiringLine(GameState const& state, Side side, std::size_t slot, GameSettings const& settings, double cone,
+    shared::math3d::Vec3& line) noexcept;
 
 /**
  * @brief Where a point stands in the reach of a unit's gun, on the line from the unit to it:

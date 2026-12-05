@@ -261,7 +261,16 @@ void Game::TakeCommands(Side side, TeamCommands const& commands)
             unit.action[axis] = std::clamp(commands[slot].controls[axis], -1.0, 1.0);
         }
         ChoosePatrolMode(state_, side, slot, commands[slot].engage, arena.patrol);
-        OperateGun(state_, side, slot, commands[slot].fire, *settings_, arena.timing.DecisionStep());
+        // An assisted gun, of the learned team's loadout, fires by itself and is kept full.
+        bool const assisted = stage_.gunAssist && unit.redType < 0;
+        shared::math3d::Vec3 line{};
+        bool const fire = assisted ? AssistedFiringLine(state_, side, slot, *settings_, stage_.aimAssist, line)
+                                   : commands[slot].fire;
+        OperateGun(state_, side, slot, fire, *settings_, arena.timing.DecisionStep(), assisted ? &line : nullptr);
+        if (assisted)
+        {
+            unit.gun.rounds = LoadoutOf(*settings_, unit).weapon.gun.rounds;
+        }
     }
 }
 

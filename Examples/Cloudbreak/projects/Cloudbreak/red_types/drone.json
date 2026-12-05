@@ -5,7 +5,7 @@
   "behaviour": {
     "tactic": "passive",
     "coordination": "none",
-    "cruise_speed_mps": 100,
+    "cruise_speed_mps": 70,
     "pursuit_range_m": 0,
     "fire_cone_rad": 0.03,
     "fire_range_share": 0.8,
