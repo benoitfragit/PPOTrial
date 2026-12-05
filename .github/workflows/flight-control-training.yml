@@ -40,11 +40,6 @@ concurrency:
   group: flight-control-training-${{ github.ref }}-T6
   cancel-in-progress: false
 
-# The installed ppokit-run (build/release/_deps/ppostudio-src/bin) finds the DLLs of the
-# examples by name in the registry this build writes.
-env:
-  PPOKIT_PROGRAM_REGISTRY: ${{ github.workspace }}/build/release/ppokit_programs_Release.txt
-
 jobs:
   train:
     if: ${{ github.event_name != 'pull_request' || github.event.label.name == 'flight-curriculum' }}
@@ -67,6 +62,10 @@ jobs:
         run: >-
           cmake --build build/release --config Release
           --target flight_environment flight_visualiser --parallel 2
+
+      # The project is the entry point: its DLLs go beside its project.json (copied with it).
+      - name: Install the project DLLs
+        run: cmake --install build/release --config Release --component projects
 
       # The run works on a copy of the project, from the repository's checkpoint.
       - name: Prepare the project

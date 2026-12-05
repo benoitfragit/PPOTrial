@@ -44,11 +44,6 @@ concurrency:
   group: mappo-blue-${{ github.ref }}
   cancel-in-progress: false
 
-# The installed ppokit-run (build/release/_deps/ppostudio-src/bin) finds the DLLs of the
-# examples by name in the registry this build writes.
-env:
-  PPOKIT_PROGRAM_REGISTRY: ${{ github.workspace }}/build/release/ppokit_programs_Release.txt
-
 jobs:
   train:
     runs-on: windows-2022
@@ -92,14 +87,13 @@ jobs:
             throw "The BEST policy of RLMission, played by the red agents, is missing: $red"
           }
 
-      - name: Restore Release runtime cache (PPOStudio and the BlueDefense DLLs)
+      - name: Restore Release runtime cache (PPOStudio and the BluePatrol DLLs)
         id: runtime_cache
         uses: actions/cache/restore@v4
         with:
           path: |
             build/release/_deps/ppostudio-src
-            build/release/Examples/BlueDefense/Release
-            build/release/ppokit_programs_Release.txt
+            Examples/BlueDefense/projects/BluePatrol/*.dll
           key: ppokit-blue-runtime-${{ runner.os }}-x64-msvc2022-Release-${{ github.sha }}
 
       - name: Validate runtime cache
@@ -107,10 +101,9 @@ jobs:
         run: |
           $usable = "${{ steps.runtime_cache.outputs.cache-hit }}" -eq "true"
           foreach ($file in @("build/release/_deps/ppostudio-src/bin/ppokit-run.exe",
-                              "build/release/Examples/BlueDefense/Release/blue_environment.dll",
-                              "build/release/_deps/ppostudio-src/bin/ppokit_graph_network.dll",
-                              "build/release/Examples/BlueDefense/Release/blue_visualiser.dll",
-                              "build/release/ppokit_programs_Release.txt")) {
+                              "Examples/BlueDefense/projects/BluePatrol/blue_environment.dll",
+                              "Examples/BlueDefense/projects/BluePatrol/ppokit_graph_network.dll",
+                              "Examples/BlueDefense/projects/BluePatrol/blue_visualiser.dll")) {
             if (-not (Test-Path $file -PathType Leaf)) { $usable = $false }
           }
           "usable=$($usable.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
@@ -133,6 +126,9 @@ jobs:
           cmake --build build/release --config Release --parallel 2 `
             --target blue_environment blue_visualiser
           if ($LASTEXITCODE -ne 0) { throw "Release build failed" }
+          # The project is the entry point: its DLLs go beside its project.json.
+          cmake --install build/release --config Release --component projects
+          if ($LASTEXITCODE -ne 0) { throw "Installing the project DLLs failed" }
 
       - name: Verify Blue Defense runtime and dependencies
         run: |
@@ -153,8 +149,7 @@ jobs:
         with:
           path: |
             build/release/_deps/ppostudio-src
-            build/release/Examples/BlueDefense/Release
-            build/release/ppokit_programs_Release.txt
+            Examples/BlueDefense/projects/BluePatrol/*.dll
           key: ppokit-blue-runtime-${{ runner.os }}-x64-msvc2022-Release-${{ github.sha }}
 
       - name: Validate MAPPO telemetry report logic
