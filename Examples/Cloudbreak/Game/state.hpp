@@ -90,6 +90,11 @@ struct UnitStepEvents final
     int gatesValidated = 0;
     /** @brief A round left the unit's gun at this step. */
     bool fired = false;
+    /**
+     * @brief The round that left at this step was fired by an assisted gun
+     *        (StageSettings::gunAssist), not at the pilot's request.
+     */
+    bool assistedShot = false;
     /** @brief Hits of the unit's bullets on enemy aircraft, and on its teammates, during this step. */
     int hitsDealt = 0;
     int friendlyHits = 0;
@@ -194,6 +199,11 @@ struct GameState final
 {
     shared::world3d::Arena arena{};
     Mission mission = Mission::Fly;
+    /**
+     * @brief The guns of the learned team's loadout are assisted in this episode
+     *        (StageSettings::gunAssist): they fire by themselves, their pilots' requests are not read.
+     */
+    bool assistedGuns = false;
     /** @brief Decision steps played since the start of the episode. */
     std::uint32_t steps = 0;
     /** @brief Time since the start of the episode (steps times the decision step) and its limit, in seconds. */

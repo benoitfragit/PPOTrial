@@ -123,6 +123,7 @@ void EngagedMode()
     Team& team = state.TeamOf(Side::Blue);
     team.patrols[0].modeSeconds = 60.0;
     Check(!EngageAvailable(state, Side::Blue, 0, Patrols()), "without any enemy the mode cannot be chosen");
+    Check(!FireAvailable(state, Side::Blue, 0), "without any enemy in the episode a request for a shot does not matter");
     ChoosePatrolMode(state, Side::Blue, 0, true, Patrols());
     Check(team.patrols[0].mode == PatrolMode::Patrol, "without any enemy every patrol stays in patrol mode");
     // One living Red.
@@ -130,6 +131,19 @@ void EngagedMode()
     red.count = 1;
     red.units[0] = FlyingUnit({3000.0, 0.0, 1500.0}, ppo::shared::math3d::Pi);
     Check(EngageAvailable(state, Side::Blue, 0, Patrols()), "a leader may choose once an enemy is alive");
+    Check(FireAvailable(state, Side::Blue, 0) && FireAvailable(state, Side::Blue, 1) && FireAvailable(state, Side::Red, 0),
+        "in an episode with enemies every pilot's request for a shot is read");
+    Check(!FireAvailable(state, Side::Blue, 5), "a slot outside the team has no gun");
+    // Assisted guns: the learned loadout's guns fire by themselves, a red type's gun does not.
+    red.units[0].redType = 0;
+    state.assistedGuns = true;
+    Check(HasAssistedGun(state, team.units[0]) && !HasAssistedGun(state, red.units[0]),
+        "the assisted guns are those of the learned team's loadout");
+    Check(!FireAvailable(state, Side::Blue, 0) && FireAvailable(state, Side::Red, 0),
+        "the request of a pilot whose gun is assisted is not read");
+    state.assistedGuns = false;
+    Check(!HasAssistedGun(state, team.units[0]), "without assistance no gun is assisted");
+    red.units[0].redType = -1;
     Check(!EngageAvailable(state, Side::Blue, 1, Patrols()), "a wingman never chooses");
     ChoosePatrolMode(state, Side::Blue, 1, true, Patrols());
     Check(team.patrols[0].mode == PatrolMode::Patrol, "a wingman's choice is ignored");

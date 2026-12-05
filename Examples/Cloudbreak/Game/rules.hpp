@@ -31,6 +31,17 @@ void FormPatrols(Team& team, Side side, shared::world3d::Arena const& arena, Pat
  */
 void PromoteLeaders(Team& team) noexcept;
 
+/** @brief Whether the unit's gun is assisted: the episode's guns are, and it has the learned team's loadout. */
+bool HasAssistedGun(GameState const& state, Unit const& unit) noexcept;
+
+/**
+ * @brief Whether the unit's request for a shot is read and can matter now: its gun is not
+ *        assisted, and the episode has enemies (the opposing team is not empty).
+ * @details What the policy is told (observation fire_available) and what switches its fire
+ * action on: an action the game does not read, or that has no one to aim at, is not learned.
+ */
+bool FireAvailable(GameState const& state, Side side, std::size_t slot) noexcept;
+
 /**
  * @brief Whether the unit may choose its patrol's mode now: it is the living leader, at
  *        least one enemy is alive, and the patrol has kept its mode for the hysteresis time.

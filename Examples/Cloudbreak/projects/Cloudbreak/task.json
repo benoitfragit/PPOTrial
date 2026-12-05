@@ -40,7 +40,8 @@
         "pitch_control",
         "roll_control",
         "yaw_control",
-        "throttle_control"
+        "throttle_control",
+        "fire_available"
       ]
     },
     "patrol": {
@@ -141,13 +142,13 @@
   },
   "critic": {
     "own": {
-      "size": 196
+      "size": 197
     },
     "team_mean": {
-      "size": 196
+      "size": 197
     },
     "team_max": {
-      "size": 196
+      "size": 197
     },
     "living_fraction": {
       "size": 1
@@ -175,7 +176,13 @@
       "head": "bernoulli",
       "names": [
         "fire"
-      ]
+      ],
+      "active": {
+        "fire": {
+          "when": "fire_available",
+          "above": 0.5
+        }
+      }
     },
     "engage": {
       "head": "bernoulli",
