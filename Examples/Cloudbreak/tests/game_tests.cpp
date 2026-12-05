@@ -60,6 +60,15 @@ void StagePayloads()
     Check(combatAgain.red == 2 && combatAgain.redTypes.size() == 2 && combatAgain.redTypes[1].type == "fighter"
             && combatAgain.redTypes[1].weight == 3.0 && combatAgain.mission == Mission::Combat,
         "a combat payload written back parses to the same stage");
+    Check(stage.aimAssist == 0.0, "an assisted gun has no aim assist unless asked");
+    StageSettings const aimed = ParseStage("1v1",
+        R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"gun_assist":true,"aim_assist_deg":10,"arena_km":15,"max_seconds":300})");
+    Check(Near(aimed.aimAssist, 10.0 * ppo::shared::math3d::DegreesToRadians)
+            && Near(ParseStage("1v1", StagePayload(aimed)).aimAssist, aimed.aimAssist),
+        "the aim assist is read in degrees and written back");
+    RejectsNaming([] { ParseStage("bare", R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"aim_assist_deg":10,"arena_km":15,"max_seconds":300})"); },
+        "curriculum stage 'bare': aim_assist_deg: an aim assist needs the assisted gun (gun_assist)",
+        "an aim assist without the assisted gun is refused");
     RejectsNaming([] { ParseStage("alone", R"({"blue":1,"mission":"combat","arena_km":15,"max_seconds":60})"); },
         "curriculum stage 'alone': mission: a combat stage needs at least one Red", "a combat without Reds is refused");
     RejectsNaming([] { ParseStage("crowd", R"({"blue":1,"red":11,"mission":"combat","red_types":{"drone":1},"arena_km":15,"max_seconds":60})"); },
@@ -221,6 +230,36 @@ void CombatEpisode()
     Check(again.State().TeamOf(Side::Red).units[3].flight.position.x == game.State().TeamOf(Side::Red).units[3].flight.position.x
             && again.State().tracers[4].bullet.position.z == game.State().tracers[4].bullet.position.z,
         "same seed, same commands: the same episode bit for bit, both teams and bullets");
+}
+
+/** @brief A stage with an assisted gun: the payload, and a gun that no longer obeys the pilot's request. */
+void AssistedGun()
+{
+    StageSettings const stage = ParseStage("1v1",
+        R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"gun_assist":true,"arena_km":15,"max_seconds":300})");
+    Check(stage.gunAssist, "the payload switches the assisted gun on");
+    Check(ParseStage("1v1", StagePayload(stage)).gunAssist, "and it is written back");
+    Check(!ParseStage("1v1", R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"arena_km":15,"max_seconds":300})").gunAssist,
+        "a stage that does not ask has no assisted gun");
+    RejectsNaming([] { ParseStage("alone", R"({"blue":1,"mission":"patrol","gun_assist":true,"arena_km":15,"max_seconds":300})"); },
+        "curriculum stage 'alone': gun_assist: an assisted gun needs at least one Red to fire at (red)",
+        "an assisted gun without Reds is refused");
+    // At the start the Red is kilometres away: no firing solution, so the gun stays silent
+    // whatever the pilot asks, and full.
+    Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
+    game.Configure(stage);
+    std::mt19937 random(21);
+    game.Reset(random);
+    TeamCommands firing{};
+    firing[0].fire = true;
+    int shots = 0;
+    for (int step = 0; step < 10; ++step)
+    {
+        game.Step(firing, TeamCommands{});
+        shots += game.State().TeamOf(Side::Blue).units[0].events.fired ? 1 : 0;
+    }
+    Check(shots == 0 && game.State().TeamOf(Side::Blue).units[0].gun.rounds == Settings->blue.weapon.gun.rounds,
+        "an assisted gun does not read the pilot's request: without a firing solution it stays silent");
 }
 
 /** @brief An episode starts in the blue start box, separated, in level flight, patrols formed. */
@@ -393,6 +432,7 @@ int main()
 {
     return ppo::shared::testing::Run("CloudbreakGameTests", [] {
         StagePayloads();
+        AssistedGun();
         CombatEpisode();
         ObjectiveAndZones();
         SelfplayEpisode();
