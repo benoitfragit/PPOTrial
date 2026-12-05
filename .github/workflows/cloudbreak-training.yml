@@ -14,8 +14,13 @@ on:
         options: [train, smoke]
         default: train
       max_minutes:
-        description: "Training budget of the whole run, in minutes (jobs of 300 minutes, 900 at most)"
+        description: "Training budget of the whole run, in minutes (900 at most, and at most ten jobs of segment_minutes)"
         required: true
+        type: number
+        default: 300
+      segment_minutes:
+        description: "Training minutes of one job (30 to 300): each job ends with an evaluation and a readable log, the next one resumes"
+        required: false
         type: number
         default: 300
       from_scratch:
@@ -56,6 +61,7 @@ env:
   # A pull request label has no inputs: it is a smoke of the curriculum's last stage.
   MODE: ${{ github.event_name == 'pull_request' && 'smoke' || inputs.mode }}
   MAX_MINUTES: ${{ inputs.max_minutes || '300' }}
+  SEGMENT_MINUTES: ${{ inputs.segment_minutes || '300' }}
   FROM_SCRATCH: ${{ inputs.from_scratch || false }}
   CONFIRM_ONLY: ${{ inputs.confirm_only || false }}
   STAGE: ${{ inputs.stage }}
@@ -74,13 +80,17 @@ jobs:
       - name: Checkout exact training sources
         uses: actions/checkout@v4
 
-      # Refused before anything is built: the three segments hold 900 minutes.
+      # Refused before anything is built: a run holds 900 minutes, in ten segments at most.
       - name: Check the request
         env:
           RESUME_RUN_ID: ${{ inputs.resume_run_id }}
         run: |
-          if [ "$MAX_MINUTES" -lt 1 ] || [ "$MAX_MINUTES" -gt 900 ]; then
-            echo "::error::max_minutes is between 1 and 900 (three jobs of 300 minutes)"
+          if [ "$SEGMENT_MINUTES" -lt 30 ] || [ "$SEGMENT_MINUTES" -gt 300 ]; then
+            echo "::error::segment_minutes is between 30 and 300"
+            exit 1
+          fi
+          if [ "$MAX_MINUTES" -lt 1 ] || [ "$MAX_MINUTES" -gt 900 ] || [ "$MAX_MINUTES" -gt $((SEGMENT_MINUTES * 10)) ]; then
+            echo "::error::max_minutes is between 1 and 900, and at most ten jobs of segment_minutes ($((SEGMENT_MINUTES * 10)))"
             exit 1
           fi
           if [ "$FROM_SCRATCH" = "true" ] && [ -n "$RESUME_RUN_ID" ]; then
@@ -144,6 +154,7 @@ jobs:
           github-token: ${{ github.token }}
 
   # The next segments resume the artifact of the previous one, while budget and stages remain.
+  # A skipped segment skips the ones after it.
   segment_2:
     needs: [prepare, segment_1]
     if: ${{ needs.segment_1.outputs.finished == 'false' }}
@@ -165,10 +176,123 @@ jobs:
     if: ${{ needs.segment_2.outputs.finished == 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.segment.outputs.finished }}
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/cloudbreak-segment
+      - id: segment
+        uses: ./.github/actions/cloudbreak-segment
         with:
           segment: 3
+          runtime-key: ${{ needs.prepare.outputs.runtime-key }}
+          github-token: ${{ github.token }}
+
+  segment_4:
+    needs: [prepare, segment_3]
+    if: ${{ needs.segment_3.outputs.finished == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.segment.outputs.finished }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: segment
+        uses: ./.github/actions/cloudbreak-segment
+        with:
+          segment: 4
+          runtime-key: ${{ needs.prepare.outputs.runtime-key }}
+          github-token: ${{ github.token }}
+
+  segment_5:
+    needs: [prepare, segment_4]
+    if: ${{ needs.segment_4.outputs.finished == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.segment.outputs.finished }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: segment
+        uses: ./.github/actions/cloudbreak-segment
+        with:
+          segment: 5
+          runtime-key: ${{ needs.prepare.outputs.runtime-key }}
+          github-token: ${{ github.token }}
+
+  segment_6:
+    needs: [prepare, segment_5]
+    if: ${{ needs.segment_5.outputs.finished == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.segment.outputs.finished }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: segment
+        uses: ./.github/actions/cloudbreak-segment
+        with:
+          segment: 6
+          runtime-key: ${{ needs.prepare.outputs.runtime-key }}
+          github-token: ${{ github.token }}
+
+  segment_7:
+    needs: [prepare, segment_6]
+    if: ${{ needs.segment_6.outputs.finished == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.segment.outputs.finished }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: segment
+        uses: ./.github/actions/cloudbreak-segment
+        with:
+          segment: 7
+          runtime-key: ${{ needs.prepare.outputs.runtime-key }}
+          github-token: ${{ github.token }}
+
+  segment_8:
+    needs: [prepare, segment_7]
+    if: ${{ needs.segment_7.outputs.finished == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.segment.outputs.finished }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: segment
+        uses: ./.github/actions/cloudbreak-segment
+        with:
+          segment: 8
+          runtime-key: ${{ needs.prepare.outputs.runtime-key }}
+          github-token: ${{ github.token }}
+
+  segment_9:
+    needs: [prepare, segment_8]
+    if: ${{ needs.segment_8.outputs.finished == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.segment.outputs.finished }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: segment
+        uses: ./.github/actions/cloudbreak-segment
+        with:
+          segment: 9
+          runtime-key: ${{ needs.prepare.outputs.runtime-key }}
+          github-token: ${{ github.token }}
+
+  segment_10:
+    needs: [prepare, segment_9]
+    if: ${{ needs.segment_9.outputs.finished == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - id: segment
+        uses: ./.github/actions/cloudbreak-segment
+        with:
+          segment: 10
           runtime-key: ${{ needs.prepare.outputs.runtime-key }}
           github-token: ${{ github.token }}
