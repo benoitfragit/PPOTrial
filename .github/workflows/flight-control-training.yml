@@ -40,6 +40,11 @@ concurrency:
   group: flight-control-training-${{ github.ref }}-T6
   cancel-in-progress: false
 
+# The installed ppokit-run (build/release/_deps/ppostudio-src/bin) finds the DLLs of the
+# examples by name in the registry this build writes.
+env:
+  PPOKIT_PROGRAM_REGISTRY: ${{ github.workspace }}/build/release/ppokit_programs_Release.txt
+
 jobs:
   train:
     if: ${{ github.event_name != 'pull_request' || github.event.label.name == 'flight-curriculum' }}
@@ -58,10 +63,10 @@ jobs:
           -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON
           -DPPO_BUILD_CHECKPOINT_TESTS=OFF -DPPO_BUILD_FLIGHT_CONTROL=ON
 
-      - name: Build ppokit-run and the FlightControl3D libraries
+      - name: Build the FlightControl3D libraries
         run: >-
           cmake --build build/release --config Release
-          --target ppokit-run flight_environment ppokit_graph_network flight_visualiser --parallel 2
+          --target flight_environment flight_visualiser --parallel 2
 
       # The run works on a copy of the project, from the repository's checkpoint.
       - name: Prepare the project
@@ -115,7 +120,7 @@ jobs:
           status=0
           start=()
           if [ "$FROM_SCRATCH" = "true" ]; then start=(--fresh); fi
-          build/release/PPOKit/ppokit-run train --project "build/flight-training/$FLIGHT_PROJECT" \
+          build/release/_deps/ppostudio-src/bin/ppokit-run train --project "build/flight-training/$FLIGHT_PROJECT" \
             --updates "$MAX_ADDITIONAL_UPDATES" --until-passed validation \
             --evaluate-every "$ADDITIONAL_UPDATES" --max-seconds 16800 "${start[@]}" \
             | tee build/flight-training/training.log || status=$?
@@ -141,7 +146,7 @@ jobs:
         run: |
           set -o pipefail
           status=0
-          build/release/PPOKit/ppokit-run eval --project "build/flight-training/$FLIGHT_PROJECT" \
+          build/release/_deps/ppostudio-src/bin/ppokit-run eval --project "build/flight-training/$FLIGHT_PROJECT" \
             --suite confirmation --model LATEST \
             | tee build/flight-training/confirmation.log || status=$?
           {

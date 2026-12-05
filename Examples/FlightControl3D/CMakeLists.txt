@@ -1,10 +1,5 @@
 include(FetchContent)
 
-if (NOT TARGET nlohmann_json::nlohmann_json)
-    FetchContent_Declare(json GIT_REPOSITORY https://github.com/nlohmann/json.git GIT_TAG v3.12.0)
-    FetchContent_MakeAvailable(json)
-endif()
-
 # JSBSim 1.3.3, immutable release commit and native T-6 and PC-7 data.
 set(BUILD_PYTHON_MODULE OFF CACHE BOOL "" FORCE)
 set(BUILD_JULIA_PACKAGE OFF CACHE BOOL "" FORCE)
@@ -55,11 +50,6 @@ add_library(flight_visualiser MODULE Visualiser/flight_visualiser.cpp)
 target_link_libraries(flight_visualiser PRIVATE FlightControlCore PPOKit::Core PPOKit::ComponentSdk PPOKit::Live PPOLayout)
 set_target_properties(flight_visualiser PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON PREFIX "")
 ppokit_register_program(flight_visualiser)
-if (TARGET PPOKitRepositoryProjectsTests)
-    # T6's network.json names the Visualiseur: the repository check opens it.
-    add_dependencies(PPOKitRepositoryProjectsTests flight_visualiser)
-    target_compile_definitions(PPOKitRepositoryProjectsTests PRIVATE PPOKIT_FLIGHT_LIBRARIES=1)
-endif()
 if (TARGET PPOKitPublishedModelsTests)
     add_dependencies(PPOKitPublishedModelsTests flight_environment flight_visualiser)
     add_test(NAME PPOKitPublishedModels_T6 COMMAND PPOKitPublishedModelsTests
