@@ -91,6 +91,11 @@ concurrency:
   group: mappo-progressive-${{ github.ref }}
   cancel-in-progress: false
 
+# The installed ppokit-run (build/release/_deps/ppostudio-src/bin) finds the DLLs of the
+# examples by name in the registry this build writes.
+env:
+  PPOKIT_PROGRAM_REGISTRY: ${{ github.workspace }}/build/release/ppokit_programs_Release.txt
+
 jobs:
   train:
     runs-on: windows-2022
@@ -134,12 +139,12 @@ jobs:
             throw "The BEST policy of RLMission, played by the red agents, is missing: $red"
           }
 
-      - name: Restore Release runtime cache (ppokit-run and the BlueDefense DLLs)
+      - name: Restore Release runtime cache (PPOStudio and the BlueDefense DLLs)
         id: runtime_cache
         uses: actions/cache/restore@v4
         with:
           path: |
-            build/release/PPOKit/Release
+            build/release/_deps/ppostudio-src
             build/release/Examples/BlueDefense/Release
             build/release/ppokit_programs_Release.txt
           key: ppokit-blue-runtime-${{ runner.os }}-x64-msvc2022-Release-${{ github.sha }}
@@ -148,9 +153,9 @@ jobs:
         id: runtime_probe
         run: |
           $usable = "${{ steps.runtime_cache.outputs.cache-hit }}" -eq "true"
-          foreach ($file in @("build/release/PPOKit/Release/ppokit-run.exe",
+          foreach ($file in @("build/release/_deps/ppostudio-src/bin/ppokit-run.exe",
                               "build/release/Examples/BlueDefense/Release/blue_environment.dll",
-                              "build/release/PPOKit/Release/ppokit_graph_network.dll",
+                              "build/release/_deps/ppostudio-src/bin/ppokit_graph_network.dll",
                               "build/release/Examples/BlueDefense/Release/blue_visualiser.dll",
                               "build/release/ppokit_programs_Release.txt")) {
             if (-not (Test-Path $file -PathType Leaf)) { $usable = $false }
@@ -169,11 +174,11 @@ jobs:
             -DPPO_BUILD_CHECKPOINT_TESTS=OFF
           if ($LASTEXITCODE -ne 0) { throw "CMake configure failed" }
 
-      - name: Compile ppokit-run and the BlueDefense DLLs (Release)
+      - name: Compile the BlueDefense DLLs (Release)
         if: steps.runtime_probe.outputs.usable != 'true'
         run: |
           cmake --build build/release --config Release --parallel 2 `
-            --target ppokit-run blue_environment ppokit_graph_network blue_visualiser
+            --target blue_environment blue_visualiser
           if ($LASTEXITCODE -ne 0) { throw "Release build failed" }
 
       - name: Verify Blue Defense runtime and dependencies
@@ -185,7 +190,7 @@ jobs:
           # The committed bytes (a pipe in PowerShell would rewrite the line endings).
           cmd /c "git show HEAD:Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/best/policy.ppokit > `"$actor`""
           if ($LASTEXITCODE -ne 0) { throw "Cannot extract the committed BEST actor" }
-          & build/release/PPOKit/Release/ppokit-run.exe play --episodes 1 `
+          & build/release/_deps/ppostudio-src/bin/ppokit-run.exe play --episodes 1 `
             --project Examples/BlueDefense/projects/BluePatrol/project.json --policy $actor
           if ($LASTEXITCODE -ne 0) { throw "ppokit-run runtime validation failed" }
 
@@ -194,7 +199,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: |
-            build/release/PPOKit/Release
+            build/release/_deps/ppostudio-src
             build/release/Examples/BlueDefense/Release
             build/release/ppokit_programs_Release.txt
           key: ppokit-blue-runtime-${{ runner.os }}-x64-msvc2022-Release-${{ github.sha }}
@@ -300,7 +305,7 @@ jobs:
           } else {
             $runArgs += "--fresh"
           }
-          & build/release/PPOKit/Release/ppokit-run.exe @runArgs
+          & build/release/_deps/ppostudio-src/bin/ppokit-run.exe @runArgs
           if ($LASTEXITCODE -ne 0) { throw "Progressive gate training failed" }
 
       - name: Validate resumable checkpoint

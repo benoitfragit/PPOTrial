@@ -71,11 +71,6 @@ target_link_libraries(airspace_visualiser PRIVATE PPOKit::ComponentSdk PPOKit::L
 set_target_properties(airspace_visualiser PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
     PREFIX "")
 ppokit_register_program(airspace_visualiser)
-if (TARGET PPOKitRepositoryProjectsTests)
-    # RLMission's and RLSNA's network.json name the Visualiseur: the repository check opens them.
-    add_dependencies(PPOKitRepositoryProjectsTests airspace_visualiser)
-    target_compile_definitions(PPOKitRepositoryProjectsTests PRIVATE PPOKIT_AIRSPACE_LIBRARIES=1)
-endif()
 
 if (TARGET PPOKitPublishedModelsTests)
     add_dependencies(PPOKitPublishedModelsTests rlmission_environment rlsna_environment airspace_visualiser)

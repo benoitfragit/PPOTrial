@@ -40,11 +40,6 @@ add_library(blue_visualiser MODULE Visualiser/blue_visualiser.cpp)
 target_link_libraries(blue_visualiser PRIVATE PPOKit::ComponentSdk PPOKit::Live)
 set_target_properties(blue_visualiser PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON PREFIX "")
 ppokit_register_program(blue_visualiser)
-if (TARGET PPOKitRepositoryProjectsTests)
-    # BluePatrol's network.json names the Visualiseur: the repository check opens it.
-    add_dependencies(PPOKitRepositoryProjectsTests blue_visualiser)
-    target_compile_definitions(PPOKitRepositoryProjectsTests PRIVATE PPOKIT_BLUE_LIBRARIES=1)
-endif()
 
 if (TARGET PPOKitPublishedModelsTests)
     add_dependencies(PPOKitPublishedModelsTests blue_environment blue_visualiser ppokit_graph_network)

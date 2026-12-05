@@ -65,6 +65,11 @@ concurrency:
   group: mappo-inference-${{ github.run_id }}
   cancel-in-progress: false
 
+# The installed ppokit-run (build/release/_deps/ppostudio-src/bin) finds the DLLs of the
+# examples by name in the registry this build writes.
+env:
+  PPOKIT_PROGRAM_REGISTRY: ${{ github.workspace }}/build/release/ppokit_programs_Release.txt
+
 jobs:
   validate:
     name: Validate read-only inference scripts
@@ -218,7 +223,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: |
-            build/release/PPOKit/Release
+            build/release/_deps/ppostudio-src
             build/release/Examples/BlueDefense/Release
             build/release/ppokit_programs_Release.txt
           key: ppokit-blue-runtime-${{ runner.os }}-x64-msvc2022-Release-${{ github.sha }}
@@ -227,9 +232,9 @@ jobs:
         id: runtime_probe
         run: |
           $usable = "${{ steps.runtime_cache.outputs.cache-hit }}" -eq "true"
-          foreach ($file in @("build/release/PPOKit/Release/ppokit-run.exe",
+          foreach ($file in @("build/release/_deps/ppostudio-src/bin/ppokit-run.exe",
                               "build/release/Examples/BlueDefense/Release/blue_environment.dll",
-                              "build/release/PPOKit/Release/ppokit_graph_network.dll",
+                              "build/release/_deps/ppostudio-src/bin/ppokit_graph_network.dll",
                               "build/release/Examples/BlueDefense/Release/blue_visualiser.dll",
                               "build/release/ppokit_programs_Release.txt")) {
             if (-not (Test-Path $file -PathType Leaf)) { $usable = $false }
@@ -248,11 +253,11 @@ jobs:
             -DPPO_BUILD_CHECKPOINT_TESTS=OFF
           if ($LASTEXITCODE -ne 0) { throw "Release configure failed" }
 
-      - name: Compile ppokit-run and the BlueDefense DLLs (Release)
+      - name: Compile the BlueDefense DLLs (Release)
         if: steps.runtime_probe.outputs.usable != 'true'
         run: |
           cmake --build build/release --config Release --parallel 2 `
-            --target ppokit-run blue_environment ppokit_graph_network blue_visualiser
+            --target blue_environment blue_visualiser
           if ($LASTEXITCODE -ne 0) { throw "Release build failed" }
 
       - name: Cache validated Release binaries
@@ -260,7 +265,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: |
-            build/release/PPOKit/Release
+            build/release/_deps/ppostudio-src
             build/release/Examples/BlueDefense/Release
             build/release/ppokit_programs_Release.txt
           key: ppokit-blue-runtime-${{ runner.os }}-x64-msvc2022-Release-${{ github.sha }}
@@ -279,7 +284,7 @@ jobs:
           THRESHOLD: ${{ inputs.success_percent }}
         run: |
           python -u tools/ci/inference_validation.py `
-            --ppokit-run build/release/PPOKit/Release/ppokit-run.exe `
+            --ppokit-run build/release/_deps/ppostudio-src/bin/ppokit-run.exe `
             --source-run-id $env:SOURCE_RUN_ID `
             --gate $env:EVALUATE_GATE `
             --episodes $env:CASES `
