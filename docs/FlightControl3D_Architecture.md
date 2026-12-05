@@ -131,7 +131,7 @@ Deux chemins de reset :
 PPO appartient à PPOKit : `ppokit-run` collecte `rollout_steps` transitions avec la
 DLL d'environnement, puis le réseau du projet (`network.json`) fait l'update avec les
 réglages de `training.json` (GAE, clipping, garde KL, entropie, bornes des log-std).
-Voir `PPOKit/README.md`. L'exemple ne contient ni réseau ni optimiseur.
+Voir la documentation de PPOStudio (`share/doc/PPOStudio/html` de sa release). L'exemple ne contient ni réseau ni optimiseur.
 
 Après chaque update, `ppokit-run` écrit le journal du run (`checkpoints/metrics.jsonl`),
 applique un réglage de poids demandé par le Studio, publie le checkpoint (`latest/`,

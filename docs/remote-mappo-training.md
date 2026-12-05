@@ -23,8 +23,9 @@ former `PPO.exe` headless training mode has been removed.
 
 ```powershell
 cmake -S . -B build/release -G "Visual Studio 17 2022" -A x64 -DCMAKE_CONFIGURATION_TYPES=Release -DPPO_BUILD_DESKTOP=ON
-cmake --build build/release --config Release --target ppokit-run blue_environment ppokit_graph_network blue_visualiser --parallel 2
-& build/release/PPOKit/Release/ppokit-run.exe train --project Examples/BlueDefense/projects/BluePatrol --until-update 4000 --max-seconds 14400
+cmake --build build/release --config Release --target blue_environment blue_visualiser --parallel 2
+$env:PPOKIT_PROGRAM_REGISTRY = "$PWD\build\release\ppokit_programs_Release.txt"
+& build/release/_deps/ppostudio-src/bin/ppokit-run.exe train --project Examples/BlueDefense/projects/BluePatrol --until-update 4000 --max-seconds 14400
 ```
 
 `--max-seconds S` ends the training at the first update boundary after S

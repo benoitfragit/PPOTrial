@@ -8,7 +8,6 @@ on:
     # headers, CMake helpers, and the projects' JSON (task, graph, network, scenario and
     # settings files generate layouts and pin behaviour, e.g. the evaluation scores).
     paths:
-      - 'PPOKit/**'
       - 'Framework/**'
       - 'Examples/**'
       - '**/CMakeLists.txt'

@@ -1,12 +1,15 @@
 @echo off
 rem PC-7 landing (FlightControl3D) under PPOKit: the studio opens the PC7 project.
 rem Train, Evaluate and Inference run ppokit-run; View opens ppokit-viewer on the flight.
+rem The programs come from the PPOStudio release that configuring build/release downloads;
+rem the registry of build/release lets them find the FlightControl3D DLLs by name.
 setlocal
 cd /d "%~dp0"
-set "STUDIO_EXECUTABLE=%~dp0build\release\PPOKitStudio\Release\ppokit-studio.exe"
+set "STUDIO_EXECUTABLE=%~dp0build\release\_deps\ppostudio-src\bin\ppokit-studio.exe"
+set "PPOKIT_PROGRAM_REGISTRY=%~dp0build\release\ppokit_programs_Release.txt"
 set "PC7_PROJECT=%~dp0Examples\FlightControl3D\projects\PC7"
-echo [PC7] Construction incrementale Release du studio, de ppokit-run et des bibliotheques FlightControl3D...
-cmake --build build/release --config Release --target ppokit-studio ppokit-run ppokit-viewer flight_environment ppokit_graph_network flight_visualiser
+echo [PC7] Construction incrementale Release des bibliotheques FlightControl3D...
+cmake --build build/release --config Release --target flight_environment flight_visualiser
 if errorlevel 1 (
     echo [PC7] Echec de la compilation. Configurez build/release puis relancez.
     pause

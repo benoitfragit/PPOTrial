@@ -31,6 +31,11 @@ concurrency:
   group: flight-control-pc7-training-${{ github.head_ref || github.ref }}
   cancel-in-progress: false
 
+# The installed ppokit-run (build/release/_deps/ppostudio-src/bin) finds the DLLs of the
+# examples by name in the registry this build writes.
+env:
+  PPOKIT_PROGRAM_REGISTRY: ${{ github.workspace }}/build/release/ppokit_programs_Release.txt
+
 jobs:
   train:
     if: >-
@@ -90,10 +95,10 @@ jobs:
           -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON
           -DPPO_BUILD_CHECKPOINT_TESTS=OFF -DPPO_BUILD_FLIGHT_CONTROL=ON
 
-      - name: Build ppokit-run, the FlightControl3D libraries and simulator tests
+      - name: Build the FlightControl3D libraries and simulator tests
         run: >-
           cmake --build build/release --config Release
-          --target ppokit-run flight_environment ppokit_graph_network flight_visualiser
+          --target flight_environment flight_visualiser
           FlightControl_simulator_tests --parallel 2
 
       - name: Validate simulator before training
@@ -138,7 +143,7 @@ jobs:
         run: |
           set -o pipefail
           status=0
-          build/release/PPOKit/ppokit-run train --project build/flight-pc7-training/PC7 \
+          build/release/_deps/ppostudio-src/bin/ppokit-run train --project build/flight-pc7-training/PC7 \
             --updates "$MAX_ADDITIONAL_UPDATES" --until-passed validation \
             --evaluate-every "$ADDITIONAL_UPDATES" --max-seconds 16800 \
             | tee build/flight-pc7-training/training.log || status=$?
