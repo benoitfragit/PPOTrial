@@ -9,7 +9,7 @@
 # After this file: the PPOKit::<Name> libraries, the imported programs under their own names
 # (ppokit-run, ppokit_graph_network...), nlohmann_json::nlohmann_json and RLtools::Core, and
 # the CMake helpers of PPOKitTask.cmake (ppokit_bind_task_contract, ppokit_register_program...).
-set(PPOSTUDIO_VERSION 0.1.0)
+set(PPOSTUDIO_VERSION 0.2.0)
 set(PPOSTUDIO_SHA256_linux-x64 0a51676a102d20801bd5f734b5f4ef901683b52a30a06d1612ccaca8753499ea)
 set(PPOSTUDIO_SHA256_windows-x64 4932044faeae9b86201e5f1a077e02c1eeb5034e54f2cad9689570395813d172)
 
@@ -47,30 +47,31 @@ message(STATUS "PPOStudio ${PPOStudio_VERSION}: ${_ppostudio_root}")
 # The installed programs, for the launchers, the workflows and the tests that run them.
 set(PPOSTUDIO_BIN_DIR "${_ppostudio_root}/bin")
 
-# The registry of this build (ppokit_write_program_registry) also lists the PPOStudio programs
-# the projects name, as the PPOKit build did: ppokit-run, ppokit_graph_network, ppokit-viewer.
-ppokit_register_program(ppokit_graph_network)
-ppokit_register_program(ppokit-run)
-if (TARGET ppokit-viewer)
-    ppokit_register_program(ppokit-viewer)
-endif()
 
-# ppo_write_program_registry()
-#     Called once at the end of the configuration: writes this build's registry
-#     (<build>/ppokit_programs_<config>.txt), and CTest runs every test with the environment
-#     variable PPOKIT_PROGRAM_REGISTRY naming it, so that the installed ppokit-run,
-#     ppokit_graph_network and ppokit-artifact find the DLLs of the examples by name. The
-#     launchers (.bat) and the workflows set it the same way.
-function(ppo_write_program_registry)
-    ppokit_write_program_registry()
-    # Read by CTest before the tests of every directory; the configuration is ctest -C, or
-    # the build type of a single-configuration generator.
-    set(prelude "${CMAKE_BINARY_DIR}/ppokit_programs_ctest.cmake")
-    file(WRITE "${prelude}"
-        "if (CTEST_CONFIGURATION_TYPE)\n"
-        "    set(ENV{PPOKIT_PROGRAM_REGISTRY} \"${CMAKE_BINARY_DIR}/ppokit_programs_\${CTEST_CONFIGURATION_TYPE}.txt\")\n"
-        "else()\n"
-        "    set(ENV{PPOKIT_PROGRAM_REGISTRY} \"${CMAKE_BINARY_DIR}/ppokit_programs_${CMAKE_BUILD_TYPE}.txt\")\n"
-        "endif()\n")
-    set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY TEST_INCLUDE_FILES "${prelude}")
+# ppo_install_beside_project(PROJECT <project folder> TARGETS <environment and component DLLs>...)
+#     The project is the entry point: project.json names its environment and network libraries
+#     and network.json its components, and ppokit-run looks for them in the project folder.
+#     cmake --install <build> --component projects copies the project's DLLs there, with the
+#     ppokit_graph_network of PPOStudio (git ignores them). OPTIONAL: a build that compiled only
+#     some of the DLLs (e.g. --target blue_environment blue_visualiser) installs those.
+function(ppo_install_beside_project)
+    cmake_parse_arguments(PARSE_ARGV 0 ARG "" "PROJECT" "TARGETS")
+    get_filename_component(folder "${ARG_PROJECT}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+    install(TARGETS ${ARG_TARGETS} COMPONENT projects OPTIONAL
+        RUNTIME DESTINATION "${folder}" LIBRARY DESTINATION "${folder}")
+    install(FILES "$<TARGET_FILE:ppokit_graph_network>" DESTINATION "${folder}" COMPONENT projects)
+endfunction()
+
+# ppo_requires_installed_projects(<test>...)
+#     Tests that open the repository's projects (ppokit-run, the network and environment ABIs)
+#     run after the test PPOTrial_install_projects, which installs their DLLs beside them.
+function(ppo_requires_installed_projects)
+    set_tests_properties(${ARGN} PROPERTIES FIXTURES_REQUIRED ppo_projects_installed)
+endfunction()
+
+# ppo_add_install_test(): the test PPOTrial_install_projects, once, in the root folder.
+function(ppo_add_install_test)
+    add_test(NAME PPOTrial_install_projects
+        COMMAND "${CMAKE_COMMAND}" --install "${CMAKE_BINARY_DIR}" --config $<CONFIG> --component projects)
+    set_tests_properties(PPOTrial_install_projects PROPERTIES FIXTURES_SETUP ppo_projects_installed)
 endfunction()

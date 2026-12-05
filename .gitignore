@@ -377,3 +377,7 @@ Examples/*/projects/*/checkpoints/metrics.jsonl
 Examples/*/projects/*/checkpoints/archive/
 Examples/*/projects/*/checkpoints/evaluation_*.json
 Examples/*/projects/*/checkpoints/.evaluation/
+
+# DLLs installed beside each project (cmake --install <build> --component projects).
+Examples/*/projects/*/*.dll
+Examples/*/projects/*/*.so

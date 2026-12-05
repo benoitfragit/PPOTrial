@@ -80,7 +80,10 @@ if (NOT PPO_BUILD_DESKTOP)
         # The world's examples already define the shared regressions; this adds the others.
         add_subdirectory(Examples/BlueDefense/tests BlueDefenseCoreTests)
     endif()
-    ppo_write_program_registry()
+    if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
+        ppo_add_install_test()
+    endif()
+    ppokit_write_program_registry()
     return()
 endif()
 
@@ -104,5 +107,7 @@ if (PPO_BUILD_CHECKPOINT_TESTS)
     enable_testing()
 endif()
 
-# Where ppokit-studio finds the programs of the projects it opens.
-ppo_write_program_registry()
+if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
+    ppo_add_install_test()
+endif()
+ppokit_write_program_registry()
