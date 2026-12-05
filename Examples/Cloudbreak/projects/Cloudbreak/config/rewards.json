@@ -10,5 +10,6 @@
   },
   "patrol_tolerance_m": 1500,
   "formation_scale_m": 150,
+  "pursuit_scale_m": 1500,
   "separation": { "horizon_s": 5, "minimum_m": 150 }
 }

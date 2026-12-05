@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace ppo::examples::cloudbreak {
 namespace {
@@ -74,6 +75,18 @@ bool PatrolChannelsActive(GameState const& state, Patrol const& patrol) noexcept
     return state.mission != Mission::Fly && patrol.mode == PatrolMode::Patrol;
 }
 
+/**
+ * @brief Whether the racetrack pays the leader (PatrolTracking, LapCompleted): only while
+ *        no enemy is alive, before the step and after it. Once an enemy can be fought the
+ *        racetrack is no longer the objective, and the step that sees an enemy appear or
+ *        fall earns nothing from it.
+ */
+bool RacetrackRewarded(RewardContext const& context) noexcept
+{
+    Side const enemy = shared::world3d::Opponent(context.side);
+    return LivingCount(context.before.TeamOf(enemy)) == 0 && LivingCount(context.after.TeamOf(enemy)) == 0;
+}
+
 /** @brief tolerance / (tolerance + distance to the racetrack), for a leader in patrol mode. */
 double PatrolPotential(GameState const& state, Team const& team, std::size_t slot,
     RewardSettings const& rewards) noexcept
@@ -133,6 +146,53 @@ double EngagementPotential(GameState const& state, Side side, Unit const& unit, 
         best = std::max(best, shared::math3d::Dot(nose, line));
     }
     return best;
+}
+
+/**
+ * @brief Progress of the team towards the living enemies, paid at every step as BlueDefense
+ *        pays it: for each enemy alive before and after the step, the metres its nearest
+ *        opponent gained on it, in three dimensions; the mean over those enemies, over the
+ *        pursuit scale.
+ * @details The enemy is held where it was before the step, so that only the team's own flight
+ * pays. No target is assigned: the aircraft of the team compete to be the nearest, and the
+ * same value goes to each of them. Positive closing in, negative opening out, 0 without a
+ * living enemy.
+ */
+double PursuitProgress(RewardContext const& context) noexcept
+{
+    Team const& before = context.before.TeamOf(context.side);
+    Team const& after = context.after.TeamOf(context.side);
+    Side const enemySide = shared::world3d::Opponent(context.side);
+    Team const& enemiesBefore = context.before.TeamOf(enemySide);
+    Team const& enemiesAfter = context.after.TeamOf(enemySide);
+    double gained = 0.0;
+    std::size_t pursued = 0;
+    for (std::size_t enemy = 0; enemy < enemiesBefore.count; ++enemy)
+    {
+        if (!enemiesBefore.units[enemy].alive || !enemiesAfter.units[enemy].alive)
+        {
+            continue;
+        }
+        Vec3 const place = enemiesBefore.units[enemy].flight.position;
+        double nearestBefore = std::numeric_limits<double>::infinity();
+        double nearestAfter = std::numeric_limits<double>::infinity();
+        for (std::size_t slot = 0; slot < before.count; ++slot)
+        {
+            // An aircraft counts when it flew the whole step.
+            if (!before.units[slot].alive || !after.units[slot].alive)
+            {
+                continue;
+            }
+            nearestBefore = std::min(nearestBefore, shared::math3d::Distance(before.units[slot].flight.position, place));
+            nearestAfter = std::min(nearestAfter, shared::math3d::Distance(after.units[slot].flight.position, place));
+        }
+        if (std::isfinite(nearestBefore))
+        {
+            gained += nearestBefore - nearestAfter;
+            ++pursued;
+        }
+    }
+    return pursued == 0 ? 0.0 : gained / (static_cast<double>(pursued) * context.rewards.pursuitScale);
 }
 
 /** @brief gamma Phi(after) - Phi(before) of a potential channel for the context's unit. */
@@ -210,9 +270,16 @@ double FriendlyFire(RewardContext const& context) noexcept
     return -static_cast<double>(UnitOf(context.after, context.side, context.slot).events.friendlyHits);
 }
 
-/** @brief -1 when a round really left the unit's gun at this step. */
+/**
+ * @brief -1 when a round really left the unit's gun at this step, in an episode that has
+ *        enemies: with no one to shoot at, a shot teaches nothing about shooting.
+ */
 double ShotCost(RewardContext const& context) noexcept
 {
+    if (context.after.TeamOf(shared::world3d::Opponent(context.side)).count == 0)
+    {
+        return 0.0;
+    }
     return UnitOf(context.after, context.side, context.slot).events.fired ? -1.0 : 0.0;
 }
 
@@ -392,6 +459,7 @@ RewardSettings LoadRewardSettings(std::filesystem::path const& project)
     band.Finish();
     settings.patrolTolerance = root.Number("patrol_tolerance_m", 10.0, 100000.0);
     settings.formationScale = root.Number("formation_scale_m", 1.0, 10000.0);
+    settings.pursuitScale = root.Number("pursuit_scale_m", 1.0, 100000.0);
     ConfigNode separation = root.Object("separation");
     settings.separationHorizon = separation.Number("horizon_s", 0.1, 120.0);
     settings.separationMinimum = separation.Number("minimum_m", 1.0, 10000.0);
@@ -429,12 +497,13 @@ double ChannelValue(Channel channel, RewardContext const& context) noexcept
     case Channel::OwnLoss: return OwnLoss(context);
     case Channel::OutOfArena: return OutOfArena(context);
     case Channel::FlightEnvelope: return FlightEnvelope(context);
+    case Channel::PatrolTracking: return RacetrackRewarded(context) ? Shaping(channel, context) : 0.0;
     case Channel::SpeedAltitudeBand:
-    case Channel::PatrolTracking:
-    case Channel::FormationKeeping:
-    case Channel::Engagement: return Shaping(channel, context);
+    case Channel::FormationKeeping: return Shaping(channel, context);
+    // The approach, from anywhere in the arena, then the firing position once within reach.
+    case Channel::Engagement: return PursuitProgress(context) + Shaping(channel, context);
     case Channel::ControlEffort: return ControlEffort(context);
-    case Channel::LapCompleted: return LapCompleted(context);
+    case Channel::LapCompleted: return RacetrackRewarded(context) ? LapCompleted(context) : 0.0;
     case Channel::Separation: return Separation(context);
     case Channel::MissionOutcome: return MissionOutcome(context);
     case Channel::Timeout: return Timeout(context);

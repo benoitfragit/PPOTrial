@@ -159,6 +159,24 @@ void PatrolTrackingAndLap()
     Check(Near(Value(Channel::LapCompleted, onTrack, gate, Side::Blue, 0), gateShare),
         "a gate crossed in order is its share of the lap's +1 for the leader");
     Check(Near(Value(Channel::LapCompleted, onTrack, gate, Side::Blue, 1), 0.0), "and nothing for its wingmen");
+    // The racetrack pays only while no enemy is alive: once one can be fought, it is not the objective.
+    GameState const contested = CombatState(*Settings, 3, 1);
+    GameState contestedAway = contested;
+    contestedAway.TeamOf(Side::Blue).units[0].flight.position.x += 1500.0;
+    GameState contestedGate = contested;
+    contestedGate.TeamOf(Side::Blue).units[0].events.gatesValidated = 1;
+    Check(Near(Value(Channel::PatrolTracking, contestedAway, contested, Side::Blue, 0), 0.0)
+            && Near(Value(Channel::LapCompleted, contested, contestedGate, Side::Blue, 0), 0.0),
+        "with a living enemy the racetrack pays its leader nothing");
+    GameState cleared = contested;
+    LoseUnit(cleared.TeamOf(Side::Red), 0, LossCause::Shot);
+    GameState clearedGate = cleared;
+    clearedGate.TeamOf(Side::Blue).units[0].events.gatesValidated = 1;
+    Check(Near(Value(Channel::LapCompleted, contested, clearedGate, Side::Blue, 0), 0.0)
+            && Near(Value(Channel::PatrolTracking, contested, cleared, Side::Blue, 0), 0.0),
+        "the step that sees the last enemy fall earns nothing from the racetrack");
+    Check(Near(Value(Channel::LapCompleted, cleared, clearedGate, Side::Blue, 0), gateShare),
+        "with every enemy lost the racetrack pays again");
 }
 
 void FormationKeeping()
@@ -446,6 +464,18 @@ void CombatEvents()
     Check(Near(Value(Channel::HitTaken, before, after, Side::Blue, 0), 0.0), "the shooter did not receive the hit");
     Check(Near(Value(Channel::ShotCost, before, after, Side::Blue, 0), -1.0), "-1 per round that left the gun");
     Check(Near(Value(Channel::ShotCost, before, after, Side::Blue, 1), 0.0), "no shot, no cost");
+    // An episode without enemies: a shot has no one to miss, it costs nothing.
+    GameState const alone = StateWithTeam(*Settings, Side::Blue, 2);
+    GameState firing = alone;
+    firing.TeamOf(Side::Blue).units[0].events.fired = true;
+    Check(Near(Value(Channel::ShotCost, alone, firing, Side::Blue, 0), 0.0), "a shot in an episode without enemies costs nothing");
+    // Enemies that all fell are still the episode's enemies: the cost stays.
+    GameState cleared = before;
+    LoseUnit(cleared.TeamOf(Side::Red), 0, LossCause::Shot);
+    LoseUnit(cleared.TeamOf(Side::Red), 1, LossCause::Shot);
+    GameState late = cleared;
+    late.TeamOf(Side::Blue).units[0].events.fired = true;
+    Check(Near(Value(Channel::ShotCost, cleared, late, Side::Blue, 0), -1.0), "a shot after the last enemy fell still costs");
     Check(Near(Value(Channel::RedNeutralization, before, after, Side::Blue, 0), 0.0), "no Red lost, nothing");
 
     GameState down = before;
@@ -470,6 +500,61 @@ void CombatEvents()
     Check(Near(Value(Channel::Timeout, before, draw, Side::Blue, 0), -1.0)
             && Near(Value(Channel::MissionOutcome, before, draw, Side::Blue, 0), 0.0),
         "a draw at the time limit: the timeout penalty, no outcome");
+}
+
+/**
+ * @brief Pursuit, the other part of Engagement: the metres the team gains on the living enemies,
+ *        in three dimensions, the enemies held where they were; no target is assigned.
+ */
+void PursuitProgress()
+{
+    double const scale = Rewards.pursuitScale;
+    // One Blue and one Red, 6 km ahead and 500 m higher: far beyond any firing position.
+    GameState far = CombatState(*Settings, 1, 1);
+    Unit& hunter = far.TeamOf(Side::Blue).units[0];
+    hunter.flight.position = {0.0, 0.0, 1500.0};
+    hunter.flight.attitude = {0.0, 0.0, 0.0};
+    far.TeamOf(Side::Red).units[0].flight.position = {6000.0, 0.0, 2000.0};
+    double const distance = std::hypot(6000.0, 500.0);
+    GameState closer = far;
+    closer.TeamOf(Side::Blue).units[0].flight.position = {12.0, 0.0, 1500.0};
+    double const gained = distance - std::hypot(5988.0, 500.0);
+    Check(Near(Value(Channel::Engagement, far, closer, Side::Blue, 0), gained / scale, 1e-9),
+        "closing on a distant enemy pays the metres gained over the pursuit scale");
+    Check(Near(Value(Channel::Engagement, closer, far, Side::Blue, 0), -gained / scale, 1e-9),
+        "opening out costs what closing in pays");
+    GameState higher = far;
+    higher.TeamOf(Side::Blue).units[0].flight.position = {0.0, 0.0, 1512.0};
+    Check(Value(Channel::Engagement, far, higher, Side::Blue, 0) > 0.0, "climbing towards a higher enemy is progress: the distance is in three dimensions");
+    GameState approached = far;
+    approached.TeamOf(Side::Red).units[0].flight.position = {5900.0, 0.0, 2000.0};
+    Check(Near(Value(Channel::Engagement, far, approached, Side::Blue, 0), 0.0, 1e-12), "an enemy that comes closer by its own flight pays nothing");
+    GameState fallen = closer;
+    LoseUnit(fallen.TeamOf(Side::Red), 0, LossCause::Shot);
+    Check(Near(Value(Channel::Engagement, far, fallen, Side::Blue, 0), 0.0, 1e-12), "an enemy lost during the step is not pursued");
+    Check(Near(Value(Channel::Engagement, fallen, fallen, Side::Blue, 0), 0.0, 1e-12), "without a living enemy there is no pursuit");
+
+    // Two Blues and two Reds: each enemy counts the Blue nearest to it, the value is the mean, shared by the team.
+    GameState team = CombatState(*Settings, 2, 2);
+    team.TeamOf(Side::Blue).units[0].flight.position = {0.0, 0.0, 1500.0};
+    team.TeamOf(Side::Blue).units[1].flight.position = {0.0, 4000.0, 1500.0};
+    team.TeamOf(Side::Red).units[0].flight.position = {6000.0, 0.0, 1500.0};
+    team.TeamOf(Side::Red).units[1].flight.position = {6000.0, 4000.0, 1500.0};
+    GameState oneCloses = team;
+    oneCloses.TeamOf(Side::Blue).units[0].flight.position = {10.0, 0.0, 1500.0};
+    double const first = Value(Channel::Engagement, team, oneCloses, Side::Blue, 0);
+    Check(Near(first, 0.5 * 10.0 / scale, 1e-9), "one enemy gained on out of two: half the progress");
+    Check(Near(Value(Channel::Engagement, team, oneCloses, Side::Blue, 1), first, 1e-12), "the progress of the team goes to each of its aircraft");
+    GameState bothClose = oneCloses;
+    bothClose.TeamOf(Side::Blue).units[1].flight.position = {10.0, 4000.0, 1500.0};
+    Check(Near(Value(Channel::Engagement, team, bothClose, Side::Blue, 0), 10.0 / scale, 1e-9), "both enemies gained on: the whole progress");
+    // No target is assigned: an enemy is pursued by whichever Blue is the nearest to it.
+    GameState swapped = team;
+    swapped.TeamOf(Side::Blue).units[0].flight.position = {0.0, 4000.0, 1500.0};
+    swapped.TeamOf(Side::Blue).units[1].flight.position = {0.0, 0.0, 1500.0};
+    GameState swappedCloses = swapped;
+    swappedCloses.TeamOf(Side::Blue).units[1].flight.position = {10.0, 0.0, 1500.0};
+    Check(Near(Value(Channel::Engagement, swapped, swappedCloses, Side::Blue, 0), first, 1e-9), "whichever Blue is the nearest to an enemy pursues it");
 }
 
 /** @brief Engagement: how well the nose points at the best enemy within the gun's reach; no target is assigned. */
@@ -679,6 +764,7 @@ int main()
         ExpectedBehaviourPaysMore();
         BothCampsAreValuedAlike();
         CombatEvents();
+        PursuitProgress();
         EngagementShaping();
         CombatCoherence();
         CombatSeenByBothCamps();
