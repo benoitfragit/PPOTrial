@@ -55,6 +55,8 @@ struct RewardSettings final
     double patrolTolerance{};
     /** @brief Distance to the wedge place at which the formation potential is one half, in metres. */
     double formationScale{};
+    /** @brief Metres gained on the enemies that count for 1 of pursuit progress. */
+    double pursuitScale{};
     /** @brief Look-ahead of the separation risk, in seconds, and distance kept, in metres. */
     double separationHorizon{};
     double separationMinimum{};
