@@ -254,6 +254,28 @@ checkpoint du projet. `--fresh` archive le run précédent. En inférence, le
 profil choisit les seeds, la taille de la campagne et les départs sur toute la
 difficulté. L'évaluation joue jusqu'au niveau du stage en cours.
 
+#### Replays d'évaluation
+
+`ppokit-run eval --replay` enregistre les épisodes de la campagne : après chaque pas, les
+groupes `world` de `task.json`, un port par groupe sous le nom du groupe. Le fichier est
+écrit à côté du rapport (`checkpoints/evaluation_<suite>.ppkr`). Sans l'option, rien ne
+change. Une tâche sans section `world` n'a rien à enregistrer : l'option est refusée.
+
+```
+ppokit-run eval --project <projet> --replay
+ppokit-viewer --view <visualiseur> --replay <projet>/checkpoints/evaluation_validation.ppkr
+```
+
+`ppokit-viewer --replay FICHIER` rejoue le fichier dans la vue du Visualiseur, sans
+écouter de port : Espace met en pause et reprend, Droite et Gauche avancent et reculent
+d'une image, Haut et Bas doublent et divisent la vitesse, Début recommence.
+`--replay-rate N` donne le nombre de pas montrés par seconde à vitesse 1 (10 par défaut).
+Une vue rejoue ce qu'elle montre en direct quand ses ports `world` portent les noms des
+groupes de `task.json` ; un port qu'elle attend et que le replay n'a pas (rewards, actions)
+est simplement absent. Le format du fichier est décrit dans
+`include/ppokit/view/replay.hpp` : les suites de zéros des trames y sont comptées plutôt
+qu'écrites, parce que les lignes `world` sont surtout des emplacements vides.
+
 L'extension optionnelle est décrite dans
 `include/ppokit/environment/run_profile.h`. Un projet qui la déclare exige
 les deux symboles versionnés de sa DLL. Les projets sans profil conservent
@@ -738,6 +760,16 @@ Le curriculum d'un projet est un seul fichier, `curriculum.json`, déclaré par
 La progression (stage, fenêtre, dernière décision) est publiée avec chaque checkpoint
 et reprise avec lui ; un plan modifié en cours de run est refusé à la reprise.
 `"curriculumEnabled": false` coupe le curriculum sans perdre sa progression.
+
+`play` et `eval` jouent le stage où en est l'entraînement (l'état sauvegardé avec la
+politique). `--curriculum-stage NOM` leur fait jouer un autre stage du curriculum du
+projet : son `payload` est appliqué à l'environnement par-dessus cet état, sans rien
+changer à la progression de l'entraînement.
+
+```
+ppokit-run play --project Examples/lander --curriculum-stage far
+ppokit-run eval --project Examples/lander --curriculum-stage far
+```
 
 ## Organisation
 

@@ -1,0 +1,250 @@
+/**
+ * @file Examples/Cloudbreak/tests/settings_tests.cpp
+ * @brief The project's configuration loads, and a faulty file is refused with an error that
+ *        names the file and the field: missing, unknown, mistyped, out of range, inconsistent.
+ *        The trim recorded in each aircraft file really holds level flight in JSBSim.
+ */
+#include "settings.hpp"
+
+#include "check.hpp"
+#include "test_project.hpp"
+
+#include <cmath>
+
+namespace {
+
+using namespace ppo::examples::cloudbreak;
+using ppo::examples::cloudbreak::tests::RepositoryProject;
+using ppo::examples::cloudbreak::tests::TemporaryProject;
+using ppo::shared::testing::Check;
+using ppo::shared::testing::Near;
+using ppo::shared::testing::RejectsNaming;
+using Json = nlohmann::json;
+
+/** @brief The repository's files load into SI settings. */
+void RepositoryConfigurationLoads()
+{
+    ArenaSettings const arena = LoadArenaSettings(RepositoryProject());
+    Check(Near(arena.timing.physicsStep, 1.0 / 120.0, 1e-15) && arena.timing.substeps == 12,
+        "JSBSim runs at 120 Hz, decisions at 10 Hz");
+    Check(Near(arena.timing.DecisionStep(), 0.1, 1e-12), "a decision lasts 0.1 s");
+    Check(Near(arena.floor, 300.0) && Near(arena.ceiling, 4000.0), "floor 300 m, ceiling 4000 m");
+    Check(Near(arena.start.headingSpread, 30.0 * ppo::shared::math3d::DegreesToRadians, 1e-12),
+        "angles are converted to radians");
+    ppo::shared::world3d::Arena const box = MakeArena(arena, 15000.0);
+    Check(Near(box.halfNorth, 7500.0) && Near(box.halfEast, 7500.0) && Near(box.floor, 300.0),
+        "a 15 km arena has 7.5 km half extents");
+    Check(arena.blueAircraft == "t6", "the learned team flies the T-6");
+    Check(arena.patrol.lap.gates == 26 && Near(arena.patrol.straight, 3000.0) && Near(arena.patrol.turnRadius, 1000.0),
+        "racetracks have 3 km legs, 1 km turns and 26 gates");
+    Check(arena.lidar.lidar.azimuthRays == 16 && arena.lidar.lidar.elevationRays == 8,
+        "the lidar has 16 by 8 rays");
+    // The red camp's racetrack is the half turn of the blue one.
+    Racetrack const blueTrack = MakeRacetrack(arena.patrol, box, ppo::shared::world3d::Side::Blue, 0);
+    Racetrack const redTrack = MakeRacetrack(arena.patrol, box, ppo::shared::world3d::Side::Red, 0);
+    Check(Near(redTrack.center.x, -blueTrack.center.x) && Near(redTrack.center.y, -blueTrack.center.y)
+            && Near(redTrack.center.z, blueTrack.center.z),
+        "a red racetrack is the half turn of the blue one, at the same height");
+    Check(Near(std::abs(ppo::shared::math3d::WrapAngle(redTrack.heading - blueTrack.heading)), ppo::shared::math3d::Pi,
+            1e-12),
+        "a red racetrack is flown the other way");
+    RequireLayoutFits(arena, box, 0, "test");
+    RejectsNaming([&] { RequireLayoutFits(arena, MakeArena(arena, 6000.0), 0, "stage 'tiny'"); },
+        "stage 'tiny': the racetrack of patrol", "racetracks that do not fit in a small arena are refused by stage");
+    AircraftType const t6 = LoadAircraftType(RepositoryProject(), "t6");
+    Check(t6.name == "t6" && t6.model.jsbsimModel == "t6texan2", "the T-6 names its JSBSim model");
+    Check(t6.hitPoints == 3 && Near(t6.hitRadius, 15.0), "a T-6 has 3 hit points and a 15 m hit sphere");
+    Check(Near(t6.domains.airspeed.minimum, 40.0) && Near(t6.domains.airspeed.maximum, 160.0),
+        "the airspeed domain is read");
+}
+
+/** @brief Loads the arena of a temporary project after an edit and expects an error naming `fragment`. */
+void ArenaRejected(std::function<void(Json&)> const& edit, std::string const& fragment, std::string const& message)
+{
+    TemporaryProject const project;
+    project.Edit("config/arena.json", edit);
+    RejectsNaming([&] { LoadArenaSettings(project.Path()); }, fragment, message);
+}
+
+void AircraftRejected(std::function<void(Json&)> const& edit, std::string const& fragment,
+    std::string const& message)
+{
+    TemporaryProject const project;
+    project.Edit("aircraft/t6.json", edit);
+    RejectsNaming([&] { LoadAircraftType(project.Path(), "t6"); }, fragment, message);
+}
+
+/** @brief Loads the whole project after an edit of one of its files and expects an error naming `fragment`. */
+void ProjectRejected(char const* file, std::function<void(Json&)> const& edit, std::string const& fragment,
+    std::string const& message)
+{
+    TemporaryProject const project;
+    project.Edit(file, edit);
+    RejectsNaming([&] { LoadGameSettings(project.Path()); }, fragment, message);
+}
+
+/** @brief Weapons and red types are validated like the rest: the file and the field are named. */
+void FaultyWeaponsAndRedTypesAreRefused()
+{
+    GameSettings const settings = LoadGameSettings(RepositoryProject());
+    Check(settings.blue.weapon.name == "m3" && settings.blue.weapon.range
+            && settings.blue.weapon.range->LongestRange() > 500.0,
+        "the learned team's weapon is loaded with its range table");
+    Check(settings.redTypes.size() >= 3 && RedTypeIndex(settings, "drone") == 0 && RedTypeIndex(settings, "ghost") == -1,
+        "the red types are loaded in name order");
+    Check(settings.redTypes[static_cast<std::size_t>(RedTypeIndex(settings, "fighter"))].behaviour.tactic == Tactic::Fighter
+            && settings.redTypes[static_cast<std::size_t>(RedTypeIndex(settings, "drone"))].behaviour.tactic == Tactic::Passive,
+        "each red type has its tactic");
+    ProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["lethal_speed_mps"] = 400; },
+        "m3.json: lethal_speed_mps: the lethal speed must be under the muzzle speed", "a bullet that is never lethal");
+    ProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["lifetime_s"] = 6; }, "m3.json: lifetime_s: more than",
+        "more bullets in flight than the game keeps");
+    ProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["range_table"]["speed_samples"] = 1; },
+        "m3.json: range_table.speed_samples", "a range table with a single sample");
+    ProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["range_table"]["elevation_rad"] = {1.0, -1.0}; },
+        "m3.json: range_table.elevation_rad", "a range table whose bounds are reversed");
+    ProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["calibre"] = 12.7; }, "m3.json: calibre: unknown field",
+        "an unknown field of a weapon");
+    ProjectRejected("red_types/fighter.json", [](Json& type) { type["behaviour"]["tactic"] = "kamikaze"; },
+        "fighter.json: behaviour.tactic: 'kamikaze' is not one of passive, patrol, fighter, striker", "an unknown tactic");
+    ProjectRejected("red_types/fighter.json", [](Json& type) { type["behaviour"]["cruise_speed_mps"] = 400; },
+        "fighter.json: behaviour.cruise_speed_mps", "a cruise speed outside the aircraft's domain");
+    ProjectRejected("red_types/fighter.json", [](Json& type) { type["weapon"] = "laser"; }, "laser.json",
+        "a red type that names a weapon the project does not have");
+    ProjectRejected("aircraft/t6.json", [](Json& aircraft) { aircraft.erase("flight_laws"); },
+        "t6.json: flight_laws: missing field", "an aircraft without flight laws");
+    ProjectRejected("config/arena.json", [](Json& arena) { arena.erase("blue_weapon"); },
+        "arena.json: blue_weapon: missing field", "an arena without the learned team's weapon");
+    // A hostile zone must leave every camp what it needs: the stage that switches it on is refused otherwise.
+    auto const zoneRejected = [](double north, double east, std::string const& fragment, std::string const& message) {
+        TemporaryProject const project;
+        project.Edit("config/arena.json", [&](Json& arena) {
+            arena["hostile_zones"]["places"][0] = {{"north_fraction", north}, {"east_fraction", east}};
+        });
+        ArenaSettings const arena = LoadArenaSettings(project.Path());
+        RejectsNaming([&] { RequireLayoutFits(arena, MakeArena(arena, 15000.0), 1, "stage 'zones'"); }, fragment, message);
+    };
+    zoneRejected(0.95, 0.0, "stage 'zones': hostile zone 1 (arena.json: hostile_zones.places) crosses a limit",
+        "a zone that leaves the arena is refused");
+    zoneRejected(-0.7, 0.05, "covers an objective", "a zone on the blue objective is refused");
+    zoneRejected(0.7, 0.0, "covers an objective", "a zone on the red objective's place is refused");
+    zoneRejected(-0.38, -0.42, "covers", "a zone on a racetrack or a start box is refused");
+    zoneRejected(0.45, 0.6, "covers", "a zone on the Reds' racetrack or start box is refused");
+    ProjectRejected("config/arena.json", [](Json& arena) { arena["objective"]["north_fraction"] = 0.5; },
+        "arena.json: objective.north_fraction", "a blue objective outside the Blues' half is refused");
+    ProjectRejected("config/arena.json", [](Json& arena) { arena["scripted_pilot"]["strike_break_m"] = 5000; },
+        "arena.json: scripted_pilot.strike_distance_m", "a strike that breaks away before it dives is refused");
+    ProjectRejected("red_types/wolf.json", [](Json& type) { type["behaviour"]["coordination"] = "swarm"; },
+        "wolf.json: behaviour.coordination: 'swarm' is not one of none, pincer, cover", "an unknown coordination");
+    ProjectRejected("config/arena.json", [](Json& arena) { arena["scripted_pilot"]["lookahead_s"] = 0; },
+        "arena.json: scripted_pilot.lookahead_s", "a scripted pilot that does not look ahead");
+}
+
+/** @brief Every kind of fault names its file and its field. */
+void FaultyFilesAreRefused()
+{
+    ArenaRejected([](Json& arena) { arena.erase("floor_m"); }, "arena.json: floor_m: missing field",
+        "a missing field is named");
+    ArenaRejected([](Json& arena) { arena["flor_m"] = 300; }, "arena.json: flor_m: unknown field",
+        "a misspelt field is named");
+    ArenaRejected([](Json& arena) { arena["start"]["minimum_separation_m"] = 1; },
+        "arena.json: start.minimum_separation_m: 1 is outside [50, 5000]", "an out-of-range value is named with its range");
+    ArenaRejected([](Json& arena) { arena["timing"]["physics_hz"] = "fast"; },
+        "arena.json: timing.physics_hz: expected an integer", "a mistyped value is named");
+    ArenaRejected([](Json& arena) { arena["timing"]["decision_hz"] = 7; },
+        "arena.json: timing.decision_hz: physics_hz must be a multiple", "inconsistent rates are refused");
+    ArenaRejected([](Json& arena) { arena["ceiling_m"] = 200; }, "arena.json: ceiling_m: the ceiling must be above",
+        "a ceiling under the floor is refused");
+    ArenaRejected([](Json& arena) { arena["start"]["altitude_m"] = Json::array({100, 1900}); },
+        "arena.json: start.altitude_m", "a start under the floor is refused");
+    ArenaRejected([](Json& arena) { arena["start"]["east_fraction"] = Json::array({0.5, -0.5}); },
+        "arena.json: start.east_fraction: the low bound", "a reversed range is refused");
+    ArenaRejected([](Json& arena) { arena["schema"] = "cloudbreak.arena/9"; }, "arena.json: schema",
+        "another schema version is refused");
+    ArenaRejected([](Json& arena) { arena["patrol"]["tracks"].erase(3); }, "arena.json: patrol.tracks: 3 elements",
+        "a missing racetrack is refused");
+    ArenaRejected([](Json& arena) { arena["patrol"]["tracks"][1]["altitude_m"] = 5000; },
+        "arena.json: patrol.tracks[1].altitude_m", "a racetrack above the ceiling is refused, naming its index");
+    ArenaRejected([](Json& arena) { arena["lidar"]["elevation_span_deg"] = 90; },
+        "arena.json: lidar.elevation_span_deg", "a vertical lidar row is refused");
+    AircraftRejected([](Json& aircraft) { aircraft["domains"]["airspeed_mps"] = Json::array({160, 160}); },
+        "t6.json: domains.airspeed_mps: a normalization domain", "an empty normalization domain is refused");
+    AircraftRejected([](Json& aircraft) { aircraft["trim"]["airspeed_mps"] = 300; },
+        "t6.json: trim.airspeed_mps: the trim speed is outside", "a trim outside the airspeed domain is refused");
+    AircraftRejected([](Json& aircraft) { aircraft["throttle_limit"] = 0.4; }, "t6.json: trim.points[0].throttle",
+        "a trim throttle above the throttle limit is refused");
+    AircraftRejected([](Json& aircraft) { aircraft["trim"]["points"][1]["altitude_m"] = 100; },
+        "t6.json: trim.points[1].altitude_m: the points of a trim table go by increasing altitude",
+        "a trim table out of order is refused");
+    AircraftRejected([](Json& aircraft) { aircraft["trim"]["points"] = Json::array(); }, "t6.json: trim.points",
+        "an aircraft without a trim is refused");
+    AircraftRejected([](Json& aircraft) { aircraft["hit_points"] = 0; }, "t6.json: hit_points: 0 is outside [1, 100]",
+        "an aircraft without hit points is refused");
+    AircraftRejected([](Json& aircraft) { aircraft["domains"].erase("sideslip_rad"); },
+        "t6.json: domains.sideslip_rad: missing field", "a missing domain is named");
+    TemporaryProject const project;
+    RejectsNaming([&] { LoadAircraftType(project.Path(), "spitfire"); }, "spitfire.json: cannot open",
+        "an aircraft without a file is refused by name");
+    project.Write("config/arena.json", "{ not json");
+    RejectsNaming([&] { LoadArenaSettings(project.Path()); }, "arena.json: not valid JSON",
+        "a file that is not JSON is refused by name");
+}
+
+/** @brief An aircraft file's trim table holds level flight, open loop, from the first instant, at any altitude of the arena. */
+void RecordedTrimHoldsLevelFlight(std::string const& name)
+{
+    AircraftType const type = LoadAircraftType(RepositoryProject(), name);
+    ArenaSettings const arena = LoadArenaSettings(RepositoryProject());
+    ppo::shared::aircraft3d::Aircraft aircraft(type.model, CLOUDBREAK_JSBSIM_DATA_ROOT, arena.timing.physicsStep);
+    int const stepsPerSecond = static_cast<int>(std::lround(1.0 / arena.timing.physicsStep));
+    Check(type.trim.points.size() >= 2 && type.trim.points.front().altitude <= arena.floor
+            && type.trim.points.back().altitude >= arena.ceiling,
+        name + ": the trim table spans the arena from its floor to its ceiling");
+    // At the points of the table and between them: a start with the trim of its own altitude
+    // and the controls of that trim stays where it is.
+    for (double const altitude : {450.0, 1040.0, 1410.0, 1780.0, 2900.0, 3800.0})
+    {
+        std::string const where = name + " at " + std::to_string(static_cast<int>(altitude)) + " m: ";
+        ppo::shared::aircraft3d::LevelFlightTrim const trim = type.trim.At(altitude);
+        ppo::shared::aircraft3d::FlightControls const controls{trim.pitchControl, trim.rollControl, 0.0, trim.throttle};
+        ppo::shared::aircraft3d::AircraftState state = aircraft.Reset({{0.0, 0.0, altitude}, 0.0}, trim);
+        double largestLoad = 0.0;
+        for (int step = 0; step < stepsPerSecond; ++step)
+        {
+            state = aircraft.Advance(controls);
+            largestLoad = std::max(largestLoad, std::abs(state.loadFactor - 1.0));
+        }
+        Check(std::abs(state.velocity.z) < 1.0 && std::abs(state.pitchRate) < 0.03 && std::abs(state.attitude.roll) < 0.04
+                && largestLoad < 0.15,
+            where + "nothing moves in the first second: no kick in pitch, in roll or in load");
+        for (int step = stepsPerSecond; step < 20 * stepsPerSecond; ++step)
+        {
+            state = aircraft.Advance(controls);
+            largestLoad = std::max(largestLoad, std::abs(state.loadFactor - 1.0));
+        }
+        Check(state.finite && Near(state.position.z, altitude, 20.0), where + "the trim holds the height within 20 m over 20 s");
+        Check(Near(state.airspeed, type.trim.airspeed, 2.0), where + "the trim holds the speed within 2 m/s");
+        Check(std::abs(state.attitude.roll) < 0.12 && largestLoad < 0.25, where + "the wings stay about level, the load about 1 g");
+    }
+    // The recorded table is the one the tool finds today: a model that changed is noticed.
+    ppo::shared::aircraft3d::TrimSearch const search =
+        ppo::shared::aircraft3d::FlyLevelTrim(aircraft, type.trim.airspeed, type.trim.points[1].altitude);
+    ppo::shared::aircraft3d::LevelFlightTrim const& recorded = type.trim.points[1].trim;
+    Check(search.converged && Near(search.trim.pitchControl, recorded.pitchControl, 0.003)
+            && Near(search.trim.throttle, recorded.throttle, 0.005) && Near(search.trim.rollControl, recorded.rollControl, 0.003)
+            && Near(search.trim.pitch, recorded.pitch, 0.002),
+        name + ": the recorded trim table is the one cloudbreak_trim computes");
+}
+
+} // namespace
+
+int main()
+{
+    return ppo::shared::testing::Run("CloudbreakSettingsTests", [] {
+        RepositoryConfigurationLoads();
+        FaultyFilesAreRefused();
+        FaultyWeaponsAndRedTypesAreRefused();
+        RecordedTrimHoldsLevelFlight("t6");
+        RecordedTrimHoldsLevelFlight("pc7");
+    });
+}

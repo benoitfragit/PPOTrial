@@ -375,8 +375,12 @@ Examples/BlueDefense/projects/*/checkpoints/*/*.ppokit.check
 /build/**
 # PPOKit projects version their weights: checkpoints/latest/ (what training resumes and
 # overwrites) and checkpoints/best/ (replaced by a better evaluation). What a run leaves
-# beside them is local: its journal, its archived former runs and its evaluation reports.
+# beside them is local: its journal, its archived former runs, its evaluation reports and
+# their replays (ppokit-run eval --replay).
 Examples/*/projects/*/checkpoints/metrics.jsonl
 Examples/*/projects/*/checkpoints/archive/
 Examples/*/projects/*/checkpoints/evaluation_*.json
+Examples/*/projects/*/checkpoints/evaluation_*.ppkr
+# Cloudbreak self-play: the frozen copy of the current opponent, made again whenever a stage is applied.
+Examples/*/projects/*/checkpoints/opponent/
 Examples/*/projects/*/checkpoints/.evaluation/

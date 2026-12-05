@@ -1,0 +1,274 @@
+/**
+ * @file Examples/Cloudbreak/tests/rules_tests.cpp
+ * @brief Regressions of the rules on states built by hand: patrols of three and their
+ *        leaders (P = 1 and the largest team included), leader succession with a new lap,
+ *        the wedge, the engaged mode and its hysteresis, collisions, arena limits, laps of
+ *        the leader alone, mission success and outcome.
+ */
+#include "rules.hpp"
+
+#include "check.hpp"
+#include "test_state.hpp"
+
+namespace {
+
+using namespace ppo::examples::cloudbreak;
+using namespace ppo::examples::cloudbreak::tests;
+using ppo::shared::testing::Check;
+using ppo::shared::testing::Near;
+
+std::shared_ptr<GameSettings const> const Settings = RepositorySettings();
+
+PatrolSettings const& Patrols()
+{
+    return Settings->arena.patrol;
+}
+
+/** @brief Flies the leader of patrol 0 along its racetrack for `distance` metres from `startArc`. */
+void FlyLeaderAlongTrack(GameState& state, double startArc, double distance)
+{
+    Team& team = state.TeamOf(Side::Blue);
+    Patrol const& patrol = team.patrols[0];
+    for (double flown = 0.0; flown <= distance; flown += 10.0)
+    {
+        team.units[static_cast<std::size_t>(patrol.leader)].flight.position =
+            PointOnTrack(patrol.track, startArc + flown);
+        TrackLaps(team, Patrols());
+    }
+}
+
+/** @brief Patrols follow the slots; the last one may hold one or two aircraft; one leader each. */
+void PatrolComposition()
+{
+    for (std::size_t const count : {std::size_t{1}, std::size_t{2}, std::size_t{4}, std::size_t{9}, std::size_t{10}})
+    {
+        Side const side = count == 10 ? Side::Red : Side::Blue;
+        GameState const state = StateWithTeam(*Settings, side, count);
+        Team const& team = state.TeamOf(side);
+        std::size_t const expected = (count + 2) / 3;
+        std::size_t leaders = 0;
+        for (std::size_t patrol = 0; patrol < MaximumPatrols; ++patrol)
+        {
+            Check(team.patrols[patrol].present == (patrol < expected), "ceil(N / 3) patrols are formed");
+        }
+        for (std::size_t slot = 0; slot < count; ++slot)
+        {
+            Check(team.units[slot].patrol == slot / 3, "patrol p holds slots 3p, 3p+1, 3p+2");
+            leaders += team.units[slot].role == Role::Leader ? 1 : 0;
+        }
+        Check(leaders == expected, "each patrol has exactly one leader");
+    }
+    // The draw picks the leader among the members of the patrol.
+    GameState state = StateWithTeam(*Settings, Side::Blue, 5);
+    Team& team = state.TeamOf(Side::Blue);
+    FormPatrols(team, Side::Blue, state.arena, Patrols(), {0.99, 0.6, 0.0, 0.0});
+    Check(team.patrols[0].leader == 2, "a draw near 1 picks the last member of a full patrol");
+    Check(team.patrols[1].leader == 4, "a draw of 0.6 picks the second member of a patrol of two");
+    Check(team.units[2].role == Role::Leader && team.units[0].role == Role::Wingman, "roles follow the leader");
+    Check(Near(team.patrols[0].track.center.z, Patrols().tracks[0].altitude), "each patrol has its racetrack");
+}
+
+/** @brief A lost leader is replaced by the living wingman of smallest slot, with a new lap. */
+void LeaderSuccession()
+{
+    GameState state = StateWithTeam(*Settings, Side::Blue, 3);
+    Team& team = state.TeamOf(Side::Blue);
+    FormPatrols(team, Side::Blue, state.arena, Patrols(), {0.5, 0.0, 0.0, 0.0});
+    Check(team.patrols[0].leader == 1, "slot 1 leads");
+    team.patrols[0].laps = 1;
+    team.patrols[0].lap.gatesCrossed = 5;
+    LoseUnit(team, 1, LossCause::Boundary);
+    Check(team.lossesThisStep == 1 && team.units[1].events.lost && team.units[1].loss == LossCause::Boundary,
+        "a loss is recorded with its cause");
+    PromoteLeaders(team);
+    Check(team.patrols[0].leader == 0 && team.units[0].role == Role::Leader, "the smallest living slot takes over");
+    Check(team.units[2].role == Role::Wingman, "the other wingman stays a wingman");
+    Check(team.patrols[0].laps == 0 && team.patrols[0].lap.gatesCrossed == 0,
+        "no lap is kept for a lost leader: the new leader starts from nothing");
+    LoseUnit(team, 0, LossCause::Collision);
+    LoseUnit(team, 2, LossCause::Collision);
+    PromoteLeaders(team);
+    Check(team.patrols[0].leader == -1, "a patrol entirely lost has no leader");
+    LoseUnit(team, 2, LossCause::Boundary);
+    Check(team.lossesThisStep == 3 && team.units[2].loss == LossCause::Collision, "a unit is lost once");
+}
+
+/** @brief Wingmen hold the left then the right place behind the leader, at its height. */
+void Wedge()
+{
+    GameState state = StateWithTeam(*Settings, Side::Blue, 3);
+    Team& team = state.TeamOf(Side::Blue);
+    Unit const& leader = team.units[0];
+    Check(!WedgePlace(team, 0, Patrols()), "a leader has no place to hold");
+    Vec3 const left = *WedgePlace(team, 1, Patrols());
+    Vec3 const right = *WedgePlace(team, 2, Patrols());
+    // The leader heads north: behind is south, left is west.
+    Check(Near(left.x, leader.flight.position.x - Patrols().wedgeBack, 1e-9)
+            && Near(left.y, leader.flight.position.y - Patrols().wedgeSide, 1e-9),
+        "the first wingman is behind and to the left");
+    Check(Near(right.y, leader.flight.position.y + Patrols().wedgeSide, 1e-9), "the second wingman is to the right");
+    Check(Near(left.z, leader.flight.position.z), "the wedge is at the leader's height");
+    LoseUnit(team, 1, LossCause::Boundary);
+    Vec3 const moved = *WedgePlace(team, 2, Patrols());
+    Check(Near(moved.y, left.y, 1e-9), "the remaining wingman takes the first place");
+    LoseUnit(team, 0, LossCause::Boundary);
+    PromoteLeaders(team);
+    Check(!WedgePlace(team, 2, Patrols()), "a wingman who became the leader holds no place");
+}
+
+/** @brief Only a living leader with a living enemy, after the hysteresis, chooses the mode. */
+void EngagedMode()
+{
+    GameState state = StateWithTeam(*Settings, Side::Blue, 3);
+    Team& team = state.TeamOf(Side::Blue);
+    team.patrols[0].modeSeconds = 60.0;
+    Check(!EngageAvailable(state, Side::Blue, 0, Patrols()), "without any enemy the mode cannot be chosen");
+    ChoosePatrolMode(state, Side::Blue, 0, true, Patrols());
+    Check(team.patrols[0].mode == PatrolMode::Patrol, "without any enemy every patrol stays in patrol mode");
+    // One living Red.
+    Team& red = state.TeamOf(Side::Red);
+    red.count = 1;
+    red.units[0] = FlyingUnit({3000.0, 0.0, 1500.0}, ppo::shared::math3d::Pi);
+    Check(EngageAvailable(state, Side::Blue, 0, Patrols()), "a leader may choose once an enemy is alive");
+    Check(!EngageAvailable(state, Side::Blue, 1, Patrols()), "a wingman never chooses");
+    ChoosePatrolMode(state, Side::Blue, 1, true, Patrols());
+    Check(team.patrols[0].mode == PatrolMode::Patrol, "a wingman's choice is ignored");
+    team.patrols[0].lap.gatesCrossed = 3;
+    ChoosePatrolMode(state, Side::Blue, 0, true, Patrols());
+    Check(team.patrols[0].mode == PatrolMode::Engaged && Near(team.patrols[0].modeSeconds, 0.0),
+        "the leader engages its patrol and the hysteresis restarts");
+    Check(team.patrols[0].lap.gatesCrossed == 0, "engaging abandons the lap in progress");
+    Check(!EngageAvailable(state, Side::Blue, 0, Patrols()), "the mode is kept during the hysteresis");
+    Check(Near(EngageWait(state, Side::Blue, 0, Patrols()), Patrols().engageHysteresis), "the wait is the hysteresis");
+    ChoosePatrolMode(state, Side::Blue, 0, false, Patrols());
+    Check(team.patrols[0].mode == PatrolMode::Engaged, "a choice during the hysteresis is ignored");
+    team.patrols[0].modeSeconds = Patrols().engageHysteresis;
+    Check(Near(EngageWait(state, Side::Blue, 0, Patrols()), 0.0), "no wait once the hysteresis is over");
+    ChoosePatrolMode(state, Side::Blue, 0, true, Patrols());
+    Check(Near(team.patrols[0].modeSeconds, Patrols().engageHysteresis), "choosing the current mode changes nothing");
+    ChoosePatrolMode(state, Side::Blue, 0, false, Patrols());
+    Check(team.patrols[0].mode == PatrolMode::Patrol, "the leader brings its patrol back to patrol mode");
+    red.units[0].alive = false;
+    team.patrols[0].modeSeconds = 60.0;
+    Check(!EngageAvailable(state, Side::Blue, 0, Patrols()), "a lost enemy no longer allows the choice");
+    LoseUnit(team, 0, LossCause::Boundary);
+    Check(!EngageAvailable(state, Side::Blue, 0, Patrols()), "a lost leader chooses nothing");
+}
+
+/** @brief Aircraft closer than the collision distance are lost together; limits eliminate. */
+void CollisionsAndLimits()
+{
+    GameState state = StateWithTeam(*Settings, Side::Blue, 4);
+    Team& team = state.TeamOf(Side::Blue);
+    double const distance = Settings->arena.collisionDistance;
+    team.units[1].flight.position = team.units[0].flight.position + Vec3{0.0, distance - 1.0, 0.0};
+    team.units[2].flight.position = team.units[0].flight.position + Vec3{0.0, 0.0, distance - 2.0};
+    ResolveCollisions(state, distance);
+    Check(!team.units[0].alive && !team.units[1].alive && !team.units[2].alive, "three aircraft collide together");
+    Check(team.units[3].alive, "an aircraft away from the others is safe");
+    Check(team.units[0].loss == LossCause::Collision && team.lossesThisStep == 3, "collisions are recorded");
+    // A Blue and a Red collide like two Blues; a lost aircraft collides with nobody.
+    Team& red = state.TeamOf(Side::Red);
+    red.count = 2;
+    red.units[0] = FlyingUnit(team.units[3].flight.position + Vec3{distance - 1.0, 0.0, 0.0}, 0.0);
+    red.units[1] = FlyingUnit(team.units[0].flight.position, 0.0);
+    ResolveCollisions(state, distance);
+    Check(!team.units[3].alive && !red.units[0].alive, "a Blue and a Red collide");
+    Check(red.units[1].alive, "a wreck collides with nobody");
+    // Limits.
+    GameState limits = StateWithTeam(*Settings, Side::Blue, 4);
+    Team& blue = limits.TeamOf(Side::Blue);
+    blue.units[0].flight.position.z = limits.arena.floor - 1.0;
+    blue.units[1].flight.position.x = limits.arena.halfNorth + 1.0;
+    blue.units[2].flight.finite = false;
+    ResolveArenaLimits(limits);
+    Check(!blue.units[0].alive && !blue.units[1].alive && !blue.units[2].alive && blue.units[3].alive,
+        "under the floor, past a wall or with a failed flight model an aircraft is lost");
+    Check(blue.units[0].loss == LossCause::Boundary, "the cause is the boundary");
+}
+
+/** @brief The leader validates its lap alone; an engaged patrol validates nothing. */
+void LapsAndMission()
+{
+    GameState state = StateWithTeam(*Settings, Side::Blue, 3);
+    Team& team = state.TeamOf(Side::Blue);
+    double const lap = LapLength(team.patrols[0].track);
+    // Wingmen far from their place, one of them lost: the leader's lap is unaffected.
+    team.units[1].flight.position = {6000.0, 6000.0, 3000.0};
+    LoseUnit(team, 2, LossCause::Boundary);
+    Check(!PatrolMissionAccomplished(team, Patrols()), "no lap yet: the mission is not accomplished");
+    FlyLeaderAlongTrack(state, 0.0, 2.0 * lap);
+    Check(team.patrols[0].laps == 1, "the leader validates its lap whatever its wingmen do");
+    // Gate by gate: the first gate opens the lap, each of the next ones in order counts once.
+    GameState counting = StateWithTeam(*Settings, Side::Blue, 1);
+    Team& counted = counting.TeamOf(Side::Blue);
+    double const spacing = lap / Patrols().lap.gates;
+    FlyLeaderAlongTrack(counting, 0.5 * spacing, spacing);
+    Check(counted.units[0].events.gatesValidated == 0, "the gate that opens a lap is not counted");
+    FlyLeaderAlongTrack(counting, 1.5 * spacing + 10.0, 3.0 * spacing);
+    Check(counted.units[0].events.gatesValidated == 3 && counted.patrols[0].lap.gatesCrossed == 3,
+        "each gate crossed in order is counted once");
+    counted.units[0].events = UnitStepEvents{};
+    FlyLeaderAlongTrack(counting, 4.5 * spacing + 20.0, (Patrols().lap.gates - 3) * spacing);
+    Check(counted.units[0].events.gatesValidated == Patrols().lap.gates - 3 && counted.patrols[0].laps == 1,
+        "a lap counts as many gates as it has, the one that closes it included");
+    Check(PatrolMissionAccomplished(team, Patrols()), "one lap by each living leader accomplishes the mission");
+    state.mission = Mission::Patrol;
+    state.seconds = 100.0;
+    DecideOutcome(state, Patrols());
+    Check(state.outcome == Outcome::MissionSuccess, "the outcome is a mission success");
+
+    // Two patrols: both leaders must validate; a patrol entirely lost no longer counts.
+    GameState two = StateWithTeam(*Settings, Side::Blue, 4);
+    Team& pair = two.TeamOf(Side::Blue);
+    FlyLeaderAlongTrack(two, 0.0, 2.0 * LapLength(pair.patrols[0].track));
+    Check(!PatrolMissionAccomplished(pair, Patrols()), "the second patrol has not flown its lap");
+    DecideOutcome(two, Patrols());
+    Check(two.outcome == Outcome::Running, "the episode goes on");
+    LoseUnit(pair, 3, LossCause::Boundary);
+    PromoteLeaders(pair);
+    Check(PatrolMissionAccomplished(pair, Patrols()), "a patrol without any aircraft left is not waited for");
+
+    // Engaged: no lap.
+    GameState engaged = StateWithTeam(*Settings, Side::Blue, 1);
+    Team& single = engaged.TeamOf(Side::Blue);
+    single.patrols[0].mode = PatrolMode::Engaged;
+    FlyLeaderAlongTrack(engaged, 0.0, 3.0 * LapLength(single.patrols[0].track));
+    Check(single.patrols[0].laps == 0, "an engaged patrol validates no lap");
+}
+
+/** @brief Defeat, time limit and running, in that order of precedence. */
+void Outcomes()
+{
+    GameState state = StateWithTeam(*Settings, Side::Blue, 2);
+    state.mission = Mission::Fly;
+    state.seconds = 10.0;
+    DecideOutcome(state, Patrols());
+    Check(state.outcome == Outcome::Running, "a flight in progress is running");
+    state.seconds = state.limitSeconds;
+    DecideOutcome(state, Patrols());
+    Check(state.outcome == Outcome::TimeLimit, "the time limit ends the episode as a draw");
+    Team& team = state.TeamOf(Side::Blue);
+    LoseUnit(team, 0, LossCause::Boundary);
+    DecideOutcome(state, Patrols());
+    Check(state.outcome == Outcome::TimeLimit, "one Blue left: still the time limit");
+    LoseUnit(team, 1, LossCause::Boundary);
+    DecideOutcome(state, Patrols());
+    Check(state.outcome == Outcome::Defeat, "a team entirely lost is defeated, even at the time limit");
+    Check(LivingCount(team) == 0, "nobody is left");
+}
+
+} // namespace
+
+int main()
+{
+    return ppo::shared::testing::Run("CloudbreakRulesTests", [] {
+        PatrolComposition();
+        LeaderSuccession();
+        Wedge();
+        EngagedMode();
+        CollisionsAndLimits();
+        LapsAndMission();
+        Outcomes();
+    });
+}

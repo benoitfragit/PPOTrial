@@ -72,6 +72,7 @@
 #include "ppokit/ipc/control.hpp"
 #include "ppokit/network/network_library.hpp"
 #include "ppokit/runtime/observers.hpp"
+#include "ppokit/view/replay.hpp"
 #include "ppokit/runtime/curriculum.hpp"
 #include "ppokit/runtime/reward_ledger.hpp"
 #include "ppokit/runtime/run_log.hpp"
@@ -176,6 +177,8 @@ struct Options final
     fs::path from;
     /** @brief train: threads that step the environments (--threads N); nothing or 0 for "auto". */
     std::optional<std::size_t> threads;
+    /** @brief eval: record the world frames of the campaign's episodes beside its report (--replay). */
+    bool replay = false;
 };
 
 /** @brief Exit code of a training that never passed its --until-passed suite, or an evaluation that failed. */
@@ -248,6 +251,10 @@ Options ParseOptions(int argc, char** argv)
         else if (argument == "--best")
         {
             options.best = true;
+        }
+        else if (argument == "--replay")
+        {
+            options.replay = true;
         }
         else if (argument == "--until-curriculum")
         {
@@ -388,14 +395,20 @@ Options ParseOptions(int argc, char** argv)
     }
     if (options.threads && options.command != "train")
         throw UsageError("--threads applies only to train");
+    if (options.replay && options.command != "eval")
+        throw UsageError("--replay applies only to eval");
     if (!std::isfinite(options.stepSeconds) || options.stepSeconds <= 0.0 || options.stepSeconds > 86400.0)
         throw UsageError("--step-seconds must be finite and in (0, 86400]");
-    bool const curriculumOption = !options.curriculum.empty() || options.untilCurriculum || options.noCurriculum
-        || !options.curriculumStage.empty() || options.oneCurriculumStage || !options.curriculumLastStage.empty()
+    // play and eval may name the stage they play (--curriculum-stage); the other curriculum
+    // options drive a training.
+    bool const trainingCurriculumOption = !options.curriculum.empty() || options.untilCurriculum
+        || options.noCurriculum || options.oneCurriculumStage || !options.curriculumLastStage.empty()
         || options.curriculumThreshold || options.curriculumHostileZones
         || !options.curriculumObjectiveLayout.empty();
-    if (curriculumOption && options.command != "train")
-        throw UsageError("curriculum options apply only to train");
+    if (trainingCurriculumOption && options.command != "train")
+        throw UsageError("curriculum options apply only to train, except --curriculum-stage NAME for play and eval");
+    if (!options.curriculumStage.empty() && options.command == "transfer")
+        throw UsageError("--curriculum-stage applies to train, play and eval");
     if (options.noCurriculum && (!options.curriculum.empty() || options.untilCurriculum
         || !options.curriculumStage.empty() || options.oneCurriculumStage || !options.curriculumLastStage.empty()))
         throw UsageError("--no-curriculum cannot be combined with curriculum selection");
@@ -412,8 +425,9 @@ void PrintUsage(std::ostream& stream)
               "                 [--no-curriculum | --curriculum FILE]\n"
               "                 [--until-curriculum | --curriculum-stage NAME --one-curriculum-stage]\n"
               "ppokit-run eval  --project DIR [--suite NAME] [--best | --model ROLE | --policy FILE] [--environment-state FILE]\n"
+              "                 [--curriculum-stage NAME] [--replay]\n"
               "ppokit-run play  --project DIR [--episodes N] [--best [--suite NAME] | --model ROLE | --policy FILE]\n"
-              "                 [--realtime [--step-seconds S]]\n"
+              "                 [--realtime [--step-seconds S]] [--curriculum-stage NAME]\n"
               "ppokit-run transfer --project DIR --from FILE\n"
               "train, eval, play: [--control PORT/SESSION] from the Studio\n";
 }
@@ -878,11 +892,29 @@ void PaceStep(Pace const& pace, ipc::Worker* control)
  *        deterministic actions; the observers see every step.
  * @throws std::runtime_error when the episode does not end within MaximumEvaluationSteps.
  */
+/** @brief Where the world frames of an episode are recorded, and the episode's place in its campaign. */
+struct EpisodeRecording final
+{
+    view::ReplayWriter* writer = nullptr;
+    std::uint32_t episode = 0;
+
+    /** @brief Records the world after step `step` of the episode (0: its first state). */
+    void Record(StepSignals const& signals, std::size_t step) const
+    {
+        if (writer == nullptr || signals.world.empty()) return;
+        if (!writer->Write(episode, static_cast<std::uint32_t>(step), static_cast<std::uint32_t>(signals.agents),
+                signals.world.data()))
+            throw std::runtime_error("the replay file can no longer be written");
+    }
+};
+
 PlayedEpisode PlayEpisode(environment::Environment& environment, Actor& actor, StepSignals& signals,
-    runtime::ObserverSet& observers, Pace const& pace, ipc::Worker* control)
+    runtime::ObserverSet& observers, Pace const& pace, ipc::Worker* control,
+    EpisodeRecording const& recording = EpisodeRecording{})
 {
     PlayedEpisode played;
     actor.StartEpisode();
+    recording.Record(signals, 0);
     while (!runtime::EndsEpisode(played.end))
     {
         CheckPlaying(control);
@@ -895,6 +927,7 @@ PlayedEpisode PlayEpisode(environment::Environment& environment, Actor& actor, S
         played.end = signals.Step(environment, observers);
         played.episodeReturn += signals.TeamReward();
         ++played.steps;
+        recording.Record(signals, played.steps);
         if (!runtime::EndsEpisode(played.end))
         {
             signals.Advance();
@@ -1437,6 +1470,31 @@ struct CurriculumEvaluationContext final
 };
 
 /**
+ * @brief The stage play or eval was asked to play (--curriculum-stage NAME), read from the
+ *        project's curriculum whether it is switched on or not; nothing without the option.
+ * @details The policy keeps its saved context (the environment's training state); the stage
+ * is applied on top of it, as a training applies it between two episodes.
+ * @throws UsageError when the project declares no curriculum or has no such stage.
+ */
+std::optional<CurriculumEvaluationContext> RequestedStage(RunSetup const& setup, Options const& options)
+{
+    if (options.curriculumStage.empty()) return std::nullopt;
+    if (setup.project.externalCurriculum.empty())
+        throw UsageError("--curriculum-stage needs a curriculum declared by project.json (\"externalCurriculum\")");
+    runtime::OrchestrationPlan const plan =
+        runtime::LoadOrchestrationPlan(setup.project.root / setup.project.externalCurriculum);
+    for (runtime::OrchestrationStage const& stage : plan.stages)
+    {
+        if (stage.name == options.curriculumStage)
+        {
+            std::cout << "Curriculum stage '" << stage.name << "' selected.\n";
+            return CurriculumEvaluationContext{stage.name, stage.payload};
+        }
+    }
+    throw UsageError("unknown --curriculum-stage '" + options.curriculumStage + "'");
+}
+
+/**
  * @brief One campaign of `suite`: for each seed, an environment created with it; each episode
  *        starts with reset_evaluation (its place in the campaign) and reports its metrics.
  * @param trainingState The environment's training state the campaign is played at (the
@@ -1445,7 +1503,7 @@ struct CurriculumEvaluationContext final
 eval::EvaluationReport RunCampaign(RunSetup const& setup, eval::EvaluationSuite const& suite, Actor& actor,
     runtime::ObserverSet& observers, std::optional<std::string> const& trainingState,
     std::vector<double> const& weights, ipc::Worker* control, nlohmann::json* context = nullptr,
-    CurriculumEvaluationContext const* curriculum = nullptr)
+    CurriculumEvaluationContext const* curriculum = nullptr, view::ReplayWriter* replay = nullptr)
 {
     eval::EvaluationReport report;
     report.suite = suite.name;
@@ -1475,7 +1533,8 @@ eval::EvaluationReport RunCampaign(RunSetup const& setup, eval::EvaluationSuite 
         {
             environment.ResetEvaluation(
                 seed, index, total, signals.current.data(), signals.currentAvailable.data(), signals.World());
-            PlayedEpisode const played = PlayEpisode(environment, actor, signals, observers, Pace{}, control);
+            PlayedEpisode const played =
+                PlayEpisode(environment, actor, signals, observers, Pace{}, control, EpisodeRecording{replay, index});
             eval::EpisodeResult result;
             result.seed = seed;
             result.episodeReturn = played.episodeReturn;
@@ -2800,6 +2859,10 @@ int Play(RunSetup const& setup, Options const& options, ipc::Worker* control)
     {
         environment.RestoreTrainingState(DecodeTrainingState(*selected.state).environment);
     }
+    if (auto const stage = RequestedStage(setup, options))
+    {
+        environment.ApplyCurriculumStage(stage->name, stage->payload);
+    }
     (void)EffectiveWeights(environment, setup.task.rewards.size(), selected.weights);
     runtime::ObserverSet observers(
         setup.task, setup.graphs.observers, setup.environment->Info().agentCapacity, setup.settings.seed);
@@ -2844,6 +2907,32 @@ int Play(RunSetup const& setup, Options const& options, ipc::Worker* control)
  *        writes checkpoints/evaluation_<suite>.json.
  * @return 0 when every gate passed, NotPassedExitCode otherwise.
  */
+/** @brief The replay of a suite's campaign: beside its report, with the extension .ppkr. */
+fs::path ReplayPath(fs::path const& checkpoints, std::string const& suite)
+{
+    return eval::EvaluationReportPath(checkpoints, suite).replace_extension(".ppkr");
+}
+
+/**
+ * @brief The recorder of a campaign's world frames when eval was asked for one (--replay):
+ *        one port per world group of task.json, named as the group (ppokit/view/replay.hpp).
+ * @throws UsageError when the task has no world section: there is nothing to record.
+ */
+std::unique_ptr<view::ReplayWriter> OpenReplay(RunSetup const& setup, Options const& options,
+    eval::EvaluationSuite const& suite)
+{
+    if (!options.replay) return nullptr;
+    if (!setup.task.world)
+        throw UsageError("--replay records the world groups of task.json, and this task declares none (\"world\")");
+    std::vector<view::ReplayGroup> groups;
+    for (schema::ObservationGroup const& group : setup.task.world->groups)
+        groups.push_back({group.name, static_cast<std::uint32_t>(group.Size()), group.offset});
+    fs::path const file = ReplayPath(setup.project.Checkpoints(), suite.name);
+    fs::create_directories(file.parent_path());
+    return std::make_unique<view::ReplayWriter>(file, std::move(groups), setup.task.world->size,
+        setup.environment->Info().agentCapacity);
+}
+
 int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control)
 {
     if (setup.suites.empty())
@@ -2853,6 +2942,7 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
     }
     runtime::ObserverSet observers(
         setup.task, setup.graphs.observers, setup.environment->Info().agentCapacity, setup.settings.seed);
+    std::optional<CurriculumEvaluationContext> const stage = RequestedStage(setup, options);
     bool passed = true;
     for (eval::EvaluationSuite const& suite : setup.suites)
     {
@@ -2864,7 +2954,12 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
         auto const& policyFile = selected.file;
         std::unique_ptr<Actor> const actor = OpenActor(setup, policyFile, selected.digest);
         nlohmann::json context = nlohmann::json::object();
-        auto report = RunCampaign(setup, suite, *actor, observers, selected.state, selected.weights, control, &context);
+        std::unique_ptr<view::ReplayWriter> const replay = OpenReplay(setup, options, suite);
+        auto report = RunCampaign(setup, suite, *actor, observers, selected.state, selected.weights, control, &context,
+            stage ? &*stage : nullptr, replay.get());
+        if (replay)
+            std::cout << "Replay of " << replay->Frames() << " frames: "
+                      << ReplayPath(setup.project.Checkpoints(), suite.name).string() << '\n';
         report.policySha256 = selected.digest;
         PrintCampaign(report, selected.update, false);
         fs::path const file = eval::EvaluationReportPath(setup.project.Checkpoints(), suite.name);

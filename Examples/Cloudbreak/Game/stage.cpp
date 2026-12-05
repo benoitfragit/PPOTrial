@@ -1,0 +1,144 @@
+/**
+ * @file Examples/Cloudbreak/Game/stage.cpp
+ * @brief Parsing and validation of a curriculum stage's payload.
+ */
+#include "stage.hpp"
+
+#include "config_reader.hpp"
+
+namespace ppo::examples::cloudbreak {
+namespace {
+
+constexpr double MetresPerKilometre = 1000.0;
+
+char const* MissionName(Mission mission) noexcept
+{
+    switch (mission)
+    {
+    case Mission::Fly: return "fly";
+    case Mission::Patrol: return "patrol";
+    case Mission::Combat: return "combat";
+    }
+    return "fly";
+}
+
+Mission ReadMission(ConfigNode& root)
+{
+    std::string const text = root.Text("mission");
+    for (Mission const mission : {Mission::Fly, Mission::Patrol, Mission::Combat})
+    {
+        if (text == MissionName(mission))
+        {
+            return mission;
+        }
+    }
+    root.Fail("mission", "'" + text + "' is not one of fly, patrol, combat");
+}
+
+/** @brief The Reds of a stage: their number, who plays them and the types they are drawn from. */
+void ReadReds(ConfigNode& root, StageSettings& stage)
+{
+    if (root.Has("red"))
+    {
+        stage.red = static_cast<std::size_t>(root.Integer("red", 0, static_cast<int>(MaximumReds)));
+    }
+    if (root.Has("opponent"))
+    {
+        std::string const opponent = root.Text("opponent");
+        if (opponent != "scripted" && opponent != "frozen")
+        {
+            root.Fail("opponent", "'" + opponent + "' is not one of scripted, frozen");
+        }
+        stage.frozenOpponent = opponent == "frozen";
+        // A frozen policy flies as many aircraft as the learned team can have, and fights.
+        if (stage.frozenOpponent && (stage.red == 0 || stage.red > MaximumBlues || stage.mission != Mission::Combat))
+        {
+            root.Fail("opponent", "a frozen opponent needs a combat stage with 1 to "
+                + std::to_string(MaximumBlues) + " Reds");
+        }
+    }
+    if (stage.red == 0)
+    {
+        if (stage.mission == Mission::Combat)
+        {
+            root.Fail("mission", "a combat stage needs at least one Red (red)");
+        }
+        return;
+    }
+    // Weights by type name; the JSON object lists them in name order.
+    constexpr double LargestWeight = 1000.0;
+    ConfigNode types = root.Object("red_types");
+    double total = 0.0;
+    for (std::string const& type : types.Keys())
+    {
+        double const weight = types.Number(type.c_str(), 0.0, LargestWeight);
+        stage.redTypes.push_back({type, weight});
+        total += weight;
+    }
+    if (total <= 0.0)
+    {
+        root.Fail("red_types", "at least one red type needs a positive weight");
+    }
+}
+
+} // namespace
+
+StageSettings ParseStage(std::string const& name, std::string const& payload)
+{
+    std::string const source = "curriculum stage '" + name + "'";
+    nlohmann::json document;
+    try
+    {
+        document = nlohmann::json::parse(payload);
+    }
+    catch (nlohmann::json::exception const& failure)
+    {
+        throw ConfigError(source + ": the payload is not valid JSON: " + failure.what());
+    }
+    ConfigNode root(document, source, "");
+    StageSettings stage{};
+    stage.name = name;
+    stage.blue = static_cast<std::size_t>(root.Integer("blue", 1, static_cast<int>(MaximumBlues)));
+    stage.mission = ReadMission(root);
+    ReadReds(root, stage);
+    if (root.Has("objective"))
+    {
+        stage.objective = root.Flag("objective");
+    }
+    if (root.Has("hostile_zones"))
+    {
+        stage.hostileZones = static_cast<std::size_t>(root.Integer("hostile_zones", 0, static_cast<int>(MaximumZonePlaces)));
+    }
+    stage.arenaSide = root.Number("arena_km", 5.0, 100.0) * MetresPerKilometre;
+    stage.maximumSeconds = root.Number("max_seconds", 5.0, 3600.0);
+    root.Finish();
+    return stage;
+}
+
+std::string StagePayload(StageSettings const& stage)
+{
+    nlohmann::json payload{{"blue", stage.blue}, {"mission", MissionName(stage.mission)},
+        {"arena_km", stage.arenaSide / MetresPerKilometre}, {"max_seconds", stage.maximumSeconds}};
+    if (stage.red > 0)
+    {
+        payload["red"] = stage.red;
+        payload["opponent"] = stage.frozenOpponent ? "frozen" : "scripted";
+        nlohmann::json types = nlohmann::json::object();
+        for (RedTypeShare const& share : stage.redTypes)
+        {
+            types[share.type] = share.weight;
+        }
+        payload["red_types"] = std::move(types);
+    }
+    if (stage.objective)
+    {
+        payload["objective"] = true;
+    }
+    if (stage.hostileZones > 0)
+    {
+        payload["hostile_zones"] = stage.hostileZones;
+    }
+    return payload.dump();
+}
+
+} // namespace ppo::examples::cloudbreak

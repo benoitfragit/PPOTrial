@@ -1,0 +1,5 @@
+# The project versions one LATEST and one BEST (docs/models-and-projects.md). The BEST of
+# each gate passed and the frozen opponents of self-play stay local (CI artifacts); the
+# repository's .gitignore already keeps the evaluation reports and their replays out.
+checkpoints/best/stages/
+checkpoints/opponent/
