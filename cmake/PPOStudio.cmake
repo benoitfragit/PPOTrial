@@ -10,8 +10,8 @@
 # (ppokit-run, ppokit_graph_network...), nlohmann_json::nlohmann_json and RLtools::Core, and
 # the CMake helpers of PPOKitTask.cmake (ppokit_bind_task_contract, ppokit_register_program...).
 set(PPOSTUDIO_VERSION 0.2.0)
-set(PPOSTUDIO_SHA256_linux-x64 0a51676a102d20801bd5f734b5f4ef901683b52a30a06d1612ccaca8753499ea)
-set(PPOSTUDIO_SHA256_windows-x64 4932044faeae9b86201e5f1a077e02c1eeb5034e54f2cad9689570395813d172)
+set(PPOSTUDIO_SHA256_linux-x64 4fd7b38c47587511702eebc5135e7cbae97d479461e625e35a2d3b1684d94622)
+set(PPOSTUDIO_SHA256_windows-x64 b9432659af5adfbb762043f7998bae2d5a0349e1acae81cd517a075923493502)
 
 set(PPO_PPOSTUDIO_DIR "" CACHE PATH "Installed PPOStudio to use instead of the release package")
 
