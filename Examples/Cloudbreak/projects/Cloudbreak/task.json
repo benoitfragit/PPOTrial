@@ -270,6 +270,10 @@
       "label": "Engagement",
       "weight": 2
     },
+    "EnergyAdvantage": {
+      "label": "Energy advantage",
+      "weight": 1
+    },
     "HitDealt": {
       "label": "Hit dealt",
       "weight": 2
@@ -289,6 +293,10 @@
     "ShotCost": {
       "label": "Shot cost",
       "weight": 0.02
+    },
+    "NearMiss": {
+      "label": "Near miss",
+      "weight": 0.05
     },
     "ObjectiveStrike": {
       "label": "Objective strike",

@@ -55,8 +55,13 @@ struct RewardSettings final
     double patrolTolerance{};
     /** @brief Distance to the wedge place at which the formation potential is one half, in metres. */
     double formationScale{};
-    /** @brief Metres gained on the enemies that count for 1 of pursuit progress. */
-    double pursuitScale{};
+    /**
+     * @brief Metres closed on the enemies that count for 1 of pursuit progress; also the distance
+     *        beyond the gun's reach at which the firing-position potential's proximity is one half.
+     */
+    double engagementScale{};
+    /** @brief Difference of heights of energy with the nearest enemy that counts for a full advantage, in metres. */
+    double energyScale{};
     /** @brief Look-ahead of the separation risk, in seconds, and distance kept, in metres. */
     double separationHorizon{};
     double separationMinimum{};

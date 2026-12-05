@@ -76,6 +76,7 @@
     "mate_envelope_m": 150
   },
   "collision_distance_m": 10,
+  "near_miss_radius_m": 100,
   "default_stage": {
     "blue": 1,
     "mission": "fly",
