@@ -1856,10 +1856,11 @@ bool Close(double left, double right)
 template<class MakeProjectIn>
 void TaskWeightsRule(fs::path const& root, std::string const& learner, MakeProjectIn make, bool summedReward)
 {
-    constexpr double SavedWeight = 0.2;
-    constexpr double TaskWeight = 0.1;
-    constexpr double LaterWeight = 0.05;
-    constexpr std::size_t Progress = 0;
+    // Static: the lambdas below read them without a capture, which MSVC requires otherwise.
+    static constexpr double SavedWeight = 0.2;
+    static constexpr double TaskWeight = 0.1;
+    static constexpr double LaterWeight = 0.05;
+    static constexpr std::size_t Progress = 0;
     std::string const sameWeights = "Reward weights (task.json):\n  Progress ";
     std::string const changedWeights =
         "Reward weights (task.json), 1 changed since the checkpoint was saved (its weights are not restored):\n  Progress ";

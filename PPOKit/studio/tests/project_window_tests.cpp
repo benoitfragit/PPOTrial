@@ -1111,7 +1111,8 @@ void RewardWeightEditing(std::filesystem::path const& folder)
     project.program.train = schema::ProjectCommandLine{{}, {"train", "--project", "{project}", "--updates", "100000"}};
     schema::SaveProject(project);
     studio::ProjectWindow training(folder, {RunnerProgram()});
-    Check(training.Launch(schema::ProjectCommand::Train), "Train starts with the edited task.json: " + training.Status());
+    Check(training.Launch(schema::ProjectCommand::Train),
+        "Train starts with the edited task.json: " + training.Status());
     Check(!training.ChangeRewardWeights({0.5, 1.0, 1.0})
             && training.Status().find("Stop the running process") != std::string::npos
             && ReadOrderedJson(folder / "task.json") == saved,

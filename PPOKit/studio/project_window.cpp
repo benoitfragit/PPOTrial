@@ -1629,8 +1629,9 @@ void ProjectWindow::DrawTaskRewards()
         rewardWeights_ = schema::RewardWeights(*task_);
     }
     MutedWrapped(locked ? "Stop the running process to change a weight: a run takes its weights when it starts."
-                        : "A weight is saved in task.json when its field is left. task.json is the only place the "
-                          "weights are read from: the next training, new or resumed, an evaluation and Play take them.");
+                        : "A weight is saved in task.json when its field is left. task.json is the only place "
+                          "the weights are read from: the next training, new or resumed, an evaluation and Play "
+                          "take them.");
 }
 
 void ProjectWindow::DrawTaskDetails()
