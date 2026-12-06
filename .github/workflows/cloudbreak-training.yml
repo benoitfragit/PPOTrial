@@ -64,8 +64,9 @@ permissions:
   contents: read
   actions: read
 
+# The pilot and the copilot train in parallel; two runs of the same project queue.
 concurrency:
-  group: cloudbreak-training-${{ github.ref }}
+  group: cloudbreak-training-${{ github.ref }}-${{ inputs.project || 'Cloudbreak' }}
   cancel-in-progress: false
 
 env:
