@@ -136,6 +136,8 @@ void FaultyWeaponsAndRedTypesAreRefused()
         "arena.json: scripted_pilot.strike_distance_m", "a strike that breaks away before it dives is refused");
     ProjectRejected("red_types/wolf.json", [](Json& type) { type["behaviour"]["coordination"] = "swarm"; },
         "wolf.json: behaviour.coordination: 'swarm' is not one of none, pincer, cover", "an unknown coordination");
+    ProjectRejected("red_types/rookie.json", [](Json& type) { type["behaviour"]["attack_bank_rad"] = 2.0; },
+        "rookie.json: behaviour.attack_bank_rad", "an attack bank beyond the laws' range is refused");
     ProjectRejected("config/arena.json", [](Json& arena) { arena["scripted_pilot"]["lookahead_s"] = 0; },
         "arena.json: scripted_pilot.lookahead_s", "a scripted pilot that does not look ahead");
 }

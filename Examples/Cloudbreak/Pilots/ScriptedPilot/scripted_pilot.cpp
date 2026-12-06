@@ -318,7 +318,13 @@ void ScriptedPilot::Decide(GameState const& state, Side side, TeamCommands& comm
         memory.aimHeld = intent.aimed ? memory.aimHeld + step : 0.0;
         AircraftCommand& command = commands[slot];
         command = AircraftCommand{};
-        command.controls = FlyTowards(intent.goal, unit.flight, type.loadout.aircraft.laws);
+        // In a fight a red type may bank less than its aircraft allows; never to turn back from a wall.
+        FlightLaws laws = type.loadout.aircraft.laws;
+        if (target >= 0 && !correction.turnedBack && type.behaviour.attackBank > 0.0)
+        {
+            laws.maximumBank = std::min(laws.maximumBank, type.behaviour.attackBank);
+        }
+        command.controls = FlyTowards(intent.goal, unit.flight, laws);
         command.fire = intent.aimed && memory.aimHeld >= type.behaviour.reaction;
     }
 }

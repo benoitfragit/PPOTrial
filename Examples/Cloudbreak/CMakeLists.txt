@@ -117,6 +117,11 @@ target_compile_definitions(cloudbreak_benchmark PRIVATE CLOUDBREAK_JSBSIM_DATA_R
 find_package(Threads REQUIRED)
 target_link_libraries(cloudbreak_benchmark PRIVATE Threads::Threads)
 
+# What typical Blue behaviours earn, channel by channel, on a combat stage.
+add_executable(cloudbreak_reward_audit Tools/cloudbreak_reward_audit.cpp)
+target_link_libraries(cloudbreak_reward_audit PRIVATE CloudbreakRewards CloudbreakPilots)
+target_compile_definitions(cloudbreak_reward_audit PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}")
+
 # Computes the trim table of an aircraft type, to record in aircraft/<name>.json.
 add_executable(cloudbreak_trim Tools/cloudbreak_trim.cpp)
 target_link_libraries(cloudbreak_trim PRIVATE CloudbreakGame)

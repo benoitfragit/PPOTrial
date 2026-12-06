@@ -4,14 +4,14 @@
   "stage": "1v0-patrol",
   "active_stage": "1v0-patrol",
   "index": 1,
-  "count": 31,
+  "count": 32,
   "completed": false,
   "window": {
     "episodes": 0,
     "successes": 0
   },
   "updates": {
-    "stage_start": 5,
+    "stage_start": 4,
     "last": 11
   },
   "criterion": {

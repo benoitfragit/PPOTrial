@@ -173,6 +173,12 @@ struct ScriptedBehaviour final
     double reaction{};
     /** @brief Largest constant error of its aim, drawn for each episode, in radians (precision). */
     double aimError{};
+    /**
+     * @brief Largest bank it takes while it attacks, in radians (manoeuvrability): a smaller
+     *        one widens its turns in a fight. Elsewhere, and to turn back from a wall, it
+     *        flies with the bank of its aircraft type. 0: the aircraft type's everywhere.
+     */
+    double attackBank{};
 };
 
 /** @brief One type of scripted Red: what it flies and fires, and how it behaves. */
