@@ -231,16 +231,16 @@ describe_evaluations() {
   local journal="$copy/checkpoints/metrics.jsonl"
   [ -f "$journal" ] || return 0
   echo
-  echo "| update | success | victory | draw | defeat | hits | hits/shot | length |"
-  echo "|---:|---:|---:|---:|---:|---:|---:|---:|"
+  echo "| update | success | victory | draw | defeat | hits | shots | trigger | hits/shot | length |"
+  echo "|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
   jq -r --argjson from "$segment_start_update" 'select(.event == "evaluation" and .suite == "validation" and .update > $from)
     | .metrics as $m
-    | "| \(.update) | \($m["success.rate"] // 0 | . * 100 | round)% | \($m["victory.rate"] // 0 | . * 100 | round)% | \($m["draw.rate"] // 0 | . * 100 | round)% | \($m["defeat.rate"] // 0 | . * 100 | round)% | \($m["hits_dealt.mean"] // 0 | . * 100 | round / 100) | \($m["ammunition_efficiency.mean"] // 0 | . * 1000 | round / 1000) | \($m.mean_length // 0 | round) |"' \
+    | "| \(.update) | \($m["success.rate"] // 0 | . * 100 | round)% | \($m["victory.rate"] // 0 | . * 100 | round)% | \($m["draw.rate"] // 0 | . * 100 | round)% | \($m["defeat.rate"] // 0 | . * 100 | round)% | \($m["hits_dealt.mean"] // 0 | . * 100 | round / 100) | \($m["shots.mean"] // 0 | round) | \($m["trigger_share.mean"] // 0 | . * 100 | round)% | \($m["ammunition_efficiency.mean"] // 0 | . * 1000 | round / 1000) | \($m.mean_length // 0 | round) |"' \
     "$journal" || true
   local report="$copy/checkpoints/evaluation_validation.json"
   [ -f "$report" ] || return 0
   jq -r '.aggregates as $m
-    | "| end \(.update) | \($m["success.rate"] // 0 | . * 100 | round)% | \($m["victory.rate"] // 0 | . * 100 | round)% | \($m["draw.rate"] // 0 | . * 100 | round)% | \($m["defeat.rate"] // 0 | . * 100 | round)% | \($m["hits_dealt.mean"] // 0 | . * 100 | round / 100) | \($m["ammunition_efficiency.mean"] // 0 | . * 1000 | round / 1000) | \(([.episodes[].length] | add / length) | round) |"' \
+    | "| end \(.update) | \($m["success.rate"] // 0 | . * 100 | round)% | \($m["victory.rate"] // 0 | . * 100 | round)% | \($m["draw.rate"] // 0 | . * 100 | round)% | \($m["defeat.rate"] // 0 | . * 100 | round)% | \($m["hits_dealt.mean"] // 0 | . * 100 | round / 100) | \($m["shots.mean"] // 0 | round) | \($m["trigger_share.mean"] // 0 | . * 100 | round)% | \($m["ammunition_efficiency.mean"] // 0 | . * 1000 | round / 1000) | \(([.episodes[].length] | add / length) | round) |"' \
     "$report" || true
 }
 
