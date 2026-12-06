@@ -71,7 +71,8 @@ public:
             }
             controls[axis] = std::clamp(static_cast<double>(action_[axis]), -1.0, 1.0);
         }
-        return controls;
+        // The same rudder authority as on the course the pilot learned on.
+        return PilotControls(controls, settings_);
     }
 
 private:

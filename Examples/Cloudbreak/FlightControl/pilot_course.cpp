@@ -26,64 +26,28 @@ constexpr double WaypointNear = 2000.0;
 constexpr double WaypointFar = 5000.0;
 constexpr double WaypointReached = 800.0;
 
-/** @brief exp(-(error / tolerance)^2 / 2): 1 on the goal, 0.61 at the tolerance, 0.14 at twice the tolerance. */
-double Closeness(double error, double tolerance) noexcept
-{
-    double const ratio = error / tolerance;
-    return std::exp(-0.5 * ratio * ratio);
-}
-
-/** @brief -mean of the errors over their scales, each bounded by 1; 0 in a terminal state. */
-double ProgressPotential(GoalErrors const& errors, PilotSettings const& settings) noexcept
-{
-    double const heading = std::min(std::abs(errors.heading) / settings.headingScale, 1.0);
-    double const climb = std::min(std::abs(errors.climb) / settings.climbScale, 1.0);
-    double const airspeed = std::min(std::abs(errors.airspeed) / settings.airspeedScale, 1.0);
-    return -(heading + climb + airspeed) / 3.0;
-}
-
-/** @brief How far a value is outside its domain, over the domain's half width; 0 inside. */
-double Excess(double value, shared::obsnorm::Domain domain) noexcept
-{
-    return shared::obsnorm::Excess(shared::obsnorm::Centre(value, domain));
-}
-
-/** @brief How far an angle is beyond its limit, over the limit; 0 within it. */
-double AngleExcess(double angle, double limit) noexcept
-{
-    return std::max(std::abs(angle) - limit, 0.0) / limit;
-}
-
 /**
- * @brief -min(largest excess of a flight quantity outside its domain, or of the bank and pitch
- *        angles beyond their limits, 1).
- * @details The attitude belongs to the envelope: a pilot that rolls on its back to turn faster
- * loses hundreds of metres in a few seconds, which no goal asked for.
+ * @brief tolerance / (tolerance + |error|): 1 on the goal, a half at the tolerance, and still a
+ *        slope far from it (the shape of FlightControl3D's path term).
  */
-double EnvelopeCost(shared::aircraft3d::AircraftState const& flight, FlightDomains const& domains,
-    PilotSettings const& settings) noexcept
+double Nearness(double error, double tolerance) noexcept
 {
-    double const excess = std::max({Excess(flight.airspeed, domains.airspeed), Excess(flight.angleOfAttack, domains.angleOfAttack),
-        Excess(flight.sideslip, domains.sideslip), Excess(flight.loadFactor, domains.loadFactor),
-        Excess(flight.rollRate, domains.rollRate), Excess(flight.pitchRate, domains.pitchRate),
-        Excess(flight.yawRate, domains.yawRate), AngleExcess(flight.attitude.roll, settings.bankLimit),
-        AngleExcess(flight.attitude.pitch, settings.pitchLimit)});
-    return -std::min(excess, 1.0);
-}
-
-/** @brief -min(squared change of the control actions since the previous step, 1). */
-double EffortCost(Unit const& unit) noexcept
-{
-    double squared = 0.0;
-    for (std::size_t axis = 0; axis < ControlActions; ++axis)
-    {
-        double const change = unit.action[axis] - unit.previousAction[axis];
-        squared += change * change;
-    }
-    return -std::min(squared, 1.0);
+    return tolerance / (tolerance + std::abs(error));
 }
 
 } // namespace
+
+std::array<double, ControlActions> PilotControls(std::array<double, ControlActions> actions, PilotSettings const& settings) noexcept
+{
+    actions[YawAction] = std::clamp(actions[YawAction], -1.0, 1.0) * settings.rudderAuthority;
+    return actions;
+}
+
+shared::math3d::Vec3 GoalDirection(FlightGoal const& goal) noexcept
+{
+    double const level = std::cos(goal.climbAngle);
+    return {level * std::cos(goal.heading), level * std::sin(goal.heading), std::sin(goal.climbAngle)};
+}
 
 GoalErrors ErrorsOf(FlightGoal const& goal, shared::aircraft3d::AircraftState const& flight) noexcept
 {
@@ -111,7 +75,6 @@ PilotSettings LoadPilotSettings(std::filesystem::path const& project)
     settings.airspeedTolerance = tolerance.Number("airspeed_mps", 0.1, 50.0);
     tolerance.Finish();
     ConfigNode scale = root.Object("scale");
-    settings.headingScale = scale.Number("heading_deg", 1.0, 180.0) * Degrees;
     settings.climbScale = scale.Number("climb_deg", 1.0, 90.0) * Degrees;
     settings.airspeedScale = scale.Number("airspeed_mps", 1.0, 100.0);
     scale.Finish();
@@ -121,10 +84,7 @@ PilotSettings LoadPilotSettings(std::filesystem::path const& project)
     settings.acceleration = feasibility.Number("acceleration_mps2", 0.05, 20.0);
     feasibility.Finish();
     settings.safeAltitude = root.Domain("safe_altitude_m", 0.0, 20000.0);
-    ConfigNode envelope = root.Object("envelope");
-    settings.bankLimit = envelope.Number("bank_deg", 10.0, 180.0) * Degrees;
-    settings.pitchLimit = envelope.Number("pitch_deg", 5.0, 90.0) * Degrees;
-    envelope.Finish();
+    settings.rudderAuthority = root.Number("rudder_authority", 0.0, 1.0);
     ConfigNode margins = root.Object("margin_scale");
     settings.heightMarginScale = margins.Number("height_m", 10.0, 20000.0);
     settings.wallMarginScale = margins.Number("wall_m", 10.0, 100000.0);
@@ -280,16 +240,14 @@ PilotChannelValues PilotCourse::Step(std::array<double, ControlActions> const& a
 {
     PilotChannelValues raw{};
     FlightGoal const goal = goal_;
-    double const before = ProgressPotential(ErrorsOf(goal, Aircraft().flight), pilot_);
     TeamCommands blue{};
-    blue[0].controls = actions;
+    blue[0].controls = PilotControls(actions, pilot_);
     blue[0].goal = goal;
     game_.Step(blue, TeamCommands{});
     Unit const& unit = Aircraft();
     double const step = settings_->arena.timing.DecisionStep();
     if (!unit.alive)
     {
-        // A terminal state carries no potential.
         episode_.lost = true;
         // The flight model stops at the limit it crossed: the height tells which one.
         shared::world3d::Arena const& arena = State().arena;
@@ -297,20 +255,15 @@ PilotChannelValues PilotCourse::Step(std::array<double, ControlActions> const& a
         episode_.lostAtCeiling = unit.flight.position.z >= arena.ceiling;
         episode_.lostAtWall = !episode_.lostAtFloor && !episode_.lostAtCeiling;
         raw[static_cast<std::size_t>(PilotChannel::Loss)] = -1.0;
-        raw[static_cast<std::size_t>(PilotChannel::TrackingProgress)] = -before;
         return raw;
     }
     GoalErrors const errors = ErrorsOf(goal, unit.flight);
-    // A product: the goal is held when every axis is, a pilot that drops one axis earns little.
-    double const closeness = Closeness(errors.heading, pilot_.headingTolerance)
-        * Closeness(errors.climb, pilot_.climbTolerance) * Closeness(errors.airspeed, pilot_.airspeedTolerance);
-    raw[static_cast<std::size_t>(PilotChannel::Tracking)] = closeness * step;
-    // gamma Phi(s') - Phi(s), with the goal of the step in both: a new goal is a change of
-    // the world between two steps, not a consequence of the action.
-    raw[static_cast<std::size_t>(PilotChannel::TrackingProgress)] = pilot_.gamma * ProgressPotential(errors, pilot_) - before;
-    raw[static_cast<std::size_t>(PilotChannel::FlightEnvelope)] =
-        EnvelopeCost(unit.flight, LoadoutOf(*settings_, unit).aircraft.domains, pilot_) * step;
-    raw[static_cast<std::size_t>(PilotChannel::ControlEffort)] = EffortCost(unit) * step;
+    // Paid per second of flight, each axis with the shape of FlightControl3D's path term: the
+    // heading, the climb angle and the airspeed. No potential: holding the goal is the task
+    // itself, and a potential alone leaves the best policy as it was without it.
+    raw[static_cast<std::size_t>(PilotChannel::Direction)] = Nearness(errors.heading, pilot_.headingTolerance) * step;
+    raw[static_cast<std::size_t>(PilotChannel::Climb)] = Nearness(errors.climb, pilot_.climbTolerance) * step;
+    raw[static_cast<std::size_t>(PilotChannel::Speed)] = Nearness(errors.airspeed, pilot_.airspeedTolerance) * step;
     bool const headingHeld = std::abs(errors.heading) <= pilot_.headingTolerance;
     bool const climbHeld = std::abs(errors.climb) <= pilot_.climbTolerance;
     bool const airspeedHeld = std::abs(errors.airspeed) <= pilot_.airspeedTolerance;

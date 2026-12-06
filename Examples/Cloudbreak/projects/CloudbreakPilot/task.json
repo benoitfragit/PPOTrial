@@ -49,6 +49,16 @@
         "ceiling_margin",
         "wall_margin"
       ]
+    },
+    "directions": {
+      "fields": [
+        "target_forward",
+        "target_right",
+        "target_up",
+        "velocity_forward",
+        "velocity_right",
+        "velocity_up"
+      ]
     }
   },
   "actions": {
@@ -68,25 +78,21 @@
     }
   },
   "rewards": {
-    "Tracking": {
-      "label": "Goal held",
-      "weight": 1
+    "Direction": {
+      "label": "Heading",
+      "weight": 0.05
     },
-    "TrackingProgress": {
-      "label": "Goal approached",
-      "weight": 2
+    "Climb": {
+      "label": "Climb angle",
+      "weight": 0.05
     },
-    "FlightEnvelope": {
-      "label": "Flight envelope",
-      "weight": 1
-    },
-    "ControlEffort": {
-      "label": "Control effort",
+    "Speed": {
+      "label": "Airspeed",
       "weight": 0.05
     },
     "Loss": {
       "label": "Aircraft lost",
-      "weight": 50
+      "weight": 1
     }
   },
   "metrics": {
