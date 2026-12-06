@@ -125,6 +125,19 @@ StageSettings ParseStage(std::string const& name, std::string const& payload)
             root.Fail("aim_assist_deg", "an aim assist needs at least one Red to aim at (red)");
         }
     }
+    if (root.Has("start"))
+    {
+        std::string const start = root.Text("start");
+        if (start != "merge" && start != "around")
+        {
+            root.Fail("start", "'" + start + "' is not one of merge, around");
+        }
+        stage.startAround = start == "around";
+        if (stage.startAround && (stage.red == 0 || stage.frozenOpponent))
+        {
+            root.Fail("start", "\"around\" places scripted Reds: it needs red > 0 and a scripted opponent");
+        }
+    }
     stage.arenaSide = root.Number("arena_km", 5.0, 100.0) * MetresPerKilometre;
     stage.maximumSeconds = root.Number("max_seconds", 5.0, 3600.0);
     root.Finish();
@@ -161,6 +174,10 @@ std::string StagePayload(StageSettings const& stage)
     if (stage.aimAssist > 0.0)
     {
         payload["aim_assist_deg"] = stage.aimAssist / shared::math3d::DegreesToRadians;
+    }
+    if (stage.startAround)
+    {
+        payload["start"] = "around";
     }
     return payload.dump();
 }

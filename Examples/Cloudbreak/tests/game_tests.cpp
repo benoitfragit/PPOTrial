@@ -235,6 +235,53 @@ void CombatEpisode()
         "same seed, same commands: the same episode bit for bit, both teams and bullets");
 }
 
+/** @brief "start": "around": each Red starts near a Blue, in an engagement case drawn at every episode. */
+void StartAround()
+{
+    StageSettings const stage = ParseStage("1v1-free",
+        R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"start":"around","arena_km":15,"max_seconds":300})");
+    Check(stage.startAround && ParseStage("1v1-free", StagePayload(stage)).startAround, "the payload asks for it, and it is written back");
+    RejectsNaming([] { ParseStage("alone", R"({"blue":1,"mission":"patrol","start":"around","arena_km":15,"max_seconds":300})"); },
+        "curriculum stage 'alone': start: \"around\" places scripted Reds: it needs red > 0 and a scripted opponent",
+        "without Reds it is refused");
+    RejectsNaming([] { ParseStage("odd", R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"start":"behind","arena_km":15,"max_seconds":300})"); },
+        "curriculum stage 'odd': start: 'behind' is not one of merge, around", "an unknown layout is refused");
+    Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
+    game.Configure(stage);
+    std::mt19937 random(5);
+    int headOn = 0;
+    int chasing = 0;
+    int chased = 0;
+    int crossing = 0;
+    int above = 0;
+    int below = 0;
+    bool inside = true;
+    for (int episode = 0; episode < 200; ++episode)
+    {
+        game.Reset(random);
+        Unit const& blue = game.State().TeamOf(Side::Blue).units[0];
+        Unit const& red = game.State().TeamOf(Side::Red).units[0];
+        ppo::shared::math3d::Vec3 const offset = red.flight.position - blue.flight.position;
+        double const ground = std::hypot(offset.x, offset.y);
+        inside = inside && ground > 1000.0 && ground < 4100.0 && std::abs(offset.z) <= 1500.0 + 1e-6;
+        above += offset.z > 600.0 ? 1 : 0;
+        below += offset.z < -600.0 ? 1 : 0;
+        // Bearing of the Red off the Blue's nose, and the Red's heading off the Blue's, in [-pi, pi].
+        auto const wrap = [](double angle) { return std::remainder(angle, 2.0 * ppo::shared::math3d::Pi); };
+        double const bearing = std::abs(wrap(std::atan2(offset.y, offset.x) - blue.flight.attitude.heading));
+        double const heading = std::abs(wrap(red.flight.attitude.heading - blue.flight.attitude.heading));
+        double const quarter = 0.25 * ppo::shared::math3d::Pi;
+        headOn += bearing < quarter && heading > 3.0 * quarter ? 1 : 0;
+        chasing += bearing < quarter && heading < quarter ? 1 : 0;
+        crossing += bearing < quarter && heading > quarter && heading < 3.0 * quarter ? 1 : 0;
+        chased += bearing > 3.0 * quarter && heading < quarter ? 1 : 0;
+    }
+    Check(inside, "the Red starts 1.5 to 4 km from the Blue, at most 1.5 km above or below");
+    // Thirteen cases drawn alike: about 15 episodes each out of 200.
+    Check(headOn > 5 && chasing > 5 && chased > 5 && crossing > 10 && above > 5 && below > 5,
+        "head-on, ahead, crossing, behind the Blue, above and below are all drawn");
+}
+
 /** @brief A stage with an assisted gun: the payload, and a gun that no longer obeys the pilot's request. */
 void AssistedGun()
 {
@@ -492,6 +539,7 @@ int main()
     return ppo::shared::testing::Run("CloudbreakGameTests", [] {
         StagePayloads();
         AssistedGun();
+        StartAround();
         CombatEpisode();
         ObjectiveAndZones();
         SelfplayEpisode();

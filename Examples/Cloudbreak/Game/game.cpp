@@ -9,6 +9,7 @@
 #include "rules.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace ppo::examples::cloudbreak {
@@ -16,6 +17,45 @@ namespace {
 
 /** @brief Draws tried for a start before the separation is given up (the arena is then too crowded). */
 constexpr int StartAttempts = 200;
+
+/**
+ * @brief An engagement case of StageSettings::startAround: where the Red is, seen from the
+ *        Blue (bearing off its nose, positive to the right), where it heads (off the Blue's
+ *        heading), in radians, and how much higher it is, in metres.
+ */
+struct EngagementCase final
+{
+    double bearing;
+    double heading;
+    double height;
+};
+
+constexpr double Pi = shared::math3d::Pi;
+constexpr double HalfPi = 0.5 * Pi;
+constexpr double QuarterPi = 0.25 * Pi;
+/** @brief Height of the Red in the cases above or below the Blue, in metres. */
+constexpr double EngagementStep = 1000.0;
+/**
+ * @brief The cases, drawn alike: head-on; ahead on the same heading; crossing to the right
+ *        and to the left; behind the Blue, on its heading; abeam left and right; oncoming at
+ *        three quarters from the left and from the right; closing at three quarters from
+ *        behind, left and right; ahead on the same heading, above and below.
+ */
+constexpr std::array<EngagementCase, 13> EngagementCases{{
+    {0.0, Pi, 0.0}, {0.0, 0.0, 0.0}, {0.0, HalfPi, 0.0}, {0.0, -HalfPi, 0.0}, {Pi, 0.0, 0.0},
+    {-HalfPi, 0.0, 0.0}, {HalfPi, 0.0, 0.0},
+    {-QuarterPi, 3.0 * QuarterPi, 0.0}, {QuarterPi, -3.0 * QuarterPi, 0.0},
+    {-3.0 * QuarterPi, QuarterPi, 0.0}, {3.0 * QuarterPi, -QuarterPi, 0.0},
+    {0.0, 0.0, EngagementStep}, {0.0, 0.0, -EngagementStep}}};
+/** @brief Spread drawn around the bearing and the heading of a case, in radians (15 degrees). */
+constexpr double EngagementSpread = 15.0 * shared::math3d::Pi / 180.0;
+/** @brief Distance of the Red from its Blue, in metres. */
+constexpr double EngagementNearest = 1500.0;
+constexpr double EngagementFarthest = 4000.0;
+/** @brief Largest height of the Red above or below its Blue, in metres. */
+constexpr double EngagementHeight = 500.0;
+/** @brief Least distance kept between a start and the walls, the floor or the ceiling, in metres. */
+constexpr double EngagementMargin = 300.0;
 
 /** @brief Share of the gap to its target a first-order filter closes in one step. */
 double FilterGain(double step, double timeConstant) noexcept
@@ -157,6 +197,24 @@ shared::aircraft3d::StartCondition Game::DrawStart(std::mt19937& random, Side si
     return condition;
 }
 
+shared::aircraft3d::StartCondition Game::DrawStartAround(std::mt19937& random, Unit const& blue) const
+{
+    std::uniform_int_distribution<std::size_t> pick(0, EngagementCases.size() - 1);
+    EngagementCase const& drawn = EngagementCases[pick(random)];
+    double const bearing = blue.flight.attitude.heading + drawn.bearing + UniformDraw(random, -EngagementSpread, EngagementSpread);
+    double const distance = UniformDraw(random, EngagementNearest, EngagementFarthest);
+    double const height = drawn.height + UniformDraw(random, -EngagementHeight, EngagementHeight);
+    shared::aircraft3d::StartCondition condition{};
+    Vec3 const position = blue.flight.position + Vec3{std::cos(bearing) * distance, std::sin(bearing) * distance, height};
+    // Kept inside the arena: near a wall the Red is moved in, never dropped.
+    condition.position = {
+        std::clamp(position.x, -state_.arena.halfNorth + EngagementMargin, state_.arena.halfNorth - EngagementMargin),
+        std::clamp(position.y, -state_.arena.halfEast + EngagementMargin, state_.arena.halfEast - EngagementMargin),
+        std::clamp(position.z, state_.arena.floor + EngagementMargin, state_.arena.ceiling - EngagementMargin)};
+    condition.heading = blue.flight.attitude.heading + drawn.heading + UniformDraw(random, -EngagementSpread, EngagementSpread);
+    return condition;
+}
+
 int Game::DrawRedType(std::mt19937& random) const
 {
     double total = 0.0;
@@ -202,7 +260,10 @@ void Game::StartTeam(std::mt19937& random, Side side, std::size_t count, bool ty
         shared::aircraft3d::Aircraft& aircraft = AircraftOf(side, slot, loadout.aircraft);
         flying_[TeamIndex(side)][slot] = &aircraft;
         // The start is the level flight of its own altitude: nothing moves until a pilot acts.
-        shared::aircraft3d::StartCondition const start = DrawStart(random, side, slot);
+        Team const& blues = state_.TeamOf(Side::Blue);
+        shared::aircraft3d::StartCondition const start = side == Side::Red && stage_.startAround && blues.count > 0
+            ? DrawStartAround(random, blues.units[slot % blues.count])
+            : DrawStart(random, side, slot);
         unit.controls = ControlsOfAction({}, loadout.aircraft, settings_->arena.control, start.position.z);
         unit.flight = aircraft.Reset(start, loadout.aircraft.trim.At(start.position.z));
     }

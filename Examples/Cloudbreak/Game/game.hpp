@@ -102,6 +102,8 @@ private:
 
     /** @brief Draws a start that keeps the minimum separation from the starts already drawn. */
     shared::aircraft3d::StartCondition DrawStart(std::mt19937& random, Side side, std::size_t placed) const;
+    /** @brief Draws the start of a Red near a Blue, in one of the engagement cases (StageSettings::startAround). */
+    shared::aircraft3d::StartCondition DrawStartAround(std::mt19937& random, Unit const& blue) const;
     /** @brief Draws the red type of one Red of the stage, by the stage's weights. */
     int DrawRedType(std::mt19937& random) const;
     void StartTeam(std::mt19937& random, Side side, std::size_t count, bool typed);

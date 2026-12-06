@@ -147,6 +147,8 @@ l'option la plus simple et réversible).
 | 110 | Mesure | Métriques d'épisode `shots` (balles tirées par l'équipe apprise) et `trigger_share` (part des décisions où la détente est pressée, parmi celles qui revenaient au pilote, `FireAvailable`), dans le tableau de chaque session | Le tir est un Bernoulli joué en déterministe à p > 0,5 : si l'évaluation ne tire presque jamais alors que l'entraînement tire par rafales aléatoires, `trigger_share` le montre et distingue ce cas d'une dérive de la manœuvre |
 | 111 | Entraînement | **Accord de Benoît (6 décembre) : `NearMiss` note le tir au départ du coup.** Pour chaque balle tirée par le pilote, `BallisticMiss` (la vraie balle, traînée et gravité, contre l'ennemi qui garde sa vitesse) donne à combien elle passera de l'ennemi vivant le plus proche ; le canal paie 2^(−écart / `near_miss_radius_m`), rayon porté de 100 à 300 m : 1 sur la cible, ½ à 300 m, 0,1 à 1 km. Même canal, même poids 0,05 ; rien pour un canon assisté. Le suivi de la balle la plus proche (`Tracer::closestEnemy`) disparaît | Run 47609032530 en `2v2` : ~260 balles par match, 0,2 à 0,4 % de touches. L'ancien `NearMiss` ne payait que sous 100 m (6° à 1 km) et 2 à 4 s après le tir : aucun signal pour corriger une visée large, et un crédit noyé dans les manœuvres. Désormais chaque pression sur la détente dit tout de suite si la visée était bonne ; un coup rentable face à `ShotCost` (0,02) doit passer à moins de ~400 m, une rafale au hasard coûte toujours (testé, `CombatCoherence`). Pas de changement de forme : les modèles se reprennent. Coût mesuré : nul (6 épisodes 2v2 en 4,4 s contre 4,7 s) |
 | 112 | Entraînement | **Accord de Benoît (6 décembre) : le potentiel d'`Engagement` se resserre sur le point d'avance.** Distance inchangée ; le facteur nez = (1 − angle à la ligne de visée / π) × (0,5 + 0,5·exp(−½ (angle au point d'avance / 3°)²)). Le point d'avance : l'ennemi où il sera à l'arrivée d'une balle à sa vitesse initiale, la chute compensée, le temps de vol borné à celui de la portée. Valeurs : 1 à 0°, 0,79 à 3°, 0,55 à 6°, 0,47 à 10°, 0,25 à 90° | Avant, le facteur était linéaire sur 180° : gagner les 6 derniers degrés, ceux qui décident d'une touche, valait 0,07 (poids 2) ; maintenant 0,9, plus que les 25 degrés précédents. Et sur une cible qui croise, viser où elle sera paie plus que viser où elle est (testé). Même canal, même poids : les modèles se reprennent |
+| 113 | Jeu | **Demande de Benoît (6 décembre) : plus de cas de départ.** Payload `"start": "around"` (défaut `"merge"`) : chaque Rouge part près d'un Bleu (celui de son rang, modulo les Bleus), dans l'un de 13 cas tirés à chaque épisode : en face, devant dans le même sens, croisant vers la droite ou la gauche, derrière le Bleu, de travers à gauche ou à droite, arrivant de trois-quarts avant gauche ou droite, se rapprochant de trois-quarts arrière gauche ou droite, devant 1 km au-dessus ou en dessous ; 1,5 à 4 km, ±15° sur le relèvement et le cap, ±500 m de hauteur, ramené dans l'arène à 300 m des bords | Avant, chaque match commençait par un face-à-face à 5–11 km (camps en miroir, caps ±30°) : le pilote n'avait jamais vu un ennemi devant lui dans le même sens, de travers ni derrière lui. Testé (`StartAround` : distance, hauteur, tous les cas tirés) |
+| 114 | Entraînement | **Demande de Benoît (6 décembre) : des portes sans aide et un chasseur avant `2v2`, reprise de zéro.** Après `1v1-trigger` : `1v1-free` (drone), `2v1-free` (sentinelle), `1v1-fighter`, `2v1-fighter` (premier Rouge qui poursuit et tire), tous sans aide et avec `start: around` ; rappel 70 % de la porte, 30 % des deux précédentes ; `2v2` rappelle `2v1-free`, `1v1-fighter` et `2v1-fighter`. 31 stages. LATEST versionné régénéré | Run 47619782716 : en `2v2`, 0 à 12 %, jusqu'à 77 % de défaites, 0,1 à 0,3 % de touches par balle. Aucune porte avant `2v2` n'avait d'ennemi qui riposte, ni de tir sans aide hors du drone, ni d'autre géométrie que le face-à-face |
 
 ## Carte des modules (état M8)
 
@@ -219,7 +221,7 @@ build/release/PPOKit/ppokit-run play --project Examples/Cloudbreak/projects/Clou
 local du bloc A, pas un modèle entraîné** : 270 s d'entraînement (11 updates, 2 threads,
 conteneur Linux), SHA-256 `8576907d6a87…`, stage atteint `1v0-patrol`. Il sait voler, pas
 encore boucler l'hippodrome ; il n'a jamais vu un Rouge, un 9v9 est donc perdu d'avance. Il
-sert à vérifier que tout tourne : `--curriculum-stage` accepte chacun des 26 stages
+sert à vérifier que tout tourne : `--curriculum-stage` accepte chacun des 31 stages
 (`sp-9v9` oppose ce LATEST à lui-même), et `train` reprend de ce LATEST. Pour voir
 l'épisode, voir « Voir un épisode, voir un replay ».
 
@@ -235,7 +237,7 @@ build/release/PPOKit/ppokit-run play  --project Examples/Cloudbreak/projects/Clo
 `train` reprend le LATEST du projet (`--fresh` repart de zéro) ; `eval` joue la suite
 `validation` et écrit son rapport dans `checkpoints/`.
 
-`train` suit `curriculum.json` (blocs A à F, 26 stages de `1v0-fly` à `sp-9v9`) et
+`train` suit `curriculum.json` (blocs A à F, 31 stages de `1v0-fly` à `sp-9v9`) et
 écrit le LATEST dans `checkpoints/latest/` ; `--threads auto|N` règle la collecte. `play` et
 `eval` jouent le stage où en est l'entraînement, ou celui nommé par `--curriculum-stage`.
 Sous Windows, les mêmes commandes avec le build bureau (`build/release`), ou depuis

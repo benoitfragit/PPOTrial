@@ -14,6 +14,8 @@
  * "aim_assist_deg" adds an aim assist: the gun leads an enemy in reach found within that
  * half-angle of the nose. With the assisted gun, the gun then also fires by itself; without
  * it, the pilot pulls the trigger and the gun leads the shot.
+ * "start": "around" places each Red near a Blue in one of the engagement cases (StartAround)
+ * instead of the two camps facing each other from their halves ("merge", the default).
  *
  * A faulty payload is refused with an error naming the stage and the field.
  */
@@ -66,6 +68,14 @@ struct StageSettings final
      *        0 for none: the gun fires along the nose only.
      */
     double aimAssist = 0.0;
+    /**
+     * @brief Each Red starts near a Blue (the Blue of its slot, modulo the Blues), in one of
+     *        13 cases drawn at every episode: head-on, ahead on the same heading, crossing from
+     *        either side, behind the Blue, abeam, oncoming or closing at three quarters, ahead
+     *        1 km above or below; 1.5 to 4 km away, 500 m higher or lower at random besides.
+     *        Otherwise the camps start in their halves, facing each other.
+     */
+    bool startAround = false;
     /** @brief Side of the square arena, in metres. */
     double arenaSide = 0.0;
     /** @brief Time limit of an episode, in seconds. */

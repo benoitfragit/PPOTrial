@@ -45,10 +45,34 @@
       "rehearsal_weights": { "3v0": 1, "1v1": 1, "2v1": 1, "1v1-trigger": 27 }
     },
     {
+      "name": "1v1-free",
+      "payload": { "blue": 1, "red": 1, "mission": "combat", "opponent": "scripted", "red_types": {"drone": 1}, "start": "around", "arena_km": 15, "max_seconds": 300 },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.92 },
+      "rehearsal_weights": { "2v1": 1, "1v1-trigger": 2, "1v1-free": 7 }
+    },
+    {
+      "name": "2v1-free",
+      "payload": { "blue": 2, "red": 1, "mission": "combat", "opponent": "scripted", "red_types": {"sentinel": 1}, "start": "around", "arena_km": 15, "max_seconds": 300 },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.92 },
+      "rehearsal_weights": { "1v1-trigger": 1, "1v1-free": 2, "2v1-free": 7 }
+    },
+    {
+      "name": "1v1-fighter",
+      "payload": { "blue": 1, "red": 1, "mission": "combat", "opponent": "scripted", "red_types": {"fighter": 1}, "start": "around", "arena_km": 15, "max_seconds": 300 },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.92 },
+      "rehearsal_weights": { "1v1-free": 1, "2v1-free": 2, "1v1-fighter": 7 }
+    },
+    {
+      "name": "2v1-fighter",
+      "payload": { "blue": 2, "red": 1, "mission": "combat", "opponent": "scripted", "red_types": {"fighter": 1}, "start": "around", "arena_km": 15, "max_seconds": 300 },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.92 },
+      "rehearsal_weights": { "2v1-free": 1, "1v1-fighter": 2, "2v1-fighter": 7 }
+    },
+    {
       "name": "2v2",
       "payload": { "blue": 2, "red": 2, "mission": "combat", "opponent": "scripted", "red_types": {"fighter": 1}, "arena_km": 15, "max_seconds": 300 },
       "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.92 },
-      "rehearsal_weights": { "3v0": 1, "2v1": 1, "1v1-trigger": 2, "2v2": 6 }
+      "rehearsal_weights": { "2v1-free": 1, "1v1-fighter": 1, "2v1-fighter": 2, "2v2": 6 }
     },
     {
       "name": "2v2-objective",
