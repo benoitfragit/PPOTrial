@@ -53,6 +53,8 @@ readonly SMOKE_ROLLOUT_STEPS=512
 readonly SMOKE_MINIBATCH=256
 # Exit code of ppokit-run when a suite ran and did not pass its gates.
 readonly NOT_PASSED=3
+# Last update of the journal before this segment trained (describe_evaluations).
+segment_start_update=0
 
 copy="$WORK/Cloudbreak"
 restored="$WORK/restored/Cloudbreak/checkpoints"
@@ -179,7 +181,18 @@ run_training() {
   elif [ "$FROM_SCRATCH" = "true" ]; then
     options+=(--fresh)
   fi
+  segment_start_update="$(last_update)"
   train "${options[@]}"
+}
+
+# The last update of the journal, 0 without one.
+last_update() {
+  local journal="$copy/checkpoints/metrics.jsonl"
+  if [ -f "$journal" ]; then
+    jq -s '[.[] | select(.event == "update") | .update] | max // 0' "$journal"
+  else
+    echo 0
+  fi
 }
 
 # Whether nothing is left for a next segment: curriculum passed, or budget spent.
@@ -209,6 +222,26 @@ describe_run() {
   fi
   grep -E "^Resuming|^Time budget|^The selected curriculum stage|^curriculum: Promoted" "$training_log" | tail -8 || true
   grep -E "^SHA-256|^evaluation 'validation'|^Replay of" "$evaluation_log" || true
+  describe_evaluations
+}
+
+# The validation evaluations of this segment's training, one line each: what the deterministic
+# policy did, beyond the gates (journal checkpoints/metrics.jsonl).
+describe_evaluations() {
+  local journal="$copy/checkpoints/metrics.jsonl"
+  [ -f "$journal" ] || return 0
+  echo
+  echo "| update | success | victory | draw | defeat | hits | hits/shot | length |"
+  echo "|---:|---:|---:|---:|---:|---:|---:|---:|"
+  jq -r --argjson from "$segment_start_update" 'select(.event == "evaluation" and .suite == "validation" and .update > $from)
+    | .metrics as $m
+    | "| \(.update) | \($m["success.rate"] // 0 | . * 100 | round)% | \($m["victory.rate"] // 0 | . * 100 | round)% | \($m["draw.rate"] // 0 | . * 100 | round)% | \($m["defeat.rate"] // 0 | . * 100 | round)% | \($m["hits_dealt.mean"] // 0 | . * 100 | round / 100) | \($m["ammunition_efficiency.mean"] // 0 | . * 1000 | round / 1000) | \($m.mean_length // 0 | round) |"' \
+    "$journal" || true
+  local report="$copy/checkpoints/evaluation_validation.json"
+  [ -f "$report" ] || return 0
+  jq -r '.aggregates as $m
+    | "| end \(.update) | \($m["success.rate"] // 0 | . * 100 | round)% | \($m["victory.rate"] // 0 | . * 100 | round)% | \($m["draw.rate"] // 0 | . * 100 | round)% | \($m["defeat.rate"] // 0 | . * 100 | round)% | \($m["hits_dealt.mean"] // 0 | . * 100 | round / 100) | \($m["ammunition_efficiency.mean"] // 0 | . * 1000 | round / 1000) | \(([.episodes[].length] | add / length) | round) |"' \
+    "$report" || true
 }
 
 check_request
