@@ -11,8 +11,10 @@
     "critic_learning_rate": 0.0003,
     "clip": 0.2,
     "target_kl": 0.02,
-    "entropy_coefficient": 0.001,
-    "initial_log_std": -1.0,
+    "entropy_coefficient": 0.002,
+    "initial_log_std": -2.0,
+    "minimum_log_std": -3.5,
+    "maximum_log_std": -1.0,
     "seed": 1
   },
   "probes": {

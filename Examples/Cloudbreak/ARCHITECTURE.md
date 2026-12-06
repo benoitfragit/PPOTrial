@@ -28,7 +28,7 @@ struct FlightGoal { double heading; double climbAngle; double airspeed; };   // 
 ```
 
 - Le copilote sort trois actions gaussiennes dans [−1, 1] (`MissionControl::GoalOfAction`) :
-  cap = cap actuel + a0 × `heading_offset_deg` (180°) ; pente = a1 × pente maximale de
+  cap = cap actuel + a0 × `heading_offset_deg` (45°) ; pente = a1 × pente maximale de
   l'avion (piqué maximal si a1 < 0) ; vitesse linéaire sur `airspeed_mps` [70, 140].
   `ActionOfGoal` est l'inverse exact (testé), utilisé par les audits et le self-play.
 - Le pilote reçoit la consigne dans son observation (erreur de cap en sin/cos, erreur de pente,
@@ -78,9 +78,16 @@ consigne commence après le temps qu'il faut pour l'atteindre (taux de virage 6�
 accélération 0,6 m/s², 3 s de stabilisation) : rien n'est exigé d'infaisable.
 
 **Copilote** (21 canaux, 23 avant) : `FlightEnvelope` et `ControlEffort` sortent, ils
-appartiennent au pilote. Les potentiels `PatrolTracking`, `FormationKeeping` et `Engagement`
-valent au plus 0 : la fin d'un épisode réussi ne coûte rien et la mise en forme reste
+appartiennent au pilote. Le potentiel `Engagement`
+vaut au plus 0 : la fin d'un épisode réussi ne coûte rien et la mise en forme reste
 invariante (Σ γ^t F = γ^T Φ_T − Φ_0). `LapCompleted` ne paie pas en mission de vol libre.
+`PatrolTracking` n'est plus un potentiel (décision 137) : c'est le terme de direction de
+FlightControl3D, payé chaque seconde au leader en patrouille, 1 − angle / π entre sa vitesse et
+la direction du point de l'hippodrome situé `patrol_lookahead_m` (1 km) plus loin sur le tour
+(poids 0,2). `FormationKeeping` suit le même principe pour un ailier : chaque seconde, la
+moitié pour voler vers sa place de wedge (portée 1 km en avant le long du cap du leader), la
+moitié pour en être proche (`formation_scale_m` / (échelle + distance)), poids 0,2. Un
+potentiel seul ne donnait aucun objectif par seconde.
 
 **CB02, tours non farmables** : sortir du couloir ou ne plus avancer perd le tour en cours ;
 les portes déjà payées sont reprises (`gatesForfeited`, `LapCompleted` = (validées − perdues)

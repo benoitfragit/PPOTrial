@@ -2,7 +2,7 @@
   "schema": "cloudbreak.mission_control/1",
   "pilot_steps": 2,
   "goal": {
-    "heading_offset_deg": 180,
+    "heading_offset_deg": 45,
     "airspeed_mps": [70, 140]
   },
   "pilot": {

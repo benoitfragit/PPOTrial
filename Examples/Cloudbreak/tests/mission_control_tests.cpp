@@ -116,8 +116,7 @@ void MacroStepFliesTheGoals()
 }
 
 /**
- * @brief The rewards of a decision are the steps' rewards summed with the step's discount: a
- *        potential telescopes over the decision to gs^k Phi_k - Phi_0.
+ * @brief The rewards of a decision are the steps' rewards summed with the step's discount.
  */
 void MacroStepDiscountsTheSteps()
 {
@@ -136,12 +135,16 @@ void MacroStepDiscountsTheSteps()
     GameState scratch{};
     MacroStepRewards rewards{};
     FlyMacroStep(game, blue, pilot, reds, nullptr, Mission, Rewards, weights, scratch, rewards);
-    double const before = ChannelPotential(Channel::PatrolTracking, start, Side::Blue, 0, *Settings, Rewards);
-    double const after = ChannelPotential(Channel::PatrolTracking, game.State(), Side::Blue, 0, *Settings, Rewards);
-    double const telescoped = std::pow(Rewards.gamma, Mission.pilotSteps) * after - before;
-    Check(Near(rewards.reward[0], telescoped, 1e-12) && Near(rewards.channels[0][static_cast<std::size_t>(Channel::PatrolTracking)], telescoped, 1e-12),
-        "a potential telescopes over a decision with the decision's discount");
-    Check(std::abs(telescoped) > 1e-9, "the patrol potential moved during the decision");
+    // PatrolTracking is paid per second: over a decision of k steps it sums r_0 + gs r_1 + ...
+    double const paid = rewards.channels[0][static_cast<std::size_t>(Channel::PatrolTracking)];
+    double const step = Settings->arena.timing.DecisionStep();
+    double whole = 0.0;
+    for (int substep = 0; substep < Mission.pilotSteps; ++substep)
+    {
+        whole += std::pow(Rewards.gamma, substep) * step;
+    }
+    Check(Near(rewards.reward[0], paid, 1e-12), "the reward of a decision is the weighted sum of its channels");
+    Check(paid > 0.0 && paid <= whole + 1e-12, "a decision earns at most its steps, discounted by the step's discount");
 }
 
 /** @brief config/mission_control.json is checked field by field. */
