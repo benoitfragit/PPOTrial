@@ -167,36 +167,26 @@ void HitsAndMisses()
     FlyBullets(missed);
     Check(missed.TeamOf(Side::Red).units[0].hitPoints == 3 && BulletsInFlight(missed) == 0,
         "a bullet that passes beside the sphere misses and ends when it no longer harms");
-    // The miss passed 60 m from the Red: the shooter is told how near, on the near-miss radius.
+    // The shot is graded when it leaves, on where the round will pass: 2^(-miss / radius).
     double const radius = Settings->arena.nearMissRadius;
-    // The bullet falls a few metres on its way: the closest distance is a little over 60 m.
-    Check(Near(missed.TeamOf(Side::Blue).units[0].events.nearMisses, 1.0 - 60.0 / radius, 0.01),
-        "a bullet that ends without a hit reports how near it passed: 1 - closest distance / radius");
-    Check(missed.TeamOf(Side::Red).units[0].events.nearMisses == 0.0, "to its shooter only");
-    Check(blue.events.nearMisses == 0.0, "a bullet that hits is not a near miss");
-    GameState wide = Duel(400.0, radius + 50.0);
+    double const onTarget = blue.events.shotQuality;
+    Check(onTarget > 0.95 && onTarget <= 1.0, "a round that will hit is worth about 1");
+    // The bullet falls a few metres on its way: the miss is a little over 60 m.
+    double const sixty = missed.TeamOf(Side::Blue).units[0].events.shotQuality;
+    Check(sixty < std::exp2(-60.0 / radius) + 1e-9 && sixty > std::exp2(-70.0 / radius),
+        "a round that will pass 60 m away is graded on its miss");
+    Check(missed.TeamOf(Side::Red).units[0].events.shotQuality == 0.0, "to its shooter only");
+    GameState wide = Duel(400.0, radius);
     OperateGun(wide, Side::Blue, 0, true, *Settings, DecisionStep);
-    FlyBullets(wide);
-    Check(wide.TeamOf(Side::Blue).units[0].events.nearMisses == 0.0, "beyond the radius a miss reports nothing");
-    // The path counts once the bullet is armed: an enemy beside the gun is not approached by firing.
-    GameState beside = Duel(0.0, 30.0);
-    OperateGun(beside, Side::Blue, 0, true, *Settings, DecisionStep);
-    FlyBullets(beside);
-    // The path of the physics step in which the bullet arms counts whole: a few metres before the arming distance.
-    double const arming = Settings->blue.weapon.gun.armingDistance;
-    double const armedFrom = arming - (100.0 + Settings->blue.weapon.gun.muzzleSpeed) * PhysicsStep;
-    Check(beside.TeamOf(Side::Blue).units[0].events.nearMisses <= 1.0 - std::hypot(30.0, armedFrom) / radius,
-        "the closest distance is taken on the armed path, not at the muzzle");
-    // A second bullet reuses the place of the first: it starts with no enemy met.
-    GameState again = Duel(400.0, 60.0);
-    OperateGun(again, Side::Blue, 0, true, *Settings, DecisionStep);
-    FlyBullets(again);
-    again.TeamOf(Side::Red).units[0].flight.position = {400.0, radius + 500.0, 1500.0};
-    again.TeamOf(Side::Blue).units[0].events = UnitStepEvents{};
-    again.TeamOf(Side::Blue).units[0].gun.sinceShot = 1.0;
-    OperateGun(again, Side::Blue, 0, true, *Settings, DecisionStep);
-    FlyBullets(again);
-    Check(again.TeamOf(Side::Blue).units[0].events.nearMisses == 0.0, "a new bullet does not inherit the closest distance of the last");
+    double const half = wide.TeamOf(Side::Blue).units[0].events.shotQuality;
+    Check(half < 0.5 + 1e-9 && half > 0.45, "a miss of one radius: one half");
+    GameState wider = Duel(400.0, 3.0 * radius);
+    OperateGun(wider, Side::Blue, 0, true, *Settings, DecisionStep);
+    double const eighth = wider.TeamOf(Side::Blue).units[0].events.shotQuality;
+    Check(eighth > 0.0 && eighth < half && eighth < 0.13, "wider still pays a little: the grade keeps a direction");
+    GameState idle = Duel(400.0, 60.0);
+    OperateGun(idle, Side::Blue, 0, false, *Settings, DecisionStep);
+    Check(idle.TeamOf(Side::Blue).units[0].events.shotQuality == 0.0, "no shot, no grade");
 
     // Under the arming distance the bullet cannot harm yet: it goes through.
     GameState close = Duel(0.6 * Settings->blue.weapon.gun.armingDistance - Settings->blue.aircraft.hitRadius);

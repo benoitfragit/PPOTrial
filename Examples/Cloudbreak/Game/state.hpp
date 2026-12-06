@@ -103,11 +103,12 @@ struct UnitStepEvents final
     /** @brief Hits of the unit's bullets on the enemy's ground objective during this step. */
     int objectiveHits = 0;
     /**
-     * @brief Near misses of the unit's bullets whose flight ended during this step without a
-     *        hit: for each, 1 - (closest distance to an enemy aircraft / near-miss radius), 0
-     *        beyond the radius; their sum.
+     * @brief Quality of the round that left the unit's gun at this step, in [0, 1], 0 without
+     *        one: 2^(-miss / near-miss radius), where miss is how near the round will pass to
+     *        the nearest living enemy aircraft if that one keeps its velocity (the real bullet,
+     *        with drag and gravity). 1 on the enemy, one half at the radius.
      */
-    double nearMisses = 0.0;
+    double shotQuality = 0.0;
 };
 
 /** @brief One aircraft of a team. */
@@ -154,11 +155,6 @@ struct Tracer final
     shared::ballistics::Bullet bullet{};
     Side side = Side::Blue;
     std::uint8_t slot = 0;
-    /**
-     * @brief Closest its armed path came to a living enemy aircraft so far, in metres;
-     *        infinite while it met none.
-     */
-    double closestEnemy = std::numeric_limits<double>::infinity();
 };
 
 /** @brief One patrol of a team. */

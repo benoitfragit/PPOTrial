@@ -368,12 +368,14 @@ double ShotCost(RewardContext const& context) noexcept
 }
 
 /**
- * @brief How near the unit's bullets that ended their flight in this step without a hit came
- *        to an enemy aircraft: for each, 1 at the aircraft and 0 at the near-miss radius.
+ * @brief Quality of the round the pilot fired at this step (UnitStepEvents::shotQuality): 1
+ *        when it will pass on an enemy, one half at the near-miss radius; 0 without a shot
+ *        and for a shot of an assisted gun, which is not the pilot's doing.
  */
 double NearMiss(RewardContext const& context) noexcept
 {
-    return UnitOf(context.after, context.side, context.slot).events.nearMisses;
+    UnitStepEvents const& events = UnitOf(context.after, context.side, context.slot).events;
+    return events.assistedShot ? 0.0 : events.shotQuality;
 }
 
 /** @brief +1 per hit of the unit's bullets on the enemy's ground objective during the step. */

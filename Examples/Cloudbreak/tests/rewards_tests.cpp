@@ -747,15 +747,19 @@ void EnergyAdvantageTelescopes()
     }
 }
 
-/** @brief NearMiss: what the game reports of the bullets that ended without a hit, for their shooter. */
+/** @brief NearMiss: the quality of the round the pilot fired at this step, as the game graded it. */
 void NearMiss()
 {
     GameState const before = Dogfight();
     GameState after = before;
-    after.TeamOf(Side::Blue).units[0].events.nearMisses = 0.4;
-    Check(Near(Value(Channel::NearMiss, before, after, Side::Blue, 0), 0.4), "the nearness of the bullets that just missed");
-    Check(Near(Value(Channel::NearMiss, before, after, Side::Blue, 1), 0.0), "a teammate's bullets are not mine");
-    Check(Near(Value(Channel::NearMiss, before, before, Side::Blue, 0), 0.0), "no bullet ended, nothing");
+    after.TeamOf(Side::Blue).units[0].events.fired = true;
+    after.TeamOf(Side::Blue).units[0].events.shotQuality = 0.4;
+    Check(Near(Value(Channel::NearMiss, before, after, Side::Blue, 0), 0.4), "the grade of the round just fired");
+    Check(Near(Value(Channel::NearMiss, before, after, Side::Blue, 1), 0.0), "a teammate's rounds are not mine");
+    Check(Near(Value(Channel::NearMiss, before, before, Side::Blue, 0), 0.0), "no round, nothing");
+    GameState assisted = after;
+    assisted.TeamOf(Side::Blue).units[0].events.assistedShot = true;
+    Check(Near(Value(Channel::NearMiss, before, assisted, Side::Blue, 0), 0.0), "an assisted gun's round is not the pilot's doing");
 }
 
 /** @brief The combat channels weigh against each other as intended (default weights of task.json). */
@@ -794,9 +798,9 @@ void CombatCoherence()
     Check(total(hit) > idle, "a shot that hits pays more than not firing");
     double const breakEven = weight(Channel::ShotCost) / weight(Channel::HitDealt);
     Check(breakEven > 0.005 && breakEven < 0.02, "firing pays beyond about one hit per hundred rounds");
-    // Near misses guide the aim and stay small: the nearest of them is worth far less than a
+    // Shot grades guide the aim and stay small: the best of them is worth far less than a
     // hit, a whole magazine of them less than half an elimination with its victory, and a
-    // round has to pass in the nearer half of the radius to pay for itself.
+    // round has to be aimed well enough to pay for itself.
     double const nearest = weight(Channel::NearMiss);
     Check(nearest * 20.0 <= weight(Channel::HitDealt), "a hit is worth at least twenty of the nearest misses");
     double const magazine = Settings->blue.weapon.gun.rounds * nearest;
@@ -805,9 +809,11 @@ void CombatCoherence()
     Check(weight(Channel::ShotCost) > 0.25 * nearest && weight(Channel::ShotCost) < nearest,
         "a round pays for itself only when it passes near enough");
     GameState grazing = miss;
-    grazing.TeamOf(Side::Blue).units[0].events.fired = false;
-    grazing.TeamOf(Side::Blue).units[0].events.nearMisses = 1.0;
-    Check(total(grazing) > idle && total(grazing) < total(hit), "the nearest miss pays, and less than a hit");
+    grazing.TeamOf(Side::Blue).units[0].events.shotQuality = 1.0;
+    Check(total(grazing) > idle && total(grazing) < total(hit), "a round on target pays, and less than a hit");
+    GameState wild = miss;
+    wild.TeamOf(Side::Blue).units[0].events.shotQuality = 0.25;
+    Check(total(wild) < idle, "a round two radii off still costs: spraying does not pay");
     // Hitting a teammate costs the shooter as much as a hit on an enemy pays.
     Check(Near(weight(Channel::FriendlyFire), weight(Channel::HitDealt)), "friendly fire undoes a hit");
 }

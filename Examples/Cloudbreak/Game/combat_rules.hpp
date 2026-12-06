@@ -34,8 +34,6 @@ void OperateGun(GameState& state, Side side, std::size_t slot, bool fireRequeste
  * @details Each bullet's path of the step is tested against the spheres of the living
  * aircraft (its shooter excepted) and of the standing ground objectives once it is armed.
  * A hit removes the bullet; so does the ground, and a bullet too slow or too old to harm.
- * A bullet that ends without a hit tells its shooter how near its armed path came to an
- * enemy aircraft (UnitStepEvents::nearMisses).
  */
 void AdvanceBullets(GameState& state, GameSettings const& settings, double step) noexcept;
 
