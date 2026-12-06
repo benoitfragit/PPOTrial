@@ -2,7 +2,7 @@ name: Cloudbreak training segment
 description: >-
   One resumable segment of a Cloudbreak training run: restores the runtime built by the
   prepare job and the checkpoints of the previous segment (or of an earlier run), runs
-  tools/cloudbreak/train_segment.sh and publishes the checkpoints. The run's settings (MODE,
+  tools/cloudbreak/train_segment.sh and publishes the checkpoints. The run's settings (PROJECT, MODE,
   MAX_MINUTES, FROM_SCRATCH, CONFIRM_ONLY, STAGE, ENVIRONMENTS) come from the workflow's env.
 
 inputs:
@@ -37,6 +37,7 @@ runs:
           build/release/PPOKit/ppokit-run
           build/release/PPOKit/ppokit_graph_network.so
           build/release/Examples/Cloudbreak/cloudbreak_environment.so
+          build/release/Examples/Cloudbreak/cloudbreak_pilot_environment.so
           build/release/Examples/Cloudbreak/cloudbreak_visualiser.so
           build/release/resources/Cloudbreak
           build/release/ppokit_programs_Release.txt
@@ -73,8 +74,9 @@ runs:
       with:
         name: cloudbreak-training
         path: |
-          build/cloudbreak-training/Cloudbreak/checkpoints/**
-          !build/cloudbreak-training/Cloudbreak/checkpoints/archive/**
+          build/cloudbreak-training/*/checkpoints/**
+          !build/cloudbreak-training/*/checkpoints/archive/**
+          !build/cloudbreak-training/restored/**
           build/cloudbreak-training/training.log
           build/cloudbreak-training/evaluation.log
         overwrite: true

@@ -266,6 +266,8 @@ void Game::StartTeam(std::mt19937& random, Side side, std::size_t count, bool ty
             : DrawStart(random, side, slot);
         unit.controls = ControlsOfAction({}, loadout.aircraft, settings_->arena.control, start.position.z);
         unit.flight = aircraft.Reset(start, loadout.aircraft.trim.At(start.position.z));
+        // Until a pilot is asked otherwise, the goal is the start's level flight.
+        unit.goal = FlightGoal{unit.flight.attitude.heading, 0.0, unit.flight.airspeed};
     }
     std::array<double, MaximumPatrols> leaderDraws{};
     for (double& draw : leaderDraws)
@@ -318,6 +320,7 @@ void Game::TakeCommands(Side side, TeamCommands const& commands)
             continue;
         }
         unit.previousAction = unit.action;
+        unit.goal = commands[slot].goal;
         for (std::size_t axis = 0; axis < ControlActions; ++axis)
         {
             unit.action[axis] = std::clamp(commands[slot].controls[axis], -1.0, 1.0);

@@ -1,0 +1,22 @@
+{
+  "schema": "ppokit.project/1",
+  "name": "CloudbreakPilot",
+  "controlProtocol": "udp/1",
+  "program": {
+    "executable": "ppokit-run",
+    "train": ["train", "--project", "{project}"],
+    "evaluate": ["eval", "--project", "{project}", "--best", "--suite", "validation"],
+    "inference": ["play", "--project", "{project}"]
+  },
+  "libraries": {
+    "environment": "cloudbreak_pilot_environment",
+    "network": "ppokit_graph_network"
+  },
+  "externalCurriculum": "curriculum.json",
+  "externalCurriculumProgress": "checkpoints/curriculum-status.json",
+  "checkpoints": {
+    "training": "checkpoints/latest/training.ppokit",
+    "policy": "checkpoints/latest/policy.ppokit"
+  },
+  "networkEditable": true
+}

@@ -174,6 +174,12 @@ bool AdvanceLap(LapProgress& progress, Racetrack const& track, TrackProjection c
             }
             progress.nextGate = (crossed + 1) % rules.gates;
         }
+        else if (!inCorridor || !movedForward)
+        {
+            // Out of the corridor, or flown backwards: the lap in progress is lost, its gates with it.
+            progress.gatesCrossed = 0;
+            progress.nextGate = -1;
+        }
     }
     progress.previousArc = sample.arc;
     progress.previousInCorridor = inCorridor;

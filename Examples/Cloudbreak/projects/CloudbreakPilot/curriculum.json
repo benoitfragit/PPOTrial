@@ -1,0 +1,243 @@
+{
+  "schema": "ppokit.curriculum/1",
+  "id": "cloudbreak-pilot",
+  "block_updates": 10,
+  "stages": [
+    {
+      "name": "level",
+      "payload": {
+        "axes": {
+          "heading": false,
+          "climb": false,
+          "airspeed": false
+        },
+        "hold_s": [
+          20,
+          30
+        ],
+        "heading_change_deg": 0,
+        "climb_deg": 0,
+        "airspeed_mps": [
+          100,
+          100
+        ],
+        "max_seconds": 40,
+        "tracking_required": 0.9
+      },
+      "promotion": {
+        "source": "evaluation",
+        "suite": "validation",
+        "metric": "tracking.mean",
+        "threshold": 0.9
+      }
+    },
+    {
+      "name": "speed",
+      "payload": {
+        "axes": {
+          "heading": false,
+          "climb": false,
+          "airspeed": true
+        },
+        "hold_s": [
+          10,
+          15
+        ],
+        "heading_change_deg": 0,
+        "climb_deg": 0,
+        "airspeed_mps": [
+          75,
+          130
+        ],
+        "max_seconds": 60,
+        "tracking_required": 0.9
+      },
+      "promotion": {
+        "source": "evaluation",
+        "suite": "validation",
+        "metric": "tracking.mean",
+        "threshold": 0.9
+      },
+      "rehearsal_weights": {
+        "level": 1,
+        "speed": 4
+      }
+    },
+    {
+      "name": "climb",
+      "payload": {
+        "axes": {
+          "heading": false,
+          "climb": true,
+          "airspeed": false
+        },
+        "hold_s": [
+          10,
+          15
+        ],
+        "heading_change_deg": 0,
+        "climb_deg": 6,
+        "airspeed_mps": [
+          100,
+          100
+        ],
+        "max_seconds": 60,
+        "tracking_required": 0.85
+      },
+      "promotion": {
+        "source": "evaluation",
+        "suite": "validation",
+        "metric": "tracking.mean",
+        "threshold": 0.85
+      },
+      "rehearsal_weights": {
+        "level": 1,
+        "speed": 1,
+        "climb": 4
+      }
+    },
+    {
+      "name": "heading",
+      "payload": {
+        "axes": {
+          "heading": true,
+          "climb": false,
+          "airspeed": false
+        },
+        "hold_s": [
+          10,
+          15
+        ],
+        "heading_change_deg": 90,
+        "climb_deg": 0,
+        "airspeed_mps": [
+          100,
+          100
+        ],
+        "max_seconds": 60,
+        "tracking_required": 0.65
+      },
+      "promotion": {
+        "source": "evaluation",
+        "suite": "validation",
+        "metric": "tracking.mean",
+        "threshold": 0.65
+      },
+      "rehearsal_weights": {
+        "level": 1,
+        "speed": 1,
+        "climb": 1,
+        "heading": 4
+      }
+    },
+    {
+      "name": "combined",
+      "payload": {
+        "axes": {
+          "heading": true,
+          "climb": true,
+          "airspeed": true
+        },
+        "hold_s": [
+          8,
+          12
+        ],
+        "heading_change_deg": 90,
+        "climb_deg": 6,
+        "airspeed_mps": [
+          85,
+          120
+        ],
+        "max_seconds": 90,
+        "tracking_required": 0.7
+      },
+      "promotion": {
+        "source": "evaluation",
+        "suite": "validation",
+        "metric": "tracking.mean",
+        "threshold": 0.7
+      },
+      "rehearsal_weights": {
+        "level": 1,
+        "speed": 1,
+        "climb": 1,
+        "heading": 1,
+        "combined": 4
+      }
+    },
+    {
+      "name": "waypoints",
+      "payload": {
+        "axes": {
+          "heading": false,
+          "climb": false,
+          "airspeed": true
+        },
+        "waypoints": true,
+        "hold_s": [
+          15,
+          25
+        ],
+        "heading_change_deg": 90,
+        "climb_deg": 6,
+        "airspeed_mps": [
+          85,
+          120
+        ],
+        "max_seconds": 90,
+        "tracking_required": 0.4
+      },
+      "promotion": {
+        "source": "evaluation",
+        "suite": "validation",
+        "metric": "tracking.mean",
+        "threshold": 0.4
+      },
+      "rehearsal_weights": {
+        "level": 1,
+        "speed": 1,
+        "climb": 1,
+        "heading": 1,
+        "combined": 1,
+        "waypoints": 4
+      }
+    },
+    {
+      "name": "varied",
+      "payload": {
+        "axes": {
+          "heading": true,
+          "climb": true,
+          "airspeed": true
+        },
+        "hold_s": [
+          4,
+          10
+        ],
+        "heading_change_deg": 180,
+        "climb_deg": 8,
+        "airspeed_mps": [
+          80,
+          125
+        ],
+        "max_seconds": 120,
+        "tracking_required": 0.5
+      },
+      "promotion": {
+        "source": "evaluation",
+        "suite": "validation",
+        "metric": "tracking.mean",
+        "threshold": 0.5
+      },
+      "rehearsal_weights": {
+        "level": 1,
+        "speed": 1,
+        "climb": 1,
+        "heading": 1,
+        "combined": 1,
+        "waypoints": 1,
+        "varied": 4
+      }
+    }
+  ]
+}

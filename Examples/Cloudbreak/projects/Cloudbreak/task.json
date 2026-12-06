@@ -1,7 +1,7 @@
 {
   "schema": "ppokit.task/1",
   "name": "cloudbreak",
-  "contract": "cloudbreak@1",
+  "contract": "cloudbreak@2",
   "namespace": "ppo::examples::cloudbreak::task",
   "agents": {
     "min": 1,
@@ -37,10 +37,10 @@
         "damage",
         "ammunition",
         "cooldown",
-        "pitch_control",
-        "roll_control",
-        "yaw_control",
-        "throttle_control",
+        "goal_heading_sin",
+        "goal_heading_cos",
+        "goal_climb_error",
+        "goal_airspeed_error",
         "fire_available"
       ]
     },
@@ -162,13 +162,12 @@
     }
   },
   "actions": {
-    "controls": {
+    "goal": {
       "head": "gaussian",
       "names": [
-        "pitch",
-        "roll",
-        "yaw",
-        "power"
+        "heading",
+        "climb",
+        "airspeed"
       ],
       "bounds": [
         -1,
@@ -249,17 +248,9 @@
       "label": "Out of the arena",
       "weight": 10
     },
-    "FlightEnvelope": {
-      "label": "Flight envelope",
-      "weight": 0.05
-    },
     "SpeedAltitudeBand": {
       "label": "Speed and altitude band",
       "weight": 2
-    },
-    "ControlEffort": {
-      "label": "Control effort",
-      "weight": 0.002
     },
     "PatrolTracking": {
       "label": "Patrol tracking",

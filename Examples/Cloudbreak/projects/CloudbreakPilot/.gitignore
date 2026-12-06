@@ -1,0 +1,3 @@
+# The pilot project versions its BEST (the frozen pilot a match can load) and its LATEST; the
+# BEST of each stage passed stays local (CI artifacts).
+checkpoints/best/stages/

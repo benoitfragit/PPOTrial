@@ -3,7 +3,7 @@
  * @brief What a pilot observes: the groups of task.json, from the point of view of a camp.
  * @details The observation is a function of the game state, the observing unit and the
  * settings; it reads no reward and no learner. Its layout is the one ppokit-codegen
- * generates from task.json (contract cloudbreak@1): every group exists at every stage, and
+ * generates from task.json (contract cloudbreak@2): every group exists at every stage, and
  * what a stage does not have (enemies, objectives, zones) is masked, never removed.
  *
  * - Physical quantities are normalized on their domain with a soft saturation (ObsNorm),
@@ -53,6 +53,7 @@ public:
     void ScanLidar(GameState const& state, Side side, std::size_t slot, float* ranges) const noexcept;
 
     std::size_t LidarRays() const noexcept { return lidar_.RayCount(); }
+    GameSettings const& Settings() const noexcept { return *settings_; }
 
 private:
     std::shared_ptr<GameSettings const> settings_;

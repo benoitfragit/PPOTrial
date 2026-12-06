@@ -5,6 +5,7 @@
 #include "observation.hpp"
 
 #include "combat_rules.hpp"
+#include "flight_laws.hpp"
 
 #include "cloudbreak_layout.hpp"
 #include "obsnorm.hpp"
@@ -20,6 +21,10 @@ namespace {
 using Layout = task::TaskLayout::Observation;
 using shared::math3d::Rotation;
 using shared::obsnorm::Domain;
+
+/** @brief Climb-angle error (radians) and airspeed error (m/s) of the goal observed as 1, softly saturated beyond. */
+constexpr double GoalClimbScale = 0.35;
+constexpr double GoalAirspeedScale = 30.0;
 
 /** @brief Writes the named features of one observation, group by group. */
 class FeatureWriter final
@@ -121,10 +126,16 @@ void WriteSelf(Viewer const& viewer, shared::ballistics::GunSettings const& gun,
     writer.Set<Layout::Self>(Layout::Self::Feature::Ammunition,
         static_cast<double>(viewer.unit.gun.rounds) / static_cast<double>(gun.rounds));
     writer.Set<Layout::Self>(Layout::Self::Feature::Cooldown, Cooldown(viewer.unit, gun));
-    writer.Set<Layout::Self>(Layout::Self::Feature::PitchControl, viewer.unit.controls.pitch);
-    writer.Set<Layout::Self>(Layout::Self::Feature::RollControl, viewer.unit.controls.roll);
-    writer.Set<Layout::Self>(Layout::Self::Feature::YawControl, viewer.unit.controls.yaw);
-    writer.Set<Layout::Self>(Layout::Self::Feature::ThrottleControl, shared::obsnorm::Centre(viewer.unit.controls.throttle, Domain{0.0, 1.0}));
+    // The goal its pilot flies (the copilot's last decision), as errors of the current flight.
+    FlightGoal const& goal = viewer.unit.goal;
+    shared::aircraft3d::AircraftState const& flight = viewer.unit.flight;
+    double const turn = shared::math3d::WrapAngle(goal.heading - flight.attitude.heading);
+    writer.Set<Layout::Self>(Layout::Self::Feature::GoalHeadingSin, std::sin(turn));
+    writer.Set<Layout::Self>(Layout::Self::Feature::GoalHeadingCos, std::cos(turn));
+    writer.Set<Layout::Self>(Layout::Self::Feature::GoalClimbError,
+        shared::obsnorm::SoftSaturate((goal.climbAngle - ClimbAngle(flight)) / GoalClimbScale));
+    writer.Set<Layout::Self>(Layout::Self::Feature::GoalAirspeedError,
+        shared::obsnorm::SoftSaturate((goal.airspeed - flight.airspeed) / GoalAirspeedScale));
     writer.Set<Layout::Self>(Layout::Self::Feature::FireAvailable, FireAvailable(viewer.state, viewer.side, viewer.slot) ? 1.0 : 0.0);
 }
 

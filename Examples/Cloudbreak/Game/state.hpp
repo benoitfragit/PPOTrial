@@ -88,6 +88,11 @@ struct UnitStepEvents final
      *        this step, the gate that closes a lap included; the gate that opens a lap is not one.
      */
     int gatesValidated = 0;
+    /**
+     * @brief Gates of a lap in progress the unit lost during this step: the lap was broken
+     *        (corridor left, track flown backwards, a gate missed). They had been validated.
+     */
+    int gatesForfeited = 0;
     /** @brief A round left the unit's gun at this step. */
     bool fired = false;
     /**
@@ -111,6 +116,20 @@ struct UnitStepEvents final
     double shotQuality = 0.0;
 };
 
+/**
+ * @brief What a pilot is asked to fly: the setpoints of the interface between a copilot
+ *        (MissionControl) and a pilot (FlightControl). Absolute values, in SI units.
+ */
+struct FlightGoal final
+{
+    /** @brief True heading to take, in radians. */
+    double heading{};
+    /** @brief Angle of the flight path above the horizon to take, in radians. */
+    double climbAngle{};
+    /** @brief Airspeed to hold, in m/s. */
+    double airspeed{};
+};
+
 /** @brief One aircraft of a team. */
 struct Unit final
 {
@@ -126,6 +145,8 @@ struct Unit final
     /** @brief Control actions of the pilot at the last step and at the one before, in [-1, 1]. */
     std::array<double, ControlActions> action{};
     std::array<double, ControlActions> previousAction{};
+    /** @brief The flight goal its pilot flew at the last step (what its copilot asked for). */
+    FlightGoal goal{};
     int hitPoints = 0;
     int maximumHitPoints = 0;
     /** @brief Patrol of the unit (slot / PatrolSize). */

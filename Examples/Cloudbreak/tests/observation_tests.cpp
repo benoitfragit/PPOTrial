@@ -204,6 +204,8 @@ void CampSymmetry()
         flight.position = ppo::shared::math3d::HalfTurn(flight.position);
         flight.velocity = ppo::shared::math3d::HalfTurn(flight.velocity);
         flight.attitude.heading = ppo::shared::math3d::HalfTurnHeading(flight.attitude.heading);
+        FlightGoal& goal = reds.units[slot].goal;
+        goal.heading = ppo::shared::math3d::HalfTurnHeading(goal.heading);
     }
     for (std::size_t patrol = 0; patrol < MaximumPatrols; ++patrol)
     {

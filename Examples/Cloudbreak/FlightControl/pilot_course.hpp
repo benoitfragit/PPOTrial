@@ -1,0 +1,181 @@
+/**
+ * @file Examples/Cloudbreak/FlightControl/pilot_course.hpp
+ * @brief The pilot's training course: one aircraft of the game, a sequence of flight goals to
+ *        hold, and what a pilot is measured on. No enemy, no patrol, no game knowledge.
+ * @details The course flies the blue aircraft of the Cloudbreak project (the same JSBSim
+ * model, trim and control filter as in a match, read from the game project the pilot project
+ * names), in a fly mission of the game. A pilot gives the four control actions of the game at
+ * every decision step of the game (10 Hz). The goals are FlightGoal, the interface a copilot
+ * (MissionControl) gives a pilot: heading, climb angle, airspeed.
+ *
+ * Goals: a stage (curriculum.json payload) says which axes change (heading, climb, airspeed),
+ * how far, and how long each goal is held; or the goals follow random 3D waypoints. The
+ * course keeps the aircraft safe whatever the stage: under or above the safe heights the
+ * climb goal is turned back towards the safe band, near a wall the heading goal points to the
+ * centre. The tracking of a goal is measured once the aircraft could physically have reached
+ * it: after `settle_s`, plus the turn at the feasible turn rate, plus the change of airspeed at
+ * the feasible acceleration (config/pilot.json "feasibility"); the goal is then held for the
+ * stage's `hold_s`.
+ *
+ * The course is deterministic: the same settings, stage, random generator and actions give
+ * the same episode. Nothing is allocated by Step.
+ */
+#pragma once
+
+#include "game.hpp"
+
+#include <array>
+#include <filesystem>
+#include <memory>
+#include <random>
+#include <string>
+
+namespace ppo::examples::cloudbreak {
+
+/** @brief config/pilot.json of a pilot project. */
+struct PilotSettings final
+{
+    /** @brief The Cloudbreak project whose blue aircraft the pilot flies (relative to the pilot project). */
+    std::filesystem::path game;
+    /** @brief Discount of the progress potential; it must be the learner's (training.json "gamma"). */
+    double gamma{};
+    /** @brief Side of the course's arena, in kilometres. */
+    double arenaKm{};
+    /** @brief Errors within which a goal counts as held: heading and climb in radians, airspeed in m/s. */
+    double headingTolerance{};
+    double climbTolerance{};
+    double airspeedTolerance{};
+    /** @brief Errors that count for a full deviation in the progress potential. */
+    double headingScale{};
+    double climbScale{};
+    double airspeedScale{};
+    /** @brief Time a new goal is given before its tracking is measured, beyond the time to reach it, in seconds. */
+    double settle{};
+    /** @brief Turn rate (rad/s) and change of airspeed (m/s^2) a pilot can be asked to achieve. */
+    double turnRate{};
+    double acceleration{};
+    /** @brief Heights the course keeps the aircraft between, in metres. */
+    shared::obsnorm::Domain safeAltitude{};
+};
+
+/** @brief One stage of the pilot's curriculum: the goals it gives. */
+struct PilotStage final
+{
+    std::string name;
+    /** @brief Axes whose goal changes; the others hold their value (heading, airspeed) or 0 (climb). */
+    bool heading = false;
+    bool climb = false;
+    bool airspeed = false;
+    /** @brief Goals follow random waypoints (bearing and height of a point ahead). */
+    bool waypoints = false;
+    /** @brief How long a goal (or a waypoint) is held, in seconds. */
+    shared::obsnorm::Domain hold{};
+    /** @brief Largest heading change of a new goal, and largest climb angle, in radians. */
+    double headingChange{};
+    double climbAngle{};
+    /** @brief Airspeed goals, in m/s. */
+    shared::obsnorm::Domain airspeedGoals{};
+    double maximumSeconds{};
+    /** @brief Share of the settled time within tolerance an episode needs to succeed. */
+    double trackingRequired{};
+};
+
+/** @brief Reads config/pilot.json. @throws ConfigError naming the file and the field. */
+PilotSettings LoadPilotSettings(std::filesystem::path const& project);
+
+/** @brief Parses a stage payload. @throws ConfigError naming the stage and the field. */
+PilotStage ParsePilotStage(std::string const& name, std::string const& payload);
+
+/** @brief Raw values of the pilot's reward channels, in task.json order. */
+enum class PilotChannel : std::size_t
+{
+    Tracking,
+    TrackingProgress,
+    FlightEnvelope,
+    ControlEffort,
+    Loss,
+    Count
+};
+inline constexpr std::size_t PilotChannelCount = static_cast<std::size_t>(PilotChannel::Count);
+using PilotChannelValues = std::array<double, PilotChannelCount>;
+
+/** @brief Errors of a flight on a goal: heading (wrapped) and climb in radians, airspeed in m/s. */
+struct GoalErrors final
+{
+    double heading{};
+    double climb{};
+    double airspeed{};
+};
+
+GoalErrors ErrorsOf(FlightGoal const& goal, shared::aircraft3d::AircraftState const& flight) noexcept;
+
+/** @brief What an episode of the course measured. */
+struct PilotEpisode final
+{
+    int goals = 0;
+    /** @brief Decision steps after the settling time of their goal, and those within tolerance. */
+    int settledSteps = 0;
+    int heldSteps = 0;
+    /** @brief Sums of the absolute settled errors. */
+    double headingError = 0.0;
+    double climbError = 0.0;
+    double airspeedError = 0.0;
+    bool lost = false;
+
+    double Tracking() const noexcept { return settledSteps > 0 ? static_cast<double>(heldSteps) / settledSteps : 0.0; }
+};
+
+class PilotCourse final
+{
+public:
+    /**
+     * @param project The pilot project (config/pilot.json names the game project).
+     */
+    PilotCourse(std::filesystem::path const& project, std::filesystem::path jsbsimDataRoot);
+
+    void Configure(PilotStage const& stage);
+    PilotStage const& Stage() const noexcept { return stage_; }
+    void Reset(std::mt19937& random);
+    /**
+     * @brief Flies one decision step of the game with the pilot's control actions.
+     * @return The raw reward channels of the step.
+     */
+    PilotChannelValues Step(std::array<double, ControlActions> const& actions);
+
+    GameState const& State() const noexcept { return game_.State(); }
+    Unit const& Aircraft() const noexcept { return game_.State().TeamOf(Side::Blue).units[0]; }
+    FlightGoal const& Goal() const noexcept { return goal_; }
+    PilotEpisode const& Episode() const noexcept { return episode_; }
+    PilotSettings const& Settings() const noexcept { return pilot_; }
+    GameSettings const& Game() const noexcept { return *settings_; }
+    bool Ended() const noexcept { return game_.State().outcome != Outcome::Running; }
+    /** @brief The episode ended by the loss of the aircraft (a terminal state), not by its time limit. */
+    bool Terminated() const noexcept { return Ended() && Aircraft().loss != LossCause::None; }
+    bool Succeeded() const noexcept { return !episode_.lost && episode_.Tracking() >= stage_.trackingRequired; }
+
+private:
+    /** @brief The goal of this step: a new one when the hold ended, the course's safety, the waypoint's bearing. */
+    void UpdateGoal();
+    void DrawGoal();
+    /** @brief Seconds a pilot needs to reach a goal that turns by `turn` radians and changes the airspeed by `speed` m/s. */
+    double TimeToReach(double turn, double speed) const noexcept;
+
+    PilotSettings pilot_;
+    std::shared_ptr<GameSettings const> settings_;
+    cloudbreak::Game game_;
+    PilotStage stage_{};
+    /** @brief Generator of the episode in progress (the environment's or an evaluation's). */
+    std::mt19937* random_ = nullptr;
+    FlightGoal goal_{};
+    /** @brief The goal the axes hold, before the course's safety corrections. */
+    FlightGoal drawn_{};
+    shared::math3d::Vec3 waypoint_{};
+    /** @brief Game time from which the current goal is measured, and until which it is held, in seconds. */
+    double settledAt_ = 0.0;
+    double holdUntil_ = 0.0;
+    /** @brief A safety correction of the course steered the goal at the previous step. */
+    bool safety_ = false;
+    PilotEpisode episode_{};
+};
+
+} // namespace ppo::examples::cloudbreak

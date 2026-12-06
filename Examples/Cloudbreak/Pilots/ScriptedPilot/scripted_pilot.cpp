@@ -58,6 +58,7 @@ ScriptedPilot::ScriptedPilot(std::shared_ptr<GameSettings const> settings) : set
 void ScriptedPilot::Reset(GameState const& state, Side side, std::mt19937& random)
 {
     provoked_ = false;
+    lastDecision_ = -1.0;
     Team const& team = state.TeamOf(side);
     for (std::size_t slot = 0; slot < team.count; ++slot)
     {
@@ -268,7 +269,12 @@ void ScriptedPilot::Decide(GameState const& state, Side side, TeamCommands& comm
     {
         provoked_ = provoked_ || enemies.units[slot].events.fired;
     }
-    double const step = settings_->arena.timing.DecisionStep();
+    // Time since the previous decision: a pilot asked less often (a reference copilot) holds
+    // its aim for as long in seconds. A first decision, or one asked again on the same state,
+    // counts one game decision step.
+    double const elapsed = state.seconds - lastDecision_;
+    double const step = lastDecision_ < 0.0 || elapsed <= 0.0 ? settings_->arena.timing.DecisionStep() : elapsed;
+    lastDecision_ = state.seconds;
     for (std::size_t slot = 0; slot < team.count; ++slot)
     {
         Unit const& unit = team.units[slot];
@@ -324,6 +330,7 @@ void ScriptedPilot::Decide(GameState const& state, Side side, TeamCommands& comm
         {
             laws.maximumBank = std::min(laws.maximumBank, type.behaviour.attackBank);
         }
+        command.goal = intent.goal;
         command.controls = FlyTowards(intent.goal, unit.flight, laws);
         command.fire = intent.aimed && memory.aimHeld >= type.behaviour.reaction;
     }

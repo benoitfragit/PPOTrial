@@ -41,19 +41,19 @@
     {
       "name": "1v1-trigger",
       "payload": { "blue": 1, "red": 1, "mission": "combat", "opponent": "scripted", "red_types": {"drone": 1}, "aim_assist_deg": 6, "arena_km": 15, "max_seconds": 300 },
-      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.92 },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.8 },
       "rehearsal_weights": { "3v0": 1, "1v1": 1, "2v1": 1, "1v1-trigger": 27 }
     },
     {
       "name": "1v1-free",
       "payload": { "blue": 1, "red": 1, "mission": "combat", "opponent": "scripted", "red_types": {"drone": 1}, "start": "around", "arena_km": 15, "max_seconds": 300 },
-      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.92 },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.7 },
       "rehearsal_weights": { "2v1": 1, "1v1-trigger": 2, "1v1-free": 7 }
     },
     {
       "name": "2v1-free",
       "payload": { "blue": 2, "red": 1, "mission": "combat", "opponent": "scripted", "red_types": {"sentinel": 1}, "start": "around", "arena_km": 15, "max_seconds": 300 },
-      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.92 },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.65 },
       "rehearsal_weights": { "1v1-trigger": 1, "1v1-free": 2, "2v1-free": 7 }
     },
     {

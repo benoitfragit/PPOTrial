@@ -7,7 +7,9 @@
  * step is what the environment DLL does at each decision: the snapshot, the game step
  * (JSBSim at its physics rate), every Blue's observation and every Blue's reward channels,
  * and the decisions of the Reds: scripted pilots, or with `--opponent frozen` the project's
- * frozen policy (its BEST, else its LATEST), as in a self-play stage.
+ * frozen policy (its BEST, else its LATEST) whose goals the project's pilot flies, as in a
+ * self-play stage. A step is one step of the game: a copilot decision spans
+ * config/mission_control.json "pilot_steps" of them.
  *
  * @verbatim
  * cloudbreak_benchmark --project DIR [--blue N] [--red N [--red-type NAME] [--opponent scripted|frozen]]
@@ -16,6 +18,8 @@
  */
 #include "frozen_policy_pilot.hpp"
 #include "game.hpp"
+#include "goal_pilot.hpp"
+#include "mission_control.hpp"
 #include "observation.hpp"
 #include "rewards.hpp"
 #include "scripted_pilot.hpp"
@@ -103,6 +107,8 @@ std::uint64_t StepFor(Options const& options, std::uint32_t seed)
     Observer const observer(settings);
     ScriptedPilot redPilot(settings);
     FrozenPolicyPilot frozenPilot(options.project, CLOUDBREAK_PROGRAM_REGISTRY);
+    MissionControlSettings const mission = LoadMissionControlSettings(options.project);
+    GoalPilot pilot(settings, mission.pilot, CLOUDBREAK_PROGRAM_REGISTRY);
     if (options.frozen && !frozenPilot.Adopt())
     {
         throw std::runtime_error("the project has no BEST and no LATEST to fly the Reds");
@@ -151,7 +157,8 @@ std::uint64_t StepFor(Options const& options, std::uint32_t seed)
         TeamCommands red{};
         if (options.frozen)
         {
-            frozenPilot.Decide(before, Side::Red, observer, red);
+            frozenPilot.Decide(before, Side::Red, observer, mission, red);
+            pilot.Fly(before, Side::Red, red);
         }
         else
         {

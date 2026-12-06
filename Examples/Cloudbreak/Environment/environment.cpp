@@ -7,7 +7,8 @@
  * live in the environment: they are not PPOKit agents.
  *
  * - Reds: scripted pilots, or in a self-play stage (payload "opponent": "frozen") a frozen
- *   policy of the learned team: the project's BEST, else its LATEST as it is when the stage
+ *   policy of the learned team (its goals flown by the camp's pilot, as the Blues' are): the
+ *   project's BEST, else its LATEST as it is when the stage
  *   is applied. The opponent only changes when ppokit-run applies a stage, which it does for
  *   all the environments at the same update and between two episodes. A training episode of
  *   a self-play stage meets the frozen opponent (the scripted Reds come back with the
@@ -19,9 +20,14 @@
  *   config/arena.json.
  * - Episode ends: a defeat or an accomplished mission terminates the team's episode; the
  *   time limit truncates it (the learner bootstraps the value).
- * - Rewards: each channel is a function of the state before the step and the state after it
- *   (Rewards/rewards.hpp); a Blue receives them for a step when it acted in it. The channels
- *   are reported weighted; the step's total is bounded by config/rewards.json.
+ * - Copilot and pilot: a row's action is a copilot's decision (goal, trigger, patrol mode;
+ *   MissionControl/mission_control.hpp). It is flown for config/mission_control.json
+ *   "pilot_steps" steps of the game by the camp's pilot (FlightControl/goal_pilot.hpp: the
+ *   reference flight laws, or a frozen neural pilot), never trained here.
+ * - Rewards: each channel is a function of the state before a step of the game and the state
+ *   after it (Rewards/rewards.hpp); a Blue receives them for a step when it acted in it. The
+ *   channels are reported weighted; each step's total is bounded by config/rewards.json, and
+ *   the steps of a decision are summed with the discount of one step of the game.
  * - Determinism: one random generator per environment, seeded by ppokit-run; an evaluation
  *   episode draws from a generator made of its seed and its place in the campaign, so the
  *   same arguments give the same episode. The training state (stage and generator) is saved
@@ -33,6 +39,8 @@
 #include "cloudbreak_layout.hpp"
 #include "frozen_policy_pilot.hpp"
 #include "game.hpp"
+#include "goal_pilot.hpp"
+#include "mission_control.hpp"
 #include "observation.hpp"
 #include "rewards.hpp"
 #include "rules.hpp"
@@ -121,10 +129,15 @@ public:
      */
     CloudbreakEnvironment(std::filesystem::path const& project, std::uint64_t seed)
         : settings_(std::make_shared<GameSettings const>(LoadGameSettings(project))),
+          mission_(LoadMissionControlSettings(project)),
           game_(settings_, CLOUDBREAK_JSBSIM_DATA_ROOT),
           observer_(settings_),
+          pilot_(settings_, mission_.pilot, CLOUDBREAK_PROGRAM_REGISTRY),
           redPilot_(settings_),
           frozenPilot_(project, CLOUDBREAK_PROGRAM_REGISTRY),
+          scriptedReds_(redPilot_),
+          frozenReds_(frozenPilot_, pilot_, observer_, mission_),
+          shotCounter_(episode_),
           rewards_(LoadRewardSettings(project)),
           seed_(static_cast<std::uint32_t>(seed)),
           random_(seed_),
@@ -154,23 +167,13 @@ public:
     ppokit::runtime::StepEnd Step(float const* actions, float* observations, std::uint8_t* available, float* world,
         double* rewards, double* rewardChannels)
     {
-        // The snapshot before the step: rewards compare it with the state after the step.
+        // The state of the decision: every copilot decides on it, the Reds' too.
         before_ = game_.State();
-        // The Reds decide on the same state as the Blues: the one before the step.
-        TeamCommands red{};
-        if (before_.frozenOpponent)
-        {
-            frozenPilot_.Decide(before_, Side::Red, observer_, red);
-        }
-        else
-        {
-            redPilot_.Decide(before_, Side::Red, red);
-        }
         TeamCommands blue{};
-        ReadCommands(actions, before_.TeamOf(Side::Blue).count, blue);
+        ReadCommands(actions, before_, Side::Blue, *settings_, mission_, blue);
         CountTriggers(blue);
-        game_.Step(blue, red);
-        CountShots();
+        OpponentPilot& reds = before_.frozenOpponent ? static_cast<OpponentPilot&>(frozenReds_) : scriptedReds_;
+        FlyMacroStep(game_, blue, pilot_, reds, &shotCounter_, mission_, rewards_, weights_, stepBefore_, macro_);
         WriteRewards(rewards, rewardChannels);
         WriteTeam(observations, available, world);
         switch (game_.State().outcome)
@@ -328,7 +331,8 @@ public:
         FrozenOpponent const& opponent = frozenPilot_.Opponent();
         nlohmann::json state{{"schema", TrainingStateSchema}, {"stage", game_.Stage().name},
             {"payload", StagePayload(game_.Stage())}, {"random", random.str()},
-            {"opponent", nullptr}, {"stage_start_generations", stageStartGenerations_}};
+            {"opponent", nullptr}, {"stage_start_generations", stageStartGenerations_},
+            {"pilot", pilot_.Neural() ? pilot_.Digest() : std::string("reference")}};
         if (frozenPilot_.Loaded())
         {
             state["opponent"] = {{"sha256", opponent.digest}, {"best", opponent.best}, {"generation", opponent.generation}};
@@ -375,6 +379,73 @@ private:
         /** @brief Decisions of living Blues whose trigger was theirs (FireAvailable), and those that pulled it. */
         int triggerDecisions = 0;
         int triggerPulls = 0;
+    };
+
+    /** @brief The scripted Reds decide at every step of the game, as they always did. */
+    class ScriptedReds final : public OpponentPilot
+    {
+    public:
+        explicit ScriptedReds(ScriptedPilot& pilot) noexcept : pilot_(pilot) {}
+        void Command(GameState const& state, int /*substep*/, TeamCommands& commands) override
+        {
+            pilot_.Decide(state, Side::Red, commands);
+        }
+
+    private:
+        ScriptedPilot& pilot_;
+    };
+
+    /**
+     * @brief The frozen opponent is a copilot of the learned team: it decides at the first step
+     *        of a decision, and the camp's pilot flies its goals at every step.
+     */
+    class FrozenReds final : public OpponentPilot
+    {
+    public:
+        FrozenReds(FrozenPolicyPilot& policy, GoalPilot& pilot, Observer const& observer,
+            MissionControlSettings const& mission) noexcept
+            : policy_(policy), pilot_(pilot), observer_(observer), mission_(mission)
+        {
+        }
+        void Command(GameState const& state, int substep, TeamCommands& commands) override
+        {
+            if (substep == 0)
+            {
+                held_ = TeamCommands{};
+                policy_.Decide(state, Side::Red, observer_, mission_, held_);
+            }
+            pilot_.Fly(state, Side::Red, held_);
+            commands = held_;
+        }
+
+    private:
+        FrozenPolicyPilot& policy_;
+        GoalPilot& pilot_;
+        Observer const& observer_;
+        MissionControlSettings const& mission_;
+        /** @brief The commands of the current decision. */
+        TeamCommands held_{};
+    };
+
+    /** @brief Adds each step's shots and hits of the blue team to the episode's counts. */
+    class ShotCounter final : public StepWatcher
+    {
+    public:
+        explicit ShotCounter(EpisodeCounts& counts) noexcept : counts_(counts) {}
+        void Stepped(GameState const& state) override
+        {
+            Team const& blue = state.TeamOf(Side::Blue);
+            for (std::size_t slot = 0; slot < blue.count; ++slot)
+            {
+                UnitStepEvents const& events = blue.units[slot].events;
+                counts_.shots += events.fired ? 1 : 0;
+                counts_.hitsDealt += events.hitsDealt;
+                counts_.hitsTaken += events.hitsTaken;
+            }
+        }
+
+    private:
+        EpisodeCounts& counts_;
     };
 
     /**
@@ -434,20 +505,7 @@ private:
         }
     }
 
-    /** @brief Adds the step's shots and hits of the blue team to the episode's counts. */
-    void CountShots() noexcept
-    {
-        Team const& blue = game_.State().TeamOf(Side::Blue);
-        for (std::size_t slot = 0; slot < blue.count; ++slot)
-        {
-            UnitStepEvents const& events = blue.units[slot].events;
-            episode_.shots += events.fired ? 1 : 0;
-            episode_.hitsDealt += events.hitsDealt;
-            episode_.hitsTaken += events.hitsTaken;
-        }
-    }
-
-    /** @brief Each blue row's bounded reward and weighted channels for the step just played. */
+    /** @brief Each blue row's reward and weighted channels for the decision just flown. */
     void WriteRewards(double* rewards, double* rewardChannels) const noexcept
     {
         std::fill(rewards, rewards + Agents, 0.0);
@@ -455,13 +513,8 @@ private:
         std::size_t const blues = before_.TeamOf(Side::Blue).count;
         for (std::size_t slot = 0; slot < blues; ++slot)
         {
-            RewardContext const context{before_, game_.State(), Side::Blue, slot, *settings_, rewards_};
-            ChannelValues const raw = AllChannels(context);
-            rewards[slot] = WeightedReward(raw, weights_, rewards_);
-            for (std::size_t channel = 0; channel < Channels; ++channel)
-            {
-                rewardChannels[slot * Channels + channel] = weights_[channel] * raw[channel];
-            }
+            rewards[slot] = macro_.reward[slot];
+            std::copy(macro_.channels[slot].begin(), macro_.channels[slot].end(), rewardChannels + slot * Channels);
         }
     }
 
@@ -482,18 +535,27 @@ private:
     }
 
     std::shared_ptr<GameSettings const> settings_;
+    MissionControlSettings mission_;
     Game game_;
     Observer observer_;
+    /** @brief The pilot of the copilots' goals, the Blues' and a frozen opponent's. */
+    GoalPilot pilot_;
     /** @brief The scripted pilots of this environment's Reds. */
     ScriptedPilot redPilot_;
     /** @brief The frozen opponent of a self-play stage; not loaded outside one. */
     FrozenPolicyPilot frozenPilot_;
+    ScriptedReds scriptedReds_;
+    FrozenReds frozenReds_;
+    ShotCounter shotCounter_;
     /** @brief For each self-play stage applied so far, the opponent's generation at its start. */
     std::map<std::string, int> stageStartGenerations_;
     EpisodeCounts episode_{};
     RewardSettings rewards_;
-    /** @brief State before the step in progress. */
+    /** @brief State of the decision in progress, and before the step of the game in progress. */
     GameState before_{};
+    GameState stepBefore_{};
+    /** @brief Rewards of the decision in progress. */
+    MacroStepRewards macro_{};
     std::uint32_t seed_;
     /** @brief Generator of the training episodes; an evaluation episode uses its own. */
     std::mt19937 random_;

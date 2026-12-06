@@ -97,6 +97,7 @@ inline GameState SwapCamps(GameSettings const& settings, GameState const& state)
             flight.position = shared::math3d::HalfTurn(flight.position);
             flight.velocity = shared::math3d::HalfTurn(flight.velocity);
             flight.attitude.heading = shared::math3d::HalfTurnHeading(flight.attitude.heading);
+            team.units[slot].goal.heading = shared::math3d::HalfTurnHeading(team.units[slot].goal.heading);
         }
         for (std::size_t patrol = 0; patrol < MaximumPatrols; ++patrol)
         {

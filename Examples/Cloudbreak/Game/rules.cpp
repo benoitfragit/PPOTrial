@@ -295,6 +295,11 @@ void TrackLaps(Team& team, PatrolSettings const& settings) noexcept
         {
             ++leader.events.gatesValidated;
         }
+        else if (patrol.lap.gatesCrossed < crossedBefore)
+        {
+            // The lap was broken: the gates validated since it started are given back.
+            leader.events.gatesForfeited += crossedBefore;
+        }
         if (completed)
         {
             ++patrol.laps;

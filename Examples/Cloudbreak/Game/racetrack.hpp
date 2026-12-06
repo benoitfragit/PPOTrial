@@ -76,6 +76,8 @@ struct LapProgress final
 
 /**
  * @brief Feeds one sample of the aircraft's position to its lap progress.
+ * @details A lap in progress is lost (its count goes back to 0) when the aircraft leaves the
+ * corridor, flies backwards along the track or jumps across it, or crosses a gate out of order.
  * @return True when this sample completes a lap: every gate crossed in order since the
  *         first one. The gate that closes a lap opens the next one.
  */

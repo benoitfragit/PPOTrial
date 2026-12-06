@@ -13,6 +13,12 @@ on:
         type: choice
         options: [train, smoke]
         default: train
+      project:
+        description: "Cloudbreak: the MAPPO copilot (flown by config/mission_control.json's pilot); CloudbreakPilot: the PPO pilot that tracks flight goals"
+        required: false
+        type: choice
+        options: [Cloudbreak, CloudbreakPilot]
+        default: Cloudbreak
       max_minutes:
         description: "Training budget of the whole run, in minutes (900 at most, and at most ten jobs of segment_minutes)"
         required: true
@@ -65,6 +71,7 @@ concurrency:
 env:
   # A pull request label has no inputs: it is a smoke of the curriculum's last stage.
   MODE: ${{ github.event_name == 'pull_request' && 'smoke' || inputs.mode }}
+  PROJECT: Examples/Cloudbreak/projects/${{ inputs.project || 'Cloudbreak' }}
   MAX_MINUTES: ${{ inputs.max_minutes || '300' }}
   SEGMENT_MINUTES: ${{ inputs.segment_minutes || '300' }}
   FROM_SCRATCH: ${{ inputs.from_scratch || false }}
@@ -126,6 +133,7 @@ jobs:
             build/release/PPOKit/ppokit-run
             build/release/PPOKit/ppokit_graph_network.so
             build/release/Examples/Cloudbreak/cloudbreak_environment.so
+            build/release/Examples/Cloudbreak/cloudbreak_pilot_environment.so
             build/release/Examples/Cloudbreak/cloudbreak_visualiser.so
             build/release/resources/Cloudbreak
             build/release/ppokit_programs_Release.txt
