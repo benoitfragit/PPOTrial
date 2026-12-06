@@ -1076,6 +1076,56 @@ void ActionKindEditing(std::filesystem::path const& folder)
         "training with the head of the former kind is refused by ppokit-run, which names the node to change");
 }
 
+/**
+ * @brief The Task page changes a reward weight: task.json, the only source of the weights, is
+ *        rewritten at once and the next training takes it; a running program refuses the change.
+ */
+void RewardWeightEditing(std::filesystem::path const& folder)
+{
+    CopyReach(folder);
+    studio::ProjectWindow window(folder, {RunnerProgram()});
+    window.Show(studio::ProjectWindow::Section::Task);
+    std::string page;
+    Frame(window, &page);
+    Check(page.find("It is rewarded for") != std::string::npos
+            && page.find("A weight is saved in task.json when its field is left.") != std::string::npos,
+        "the Task page offers the weight of each reward channel and says where it is saved: " + page);
+
+    std::string const before = ReadText(folder / "task.json");
+    Check(!window.ChangeRewardWeights({0.25, 1.0})
+            && window.Status().find("3 reward weights expected, 2 given") != std::string::npos
+            && ReadText(folder / "task.json") == before,
+        "a wrong number of weights is refused with the reason, and task.json is kept: " + window.Status());
+
+    Check(window.ChangeRewardWeights({0.25, 1.0, 1.0}) && window.Status().find("task.json saved") != std::string::npos,
+        "a changed weight is saved: " + window.Status());
+    auto const saved = ReadOrderedJson(folder / "task.json");
+    Check(saved.at("rewards").at("Progress").at("weight") == 0.25 && saved.at("rewards").at("Time").at("weight") == 1.0
+            && saved.at("rewards").at("Goal").at("weight") == 1.0,
+        "task.json holds the new weight of the edited channel, and the others as they were");
+    Frame(window, &page);
+    Check(page.find("0.25") != std::string::npos, "the Task page shows the weight task.json now holds: " + page);
+
+    // A training reads task.json when it starts, and no weight changes while it runs.
+    auto project = schema::LoadProject(folder);
+    project.program.train = schema::ProjectCommandLine{{}, {"train", "--project", "{project}", "--updates", "100000"}};
+    schema::SaveProject(project);
+    studio::ProjectWindow training(folder, {RunnerProgram()});
+    Check(training.Launch(schema::ProjectCommand::Train), "Train starts with the edited task.json: " + training.Status());
+    Check(!training.ChangeRewardWeights({0.5, 1.0, 1.0})
+            && training.Status().find("Stop the running process") != std::string::npos
+            && ReadOrderedJson(folder / "task.json") == saved,
+        "a weight cannot be changed while a program runs: " + training.Status());
+    training.Show(studio::ProjectWindow::Section::Task);
+    Frame(training, &page);
+    Check(page.find("Stop the running process to change a weight") != std::string::npos,
+        "the Task page says why the weights are locked: " + page);
+    Click(training, training.StopButtonCenter());
+    WaitForProgram(training);
+    Check(ConsoleHas(training, "Reward weights (task.json):") && ConsoleHas(training, "Progress 0.25"),
+        "the training says the weights it took from task.json: " + ConsoleText(training));
+}
+
 /** @brief The curriculum ppokit-run executes is a table of stages, and its progress is in sentences. */
 void CommonCurriculumPage(std::filesystem::path const& folder)
 {
@@ -1638,7 +1688,8 @@ void BlueScenarioEditing(std::filesystem::path const& into)
     expected["blueDefense"]["blueTeam"]["activeCount"] = 1U;
     expected["blueDefense"]["redTeam"]["activeCount"] = 0U;
     Check(ReadOrderedJson(into / "scenario.json") == expected, "save preserves all unrelated fields");
-    // The real ABI receives a full vector even when Studio edits just one channel.
+    // The weights of the Blue task.json are master's mapped weights, and the real ABI applies
+    // the full vector ppokit-run gives it from task.json.
     auto const library = ppokit::environment::EnvironmentLibrary::Open(PPOKIT_BLUE_ENVIRONMENT);
     ppokit::environment::Environment environment(library, into, 42U);
     auto const task = schema::LoadTaskSchema(into / "task.json");
@@ -1651,6 +1702,7 @@ void BlueScenarioEditing(std::filesystem::path const& into)
     for (std::size_t index = 0; matchesMaster && index < weights.size(); ++index)
         matchesMaster = std::abs(weights[index] - masterWeights[index]) < 1.e-6;
     Check(matchesMaster, "Blue environment exposes master's 15 mapped reward weights in task order");
+    Check(schema::RewardWeights(task) == masterWeights, "the Blue task.json holds the same 15 weights");
     auto const ownLoss = RewardChannelIndex(task, "OwnLoss");
     auto const patrol = RewardChannelIndex(task, "PatrolTracking");
     if (ownLoss >= weights.size() || patrol >= weights.size())
@@ -1660,7 +1712,7 @@ void BlueScenarioEditing(std::filesystem::path const& into)
     environment.SetWeights(weights.data());
     std::vector<double> applied(weights.size());
     environment.Weights(applied.data());
-    Check(applied == weights, "the environment applies a live edit while preserving own loss");
+    Check(applied == weights, "the environment applies the weights it is given, own loss included");
     view.SetEditingAllowed(false);
     Check(!view.SetScalar("/blueDefense/blueTeam/activeCount", std::uint64_t{2}),
         "Blue scenario cannot be edited during a run");
@@ -1741,6 +1793,7 @@ int Run()
     CommonCurriculumPage(root / "common_curriculum_page");
     NoCurriculumUnderTheRunner(root / "no_curriculum");
     ActionKindEditing(root / "action_kind");
+    RewardWeightEditing(root / "reward_weights");
     SectionIssues(root / "section_issues");
     OverviewFigures();
     OverviewAfterTraining(root / "overview");

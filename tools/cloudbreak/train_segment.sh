@@ -253,12 +253,29 @@ describe_run() {
       "$status_file"
   fi
   describe_qualification
+  describe_weights
   grep -E "^Resuming|^Time budget|^The selected curriculum stage|^curriculum: Promoted" "$training_log" | tail -8 || true
   grep -E "^SHA-256|^evaluation 'validation'|^Replay of" "$evaluation_log" || true
   describe_report
   describe_channels
   describe_trend
   describe_evaluations
+}
+
+# The reward weights this segment trained with, as ppokit-run printed them when the training
+# started: those of task.json, and what changed since the checkpoint was saved.
+describe_weights() {
+  local block
+  block="$(awk '/^Reward weights/ { block = $0; inside = 1; next }
+    inside && /^  / { block = block "\n" $0; next }
+    { inside = 0 }
+    END { if (block != "") print block }' "$training_log")"
+  [ -n "$block" ] || return 0
+  echo
+  echo '```'
+  echo "$block"
+  echo '```'
+  echo
 }
 
 # The last stage a reference controller reaches (qualification.json): beyond it, a gate proves

@@ -28,7 +28,7 @@
     },
     "target_in_ez": {
       "label": "Target in EZ",
-      "weight": 1.0
+      "weight": 0.216
     },
     "ownship_destruction": {
       "label": "Ownship destruction",
@@ -36,19 +36,19 @@
     },
     "closing": {
       "label": "Closing",
-      "weight": 1.0
+      "weight": 0.08
     },
     "navpn": {
       "label": "NavPN",
-      "weight": 1.0
+      "weight": 0.791
     },
     "navapn": {
       "label": "NavAPN",
-      "weight": 1.0
+      "weight": 0.553
     },
     "fuel": {
       "label": "Fuel",
-      "weight": 1.0
+      "weight": 0.007
     },
     "missionfailure": {
       "label": "MissionFailure",
