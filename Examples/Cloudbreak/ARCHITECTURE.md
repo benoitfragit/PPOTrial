@@ -84,9 +84,9 @@ invariante (Σ γ^t F = γ^T Φ_T − Φ_0). `LapCompleted` ne paie pas en missi
 `PatrolTracking` n'est plus un potentiel (décision 137) : c'est le terme de direction de
 FlightControl3D, payé chaque seconde au leader en patrouille, 1 − angle / π entre sa vitesse et
 la direction du point de l'hippodrome situé `patrol_lookahead_m` (1 km) plus loin sur le tour
-(poids 0,2). `FormationKeeping` suit le même principe pour un ailier : chaque seconde, la
+(poids 0,1). `FormationKeeping` suit le même principe pour un ailier : chaque seconde, la
 moitié pour voler vers sa place de wedge (portée 1 km en avant le long du cap du leader), la
-moitié pour en être proche (`formation_scale_m` / (échelle + distance)), poids 0,2. Un
+moitié pour en être proche (`formation_scale_m` / (échelle + distance)), poids 0,1. Un
 potentiel seul ne donnait aucun objectif par seconde.
 
 **CB02, tours non farmables** : sortir du couloir ou ne plus avancer perd le tour en cours ;

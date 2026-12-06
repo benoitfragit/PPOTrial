@@ -237,7 +237,7 @@
     },
     "PatrolTracking": {
       "label": "Patrol tracking",
-      "weight": 0.2
+      "weight": 0.1
     },
     "LapCompleted": {
       "label": "Lap completed",
@@ -245,7 +245,7 @@
     },
     "FormationKeeping": {
       "label": "Formation keeping",
-      "weight": 0.2
+      "weight": 0.1
     },
     "Separation": {
       "label": "Separation",
