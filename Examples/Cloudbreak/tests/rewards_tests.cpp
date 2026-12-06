@@ -767,6 +767,14 @@ void CombatCoherence()
     // Engagement shaping of an episode, whose discounted sum is bounded by its weight.
     double const elimination = hitPoints * weight(Channel::HitDealt) + weight(Channel::RedNeutralization);
     Check(elimination > weight(Channel::Engagement), "an elimination outweighs the Engagement shaping of an episode");
+    // A trade, one Blue for one Red in a 2v2, pays the team at least what it costs: the shooter
+    // has the hits and half the neutralization, its teammate the other half; the lost Blue has
+    // its loss and the hits it took. Otherwise avoiding every fight is the better policy.
+    double const loss = weight(Channel::OwnLoss) + hitPoints * weight(Channel::HitTaken);
+    Check(elimination >= loss, "an elimination pays the team at least what the loss of a Blue costs it");
+    // A draw at the time limit, without a fight, costs nearly a defeat: waiting is not a way out.
+    Check(weight(Channel::Timeout) >= 0.75 * weight(Channel::MissionOutcome), "a draw costs nearly as much as a defeat");
+    Check(weight(Channel::Timeout) < weight(Channel::MissionOutcome), "but less than a defeat");
     // The pursuit pays the distance closed once: crossing the widest arena is worth less than an elimination.
     constexpr double WidestArena = 15000.0;
     Check(weight(Channel::Engagement) * WidestArena / Rewards.engagementScale < elimination,
