@@ -106,20 +106,28 @@ void SpeedAltitudeBand()
 void PatrolTrackingAndLap()
 {
     GameState const onTrack = PatrolInPlace();
-    Check(Near(Potential(Channel::PatrolTracking, onTrack, 0), 0.0, 1e-9), "a leader on its racetrack: potential 0, its maximum");
-    Check(Near(Potential(Channel::PatrolTracking, onTrack, 1), 0.0), "a wingman has no patrol potential");
-    GameState away = onTrack;
-    Unit& leader = away.TeamOf(Side::Blue).units[0];
-    leader.flight.position.z += Rewards.patrolTolerance;
-    Check(Near(Potential(Channel::PatrolTracking, away, 0), -0.5, 1e-9), "one tolerance away: potential minus one half");
-    Check(Value(Channel::PatrolTracking, away, onTrack, Side::Blue, 0) > 0.0, "joining the racetrack is rewarded");
-    Check(Value(Channel::PatrolTracking, onTrack, away, Side::Blue, 0) < 0.0, "leaving it is charged");
+    double const step = Settings->arena.timing.DecisionStep();
+    Check(Near(Value(Channel::PatrolTracking, onTrack, onTrack, Side::Blue, 0), step, 1e-9),
+        "a leader flying along its racetrack earns the whole second");
+    Check(Near(Value(Channel::PatrolTracking, onTrack, onTrack, Side::Blue, 1), 0.0), "a wingman earns nothing from the racetrack");
+    GameState across = onTrack;
+    Unit& leader = across.TeamOf(Side::Blue).units[0];
+    leader.flight.velocity = {100.0, 0.0, 0.0};
+    Check(Near(Value(Channel::PatrolTracking, onTrack, across, Side::Blue, 0), 0.5 * step, 1e-9),
+        "a quarter turn off the direction of the point ahead: one half");
+    GameState back = onTrack;
+    back.TeamOf(Side::Blue).units[0].flight.velocity = {0.0, -100.0, 0.0};
+    double const backwards = Value(Channel::PatrolTracking, onTrack, back, Side::Blue, 0);
+    Check(Near(backwards, 0.0, 1e-9), "flying the racetrack backwards earns nothing");
     GameState engaged = onTrack;
     engaged.TeamOf(Side::Blue).patrols[0].mode = PatrolMode::Engaged;
-    Check(Near(Potential(Channel::PatrolTracking, engaged, 0), 0.0), "an engaged patrol has no patrol potential");
+    Check(Near(Value(Channel::PatrolTracking, onTrack, engaged, Side::Blue, 0), 0.0), "an engaged patrol earns nothing from the racetrack");
     GameState flying = onTrack;
     flying.mission = Mission::Fly;
-    Check(Near(Potential(Channel::PatrolTracking, flying, 0), 0.0), "a stage without mission has no patrol potential");
+    Check(Near(Value(Channel::PatrolTracking, flying, flying, Side::Blue, 0), 0.0), "a stage without mission pays no racetrack");
+    GameState ended = onTrack;
+    ended.outcome = Outcome::MissionSuccess;
+    Check(Near(Value(Channel::PatrolTracking, onTrack, ended, Side::Blue, 0), 0.0), "the step that ends the mission pays no racetrack");
     GameState gate = onTrack;
     gate.TeamOf(Side::Blue).units[0].events.gatesValidated = 1;
     double const gateShare = 1.0 / Settings->arena.patrol.lap.gates;
@@ -149,20 +157,27 @@ void PatrolTrackingAndLap()
 void FormationKeeping()
 {
     GameState const inPlace = PatrolInPlace();
-    Check(Near(Potential(Channel::FormationKeeping, inPlace, 1), 0.0, 1e-9), "a wingman in place: potential 0, its maximum");
-    Check(Near(Potential(Channel::FormationKeeping, inPlace, 0), 0.0), "a leader has no formation potential");
+    double const step = Settings->arena.timing.DecisionStep();
+    Check(Near(Value(Channel::FormationKeeping, inPlace, inPlace, Side::Blue, 1), step, 1e-9),
+        "a wingman in place, flying the leader's heading, earns the whole second");
+    Check(Near(Value(Channel::FormationKeeping, inPlace, inPlace, Side::Blue, 0), 0.0), "a leader has no place to hold");
     GameState off = inPlace;
     off.TeamOf(Side::Blue).units[1].flight.position.z += Rewards.formationScale;
-    Check(Near(Potential(Channel::FormationKeeping, off, 1), -0.5, 1e-9), "one scale away: potential minus one half");
+    double const away = Value(Channel::FormationKeeping, inPlace, off, Side::Blue, 1);
+    Check(away > 0.5 * step && away < 0.75 * step, "one scale away: half the nearness, and a direction no longer straight at the place");
+    GameState back = inPlace;
+    back.TeamOf(Side::Blue).units[1].flight.velocity = {0.0, -100.0, 0.0};
+    Check(Near(Value(Channel::FormationKeeping, inPlace, back, Side::Blue, 1), 0.5 * step, 1e-9),
+        "in place but flying the other way: the nearness only");
     GameState engaged = inPlace;
     engaged.TeamOf(Side::Blue).patrols[0].mode = PatrolMode::Engaged;
-    Check(Near(Potential(Channel::FormationKeeping, engaged, 1), 0.0), "an engaged patrol relaxes its formation");
+    Check(Near(Value(Channel::FormationKeeping, inPlace, engaged, Side::Blue, 1), 0.0), "an engaged patrol relaxes its formation");
     // The leader lost: the wingman who takes over has no place to hold any more.
     GameState promoted = inPlace;
     LoseUnit(promoted.TeamOf(Side::Blue), 0, LossCause::Boundary);
     PromoteLeaders(promoted.TeamOf(Side::Blue));
-    Check(Near(Potential(Channel::FormationKeeping, promoted, 1), 0.0), "the new leader has no formation potential");
-    Check(Potential(Channel::PatrolTracking, promoted, 1) < 0.0, "it has the patrol potential instead, off its racetrack");
+    Check(Near(Value(Channel::FormationKeeping, promoted, promoted, Side::Blue, 1), 0.0), "the new leader has no place to hold");
+    Check(Value(Channel::PatrolTracking, promoted, promoted, Side::Blue, 1) > 0.0, "it is paid by the racetrack instead");
 }
 
 void Separation()
@@ -254,7 +269,7 @@ void PotentialsTelescope()
         }
         states.push_back(state);
     }
-    for (Channel const channel : {Channel::SpeedAltitudeBand, Channel::PatrolTracking, Channel::FormationKeeping})
+    for (Channel const channel : {Channel::SpeedAltitudeBand})
     {
         for (std::size_t slot = 0; slot < 3; ++slot)
         {
