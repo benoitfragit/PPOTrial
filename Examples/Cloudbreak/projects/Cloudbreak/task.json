@@ -1,7 +1,7 @@
 {
   "schema": "ppokit.task/1",
   "name": "cloudbreak",
-  "contract": "cloudbreak@3",
+  "contract": "cloudbreak@4",
   "namespace": "ppo::examples::cloudbreak::task",
   "agents": {
     "min": 1,
@@ -60,6 +60,9 @@
         "slot_offset_right",
         "slot_offset_up",
         "slot_valid",
+        "course_forward",
+        "course_right",
+        "course_up",
         "other_patrol_1_present",
         "other_patrol_2_present"
       ]
@@ -141,13 +144,13 @@
   },
   "critic": {
     "own": {
-      "size": 192
+      "size": 195
     },
     "team_mean": {
-      "size": 192
+      "size": 195
     },
     "team_max": {
-      "size": 192
+      "size": 195
     },
     "living_fraction": {
       "size": 1

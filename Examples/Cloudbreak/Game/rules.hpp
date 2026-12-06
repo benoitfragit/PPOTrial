@@ -49,6 +49,17 @@ bool FireAvailable(GameState const& state, Side side, std::size_t slot) noexcept
  */
 std::optional<Vec3> WedgePlace(Team const& team, std::size_t slot, PatrolSettings const& settings) noexcept;
 
+/**
+ * @brief Line from a unit to the point its patrol asks it to fly towards, in world axes; zero
+ *        for a lost unit and for a wingman whose patrol has no living leader.
+ * @details A leader flies its racetrack: the point of the track a look-ahead
+ * (PatrolSettings::lookahead) further along the lap than the leader's own projection. A
+ * wingman holds its wedge place: that place carried a look-ahead along the leader's heading,
+ * so that a wingman in place flies the leader's heading. The patrol rewards and the
+ * observation read this one line: a copilot observes the direction it is paid to fly.
+ */
+Vec3 PatrolCourse(Team const& team, std::size_t slot, PatrolSettings const& settings) noexcept;
+
 /** @brief Marks a living unit lost for `cause` at this step. */
 void LoseUnit(Team& team, std::size_t slot, LossCause cause) noexcept;
 
