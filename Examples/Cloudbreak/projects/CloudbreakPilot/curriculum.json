@@ -245,7 +245,7 @@
           2
         ],
         "hold_after_settling": false,
-        "heading_change_deg": 180,
+        "heading_change_deg": 45,
         "climb_deg": 8,
         "airspeed_mps": [
           80,
