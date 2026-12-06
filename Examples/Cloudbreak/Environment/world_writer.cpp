@@ -41,7 +41,6 @@ void WriteAircraft(Team const& team, Side side, std::size_t firstEntry, std::siz
         entry[world::aircraft::HitPoints] = static_cast<float>(unit.hitPoints);
         entry[world::aircraft::Patrol] = static_cast<float>(unit.patrol);
         entry[world::aircraft::Leader] = Flag(unit.role == Role::Leader);
-        entry[world::aircraft::Engaged] = Flag(team.patrols[unit.patrol].mode == PatrolMode::Engaged);
         entry[world::aircraft::Firing] = Flag(unit.events.fired);
     }
 }
@@ -58,7 +57,6 @@ void WritePatrols(Team const& team, std::size_t firstEntry, std::size_t patrols,
         }
         float* const entry = row + world::PatrolsAt + (firstEntry + index) * world::patrol::Size;
         entry[world::patrol::Present] = 1.0F;
-        entry[world::patrol::Engaged] = Flag(patrol.mode == PatrolMode::Engaged);
         entry[world::patrol::CentreNorth] = static_cast<float>(patrol.track.center.x);
         entry[world::patrol::CentreEast] = static_cast<float>(patrol.track.center.y);
         entry[world::patrol::Altitude] = static_cast<float>(patrol.track.center.z);

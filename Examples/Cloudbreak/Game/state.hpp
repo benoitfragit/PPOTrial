@@ -69,12 +69,6 @@ enum class Role : std::uint8_t
     Wingman,
 };
 
-enum class PatrolMode : std::uint8_t
-{
-    Patrol,
-    Engaged,
-};
-
 /** @brief Number of control actions of a pilot: pitch, roll, yaw, power. */
 inline constexpr std::size_t ControlActions = 4;
 
@@ -153,8 +147,6 @@ struct Unit final
     std::uint8_t patrol = 0;
     Role role = Role::Wingman;
     UnitStepEvents events{};
-    /** @brief Seconds of this episode spent while its patrol was engaged. */
-    double engagedSeconds = 0.0;
     /** @brief Scripted red type of the unit (index in GameSettings::redTypes), or -1: the learned team's loadout. */
     int redType = -1;
     shared::ballistics::TracerGun gun{};
@@ -183,9 +175,6 @@ struct Patrol final
 {
     /** @brief The patrol has at least one aircraft of this episode. */
     bool present = false;
-    PatrolMode mode = PatrolMode::Patrol;
-    /** @brief Time since the patrol entered its mode, in seconds. */
-    double modeSeconds = 0.0;
     /** @brief Slot of the leader, or -1 when every aircraft of the patrol is lost. */
     int leader = -1;
     Racetrack track{};

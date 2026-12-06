@@ -172,7 +172,6 @@ PatrolSettings ReadPatrol(ConfigNode patrol, double floor, double ceiling)
     result.wedgeBack = wedge.Number("back_m", 20.0, 2000.0);
     result.wedgeSide = wedge.Number("side_m", 20.0, 2000.0);
     wedge.Finish();
-    result.engageHysteresis = patrol.Number("engage_hysteresis_s", 0.0, 600.0);
     patrol.Finish();
     return result;
 }

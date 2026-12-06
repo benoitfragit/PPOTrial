@@ -71,8 +71,6 @@ enum Field : std::size_t
     HitPoints,
     Patrol,
     Leader,
-    /** @brief 1 when the aircraft's patrol is engaged. */
-    Engaged,
     /** @brief 1 at a step where the aircraft fired. */
     Firing,
     Size
@@ -84,7 +82,6 @@ namespace patrol {
 enum Field : std::size_t
 {
     Present,
-    Engaged,
     CentreNorth,
     CentreEast,
     Altitude,

@@ -172,16 +172,15 @@ void Commands()
     second[Layout::Action::Goal::Offset] = 0.5F;
     second[Layout::Action::Goal::Offset + 2] = 1.0F;
     second[Layout::Action::Fire::Offset] = 1.0F;
-    actions[Layout::Action::Engage::Offset] = 1.0F;
     TeamCommands commands{};
     commands[2].fire = true;
     ReadCommands(actions.data(), state, Side::Blue, *settings, mission, commands);
     Unit const& unit = state.TeamOf(Side::Blue).units[1];
     double const turn = ppo::shared::math3d::WrapAngle(commands[1].goal.heading - unit.flight.attitude.heading);
     Check(Near(turn, 0.5 * mission.headingOffset, 1e-9) && Near(commands[1].goal.airspeed, mission.airspeed.maximum, 1e-9)
-            && commands[1].fire && !commands[1].engage,
+            && commands[1].fire,
         "a row gives its aircraft's goal, relative to its heading, and its decisions");
-    Check(commands[0].engage && !commands[0].fire && commands[0].goal.climbAngle == 0.0, "each row commands its own slot");
+    Check(!commands[0].fire && commands[0].goal.climbAngle == 0.0, "each row commands its own slot");
     Check(commands[2].fire, "the slot of a lost aircraft is left as it was");
 }
 
@@ -325,7 +324,7 @@ void TrainedOpponent()
     TeamCommands again{};
     pilot.StartEpisode();
     pilot.Decide(state, Side::Red, observer, mission, again);
-    Check(SameGoals(state, Side::Red, red, state, Side::Red, again, 3, 0.0) && red[0].fire == again[0].fire && red[0].engage == again[0].engage,
+    Check(SameGoals(state, Side::Red, red, state, Side::Red, again, 3, 0.0) && red[0].fire == again[0].fire,
         "the frozen opponent decides deterministically");
     // The policy flies either camp: a Red decides what a Blue decides in the game with the camps exchanged.
     TeamCommands blue{};

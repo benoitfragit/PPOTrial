@@ -255,8 +255,6 @@ struct PatrolSettings final
     /** @brief Place of a wingman behind and beside its leader, in metres. */
     double wedgeBack{};
     double wedgeSide{};
-    /** @brief Time a patrol stays in a mode before its leader may change it, in seconds. */
-    double engageHysteresis{};
 };
 
 /** @brief The lidar every aircraft carries, and the safety sphere it sees around a teammate. */
