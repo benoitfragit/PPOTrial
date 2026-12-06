@@ -33,6 +33,11 @@ on:
         required: false
         type: string
         default: ""
+      start_stage:
+        description: "train: start at this stage from the weights of resume_run_id (else of the repository), even if curriculum.json changed"
+        required: false
+        type: string
+        default: ""
       confirm_only:
         description: "Do not train: play the validation suite on the LATEST (of resume_run_id, else of the repository)"
         required: false
@@ -65,6 +70,7 @@ env:
   FROM_SCRATCH: ${{ inputs.from_scratch || false }}
   CONFIRM_ONLY: ${{ inputs.confirm_only || false }}
   STAGE: ${{ inputs.stage }}
+  START_STAGE: ${{ inputs.start_stage }}
   ENVIRONMENTS: ${{ inputs.environments || '0' }}
 
 jobs:
@@ -95,6 +101,10 @@ jobs:
           fi
           if [ "$FROM_SCRATCH" = "true" ] && [ -n "$RESUME_RUN_ID" ]; then
             echo "::error::from_scratch starts from nothing: it cannot be combined with resume_run_id"
+            exit 1
+          fi
+          if [ -n "$START_STAGE" ] && { [ "$FROM_SCRATCH" = "true" ] || [ "$MODE" != "train" ] || [ "$CONFIRM_ONLY" = "true" ]; }; then
+            echo "::error::start_stage trains from a checkpoint's weights: not with from_scratch, smoke or confirm_only"
             exit 1
           fi
           if [ "$CONFIRM_ONLY" = "true" ] && { [ "$FROM_SCRATCH" = "true" ] || [ "$MODE" = "smoke" ]; }; then

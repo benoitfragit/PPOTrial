@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <limits>
 
 namespace ppo::examples::cloudbreak {
@@ -156,6 +157,41 @@ int FirstTargetHit(Tracer const& tracer, shared::math3d::Vec3 from, Targets cons
     return indices[static_cast<std::size_t>(hit)];
 }
 
+/** @brief Corrections of the assisted line by the real bullet's miss. */
+constexpr int AimPasses = 4;
+
+/**
+ * @brief How near a bullet fired now along `direction` passes to the enemy, both flying on:
+ *        the bullet with its drag and gravity, the enemy keeping its velocity.
+ * @param miss Receives, when given, the enemy minus the bullet at their closest.
+ */
+double BallisticMiss(Unit const& shooter, Unit const& enemy, shared::math3d::Vec3 direction,
+    shared::ballistics::GunSettings const& gun, double step, shared::math3d::Vec3* miss = nullptr) noexcept
+{
+    shared::ballistics::Bullet bullet = shared::ballistics::Launch(shooter.flight.position, shooter.flight.velocity,
+        direction, shooter.flight.airDensity, gun);
+    double closest = std::numeric_limits<double>::infinity();
+    shared::math3d::Vec3 gap{};
+    while (!shared::ballistics::Spent(bullet, gun))
+    {
+        shared::ballistics::Advance(bullet, gun, step);
+        shared::math3d::Vec3 const target = enemy.flight.position + enemy.flight.velocity * bullet.age;
+        shared::math3d::Vec3 const between = target - bullet.position;
+        double const distance = shared::math3d::Norm(between);
+        if (distance > closest)
+        {
+            break;
+        }
+        closest = distance;
+        gap = between;
+    }
+    if (miss != nullptr)
+    {
+        *miss = gap;
+    }
+    return closest;
+}
+
 } // namespace
 
 Loadout const& LoadoutOf(GameSettings const& settings, Unit const& unit) noexcept
@@ -257,27 +293,38 @@ bool AssistedFiringLine(GameState const& state, Side side, std::size_t slot, Gam
         {
             continue;
         }
-        // Seen from the shooter the bullet leaves at the muzzle speed: where the enemy will be
-        // when it arrives, raised by what the bullet falls on the way.
-        double const flight = distance / gun.muzzleSpeed;
-        Vec3 aim = offset + (enemy.flight.velocity - unit.flight.velocity) * flight;
-        aim.z += 0.5 * shared::math3d::StandardGravity * flight * flight;
-        double const along = shared::math3d::Dot(aim, nose);
-        if (along <= 0.0)
-        {
-            continue;
-        }
-        double const miss = shared::math3d::Norm(aim - nose * along);
-        if (miss <= LoadoutOf(settings, enemy).aircraft.hitRadius)
+        double const radius = LoadoutOf(settings, enemy).aircraft.hitRadius;
+        double const step = settings.arena.timing.physicsStep;
+        if (shared::math3d::Dot(offset, nose) > 0.0 && BallisticMiss(unit, enemy, nose, gun, step) <= radius)
         {
             // The nose itself is on the target: nothing to assist.
             line = nose;
             return true;
         }
-        if (!led && cone > 0.0 && std::atan2(miss, along) <= cone)
+        if (led || cone <= 0.0)
         {
-            line = aim * (1.0 / shared::math3d::Norm(aim));
-            led = true;
+            continue;
+        }
+        // The line that meets the enemy: a straight-line guess first, then corrected by what
+        // the real bullet (drag and gravity) misses by.
+        double const flight = distance / gun.muzzleSpeed;
+        Vec3 aim = offset + (enemy.flight.velocity - unit.flight.velocity) * flight;
+        aim.z += 0.5 * shared::math3d::StandardGravity * flight * flight;
+        for (int pass = 0; pass < AimPasses; ++pass)
+        {
+            Vec3 const direction = aim * (1.0 / shared::math3d::Norm(aim));
+            Vec3 miss{};
+            if (BallisticMiss(unit, enemy, direction, gun, step, &miss) <= radius)
+            {
+                double const along = shared::math3d::Dot(direction, nose);
+                if (along > 0.0 && std::acos(std::min(along, 1.0)) <= cone)
+                {
+                    line = direction;
+                    led = true;
+                }
+                break;
+            }
+            aim = aim + miss;
         }
     }
     return led;

@@ -263,11 +263,22 @@ void Game::TakeCommands(Side side, TeamCommands const& commands)
         }
         ChoosePatrolMode(state_, side, slot, commands[slot].engage, arena.patrol);
         // An assisted gun, of the learned team's loadout, fires by itself and is kept full.
+        // Without it, an aim assist still leads the shots the pilot asks for.
         bool const assisted = HasAssistedGun(state_, unit);
+        bool const aimed = !assisted && stage_.aimAssist > 0.0 && unit.redType < 0;
         shared::math3d::Vec3 line{};
-        bool const fire = assisted ? AssistedFiringLine(state_, side, slot, *settings_, stage_.aimAssist, line)
-                                   : commands[slot].fire;
-        OperateGun(state_, side, slot, fire, *settings_, arena.timing.DecisionStep(), assisted ? &line : nullptr);
+        bool fire = commands[slot].fire;
+        bool led = false;
+        if (assisted)
+        {
+            fire = AssistedFiringLine(state_, side, slot, *settings_, stage_.aimAssist, line);
+            led = fire;
+        }
+        else if (aimed && fire)
+        {
+            led = AssistedFiringLine(state_, side, slot, *settings_, stage_.aimAssist, line);
+        }
+        OperateGun(state_, side, slot, fire, *settings_, arena.timing.DecisionStep(), led ? &line : nullptr);
         if (assisted)
         {
             unit.events.assistedShot = unit.events.fired;
