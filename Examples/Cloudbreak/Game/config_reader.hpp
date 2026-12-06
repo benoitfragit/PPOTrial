@@ -84,4 +84,14 @@ private:
  */
 nlohmann::json ReadJsonFile(std::filesystem::path const& file);
 
+/**
+ * @brief Checks that the learner of a project discounts as its rewards were built for.
+ * @param project The PPOKit project: its training.json holds the learner's "ppo.gamma".
+ * @param expected The discount the project's potentials telescope with.
+ * @param origin Where `expected` comes from, for the message (files and fields).
+ * @throws ConfigError when training.json is missing or its gamma differs from `expected`:
+ *         the shaping would no longer be policy-invariant.
+ */
+void RequireLearnerDiscount(std::filesystem::path const& project, double expected, std::string const& origin);
+
 } // namespace ppo::examples::cloudbreak

@@ -90,6 +90,9 @@ check_request() {
   case "$MODE" in train|smoke) ;; *) fail "MODE is train or smoke, not '$MODE'" ;; esac
   [ -x "$RUN" ] || fail "ppokit-run is not built at $RUN"
   [ -f "$PROJECT/project.json" ] || fail "$PROJECT is not a PPOKit project"
+  if [ -d "$WORK/restored" ] && [ ! -d "$restored" ]; then
+    fail "the restored checkpoints are not those of $name (found: $(ls "$WORK/restored" | tr '\n' ' ')): a run resumes a run of its own project"
+  fi
   if [ "$FROM_SCRATCH" = "true" ] && [ -d "$restored" ] && [ "$SEGMENT" = "1" ]; then
     fail "from_scratch starts from nothing: it cannot be combined with restored checkpoints (resume_run_id)"
   fi
@@ -132,11 +135,18 @@ prepare_copy() {
     edits="$edits | .ppo.rollout_steps = $SMOKE_ROLLOUT_STEPS | .ppo.minibatch = $SMOKE_MINIBATCH"
   fi
   jq "$edits" "$PROJECT/training.json" > "$copy/training.json"
+  # A project that names a sibling project by a relative path: the copy names it by its path
+  # in the repository (the pilot's game; the copilot's neural pilot).
   if [ -f "$PROJECT/config/pilot.json" ]; then
-    # The pilot's game settings are those of a sibling project: the copy names it by its path.
     local game
     game="$(cd "$PROJECT" && realpath "$(jq -r '.game' config/pilot.json)")"
     jq --arg game "$game" '.game = $game' "$PROJECT/config/pilot.json" > "$copy/config/pilot.json"
+  fi
+  local mission="config/mission_control.json"
+  if [ -f "$PROJECT/$mission" ] && [ "$(jq -r '.pilot.kind' "$PROJECT/$mission")" = "neural" ]; then
+    local pilot
+    pilot="$(cd "$PROJECT" && realpath "$(jq -r '.pilot.project' "$mission")")"
+    jq --arg pilot "$pilot" '.pilot.project = $pilot' "$PROJECT/$mission" > "$copy/$mission"
   fi
   : > "$training_log"
   : > "$evaluation_log"
@@ -242,11 +252,22 @@ describe_run() {
     jq -r '"Stage reached: \(.stage) (\(.index + 1)/\(.count)), update \(.updates.last), curriculum completed: \(.completed)"' \
       "$status_file"
   fi
+  describe_qualification
   grep -E "^Resuming|^Time budget|^The selected curriculum stage|^curriculum: Promoted" "$training_log" | tail -8 || true
   grep -E "^SHA-256|^evaluation 'validation'|^Replay of" "$evaluation_log" || true
   describe_report
   describe_channels
   describe_evaluations
+}
+
+# The last stage a reference controller reaches (qualification.json): beyond it, a gate proves
+# nothing yet and nothing shows it can be passed.
+describe_qualification() {
+  local qualification="$copy/qualification.json"
+  [ -f "$qualification" ] || return 0
+  jq -r --slurpfile curriculum "$copy/curriculum.json" '.stages as $q
+    | [$curriculum[0].stages[].name | select($q[.].qualified)] | last
+    | "Stages qualified by a reference controller: up to \(.) (qualification.json)"' "$qualification" || true
 }
 
 # The final validation report, what a reader needs to trust it: the policy's SHA-256, the

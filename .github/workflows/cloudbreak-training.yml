@@ -35,7 +35,7 @@ on:
         type: boolean
         default: false
       resume_run_id:
-        description: "Optional previous Cloudbreak training run ID to resume"
+        description: "Optional previous training run ID of the same project to resume"
         required: false
         type: string
         default: ""
@@ -73,6 +73,8 @@ env:
   # A pull request label has no inputs: it is a smoke of the curriculum's last stage.
   MODE: ${{ github.event_name == 'pull_request' && 'smoke' || inputs.mode }}
   PROJECT: Examples/Cloudbreak/projects/${{ inputs.project || 'Cloudbreak' }}
+  # One artifact name per project: a run resumes only a run of its own project.
+  ARTIFACT: cloudbreak-training-${{ inputs.project || 'Cloudbreak' }}
   MAX_MINUTES: ${{ inputs.max_minutes || '300' }}
   SEGMENT_MINUTES: ${{ inputs.segment_minutes || '300' }}
   FROM_SCRATCH: ${{ inputs.from_scratch || false }}
@@ -122,22 +124,24 @@ jobs:
 
       - name: Name the runtime of these sources
         id: key
-        run: echo "key=cloudbreak-runtime-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', '*.cmake', 'PPOKit/**', 'Framework/**', 'Examples/**', '!Examples/*/projects/*/checkpoints/**') }}" >> "$GITHUB_OUTPUT"
+        run: echo "key=cloudbreak-runtime-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', '*.cmake', 'tools/cloudbreak/runtime_paths.txt', 'PPOKit/**', 'Framework/**', 'Examples/**', '!Examples/*/projects/*/checkpoints/**') }}" >> "$GITHUB_OUTPUT"
 
-      # The same paths as .github/actions/cloudbreak-segment: a cache is found by its key and
-      # its paths together.
+      # A cache is found by its key and its paths together: the list is written once, in
+      # tools/cloudbreak/runtime_paths.txt, for this job and for the segments.
+      - name: Read the paths of the runtime
+        id: paths
+        run: |
+          {
+            echo "list<<END_OF_PATHS"
+            cat tools/cloudbreak/runtime_paths.txt
+            echo "END_OF_PATHS"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Look for the runtime in the cache
         id: runtime
         uses: actions/cache@v4
         with:
-          path: |
-            build/release/PPOKit/ppokit-run
-            build/release/PPOKit/ppokit_graph_network.so
-            build/release/Examples/Cloudbreak/cloudbreak_environment.so
-            build/release/Examples/Cloudbreak/cloudbreak_pilot_environment.so
-            build/release/Examples/Cloudbreak/cloudbreak_visualiser.so
-            build/release/resources/Cloudbreak
-            build/release/ppokit_programs_Release.txt
+          path: ${{ steps.paths.outputs.list }}
           key: ${{ steps.key.outputs.key }}
 
       - name: Configure Release headless runtime

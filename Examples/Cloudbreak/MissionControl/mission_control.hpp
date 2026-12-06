@@ -15,7 +15,7 @@
  * every step as they always did, and the rewards of the steps are summed with the discount of
  * one game step, gs = rewards.json "gamma": a potential channel then telescopes over the macro
  * step to gs^k Phi_k - Phi_0, the shaping of the copilot's own discount gs^k (training.json
- * "gamma" must be gs^k; a test holds it).
+ * "gamma" must be gs^k; the environment refuses to load otherwise).
  */
 #pragma once
 
@@ -45,6 +45,9 @@ struct MissionControlSettings final
 
 /** @brief Reads config/mission_control.json. @throws ConfigError naming the file and the field. */
 MissionControlSettings LoadMissionControlSettings(std::filesystem::path const& project);
+
+/** @brief The discount of one copilot decision: gs^k, the one its learner must use (training.json). */
+double CopilotDiscount(RewardSettings const& rewards, MissionControlSettings const& settings) noexcept;
 
 /** @brief The goal an action asks of an aircraft in its current flight. */
 FlightGoal GoalOfAction(GoalAction const& action, shared::aircraft3d::AircraftState const& flight,

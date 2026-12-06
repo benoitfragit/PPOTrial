@@ -48,13 +48,26 @@ double Excess(double value, shared::obsnorm::Domain domain) noexcept
     return shared::obsnorm::Excess(shared::obsnorm::Centre(value, domain));
 }
 
-/** @brief -min(largest excess of a flight quantity outside its domain, 1). */
-double EnvelopeCost(shared::aircraft3d::AircraftState const& flight, FlightDomains const& domains) noexcept
+/** @brief How far an angle is beyond its limit, over the limit; 0 within it. */
+double AngleExcess(double angle, double limit) noexcept
+{
+    return std::max(std::abs(angle) - limit, 0.0) / limit;
+}
+
+/**
+ * @brief -min(largest excess of a flight quantity outside its domain, or of the bank and pitch
+ *        angles beyond their limits, 1).
+ * @details The attitude belongs to the envelope: a pilot that rolls on its back to turn faster
+ * loses hundreds of metres in a few seconds, which no goal asked for.
+ */
+double EnvelopeCost(shared::aircraft3d::AircraftState const& flight, FlightDomains const& domains,
+    PilotSettings const& settings) noexcept
 {
     double const excess = std::max({Excess(flight.airspeed, domains.airspeed), Excess(flight.angleOfAttack, domains.angleOfAttack),
         Excess(flight.sideslip, domains.sideslip), Excess(flight.loadFactor, domains.loadFactor),
         Excess(flight.rollRate, domains.rollRate), Excess(flight.pitchRate, domains.pitchRate),
-        Excess(flight.yawRate, domains.yawRate)});
+        Excess(flight.yawRate, domains.yawRate), AngleExcess(flight.attitude.roll, settings.bankLimit),
+        AngleExcess(flight.attitude.pitch, settings.pitchLimit)});
     return -std::min(excess, 1.0);
 }
 
@@ -108,6 +121,14 @@ PilotSettings LoadPilotSettings(std::filesystem::path const& project)
     settings.acceleration = feasibility.Number("acceleration_mps2", 0.05, 20.0);
     feasibility.Finish();
     settings.safeAltitude = root.Domain("safe_altitude_m", 0.0, 20000.0);
+    ConfigNode envelope = root.Object("envelope");
+    settings.bankLimit = envelope.Number("bank_deg", 10.0, 180.0) * Degrees;
+    settings.pitchLimit = envelope.Number("pitch_deg", 5.0, 90.0) * Degrees;
+    envelope.Finish();
+    ConfigNode margins = root.Object("margin_scale");
+    settings.heightMarginScale = margins.Number("height_m", 10.0, 20000.0);
+    settings.wallMarginScale = margins.Number("wall_m", 10.0, 100000.0);
+    margins.Finish();
     root.Finish();
     return settings;
 }
@@ -127,7 +148,8 @@ PilotStage ParsePilotStage(std::string const& name, std::string const& payload)
         axes.Finish();
     }
     stage.waypoints = root.Has("waypoints") && root.Flag("waypoints");
-    stage.hold = root.Range("hold_s", 1.0, 600.0);
+    stage.hold = root.Range("hold_s", 0.1, 600.0);
+    stage.holdAfterSettling = !root.Has("hold_after_settling") || root.Flag("hold_after_settling");
     stage.headingChange = root.Number("heading_change_deg", 0.0, 180.0) * Degrees;
     stage.climbAngle = root.Number("climb_deg", 0.0, 30.0) * Degrees;
     stage.airspeedGoals = root.Range("airspeed_mps", 40.0, 200.0);
@@ -163,6 +185,8 @@ void PilotCourse::Reset(std::mt19937& random)
     holdUntil_ = 0.0;
     waypoint_ = flight.position;
     safety_ = false;
+    givenAt_ = 0.0;
+    reached_ = false;
     UpdateGoal();
 }
 
@@ -197,8 +221,11 @@ void PilotCourse::DrawGoal()
     {
         drawn_.airspeed = UniformDraw(random, stage_.airspeedGoals.minimum, stage_.airspeedGoals.maximum);
     }
-    settledAt_ = State().seconds + TimeToReach(turn, drawn_.airspeed - previous.airspeed);
-    holdUntil_ = settledAt_ + UniformDraw(random, stage_.hold.minimum, stage_.hold.maximum);
+    double const now = State().seconds;
+    settledAt_ = now + TimeToReach(turn, drawn_.airspeed - previous.airspeed);
+    holdUntil_ = (stage_.holdAfterSettling ? settledAt_ : now) + UniformDraw(random, stage_.hold.minimum, stage_.hold.maximum);
+    givenAt_ = now;
+    reached_ = false;
     ++episode_.goals;
 }
 
@@ -241,6 +268,8 @@ void PilotCourse::UpdateGoal()
         // A safety correction is a new goal: it settles before it is measured.
         double const turn = shared::math3d::WrapAngle(goal.heading - unit.flight.attitude.heading);
         settledAt_ = std::max(settledAt_, State().seconds + TimeToReach(turn, 0.0));
+        givenAt_ = State().seconds;
+        reached_ = false;
         ++episode_.goals;
     }
     safety_ = safety;
@@ -262,6 +291,11 @@ PilotChannelValues PilotCourse::Step(std::array<double, ControlActions> const& a
     {
         // A terminal state carries no potential.
         episode_.lost = true;
+        // The flight model stops at the limit it crossed: the height tells which one.
+        shared::world3d::Arena const& arena = State().arena;
+        episode_.lostAtFloor = unit.flight.position.z <= arena.floor;
+        episode_.lostAtCeiling = unit.flight.position.z >= arena.ceiling;
+        episode_.lostAtWall = !episode_.lostAtFloor && !episode_.lostAtCeiling;
         raw[static_cast<std::size_t>(PilotChannel::Loss)] = -1.0;
         raw[static_cast<std::size_t>(PilotChannel::TrackingProgress)] = -before;
         return raw;
@@ -275,14 +309,27 @@ PilotChannelValues PilotCourse::Step(std::array<double, ControlActions> const& a
     // the world between two steps, not a consequence of the action.
     raw[static_cast<std::size_t>(PilotChannel::TrackingProgress)] = pilot_.gamma * ProgressPotential(errors, pilot_) - before;
     raw[static_cast<std::size_t>(PilotChannel::FlightEnvelope)] =
-        EnvelopeCost(unit.flight, LoadoutOf(*settings_, unit).aircraft.domains) * step;
+        EnvelopeCost(unit.flight, LoadoutOf(*settings_, unit).aircraft.domains, pilot_) * step;
     raw[static_cast<std::size_t>(PilotChannel::ControlEffort)] = EffortCost(unit) * step;
+    bool const headingHeld = std::abs(errors.heading) <= pilot_.headingTolerance;
+    bool const climbHeld = std::abs(errors.climb) <= pilot_.climbTolerance;
+    bool const airspeedHeld = std::abs(errors.airspeed) <= pilot_.airspeedTolerance;
+    bool const held = headingHeld && climbHeld && airspeedHeld;
+    ++episode_.steps;
+    episode_.safetySteps += safety_ ? 1 : 0;
+    if (held && !reached_)
+    {
+        reached_ = true;
+        ++episode_.goalsReached;
+        episode_.reachSeconds += State().seconds - givenAt_;
+    }
     if (State().seconds >= settledAt_)
     {
         ++episode_.settledSteps;
-        bool const held = std::abs(errors.heading) <= pilot_.headingTolerance
-            && std::abs(errors.climb) <= pilot_.climbTolerance && std::abs(errors.airspeed) <= pilot_.airspeedTolerance;
         episode_.heldSteps += held ? 1 : 0;
+        episode_.headingHeldSteps += headingHeld ? 1 : 0;
+        episode_.climbHeldSteps += climbHeld ? 1 : 0;
+        episode_.airspeedHeldSteps += airspeedHeld ? 1 : 0;
         episode_.headingError += std::abs(errors.heading);
         episode_.climbError += std::abs(errors.climb);
         episode_.airspeedError += std::abs(errors.airspeed);

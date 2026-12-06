@@ -15,7 +15,8 @@
  * centre. The tracking of a goal is measured once the aircraft could physically have reached
  * it: after `settle_s`, plus the turn at the feasible turn rate, plus the change of airspeed at
  * the feasible acceleration (config/pilot.json "feasibility"); the goal is then held for the
- * stage's `hold_s`.
+ * stage's `hold_s`. A stage with `"hold_after_settling": false` gives its goals at the rhythm
+ * of `hold_s` instead, as a copilot does: it measures that the flight is kept, not the tracking.
  *
  * The course is deterministic: the same settings, stage, random generator and actions give
  * the same episode. Nothing is allocated by Step.
@@ -56,6 +57,12 @@ struct PilotSettings final
     double acceleration{};
     /** @brief Heights the course keeps the aircraft between, in metres. */
     shared::obsnorm::Domain safeAltitude{};
+    /** @brief Bank and pitch angles beyond which the flight is outside its envelope, in radians. */
+    double bankLimit{};
+    double pitchLimit{};
+    /** @brief Margins to the floor, the ceiling and the walls that fill their observation, in metres. */
+    double heightMarginScale{};
+    double wallMarginScale{};
 };
 
 /** @brief One stage of the pilot's curriculum: the goals it gives. */
@@ -70,6 +77,12 @@ struct PilotStage final
     bool waypoints = false;
     /** @brief How long a goal (or a waypoint) is held, in seconds. */
     shared::obsnorm::Domain hold{};
+    /**
+     * @brief The hold starts once the goal could have been reached (true), or when the goal is
+     *        given (false): goals then follow each other at the rhythm of `hold`, as a copilot's
+     *        do, and most are replaced before they can be reached.
+     */
+    bool holdAfterSettling = true;
     /** @brief Largest heading change of a new goal, and largest climb angle, in radians. */
     double headingChange{};
     double climbAngle{};
@@ -120,9 +133,25 @@ struct PilotEpisode final
     double headingError = 0.0;
     double climbError = 0.0;
     double airspeedError = 0.0;
+    /** @brief Settled steps within tolerance on each axis alone. */
+    int headingHeldSteps = 0;
+    int climbHeldSteps = 0;
+    int airspeedHeldSteps = 0;
+    /** @brief Decision steps of the episode, and those whose goal the course's safety steered. */
+    int steps = 0;
+    int safetySteps = 0;
+    /** @brief Goals first held within tolerance, and the sum of the seconds each took since it was given. */
+    int goalsReached = 0;
+    double reachSeconds = 0.0;
     bool lost = false;
+    /** @brief Where a lost aircraft left the arena (a flight that is no longer finite counts as a wall). */
+    bool lostAtFloor = false;
+    bool lostAtCeiling = false;
+    bool lostAtWall = false;
 
-    double Tracking() const noexcept { return settledSteps > 0 ? static_cast<double>(heldSteps) / settledSteps : 0.0; }
+    double Tracking() const noexcept { return Share(heldSteps); }
+    /** @brief `count` settled steps as a share of all the settled steps; 0 without a settled step. */
+    double Share(int count) const noexcept { return settledSteps > 0 ? static_cast<double>(count) / settledSteps : 0.0; }
 };
 
 class PilotCourse final
@@ -175,6 +204,9 @@ private:
     double holdUntil_ = 0.0;
     /** @brief A safety correction of the course steered the goal at the previous step. */
     bool safety_ = false;
+    /** @brief Game time the current goal was given at, and whether it has been held since. */
+    double givenAt_ = 0.0;
+    bool reached_ = false;
     PilotEpisode episode_{};
 };
 

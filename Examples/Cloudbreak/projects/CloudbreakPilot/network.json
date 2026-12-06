@@ -5,12 +5,14 @@
       "flight":       {"type": "input", "from": "observation.flight"},
       "controls":     {"type": "input", "from": "observation.controls"},
       "goal":         {"type": "input", "from": "observation.goal"},
+      "navigation":   {"type": "input", "from": "observation.navigation"},
       "features":     {"type": "concat"},
       "trunk":        {"type": "mlp", "layers": 2, "width": 64, "activation": "tanh"},
       "control_head": {"type": "gaussian_head"}
     },
     "edges": [
       ["flight", "features.in1"], ["controls", "features.in2"], ["goal", "features.in3"],
+      ["navigation", "features.in4"],
       ["features", "trunk"], ["trunk", "control_head"]
     ]
   },
@@ -19,12 +21,14 @@
       "flight":   {"type": "input", "from": "observation.flight"},
       "controls": {"type": "input", "from": "observation.controls"},
       "goal":     {"type": "input", "from": "observation.goal"},
+      "navigation": {"type": "input", "from": "observation.navigation"},
       "features": {"type": "concat"},
       "trunk":    {"type": "mlp", "layers": 2, "width": 128, "activation": "tanh"},
       "value":    {"type": "value"}
     },
     "edges": [
       ["flight", "features.in1"], ["controls", "features.in2"], ["goal", "features.in3"],
+      ["navigation", "features.in4"],
       ["features", "trunk"], ["trunk", "value"]
     ]
   }

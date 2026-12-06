@@ -7,6 +7,7 @@
 #include "cloudbreak_pilot_layout.hpp"
 #include "flight_laws.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace ppo::examples::cloudbreak {
@@ -30,8 +31,9 @@ std::size_t PilotObservationSize() noexcept
 }
 
 void WritePilotObservation(Unit const& unit, FlightGoal const& goal, FlightDomains const& domains,
-    PilotSettings const& settings, float* out) noexcept
+    shared::world3d::Arena const& arena, PilotSettings const& settings, float* out) noexcept
 {
+    using Navigation = Layout::Observation::Navigation;
     using Flight = Layout::Observation::Flight;
     using Controls = Layout::Observation::Controls;
     using Goal = Layout::Observation::Goal;
@@ -61,6 +63,13 @@ void WritePilotObservation(Unit const& unit, FlightGoal const& goal, FlightDomai
     Set<Goal>(out, Goal::Feature::AirspeedError, SoftSaturate(errors.airspeed / settings.airspeedScale));
     Set<Goal>(out, Goal::Feature::GoalClimb, SoftSaturate(goal.climbAngle / (2.0 * settings.climbScale)));
     Set<Goal>(out, Goal::Feature::GoalAirspeed, Observe(goal.airspeed, domains.airspeed));
+    // What the arena leaves: crossing the floor, the ceiling or a wall loses the aircraft.
+    shared::math3d::Vec3 const& position = flight.position;
+    double const wall = std::min(arena.halfNorth - std::abs(position.x), arena.halfEast - std::abs(position.y));
+    Set<Navigation>(out, Navigation::Feature::FloorMargin, SoftSaturate((position.z - arena.floor) / settings.heightMarginScale));
+    Set<Navigation>(out, Navigation::Feature::CeilingMargin,
+        SoftSaturate((arena.ceiling - position.z) / settings.heightMarginScale));
+    Set<Navigation>(out, Navigation::Feature::WallMargin, SoftSaturate(wall / settings.wallMarginScale));
 }
 
 } // namespace ppo::examples::cloudbreak

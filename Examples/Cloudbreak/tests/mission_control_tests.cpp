@@ -157,6 +157,10 @@ void SettingsAreChecked()
     });
     MissionControlSettings const neural = LoadMissionControlSettings(project.Path());
     Check(neural.pilot.neural && neural.pilot.policy.filename() == "missing.ppokit", "a neural pilot names its project and policy");
+    Check(neural.pilot.replaces.empty(), "a pilot replaces no other unless it says so");
+    project.Edit("config/mission_control.json", [](nlohmann::json& document) { document["pilot"]["replaces"] = "reference"; });
+    Check(LoadMissionControlSettings(project.Path()).pilot.replaces == ReferencePilotName,
+        "a pilot may name the pilot of the checkpoints it accepts to fly");
     RejectsNaming([&] { GoalPilot(Settings, neural.pilot, CLOUDBREAK_PROGRAM_REGISTRY); }, "",
         "a neural pilot that cannot be loaded is refused at once");
 }

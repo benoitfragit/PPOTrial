@@ -1,7 +1,7 @@
 {
   "schema": "ppokit.task/1",
   "name": "cloudbreak_pilot",
-  "contract": "cloudbreak-pilot@1",
+  "contract": "cloudbreak-pilot@2",
   "namespace": "ppo::examples::cloudbreak::pilot_task",
   "agents": {
     "min": 1,
@@ -41,6 +41,13 @@
         "airspeed_error",
         "goal_climb",
         "goal_airspeed"
+      ]
+    },
+    "navigation": {
+      "fields": [
+        "floor_margin",
+        "ceiling_margin",
+        "wall_margin"
       ]
     }
   },
@@ -110,6 +117,38 @@
     "goals": {
       "kind": "number",
       "label": "Goals given"
+    },
+    "heading_held": {
+      "kind": "number",
+      "label": "Share of settled time within the heading tolerance"
+    },
+    "climb_held": {
+      "kind": "number",
+      "label": "Share of settled time within the climb tolerance"
+    },
+    "airspeed_held": {
+      "kind": "number",
+      "label": "Share of settled time within the airspeed tolerance"
+    },
+    "reach_s": {
+      "kind": "number",
+      "label": "Mean time to first hold a goal (s)"
+    },
+    "safety_share": {
+      "kind": "number",
+      "label": "Share of the time under the course's safety goal"
+    },
+    "lost_floor": {
+      "kind": "flag",
+      "label": "Lost at the floor"
+    },
+    "lost_ceiling": {
+      "kind": "flag",
+      "label": "Lost at the ceiling"
+    },
+    "lost_wall": {
+      "kind": "flag",
+      "label": "Lost at a wall"
     }
   }
 }

@@ -57,9 +57,10 @@ public:
     bool Flies(AircraftType const& type) const noexcept { return type.name == aircraft_; }
 
     /** @brief The control actions of the policy for one aircraft and its goal. */
-    std::array<double, ControlActions> Act(Unit const& unit, FlightGoal const& goal, FlightDomains const& domains)
+    std::array<double, ControlActions> Act(Unit const& unit, FlightGoal const& goal, FlightDomains const& domains,
+        shared::world3d::Arena const& arena)
     {
-        WritePilotObservation(unit, goal, domains, settings_, observation_.data());
+        WritePilotObservation(unit, goal, domains, arena, settings_, observation_.data());
         policy_->Act(observation_.data(), action_.data(), true);
         std::array<double, ControlActions> controls{};
         for (std::size_t axis = 0; axis < ControlActions; ++axis)
@@ -94,6 +95,17 @@ GoalPilot::GoalPilot(std::shared_ptr<GameSettings const> settings, PilotChoice c
 
 GoalPilot::~GoalPilot() = default;
 
+void RequireTrainedPilot(std::string const& trained, std::string const& flying, std::string const& replaces)
+{
+    if (trained == flying || (!trained.empty() && trained == replaces))
+    {
+        return;
+    }
+    throw std::runtime_error("Cloudbreak: this checkpoint was trained with the pilot '" + (trained.empty() ? "unknown" : trained)
+        + "' and config/mission_control.json flies '" + flying
+        + "'. Restore that pilot, or accept the change with \"replaces\": \"<that pilot>\" in the \"pilot\" object.");
+}
+
 bool GoalPilot::Neural() const noexcept
 {
     return neural_ != nullptr;
@@ -118,7 +130,7 @@ void GoalPilot::Fly(GameState const& state, Side side, TeamCommands& commands)
         AircraftCommand& command = commands[slot];
         if (neural_ && neural_->Flies(type))
         {
-            command.controls = neural_->Act(unit, command.goal, type.domains);
+            command.controls = neural_->Act(unit, command.goal, type.domains, state.arena);
         }
         else
         {

@@ -1,0 +1,14 @@
+{
+  "schema": "cloudbreak.qualification/1",
+  "measure": "cloudbreak_pilot_audit --project projects/CloudbreakPilot --stage <stage>: success and kept flights of the reference pilot (FlyTowards) over the seeds of eval/validation.json",
+  "stages": {
+    "level": {"reference": "FlyTowards", "success": 1.0, "flight_held": 1.0, "qualified": true},
+    "speed": {"reference": "FlyTowards", "success": 1.0, "flight_held": 1.0, "qualified": true},
+    "climb": {"reference": "FlyTowards", "success": 0.923, "flight_held": 1.0, "qualified": true},
+    "heading": {"reference": "FlyTowards", "success": 1.0, "flight_held": 1.0, "qualified": true},
+    "combined": {"reference": "FlyTowards", "success": 0.962, "flight_held": 1.0, "qualified": true},
+    "waypoints": {"reference": "FlyTowards", "success": 1.0, "flight_held": 1.0, "qualified": true},
+    "varied": {"reference": "FlyTowards", "success": 1.0, "flight_held": 1.0, "qualified": true},
+    "cadence": {"reference": "FlyTowards", "success": 1.0, "flight_held": 1.0, "qualified": true}
+  }
+}

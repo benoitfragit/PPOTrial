@@ -37,6 +37,7 @@
  * - Parallel collection: environments share no state a reset or a step changes.
  */
 #include "cloudbreak_layout.hpp"
+#include "config_reader.hpp"
 #include "frozen_policy_pilot.hpp"
 #include "game.hpp"
 #include "goal_pilot.hpp"
@@ -143,6 +144,8 @@ public:
           random_(seed_),
           weights_(Layout::Reward::DefaultWeights)
     {
+        RequireLearnerDiscount(project, CopilotDiscount(rewards_, mission_),
+            "config/rewards.json gamma to the power of config/mission_control.json pilot_steps");
     }
 
     void Reset(float* observations, std::uint8_t* available, float* world)
@@ -332,7 +335,7 @@ public:
         nlohmann::json state{{"schema", TrainingStateSchema}, {"stage", game_.Stage().name},
             {"payload", StagePayload(game_.Stage())}, {"random", random.str()},
             {"opponent", nullptr}, {"stage_start_generations", stageStartGenerations_},
-            {"pilot", pilot_.Neural() ? pilot_.Digest() : std::string("reference")}};
+            {"pilot", PilotIdentity()}};
         if (frozenPilot_.Loaded())
         {
             state["opponent"] = {{"sha256", opponent.digest}, {"best", opponent.best}, {"generation", opponent.generation}};
@@ -356,6 +359,8 @@ public:
         {
             throw std::runtime_error("Cloudbreak: the training state is not a " + std::string(TrainingStateSchema));
         }
+        // A copilot is the copilot of the pilot it learned with.
+        RequireTrainedPilot(state.value("pilot", std::string()), PilotIdentity(), mission_.pilot.replaces);
         std::istringstream random(state.at("random").get<std::string>());
         random >> random_;
         if (random.fail())
@@ -370,6 +375,9 @@ public:
     }
 
 private:
+    /** @brief The pilot that flies the goals: "reference", or the SHA-256 of the neural pilot's policy. */
+    std::string PilotIdentity() const { return pilot_.Neural() ? pilot_.Digest() : std::string(ReferencePilotName); }
+
     /** @brief What the learned team did with its guns during the episode, for the metrics. */
     struct EpisodeCounts final
     {

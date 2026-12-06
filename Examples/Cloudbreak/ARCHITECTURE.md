@@ -11,9 +11,9 @@ Ce document décrit l'architecture depuis la refonte du 6 décembre 2026 (README
 | Algorithme | PPO mono-agent | MAPPO (critique centralisé de PPOKit) |
 | Projet | `projects/CloudbreakPilot` | `projects/Cloudbreak` |
 | DLL | `cloudbreak_pilot_environment` | `cloudbreak_environment` |
-| Contrat | `cloudbreak-pilot@1` | `cloudbreak@2` |
+| Contrat | `cloudbreak-pilot@2` | `cloudbreak@2` |
 | Fréquence | 10 Hz (pas de décision du jeu) | 5 Hz (`pilot_steps` = 2 pas du pilote) |
-| γ (`training.json`) | 0,99 | 0,998001 = 0,999² |
+| γ (`training.json`) | 0,997 (λ 0,97) | 0,998001 = 0,999² |
 | Code | `FlightControl/` | `MissionControl/`, `Environment/`, `Rewards/`, `Observation/` |
 
 Les deux projets ont leurs réseaux, leurs réglages et leurs checkpoints. Aucun gradient ne
@@ -44,6 +44,10 @@ struct FlightGoal { double heading; double climbAngle; double airspeed; };   // 
 
 Le SHA-256 de la politique du pilote (ou `reference`) est écrit dans l'état d'environnement
 de chaque checkpoint et dans le rapport CI : un copilote dit avec quel pilote il a appris.
+**Il est verrouillé** : reprendre, évaluer ou jouer un checkpoint avec un autre pilote est
+refusé (`RequireTrainedPilot`), sauf choix explicite `"replaces": "<pilote d'origine>"` dans
+l'objet `pilot` (par exemple `"replaces": "reference"` pour faire voler par le pilote neuronal
+un copilote appris sur la référence).
 Le pilote neuronal ne vole que le type d'avion de son projet ; les autres gardent `FlyTowards`.
 
 ## Un macro-pas du copilote (`MissionControl::FlyMacroStep`)
@@ -53,13 +57,17 @@ Rouges scriptés décident à chaque sous-pas ; un Rouge en self-play (politique
 copilote) choisit ses consignes au sous-pas 0 et le pilote les vole à chaque sous-pas ; la
 détente et le mode patrouille/engagé restent tenus. Chaque canal somme ses sous-pas avec
 γs = 0,999 (`rewards.json`) : r = Σ γs^i r_i. Comme γ du projet = γs^k, les potentiels
-télescopent exactement sur le macro-pas (testé, `RewardsTests`).
+télescopent exactement sur le macro-pas (testé, `RewardsTests`). Cet accord est vérifié au
+chargement de l'environnement (`RequireLearnerDiscount`) : un `training.json` dont le γ n'est
+pas γs^k (copilote) ou celui de `config/pilot.json` (pilote) est refusé, les valeurs nommées.
 
 ## Récompenses
 
 **Pilote** (5 canaux) : `Tracking` (produit sur les axes de exp(−½ (e/tol)²), tolérances 5°,
 2°, 5 m/s, par seconde), `TrackingProgress` (potentiel γΦ' − Φ, Φ = −moyenne des erreurs
-normalisées), `FlightEnvelope`, `ControlEffort` (coûts par seconde), `Loss`. La mesure d'une
+normalisées), `FlightEnvelope` (domaines de l'avion, et depuis la décision 129 l'inclinaison
+au-delà de 75° et l'assiette au-delà de 35°, `config/pilot.json` `envelope`), `ControlEffort`
+(coûts par seconde), `Loss`. La mesure d'une
 consigne commence après le temps qu'il faut pour l'atteindre (taux de virage 6°/s,
 accélération 0,6 m/s², 3 s de stabilisation) : rien n'est exigé d'infaisable.
 
@@ -77,12 +85,41 @@ les portes déjà payées sont reprises (`gatesForfeited`, `LapCompleted` = (val
 Les deux outils jouent les **graines de validation** du projet avec le **γ de son
 `training.json`** et ses **poids** ; ils donnent les retours actualisés canal par canal.
 
-`cloudbreak_pilot_audit --project projects/CloudbreakPilot --stage S` (26 épisodes) :
-la référence est première en retour à chaque stage devant neutre, molle, bang-bang et
-saccadée. `tracking.mean` de la référence : level 1,00 ; speed 1,00 ; climb 0,98 ;
-heading 0,77 ; combined 0,82 ; waypoints 0,50 ; varied 0,59. Les seuils du curriculum du
-pilote sont sous ces valeurs (0,9 / 0,9 / 0,85 / 0,65 / 0,7 / 0,4 / 0,5) : **amendement 2**,
-aucune porte qu'un contrôleur de référence n'atteint pas.
+`cloudbreak_pilot_audit --project projects/CloudbreakPilot --stage S` (26 épisodes) : la
+référence `FlyTowards` est première en retour à chaque stage devant neutre, molle, bang-bang
+et saccadée, et ne perd aucun avion. Un épisode réussit si l'avion n'est pas perdu et si le
+suivi atteint `tracking_required` ; un stage est promu quand la suite `validation` passe
+**toutes ses gates** (`flight_held.rate >= 0.96` et `success.rate >= 0.92`), jamais sur le
+suivi seul.
+
+| Stage | `tracking_required` | Succès de la référence | Suivi tenu par 92 % de ses épisodes |
+|---|---:|---:|---:|
+| level | 0,9 | 100 % | 1,00 |
+| speed | 0,9 | 100 % | 1,00 |
+| climb | 0,85 | 92,3 % | 0,99 |
+| heading | 0,6 | 100 % | 0,66 |
+| combined | 0,45 | 96,2 % | 0,51 |
+| waypoints | 0 | 100 % | 0 |
+| varied | 0 | 100 % | 0 |
+| cadence | 0 | 100 % | 0 |
+
+`waypoints`, `varied` et `cadence` n'exigent que la tenue du vol : la référence n'y tient
+pas ses consignes dans 92 % des épisodes (elle est lente sur la vitesse en montée), donc
+aucun seuil de suivi n'y est qualifié (**amendement 2**) ; le suivi y est mesuré et classe le
+BEST. `cadence` (décision 131) donne des consignes toutes les 0,2 à 2 s sans attendre
+qu'elles soient atteintes, comme un copilote à 5 Hz : la référence y garde 100 % des vols.
+Limite connue : le cours ne demande que ±8° de pente et 80 à 125 m/s, le copilote peut
+demander de −34° à +14° et de 70 à 140 m/s ; au-delà du cours, seul `FlyTowards` est
+qualifié.
+
+Métriques d'épisode du pilote : `tracking`, part tenue par axe (`heading_held`, `climb_held`,
+`airspeed_held`), `reach_s` (temps pour tenir une consigne), `safety_share` (part du temps
+sous consigne de sécurité), cause de perte (`lost_floor`, `lost_ceiling`, `lost_wall`). Son
+observation porte ses marges au plancher, au plafond et au mur le plus proche.
+
+Les deux tables sont écrites dans `projects/*/qualification.json` ; le test
+`CloudbreakQualificationTests` échoue si un stage n'y figure pas, si un seuil dépasse le taux
+de sa référence, ou si un stage qualifié suit un stage qui ne l'est pas.
 
 `cloudbreak_reward_audit --project projects/Cloudbreak --stage S` (copilote sur pilote de
 référence, consignes passées par `ActionOfGoal`/`GoalOfAction`) :
@@ -121,8 +158,19 @@ appris.
 - Inférence déterministe : même graine, même épisode (tests d'environnement) ; le copilote
   joué avec un pilote neuronal charge sa politique et enregistre son SHA-256 (vérifié à la
   main sur une politique de smoke).
+- Évaluations : pendant l'entraînement, la suite `validation` et le BEST se jouent au stage
+  en cours d'apprentissage, pas au stage de rappel actif (`RunDueCampaigns` de `ppokit-run`) ;
+  l'évaluation finale d'un run CI se joue au stage atteint (`--curriculum-stage`).
+- La consigne qu'observe le copilote est celle que vole le pilote : `TakeCommands` copie
+  `command.goal` dans `unit.goal`, `GoalPilot::Fly` vole `command.goal`, sans correction.
 
 ## Rapport CI (CB05)
+
+Un artefact par projet (`cloudbreak-training-<projet>`) : `resume_run_id` ne reprend qu'un run
+du même projet, et le script refuse des checkpoints restaurés d'un autre. La liste des
+fichiers du runtime mis en cache est écrite une fois (`tools/cloudbreak/runtime_paths.txt`).
+La copie de travail nomme par leur chemin dans le dépôt le jeu du pilote et le projet d'un
+pilote neuronal.
 
 `tools/cloudbreak/train_segment.sh` (entrée `project` du workflow : `Cloudbreak` ou
 `CloudbreakPilot`) écrit dans le résumé du job : SHA-256 de la politique, stage réellement
@@ -136,12 +184,18 @@ validation ne donne que le retour total).
 - Contrat `cloudbreak@2` : les actions changent (consignes au lieu des gouvernes) ; les
   modèles `cloudbreak@1` ne se chargent plus. LATEST versionné régénéré (11 mises à jour).
 - Un run CI d'avant la refonte ne se reprend pas (`resume_run_id`) : `from_scratch`.
+- Contrat `cloudbreak-pilot@2` (marges dans l'observation) : les pilotes `@1` ne se chargent
+  plus ; les artefacts `cloudbreak-training` d'avant la décision 135 ne se reprennent pas.
 
 ## Non démontré
 
 - Que le copilote atteigne les seuils au-delà de `1v0-fly` par apprentissage : seuls les
   contrôleurs de référence le montrent.
-- Que le pilote appris atteigne ses seuils : seul le pilote de référence le montre.
+- Que le pilote appris atteigne ses seuils : seul le pilote de référence le montre. Mesuré
+  en local (10 minutes, 230 mises à jour) : les cinq premiers stages passent sans perte ; à
+  `varied`, 19 à 27 % d'avions perdus au plancher (virage à basse vitesse, gaz trop faibles,
+  palonnier à fond : départ en vrille), contre 35 % avant la décision 129. La porte le
+  retient désormais à ce stage.
 - Qu'un copilote appris sur le pilote de référence garde ses résultats avec le pilote
   neuronal.
 - Que l'horizon de γ = 0,998 par 0,2 s (~100 s) suffise : un `Timeout` à 300 s ne pèse que
