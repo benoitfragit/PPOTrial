@@ -152,13 +152,49 @@ double EngagementProximity(double distance, GunSpan span, double scale) noexcept
     return scale / (scale + distance - span.longest);
 }
 
+/** @brief Width of the sharp part of the aim, in radians: about the lead error a trained pilot keeps. */
+constexpr double AimSharpness = 3.0 * shared::math3d::Pi / 180.0;
+/** @brief Share of the aim left to a nose far off the lead point: the rest is earned in its last degrees. */
+constexpr double AimFloor = 0.5;
+
+/**
+ * @brief Where to point the nose to hit an enemy, seen from the unit: the enemy where it will
+ *        be when a round arrives, the round's drop compensated.
+ * @details The straight-line guess of a pilot: the round keeps its muzzle speed (it slows,
+ * so the true lead is a little larger), the enemy its velocity. Beyond the reach of the gun
+ * the flight time stays that of the reach: the lead is continuous and bounded.
+ */
+Vec3 LeadLine(GameSettings const& game, Unit const& unit, Unit const& enemy, Vec3 const& line, double reach) noexcept
+{
+    double const flight = std::min(shared::math3d::Norm(line), reach) / LoadoutOf(game, unit).weapon.gun.muzzleSpeed;
+    Vec3 lead = line + (enemy.flight.velocity - unit.flight.velocity) * flight;
+    lead.z += 0.5 * shared::math3d::StandardGravity * flight * flight;
+    return lead;
+}
+
+/**
+ * @brief How well the nose points at an enemy, in [0, 1]: linear in the angle off the line of
+ *        sight (1 on it, 0 behind), times a sharp bonus around the lead point:
+ *        AimFloor + (1 - AimFloor) exp(-(angle off the lead / AimSharpness)^2 / 2).
+ * @details The linear part guides from any angle; the sharp part makes the last degrees,
+ * those that decide a hit, pay most: 3 degrees off the lead keep about 0.8, 6 degrees 0.55,
+ * 10 degrees and more about half of the linear part.
+ */
+double Aim(Vec3 const& nose, Vec3 const& line, Vec3 const& lead) noexcept
+{
+    auto const angle = [&nose](Vec3 const& towards) {
+        double const cosine = std::clamp(shared::math3d::Dot(nose, shared::math3d::Normalized(towards)), -1.0, 1.0);
+        return std::acos(cosine);
+    };
+    double const offLead = angle(lead) / AimSharpness;
+    return (1.0 - angle(line) / shared::math3d::Pi) * (AimFloor + (1.0 - AimFloor) * std::exp(-0.5 * offLead * offLead));
+}
+
 /**
  * @brief The best firing position the unit holds on a living enemy, in [0, 1]: how near the
- *        reach of its gun the enemy is, times how well its nose points at it.
- * @details The aim is linear in the angle off the nose (1 on the nose, 0 behind), so that the
- * last degrees pay as much as the first ones. The proximity makes the potential continuous
- * at the edge of the reach. The largest value over the enemies: no target is assigned. 0
- * without a living enemy.
+ *        reach of its gun the enemy is, times how well its nose points at it (Aim).
+ * @details The proximity makes the potential continuous at the edge of the reach. The largest
+ * value over the enemies: no target is assigned. 0 without a living enemy.
  */
 double EngagementPotential(GameState const& state, Side side, Unit const& unit, GameSettings const& game,
     RewardSettings const& rewards) noexcept
@@ -175,11 +211,10 @@ double EngagementPotential(GameState const& state, Side side, Unit const& unit, 
         }
         Vec3 const line = enemy.flight.position - unit.flight.position;
         double const distance = shared::math3d::Norm(line);
-        double const proximity =
-            EngagementProximity(distance, GunSpanTowards(game, unit, line), rewards.engagementScale);
-        double const cosine = std::clamp(shared::math3d::Dot(nose, shared::math3d::Normalized(line)), -1.0, 1.0);
-        double const aim = 1.0 - std::acos(cosine) / shared::math3d::Pi;
-        best = std::max(best, proximity * aim);
+        GunSpan const span = GunSpanTowards(game, unit, line);
+        double const proximity = EngagementProximity(distance, span, rewards.engagementScale);
+        Vec3 const lead = LeadLine(game, unit, enemy, line, span.longest);
+        best = std::max(best, proximity * Aim(nose, line, lead));
     }
     return best;
 }

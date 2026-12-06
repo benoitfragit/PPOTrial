@@ -601,11 +601,36 @@ void EngagementShaping()
     GameState single = Dogfight();
     LoseUnit(single.TeamOf(Side::Red), 1, LossCause::Shot);
     GameState const tail = single;
-    Check(Near(Potential(Channel::Engagement, tail, 0), 1.0, 1e-9), "nose on an enemy within reach: 1");
+    double const onNose = Potential(Channel::Engagement, tail, 0);
+    // Same velocities: the lead is only the drop of the round, under a degree at 500 m.
+    Check(onNose > 0.95 && onNose < 1.0, "nose on an enemy within reach: nearly 1");
+    GameState raised = tail;
+    double const flight = 500.0 / Settings->blue.weapon.gun.muzzleSpeed;
+    raised.TeamOf(Side::Blue).units[0].flight.attitude.pitch =
+        std::atan2(0.5 * ppo::shared::math3d::StandardGravity * flight * flight, 500.0);
+    Check(Potential(Channel::Engagement, raised, 0) > onNose, "the nose raised by the drop does better");
     GameState aside = tail;
     aside.TeamOf(Side::Blue).units[0].flight.attitude.heading = 0.5;
-    Check(Near(Potential(Channel::Engagement, aside, 0), 1.0 - 0.5 / ppo::shared::math3d::Pi, 1e-9),
-        "the aim is linear in the angle off the nose");
+    Check(Near(Potential(Channel::Engagement, aside, 0), 0.5 * (1.0 - 0.5 / ppo::shared::math3d::Pi), 1e-3),
+        "far off the lead, the aim is half its linear part");
+    // The last degrees pay most: 3 degrees off keep about 0.8, 6 degrees about 0.55.
+    GameState three = tail;
+    three.TeamOf(Side::Blue).units[0].flight.attitude.heading = 3.0 * ppo::shared::math3d::Pi / 180.0;
+    GameState six = tail;
+    six.TeamOf(Side::Blue).units[0].flight.attitude.heading = 6.0 * ppo::shared::math3d::Pi / 180.0;
+    Check(Potential(Channel::Engagement, three, 0) > 0.7 && Potential(Channel::Engagement, three, 0) < 0.85,
+        "three degrees off: about 0.8");
+    Check(Potential(Channel::Engagement, six, 0) > 0.5 && Potential(Channel::Engagement, six, 0) < 0.6,
+        "six degrees off: about 0.55");
+    Check(onNose - Potential(Channel::Engagement, six, 0) > Potential(Channel::Engagement, six, 0) - Potential(Channel::Engagement, aside, 0),
+        "the last six degrees pay more than the twenty-three before them");
+    // A crossing enemy: the nose on where it will be pays more than the nose on where it is.
+    GameState crossing = tail;
+    crossing.TeamOf(Side::Red).units[0].flight.velocity = {0.0, 100.0, 0.0};
+    GameState led = crossing;
+    led.TeamOf(Side::Blue).units[0].flight.attitude.heading = std::atan2(100.0 * 500.0 / Settings->blue.weapon.gun.muzzleSpeed, 500.0);
+    Check(Potential(Channel::Engagement, led, 0) > Potential(Channel::Engagement, crossing, 0) + 0.1,
+        "the sharp part is on the lead point, not on the enemy");
     GameState slightlyOff = tail;
     slightlyOff.TeamOf(Side::Blue).units[0].flight.attitude.heading = 0.02;
     Check(Potential(Channel::Engagement, tail, 0) - Potential(Channel::Engagement, slightlyOff, 0) > 0.005,
@@ -618,7 +643,7 @@ void EngagementShaping()
     double const range = LevelGunRange(hunter);
     GameState far = tail;
     far.TeamOf(Side::Red).units[0].flight.position = {range + Rewards.engagementScale, 0.0, 1500.0};
-    Check(Near(Potential(Channel::Engagement, far, 0), 0.5, 1e-6), "one scale beyond the reach: one half");
+    Check(Near(Potential(Channel::Engagement, far, 0), 0.5 * onNose, 0.01), "one scale beyond the reach: one half");
     GameState farther = tail;
     farther.TeamOf(Side::Red).units[0].flight.position = {range + 6.0 * Rewards.engagementScale, 0.0, 1500.0};
     Check(Potential(Channel::Engagement, farther, 0) > 0.0
@@ -627,11 +652,11 @@ void EngagementShaping()
     GameState tooClose = tail;
     double const arming = Settings->blue.weapon.gun.armingDistance;
     tooClose.TeamOf(Side::Red).units[0].flight.position = {0.4 * arming, 0.0, 1500.0};
-    Check(Near(Potential(Channel::Engagement, tooClose, 0), 0.4, 1e-9), "under the arming distance the potential falls to 0");
+    Check(Near(Potential(Channel::Engagement, tooClose, 0), 0.4, 0.01), "under the arming distance the potential falls to 0");
     // The best of the enemies counts: a second Red, off the nose, changes nothing.
     GameState two = Dogfight();
     two.TeamOf(Side::Red).units[1].flight.position = {300.0, 300.0, 1500.0};
-    Check(Near(Potential(Channel::Engagement, two, 0), 1.0, 1e-9), "the best enemy is the one that counts");
+    Check(Near(Potential(Channel::Engagement, two, 0), onNose, 1e-9), "the best enemy is the one that counts");
     GameState lost = tail;
     LoseUnit(lost.TeamOf(Side::Red), 0, LossCause::Shot);
     Check(Potential(Channel::Engagement, lost, 0) == 0.0, "a lost enemy is no target");
@@ -640,7 +665,7 @@ void EngagementShaping()
         "gaining a firing position pays what losing it costs");
     GameState over = tail;
     over.outcome = Outcome::Victory;
-    Check(Near(Value(Channel::Engagement, tail, over, Side::Blue, 0), -1.0, 1e-9), "a terminal state carries no potential");
+    Check(Near(Value(Channel::Engagement, tail, over, Side::Blue, 0), -onNose, 1e-9), "a terminal state carries no potential");
 
     // Following an enemy at a constant distance pays nothing: only the distance closed does.
     GameState chase = CombatState(*Settings, 1, 1);
