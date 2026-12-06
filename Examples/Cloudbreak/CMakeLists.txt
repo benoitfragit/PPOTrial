@@ -199,6 +199,12 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     target_compile_definitions(CloudbreakPilotCourseTests PRIVATE CLOUDBREAK_PILOT_PROJECT="${CLOUDBREAK_PILOT_PROJECT}")
     cloudbreak_add_test(CloudbreakQualificationTests qualification_tests.cpp CloudbreakMissionControl CloudbreakPilotCourse)
     target_compile_definitions(CloudbreakQualificationTests PRIVATE CLOUDBREAK_PILOT_PROJECT="${CLOUDBREAK_PILOT_PROJECT}")
+    # The environment library as ppokit-run drives it: how an episode ends for the learner.
+    cloudbreak_add_test(CloudbreakEnvironmentTests environment_tests.cpp CloudbreakTaskLayout PPOKit::Network
+        nlohmann_json::nlohmann_json)
+    add_dependencies(CloudbreakEnvironmentTests cloudbreak_environment)
+    target_compile_definitions(CloudbreakEnvironmentTests PRIVATE
+        CLOUDBREAK_ENVIRONMENT_LIBRARY="$<TARGET_FILE:cloudbreak_environment>")
     # The Visualiseur end to end: training sends frames to the view, and a replay plays back.
     cloudbreak_add_test(CloudbreakVisualiserTests visualiser_tests.cpp PPOKit::View nlohmann_json::nlohmann_json)
     add_dependencies(CloudbreakVisualiserTests ppokit-run cloudbreak_environment cloudbreak_visualiser

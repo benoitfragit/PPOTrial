@@ -181,7 +181,11 @@ public:
         switch (game_.State().outcome)
         {
         case Outcome::Running: return ppokit::runtime::StepEnd::Running;
-        case Outcome::TimeLimit: return ppokit::runtime::StepEnd::Truncated;
+        // The copilots see the clock and are paid Timeout at the limit: the limit is an end of
+        // the mission like the others, with nothing after it. Reported as a truncation, the
+        // critic would be asked the value of a state it never trains on (no time left), and
+        // would chain its own estimate to the penalty update after update, without bound.
+        case Outcome::TimeLimit:
         case Outcome::Defeat:
         case Outcome::Victory:
         case Outcome::MissionSuccess: return ppokit::runtime::StepEnd::Terminated;

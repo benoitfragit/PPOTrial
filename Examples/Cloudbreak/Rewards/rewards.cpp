@@ -36,11 +36,14 @@ bool LostNow(RewardContext const& context) noexcept
     return Acted(context) && !UnitOf(context.after, context.side, context.slot).alive;
 }
 
-/** @brief Whether an episode in this state is over for good (not by the time limit). */
+/**
+ * @brief Whether an episode in this state is over: lost, won, or out of time.
+ * @details The time limit ends the mission like the other outcomes (the environment reports
+ * it as a termination): nothing is paid for a state nobody acts from, and a potential is zero there.
+ */
 bool Terminal(GameState const& state) noexcept
 {
-    return state.outcome == Outcome::Defeat || state.outcome == Outcome::MissionSuccess
-        || state.outcome == Outcome::Victory;
+    return state.outcome != Outcome::Running;
 }
 
 /** @brief How far a value is outside a band, in the band's unit (0 inside). */
