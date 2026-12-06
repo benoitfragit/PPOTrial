@@ -26,7 +26,25 @@ struct PilotChoice final
     /** @brief The CloudbreakPilot project, and the policy file to freeze (absolute paths). */
     std::filesystem::path project;
     std::filesystem::path policy;
+    /**
+     * @brief The pilot a checkpoint may have been trained with besides this one ("reference"
+     *        or a policy's SHA-256), empty for none: the explicit choice of flying a trained
+     *        copilot with another pilot.
+     */
+    std::string replaces;
 };
+
+/** @brief Name of the reference pilot in a checkpoint's state, where a neural pilot has its SHA-256. */
+inline constexpr char ReferencePilotName[] = "reference";
+
+/**
+ * @brief Refuses a checkpoint trained with another pilot than the one that will fly.
+ * @param trained The pilot written in the checkpoint's state (empty: an unknown pilot).
+ * @param flying The pilot of this run: "reference" or its policy's SHA-256.
+ * @param replaces PilotChoice::replaces.
+ * @throws std::runtime_error naming both pilots and the way to accept the change.
+ */
+void RequireTrainedPilot(std::string const& trained, std::string const& flying, std::string const& replaces);
 
 class GoalPilot final
 {

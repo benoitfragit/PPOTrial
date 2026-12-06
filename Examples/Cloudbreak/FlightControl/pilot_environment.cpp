@@ -14,6 +14,7 @@
  */
 #include "cloudbreak_pilot_layout.hpp"
 #include "combat_rules.hpp"
+#include "config_reader.hpp"
 #include "pilot_course.hpp"
 #include "pilot_observation.hpp"
 
@@ -42,6 +43,14 @@ enum class Metric : std::size_t
     ClimbError,
     AirspeedError,
     Goals,
+    HeadingHeld,
+    ClimbHeld,
+    AirspeedHeld,
+    ReachSeconds,
+    SafetyShare,
+    LostFloor,
+    LostCeiling,
+    LostWall,
     Count
 };
 
@@ -67,6 +76,7 @@ public:
           random_(seed_),
           weights_(Layout::Reward::DefaultWeights)
     {
+        RequireLearnerDiscount(project, course_.Settings().gamma, "config/pilot.json gamma");
         course_.Configure(ParsePilotStage("default_stage", DefaultStage));
     }
 
@@ -120,7 +130,21 @@ public:
             set(Metric::HeadingError, episode.headingError / steps / ppo::shared::math3d::DegreesToRadians);
             set(Metric::ClimbError, episode.climbError / steps / ppo::shared::math3d::DegreesToRadians);
             set(Metric::AirspeedError, episode.airspeedError / steps);
+            set(Metric::HeadingHeld, episode.Share(episode.headingHeldSteps));
+            set(Metric::ClimbHeld, episode.Share(episode.climbHeldSteps));
+            set(Metric::AirspeedHeld, episode.Share(episode.airspeedHeldSteps));
         }
+        if (episode.goalsReached > 0)
+        {
+            set(Metric::ReachSeconds, episode.reachSeconds / episode.goalsReached);
+        }
+        if (episode.steps > 0)
+        {
+            set(Metric::SafetyShare, static_cast<double>(episode.safetySteps) / episode.steps);
+        }
+        set(Metric::LostFloor, episode.lostAtFloor ? 1.0 : 0.0);
+        set(Metric::LostCeiling, episode.lostAtCeiling ? 1.0 : 0.0);
+        set(Metric::LostWall, episode.lostAtWall ? 1.0 : 0.0);
     }
 
     void SetWeights(double const* weights)
@@ -181,7 +205,7 @@ private:
     {
         Unit const& unit = course_.Aircraft();
         WritePilotObservation(unit, course_.Goal(), LoadoutOf(course_.Game(), unit).aircraft.domains,
-            course_.Settings(), observation);
+            course_.State().arena, course_.Settings(), observation);
     }
 
     PilotCourse course_;

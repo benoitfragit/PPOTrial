@@ -27,8 +27,7 @@
       "promotion": {
         "source": "evaluation",
         "suite": "validation",
-        "metric": "tracking.mean",
-        "threshold": 0.9
+        "threshold": 1
       }
     },
     {
@@ -55,8 +54,7 @@
       "promotion": {
         "source": "evaluation",
         "suite": "validation",
-        "metric": "tracking.mean",
-        "threshold": 0.9
+        "threshold": 1
       },
       "rehearsal_weights": {
         "level": 1,
@@ -87,8 +85,7 @@
       "promotion": {
         "source": "evaluation",
         "suite": "validation",
-        "metric": "tracking.mean",
-        "threshold": 0.85
+        "threshold": 1
       },
       "rehearsal_weights": {
         "level": 1,
@@ -115,13 +112,12 @@
           100
         ],
         "max_seconds": 60,
-        "tracking_required": 0.65
+        "tracking_required": 0.6
       },
       "promotion": {
         "source": "evaluation",
         "suite": "validation",
-        "metric": "tracking.mean",
-        "threshold": 0.65
+        "threshold": 1
       },
       "rehearsal_weights": {
         "level": 1,
@@ -149,13 +145,12 @@
           120
         ],
         "max_seconds": 90,
-        "tracking_required": 0.7
+        "tracking_required": 0.45
       },
       "promotion": {
         "source": "evaluation",
         "suite": "validation",
-        "metric": "tracking.mean",
-        "threshold": 0.7
+        "threshold": 1
       },
       "rehearsal_weights": {
         "level": 1,
@@ -185,13 +180,12 @@
           120
         ],
         "max_seconds": 90,
-        "tracking_required": 0.4
+        "tracking_required": 0
       },
       "promotion": {
         "source": "evaluation",
         "suite": "validation",
-        "metric": "tracking.mean",
-        "threshold": 0.4
+        "threshold": 1
       },
       "rehearsal_weights": {
         "level": 1,
@@ -221,13 +215,12 @@
           125
         ],
         "max_seconds": 120,
-        "tracking_required": 0.5
+        "tracking_required": 0
       },
       "promotion": {
         "source": "evaluation",
         "suite": "validation",
-        "metric": "tracking.mean",
-        "threshold": 0.5
+        "threshold": 1
       },
       "rehearsal_weights": {
         "level": 1,
@@ -237,6 +230,44 @@
         "combined": 1,
         "waypoints": 1,
         "varied": 4
+      }
+    },
+    {
+      "name": "cadence",
+      "payload": {
+        "axes": {
+          "heading": true,
+          "climb": true,
+          "airspeed": true
+        },
+        "hold_s": [
+          0.2,
+          2
+        ],
+        "hold_after_settling": false,
+        "heading_change_deg": 180,
+        "climb_deg": 8,
+        "airspeed_mps": [
+          80,
+          125
+        ],
+        "max_seconds": 120,
+        "tracking_required": 0
+      },
+      "promotion": {
+        "source": "evaluation",
+        "suite": "validation",
+        "threshold": 1
+      },
+      "rehearsal_weights": {
+        "level": 1,
+        "speed": 1,
+        "climb": 1,
+        "heading": 1,
+        "combined": 1,
+        "waypoints": 1,
+        "varied": 2,
+        "cadence": 4
       }
     }
   ]

@@ -5,7 +5,7 @@
   "program": {
     "executable": "ppokit-run",
     "train": ["train", "--project", "{project}"],
-    "evaluate": ["eval", "--project", "{project}", "--best", "--suite", "validation"],
+    "evaluate": ["eval", "--project", "{project}"],
     "inference": ["play", "--project", "{project}"]
   },
   "libraries": {

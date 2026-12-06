@@ -211,4 +211,25 @@ nlohmann::json ReadJsonFile(std::filesystem::path const& file)
     }
 }
 
+void RequireLearnerDiscount(std::filesystem::path const& project, double expected, std::string const& origin)
+{
+    // Discounts are written with a few digits: an honest copy agrees far below this.
+    constexpr double Tolerance = 1e-9;
+    std::filesystem::path const file = project / "training.json";
+    nlohmann::json const document = ReadJsonFile(file);
+    if (!document.contains("ppo") || !document.at("ppo").contains("gamma") || !document.at("ppo").at("gamma").is_number())
+    {
+        throw ConfigError(file.string() + ": ppo.gamma is missing");
+    }
+    double const learner = document.at("ppo").at("gamma").get<double>();
+    if (std::abs(learner - expected) > Tolerance)
+    {
+        std::ostringstream message;
+        message.precision(12);
+        message << file.string() << ": ppo.gamma is " << learner << ", the rewards are built for " << expected << " ("
+                << origin << "); with another discount the potentials no longer telescope";
+        throw ConfigError(message.str());
+    }
+}
+
 } // namespace ppo::examples::cloudbreak

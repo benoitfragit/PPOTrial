@@ -1,7 +1,7 @@
 {
   "schema": "cloudbreak.pilot/1",
   "game": "../Cloudbreak",
-  "gamma": 0.99,
+  "gamma": 0.997,
   "arena_km": 40,
   "tolerance": {
     "heading_deg": 5,
@@ -21,5 +21,13 @@
   "feasibility": {
     "turn_rate_dps": 6,
     "acceleration_mps2": 0.6
+  },
+  "envelope": {
+    "bank_deg": 75,
+    "pitch_deg": 35
+  },
+  "margin_scale": {
+    "height_m": 1000,
+    "wall_m": 5000
   }
 }

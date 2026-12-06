@@ -29,9 +29,13 @@ PilotChoice ReadPilotChoice(ConfigNode pilot, std::filesystem::path const& proje
         choice.project = std::filesystem::absolute(project / pilot.Text("project")).lexically_normal();
         choice.policy = std::filesystem::absolute(choice.project / pilot.Text("policy")).lexically_normal();
     }
-    else if (kind != "reference")
+    else if (kind != ReferencePilotName)
     {
         pilot.Fail("kind", "'" + kind + "' is neither 'reference' nor 'neural'");
+    }
+    if (pilot.Has("replaces"))
+    {
+        choice.replaces = pilot.Text("replaces");
     }
     pilot.Finish();
     return choice;
@@ -58,6 +62,11 @@ MissionControlSettings LoadMissionControlSettings(std::filesystem::path const& p
     settings.pilot = ReadPilotChoice(root.Object("pilot"), project);
     root.Finish();
     return settings;
+}
+
+double CopilotDiscount(RewardSettings const& rewards, MissionControlSettings const& settings) noexcept
+{
+    return std::pow(rewards.gamma, settings.pilotSteps);
 }
 
 FlightGoal GoalOfAction(GoalAction const& action, shared::aircraft3d::AircraftState const& flight,

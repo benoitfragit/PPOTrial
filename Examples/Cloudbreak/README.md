@@ -163,6 +163,13 @@ l'option la plus simple et réversible).
 | 126 | Outil | **CB04 : audits sur graines de validation, γ et poids du projet.** `cloudbreak_reward_audit` (consignes passées par `ActionOfGoal`/`GoalOfAction`, comportements as, sans tir, rafale, fuite, vol droit, ralenti, sharp) et `cloudbreak_pilot_audit` (référence, neutre, mou, bang-bang, saccadé) | Référence première à chaque stage des deux projets. Chiffres dans `ARCHITECTURE.md` |
 | 127 | Entraînement | **Amendement 2 : aucune porte qu'un contrôleur de référence n'atteint pas.** Seuils `1v1-trigger` 0,8, `1v1-free` 0,7, `2v1-free` 0,65 (as : 85, 73, 69 %) ; curriculum du pilote sous les valeurs de la référence. À partir de `1v1-fighter`, l'as ne fait que 8 à 27 % : ces portes restent dans le fichier mais **ne sont pas qualifiées**, un run qualifié s'arrête à `2v1-free` | Les seuils de 0,92 de ces portes n'étaient atteints par aucun contrôleur connu |
 | 128 | CI | **CB05 : rapport de session complet.** SHA-256 de la politique, stage évalué, pilote, épisodes et graines, gates, tous les agrégats (causes d'échec), canaux de la dernière mise à jour ; entrée `project` du workflow (`Cloudbreak` ou `CloudbreakPilot`) | Un résultat se lit sans deviner ce qui a été évalué |
+| 129 | Pilote | **CB01 : promotion sur les gates, vol sur le dos hors enveloppe.** Chaque stage du pilote est promu quand la suite `validation` passe toutes ses gates (`flight_held.rate >= 0.96`, `success.rate >= 0.92`), plus sur `tracking.mean` seul ; `FlightEnvelope` compte l'inclinaison au-delà de 75° et l'assiette au-delà de 35° ; γ 0,99 → 0,997, λ 0,95 → 0,97 ; l'évaluation finale d'un run se joue au stage atteint | Run 47643482395 : curriculum « franchi » en 7 minutes avec 35 % d'avions perdus à `varied` et une gate de validation en échec ; le pilote passait sur le dos pour virer plus vite et touchait le plancher 9 s plus tard, au-delà de l'horizon de γ = 0,99 (10 s ; FlightControl3D : 0,999). Aucun canal ajouté |
+| 130 | Pilote | **CB07, CB09 : marges et mesures.** Observation : marges au plancher, au plafond et au mur le plus proche (contrat `cloudbreak-pilot@2`). Métriques : part tenue par axe, temps pour tenir une consigne, part du temps sous sécurité, cause de perte | `tracking.mean` valait 1,0 pour tout survivant et ne disait ni l'axe en défaut ni où l'avion était perdu |
+| 131 | Pilote | **CB03 : stage `cadence`.** Consignes renouvelées toutes les 0,2 à 2 s sans attendre qu'elles soient atteintes (`hold_after_settling: false`), comme un copilote à 5 Hz | Le pilote n'était mesuré que sur des consignes tenues 4 à 10 s. La référence y garde 100 % des vols |
+| 132 | Architecture | **CB02 : le pilote d'un checkpoint est verrouillé.** Reprendre, évaluer ou jouer un copilote avec un autre pilote que celui de son état est refusé, sauf `"replaces"` explicite | Le SHA-256 était écrit mais jamais vérifié |
+| 133 | Architecture | **CB05 : les gammas sont vérifiés au chargement.** L'environnement refuse un `training.json` dont le γ n'est pas γs^k (copilote) ou celui de `pilot.json` (pilote) | L'accord n'était tenu que par un test sur les fichiers du dépôt ; une copie modifiée entraînait avec des potentiels qui ne télescopent plus |
+| 134 | Entraînement | **CB04 : `qualification.json`.** Pour chaque stage des deux curriculums : contrôleur de référence, taux mesuré, qualifié ou non ; test `CloudbreakQualificationTests` (seuil ≤ référence, stages qualifiés d'abord) ; le rapport CI dit jusqu'où le curriculum est qualifié | Copilote qualifié jusqu'à `2v1-free` ; `1v1-fighter` et après restent non qualifiés (as : 8 à 27 %), en attente de décision |
+| 135 | CI | **CB06 : artefact par projet, chemins.** Artefact `cloudbreak-training-<projet>`, refus de checkpoints restaurés d'un autre projet, liste unique des chemins du runtime, projet du pilote neuronal résolu dans la copie de travail | Un `resume_run_id` de l'autre projet était ignoré en silence |
 
 ## Carte des modules (état M8)
 
@@ -205,8 +212,8 @@ Examples/Cloudbreak/
   projects/Cloudbreak/   le copilote : task.json (contrat cloudbreak@2), network.json,
                          training.json, curriculum.json, eval/, config/ (mission_control.json :
                          le pilote qui vole les consignes), aircraft/, weapons/, red_types/
-  projects/CloudbreakPilot/ le pilote : task.json (cloudbreak-pilot@1), config/pilot.json
-                         (consignes, tolérances, jeu du projet voisin), curriculum de 7 stages
+  projects/CloudbreakPilot/ le pilote : task.json (cloudbreak-pilot@2), config/pilot.json
+                         (consignes, tolérances, jeu du projet voisin), curriculum de 8 stages
 tools/cloudbreak/train_segment.sh          un segment reprenable d'entraînement (CI et Linux)
 .github/workflows/cloudbreak-training.yml  le run CI : prepare, puis jusqu'à dix segments, du copilote ou du pilote
 .github/actions/cloudbreak-segment/        les étapes d'un segment (runtime, artefact, script)
@@ -301,12 +308,12 @@ travaille sur une copie du projet et ne pousse rien. Ses entrées :
 | `segment_minutes` | minutes d'entraînement d'un job (30 à 300, 300 par défaut) : chaque job finit par une évaluation et un journal lisible, le suivant reprend |
 | `from_scratch` | repartir de rien au lieu du LATEST du dépôt |
 | `start_stage` | commencer à cette porte avec les poids de `resume_run_id` (sinon du dépôt), même si `curriculum.json` a changé |
-| `resume_run_id` | reprendre l'artefact `cloudbreak-training` d'un run précédent |
+| `resume_run_id` | reprendre l'artefact `cloudbreak-training-<projet>` d'un run précédent du même projet |
 | `confirm_only` | ne pas entraîner : jouer la suite `validation` sur le LATEST |
 | `stage` | `train` : dernier stage à franchir (vide : tout le curriculum) ; `smoke` : le stage (vide : le dernier) |
 | `environments` | environnements de collecte (0 : ceux de `training.json`) |
 
-L'artefact `cloudbreak-training` contient `<projet>/checkpoints/` (`latest/`, `best/` et
+L'artefact `cloudbreak-training-<projet>` contient `<projet>/checkpoints/` (`latest/`, `best/` et
 `best/stages/`, rapports, `metrics.jsonl`, `curriculum-status.json` pour le stage atteint,
 replay de l'évaluation) et les journaux. Le job échoue sur une valeur non finie, ou si le
 run se termine sans tenir les gates de `validation`.

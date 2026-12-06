@@ -8,7 +8,8 @@
   "episodes": 1,
   "policy": "deterministic",
   "gates": {
-    "flight_held.rate": ">= 0.92"
+    "flight_held.rate": ">= 0.96",
+    "success.rate": ">= 0.92"
   },
   "during_training": {
     "every_updates": 10

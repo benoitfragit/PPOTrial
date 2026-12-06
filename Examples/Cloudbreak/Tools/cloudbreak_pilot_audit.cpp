@@ -73,6 +73,15 @@ struct Tally final
     double headingError = 0.0;
     double climbError = 0.0;
     double airspeedError = 0.0;
+    /** @brief Sums over the episodes of the share held on each axis, of the mean time to hold a goal, of the safety share. */
+    double headingHeld = 0.0;
+    double climbHeld = 0.0;
+    double airspeedHeld = 0.0;
+    double reachSeconds = 0.0;
+    double safetyShare = 0.0;
+    int floorLosses = 0;
+    int ceilingLosses = 0;
+    int wallLosses = 0;
     double total = 0.0;
     double discounted = 0.0;
     std::array<double, PilotChannelCount> channels{};
@@ -138,6 +147,14 @@ Tally Audit(std::string const& project, PilotStage const& stage, Pilot pilot, st
         tally.headingError += episode.headingError / settled / ppo::shared::math3d::DegreesToRadians;
         tally.climbError += episode.climbError / settled / ppo::shared::math3d::DegreesToRadians;
         tally.airspeedError += episode.airspeedError / settled;
+        tally.headingHeld += episode.Share(episode.headingHeldSteps);
+        tally.climbHeld += episode.Share(episode.climbHeldSteps);
+        tally.airspeedHeld += episode.Share(episode.airspeedHeldSteps);
+        tally.reachSeconds += episode.goalsReached > 0 ? episode.reachSeconds / episode.goalsReached : 0.0;
+        tally.safetyShare += static_cast<double>(episode.safetySteps) / std::max(episode.steps, 1);
+        tally.floorLosses += episode.lostAtFloor ? 1 : 0;
+        tally.ceilingLosses += episode.lostAtCeiling ? 1 : 0;
+        tally.wallLosses += episode.lostAtWall ? 1 : 0;
     }
     return tally;
 }
@@ -213,6 +230,14 @@ int main(int argc, char** argv)
             std::sort(sorted.begin(), sorted.end());
             return sorted[static_cast<std::size_t>(std::floor(0.08 * static_cast<double>(sorted.size())))];
         });
+        row("lost at floor %", [&](Tally const& t) { return 100.0 * t.floorLosses / t.episodes; });
+        row("lost at ceiling %", [&](Tally const& t) { return 100.0 * t.ceilingLosses / t.episodes; });
+        row("lost at wall %", [&](Tally const& t) { return 100.0 * t.wallLosses / t.episodes; });
+        row("heading held", [&](Tally const& t) { return per(t, t.headingHeld); });
+        row("climb held", [&](Tally const& t) { return per(t, t.climbHeld); });
+        row("airspeed held", [&](Tally const& t) { return per(t, t.airspeedHeld); });
+        row("time to hold (s)", [&](Tally const& t) { return per(t, t.reachSeconds); });
+        row("safety share", [&](Tally const& t) { return per(t, t.safetyShare); });
         row("heading error (deg)", [&](Tally const& t) { return per(t, t.headingError); });
         row("climb error (deg)", [&](Tally const& t) { return per(t, t.climbError); });
         row("airspeed error (m/s)", [&](Tally const& t) { return per(t, t.airspeedError); });
