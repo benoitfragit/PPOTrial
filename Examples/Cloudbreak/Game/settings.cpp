@@ -105,6 +105,10 @@ ScriptedBehaviour ReadBehaviour(ConfigNode behaviour, shared::obsnorm::Domain ai
     result.fireRangeShare = behaviour.Number("fire_range_share", 0.05, 1.0);
     result.reaction = behaviour.Number("reaction_s", 0.0, 30.0);
     result.aimError = behaviour.Number("aim_error_rad", 0.0, 0.5);
+    if (behaviour.Has("attack_bank_rad"))
+    {
+        result.attackBank = behaviour.Number("attack_bank_rad", 0.05, 1.5);
+    }
     behaviour.Finish();
     return result;
 }

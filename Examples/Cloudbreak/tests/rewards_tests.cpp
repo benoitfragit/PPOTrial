@@ -575,6 +575,22 @@ void PursuitProgress()
     Check(paid > (std::hypot(6000.0, 500.0) - reach - 200.0) / scale && paid < std::hypot(6000.0, 500.0) / scale,
         "an approach pays the distance closed down to the gun's reach, once");
 
+    // What the enemy closes by itself is not the team's: a Blue that waits earns nothing, one
+    // that flees a faster pursuer pays what it opened by itself, one that meets it has its own part.
+    GameState oncoming = far;
+    oncoming.TeamOf(Side::Red).units[0].flight.position.x -= 10.0;
+    Check(Near(Pursuit(far, oncoming, 0), 0.0, 1e-9), "an enemy that comes by itself pays nothing");
+    GameState fleeing = oncoming;
+    fleeing.TeamOf(Side::Blue).units[0].flight.position.x -= 6.0;
+    Check(Near(Pursuit(far, fleeing, 0), -6.0 / scale, tolerance), "fleeing a pursuer that catches up costs the metres fled");
+    GameState meeting = oncoming;
+    meeting.TeamOf(Side::Blue).units[0].flight.position.x += 10.0;
+    Check(Near(Pursuit(far, meeting, 0), 10.0 / scale, tolerance), "meeting it pays the Blue's own metres, not the enemy's");
+    GameState outrun = far;
+    outrun.TeamOf(Side::Blue).units[0].flight.position.x += 10.0;
+    outrun.TeamOf(Side::Red).units[0].flight.position.x += 14.0;
+    Check(Near(Pursuit(far, outrun, 0), -4.0 / scale, tolerance), "an enemy that opens out gives back what closing in paid");
+
     // Two Blues and two Reds: each enemy counts the Blue nearest to it, the value is the mean, shared by the team.
     GameState team = CombatState(*Settings, 2, 2);
     team.TeamOf(Side::Blue).units[0].flight.position = {0.0, 0.0, 1500.0};

@@ -117,6 +117,10 @@
           "range",
           "firing",
           "since_shot",
+          "nose_forward",
+          "nose_right",
+          "nose_up",
+          "aspect",
           "present"
         ],
         "mask": "last"

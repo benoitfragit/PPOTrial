@@ -280,6 +280,43 @@ GameState FlyEpisode(std::string const& type, int reds, std::uint32_t seed, int&
     return game.State();
 }
 
+/** @brief A red type may bank less while it attacks (attack_bank_rad): the rookie turns wide in a fight, not at a wall. */
+void AttackBank()
+{
+    ScriptedPilot pilot(Settings);
+    auto const rollOf = [&pilot](char const* type, bool atWall) {
+        GameState state = StateOfType(pilot, type, 1);
+        Unit& red = state.TeamOf(Side::Red).units[0];
+        if (atWall)
+        {
+            // Close to the north wall, flying north: it has to turn back.
+            red.flight.position = {state.arena.halfNorth - 600.0, 2000.0, 1500.0};
+            red.flight.attitude.heading = 0.0;
+            red.flight.velocity = {100.0, 0.0, 0.0};
+        }
+        // A Blue on its right, well within its pursuit range.
+        Vec3 const right = ppo::shared::math3d::Rotation(red.flight.attitude).ToWorld({0.0, 1.0, 0.0});
+        state.TeamOf(Side::Blue).units[0].flight.position = red.flight.position + right * 2000.0;
+        TeamCommands commands{};
+        pilot.Decide(state, Side::Red, commands);
+        return commands[0].controls[1];
+    };
+    RedType const& rookie = Settings->redTypes[static_cast<std::size_t>(RedTypeIndex(*Settings, "rookie"))];
+    Check(rookie.behaviour.attackBank > 0.0 && rookie.behaviour.attackBank < rookie.loadout.aircraft.laws.maximumBank,
+        "the rookie banks less in a fight than its aircraft allows");
+    Check(rollOf("rookie", false) > 0.0 && rollOf("rookie", false) < rollOf("fighter", false),
+        "it rolls towards the Blue, less than a fighter does");
+    Check(Near(rollOf("rookie", true), rollOf("fighter", true), 1e-12) && std::abs(rollOf("rookie", true)) > rollOf("rookie", false),
+        "at a wall it turns back as tightly as a fighter");
+    // Whole episodes: it attacks, stays inside the arena and inside its flight domain (checked by FlyEpisode).
+    for (std::uint32_t seed = 1; seed <= 3; ++seed)
+    {
+        int shots = 0;
+        GameState const fight = FlyEpisode("rookie", 1, seed, shots);
+        Check(fight.TeamOf(Side::Red).units[0].loss != LossCause::Boundary, "a rookie never leaves the arena");
+    }
+}
+
 /** @brief Whole episodes on the real flight model: every tactic keeps its aircraft in the game. */
 void Episodes()
 {
@@ -422,6 +459,7 @@ int main()
         StaysInside();
         PatrolCoordination();
         Episodes();
+        AttackBank();
         Strikes();
     });
 }

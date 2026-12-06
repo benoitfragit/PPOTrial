@@ -229,13 +229,16 @@ double DistanceBeyondReach(GameSettings const& game, Unit const& unit, Unit cons
 /**
  * @brief Progress of the team towards the living enemies, paid at every step: for each enemy
  *        alive before and after the step, the metres by which the aircraft of the team nearest
- *        to a firing distance came nearer to it; the mean over those enemies, over the
- *        engagement scale.
- * @details Both aircraft are taken where they really are, so the progress of an episode is
- * the distance really closed: following an enemy at the same distance pays nothing, opening
- * out gives back what closing in paid, and nothing more is earned once within the gun's
- * reach. No target is assigned: the aircraft of the team compete to be the nearest, and the
- * same value goes to each of them. 0 without a living enemy.
+ *        to a firing distance came nearer to it by its own flight; the mean over those
+ *        enemies, over the engagement scale.
+ * @details Two distances closed are compared, and the smaller one is paid: the real one,
+ * both aircraft where they are, and the team's own, the enemy held where it was before the
+ * step. So the progress of an episode never exceeds the distance really closed (following
+ * an enemy at the same distance pays nothing, opening out gives back what closing in paid),
+ * and what the enemy closes by itself is not the team's: waiting for a pursuer, or fleeing
+ * one that catches up, earns nothing. Nothing more is earned once within the gun's reach. No
+ * target is assigned: the aircraft of the team compete to be the nearest, and the same value
+ * goes to each of them. 0 without a living enemy.
  */
 double PursuitProgress(RewardContext const& context) noexcept
 {
@@ -254,6 +257,8 @@ double PursuitProgress(RewardContext const& context) noexcept
         }
         double nearestBefore = std::numeric_limits<double>::infinity();
         double nearestAfter = std::numeric_limits<double>::infinity();
+        // The nearest after the step had the enemy not moved: the team's own part of the closing.
+        double nearestAfterHeld = std::numeric_limits<double>::infinity();
         for (std::size_t slot = 0; slot < before.count; ++slot)
         {
             // An aircraft counts when it flew the whole step.
@@ -265,10 +270,12 @@ double PursuitProgress(RewardContext const& context) noexcept
                 DistanceBeyondReach(context.game, before.units[slot], enemiesBefore.units[enemy]));
             nearestAfter = std::min(nearestAfter,
                 DistanceBeyondReach(context.game, after.units[slot], enemiesAfter.units[enemy]));
+            nearestAfterHeld = std::min(nearestAfterHeld,
+                DistanceBeyondReach(context.game, after.units[slot], enemiesBefore.units[enemy]));
         }
         if (std::isfinite(nearestBefore))
         {
-            gained += nearestBefore - nearestAfter;
+            gained += std::min(nearestBefore - nearestAfter, nearestBefore - nearestAfterHeld);
             ++pursued;
         }
     }

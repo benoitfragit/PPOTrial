@@ -236,8 +236,11 @@ void WriteMates(Viewer const& viewer, ObservationScales const& scales, float* ob
 /**
  * @brief The living enemies, one entity each, in slot order; lost ones are left masked.
  * @details Perfect information at any distance: place and velocity relative to the viewer,
- * damage, where the enemy stands in the reach of the viewer's own gun, and whether it fires.
- * Nothing about the enemy's own gun or type; bullets are never observed.
+ * damage, where the enemy stands in the reach of the viewer's own gun, whether it fires,
+ * where its nose points in the viewer's axes, and its aspect: the cosine of the angle
+ * between its nose and the line from the viewer to it, 1 when the viewer is in its six
+ * o'clock, -1 when it faces the viewer. Nothing about the enemy's own gun or type; bullets
+ * are never observed.
  */
 void WriteEnemies(Viewer const& viewer, GameSettings const& settings, float* observation) noexcept
 {
@@ -270,6 +273,15 @@ void WriteEnemies(Viewer const& viewer, GameSettings const& settings, float* obs
         set(Feature::Range, shared::obsnorm::SoftSaturate(2.0 * GunReach(settings, viewer.unit, enemy.flight.position) - 1.0));
         set(Feature::Firing, enemy.events.fired ? 1.0 : 0.0);
         set(Feature::SinceShot, Scaled(enemy.gun.sinceShot, scales.shotMemory));
+        Vec3 const worldNose = Rotation(enemy.flight.attitude).Forward();
+        Vec3 const nose = viewer.ToBody(worldNose);
+        set(Feature::NoseForward, nose.x);
+        set(Feature::NoseRight, nose.y);
+        set(Feature::NoseUp, nose.z);
+        Vec3 const line = enemy.flight.position - viewer.unit.flight.position;
+        double const distance = shared::math3d::Norm(line);
+        // Two aircraft at the same place have no line between them: the aspect is then neutral.
+        set(Feature::Aspect, distance > 0.0 ? std::clamp(shared::math3d::Dot(worldNose, line) / distance, -1.0, 1.0) : 0.0);
         set(Feature::Present, 1.0);
     }
 }

@@ -241,6 +241,8 @@ void EnemiesAndGun()
     // One Red ahead within reach, flying away faster; one lost; one far on the right, firing.
     reds.units[0].flight.position = {600.0, 0.0, 1500.0};
     reds.units[0].flight.velocity = {130.0, 0.0, 0.0};
+    reds.units[0].flight.attitude = {0.0, 0.0, 0.0};
+    reds.units[2].flight.attitude = {0.0, 0.0, 0.0};
     reds.units[0].hitPoints = 2;
     LoseUnit(reds, 1, LossCause::Shot);
     reds.units[2].flight.position = {0.0, 6000.0, 1500.0};
@@ -258,6 +260,28 @@ void EnemiesAndGun()
     Check(range > -1.0F && range < 1.0F, "an enemy within the reach of my gun is between -1 and 1");
     Check(EnemyFeature(seen, 0, Enemy::Firing) == 0.0F && Near(EnemyFeature(seen, 0, Enemy::SinceShot), 2.5 / scales.shotMemory, 1e-6),
         "it is not firing, and when it last fired");
+    // Its nose and its aspect: the first Red flies my heading and I am in its six o'clock; the
+    // third, on my right, heads north like me: I am abeam of it.
+    Check(Near(EnemyFeature(seen, 0, Enemy::NoseForward), 1.0, 1e-6) && Near(EnemyFeature(seen, 0, Enemy::NoseRight), 0.0, 1e-6)
+            && Near(EnemyFeature(seen, 0, Enemy::Aspect), 1.0, 1e-6),
+        "an enemy ahead on my heading: its nose along mine, and I am in its six o'clock");
+    Check(Near(EnemyFeature(seen, 2, Enemy::Aspect), 0.0, 1e-6), "abeam of an enemy: aspect 0");
+    {
+        GameState facing = state;
+        facing.TeamOf(Side::Red).units[0].flight.attitude.heading = ppo::shared::math3d::Pi;
+        std::vector<float> const faced = ObservationOf(observer, facing, Side::Blue, 0);
+        Check(Near(EnemyFeature(faced, 0, Enemy::NoseForward), -1.0, 1e-6) && Near(EnemyFeature(faced, 0, Enemy::Aspect), -1.0, 1e-6),
+            "an enemy that faces me: its nose against mine, aspect -1");
+        GameState turned = state;
+        turned.TeamOf(Side::Blue).units[0].flight.attitude.heading = 0.5 * ppo::shared::math3d::Pi;
+        std::vector<float> const sideways = ObservationOf(observer, turned, Side::Blue, 0);
+        Check(Near(EnemyFeature(sideways, 0, Enemy::NoseRight), -1.0, 1e-6) && Near(EnemyFeature(sideways, 0, Enemy::Aspect), 1.0, 1e-6),
+            "the nose is in my axes, the aspect does not depend on where I look");
+        GameState climbing = state;
+        climbing.TeamOf(Side::Red).units[0].flight.attitude.pitch = 0.3;
+        std::vector<float> const climbed = ObservationOf(observer, climbing, Side::Blue, 0);
+        Check(Near(EnemyFeature(climbed, 0, Enemy::NoseUp), std::sin(0.3), 1e-6), "a climbing enemy's nose points up");
+    }
     for (std::size_t feature = 0; feature < Layout::Enemies::Features; ++feature)
     {
         Check(seen[Layout::Enemies::Offset + Layout::Enemies::Features + feature] == 0.0F, "a lost enemy is masked");
