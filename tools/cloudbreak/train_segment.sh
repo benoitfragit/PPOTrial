@@ -215,7 +215,8 @@ run_is_finished() {
   [ $(($(remaining_minutes) - SEGMENT_MINUTES)) -le 0 ]
 }
 
-# The validation suite on the LATEST, with its replay when there is a world to replay. Prints ppokit-run's exit code.
+# The validation suite on the LATEST at the stage reached, with its replay when there is a
+# world to replay. Prints ppokit-run's exit code.
 evaluate() {
   local status=0
   local replay=()
@@ -223,7 +224,14 @@ evaluate() {
   if jq -e 'has("world")' "$copy/task.json" > /dev/null; then
     replay=(--replay)
   fi
-  "$RUN" eval --project "$copy" --suite validation --model LATEST "${replay[@]}" > "$evaluation_log" 2>&1 || status=$?
+  # Played at the stage reached (the last one once the curriculum is completed): the saved
+  # environment state may hold a rehearsal stage instead.
+  local stage=()
+  local status_file="$copy/checkpoints/curriculum-status.json"
+  if [ -f "$status_file" ]; then
+    stage=(--curriculum-stage "$(jq -r '.stage' "$status_file")")
+  fi
+  "$RUN" eval --project "$copy" --suite validation --model LATEST "${stage[@]}" "${replay[@]}" > "$evaluation_log" 2>&1 || status=$?
   echo "$status"
 }
 
