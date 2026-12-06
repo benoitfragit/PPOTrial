@@ -1,0 +1,26 @@
+{
+  "schema": "ppokit.eval/1",
+  "suite": "validation",
+  "seeds": {
+    "first": 930001,
+    "count": 26
+  },
+  "episodes": 1,
+  "policy": "deterministic",
+  "gates": {
+    "flight_held.rate": ">= 0.92"
+  },
+  "during_training": {
+    "every_updates": 10
+  },
+  "best": [
+    {
+      "metric": "tracking.mean",
+      "prefer": "higher"
+    },
+    {
+      "metric": "flight_held.rate",
+      "prefer": "higher"
+    }
+  ]
+}

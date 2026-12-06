@@ -154,6 +154,15 @@ l'option la plus simple et réversible).
 | 117 | Observation | **Le nez et l'aspect de chaque ennemi.** Quatre valeurs de plus par ennemi : `nose_forward`, `nose_right`, `nose_up` (son nez dans mon repère) et `aspect` (cosinus entre son nez et la ligne de moi à lui : 1 dans ses 6 h, −1 s'il me fait face). Contrat : 423 valeurs par avion ; les modèles d'avant ne se chargent plus, LATEST versionné refait | Le réseau ne recevait que la vitesse relative : savoir où pointe l'ennemi demandait de la recombiner avec sa propre vitesse, d'un autre bloc |
 | 118 | Jeu | **Un chasseur débutant, `rookie`.** `attack_bank_rad` (comportement d'un type de Rouge) : inclinaison maximale pendant qu'il attaque ; ailleurs, et pour revenir d'un mur, celle de son avion. `rookie` = `fighter` avec 0,25 rad en attaque, réaction 1,5 s, erreur de visée 0,05 rad. `1v1-fighter`, `2v1-fighter` et la nouvelle porte `2v2-rookie` se jouent contre lui ; `2v2` garde le `fighter`. 32 stages | Mesuré à l'outil : contre le `fighter`, à avions égaux, l'as scripté n'a la cible à portée et à moins de 10° du nez que 0,4 % du temps et gagne 0 % en `1v1`, 10 % en `2v1`, 13 % en `2v2` : deux poursuites pures tournent en rond. Ni 600 s, ni une sphère de 40 m, ni une vitesse ou un rythme de décision réduits n'y changent rien. Contre le `rookie` : 29 % du temps cadré, 20 % de victoires (`1v1`), 25 % (`2v1`). **Non démontré** : qu'un pilote appris atteigne 92 % ; l'as scripté ne tire que 4 balles par match (cône de 1,7°) |
 | 119 | Entraînement | **λ (GAE) 0,95 → 0,98**, comme FlightControl3D | À 10 décisions par seconde, 0,95 n'étend le crédit que sur 2 s environ ; un combat se joue sur des dizaines de secondes |
+| 120 | Architecture | **Spécification de Benoît (6 décembre) : un pilote et un copilote.** Le copilote (MAPPO, `projects/Cloudbreak`) donne à 5 Hz une consigne `FlightGoal` {cap, pente, vitesse} et la détente ; le pilote (PPO mono-agent, `projects/CloudbreakPilot`) suit la consigne avec les gouvernes à 10 Hz. Réseaux, réglages et checkpoints séparés, aucun gradient partagé, pilote figé pendant l'entraînement du copilote. Dossiers `FlightControl/` (lois de vol, cours du pilote, observation du pilote, `GoalPilot`) et `MissionControl/` (consigne ↔ action, macro-pas). PPOKit inchangé. Détail : `ARCHITECTURE.md` | Le copilote apprenait en même temps la tactique et le pilotage d'un avion JSBSim, dans un seul réseau et un seul signal : un défaut de l'un masquait l'autre. Séparés, chacun se qualifie et s'entraîne seul, en parallèle |
+| 121 | Architecture | **Amendement 1 : le copilote s'entraîne sur le pilote de référence `FlyTowards`** (`config/mission_control.json`, `pilot.kind = reference`), le pilote appris le remplacera (`kind = neural`, projet et politique) ; le SHA-256 du pilote est écrit dans l'état de chaque checkpoint | Décorrèle les deux apprentissages : la tactique n'attend pas le pilotage. Vérifié à la main : un copilote joue et s'entraîne avec une politique de pilote chargée en inférence |
+| 122 | Entraînement | **Macro-pas : `pilot_steps` = 2.** Chaque canal somme ses sous-pas avec γs = 0,999 ; γ du copilote = γs² = 0,998001, donc les potentiels télescopent exactement. Détente et mode tenus sur le macro-pas, Rouges scriptés à chaque sous-pas, Rouges de self-play à consigne tenue | Garde le sens de chaque canal et l'invariance de la mise en forme (testé) |
+| 123 | Récompenses | **Récompenses séparées et réduites.** `FlightEnvelope` et `ControlEffort` passent au pilote (21 canaux au copilote). Les potentiels `PatrolTracking`, `FormationKeeping`, `Engagement` valent au plus 0 | Une fin réussie ne coûte plus rien ; la mise en forme reste invariante (Σ γ^t F = γ^T Φ_T − Φ_0) |
+| 124 | Jeu | **CB02 : un tour ne se farme pas.** Sortir du couloir ou cesser d'avancer perd le tour : les portes déjà payées sont reprises (`gatesForfeited`) ; `LapCompleted` ne paie pas en vol libre | Mesuré avant : tourner sur une porte payait. Testé |
+| 125 | Observation | **Contrat `cloudbreak@2`.** Le bloc soi porte la consigne en cours (erreur de cap en sin/cos, erreurs de pente et de vitesse) ; actions : consigne (3 gaussiennes), `fire`, `engage`. LATEST versionné régénéré | Le copilote voit ce qu'il a demandé et l'écart du pilote |
+| 126 | Outil | **CB04 : audits sur graines de validation, γ et poids du projet.** `cloudbreak_reward_audit` (consignes passées par `ActionOfGoal`/`GoalOfAction`, comportements as, sans tir, rafale, fuite, vol droit, ralenti, sharp) et `cloudbreak_pilot_audit` (référence, neutre, mou, bang-bang, saccadé) | Référence première à chaque stage des deux projets. Chiffres dans `ARCHITECTURE.md` |
+| 127 | Entraînement | **Amendement 2 : aucune porte qu'un contrôleur de référence n'atteint pas.** Seuils `1v1-trigger` 0,8, `1v1-free` 0,7, `2v1-free` 0,65 (as : 85, 73, 69 %) ; curriculum du pilote sous les valeurs de la référence. À partir de `1v1-fighter`, l'as ne fait que 8 à 27 % : ces portes restent dans le fichier mais **ne sont pas qualifiées**, un run qualifié s'arrête à `2v1-free` | Les seuils de 0,92 de ces portes n'étaient atteints par aucun contrôleur connu |
+| 128 | CI | **CB05 : rapport de session complet.** SHA-256 de la politique, stage évalué, pilote, épisodes et graines, gates, tous les agrégats (causes d'échec), canaux de la dernière mise à jour ; entrée `project` du workflow (`Cloudbreak` ou `CloudbreakPilot`) | Un résultat se lit sans deviner ce qui a été évalué |
 
 ## Carte des modules (état M8)
 
@@ -172,8 +181,12 @@ Examples/Cloudbreak/
   Game/         réglages validés (arène, avions, armes, types de Rouges), hippodrome, état
                 (données simples), règles (fonctions de l'état, tir compris), Game (avions
                 JSBSim + règles dans l'ordre, les mêmes pour les deux camps), payload d'un stage
-  Pilots/       ScriptedPilot : une tactique par type de Rouge, puis des lois de pilotage
-                simples qui donnent la commande du jeu ;
+  FlightControl/ lois de vol de référence (FlyTowards), cours du pilote PPO (consignes,
+                récompenses, sécurité), son observation, sa DLL cloudbreak_pilot_environment,
+                GoalPilot (référence ou pilote neuronal figé qui vole un FlightGoal)
+  MissionControl/ consigne <-> action du copilote, macro-pas (pilot_steps sous-pas)
+  Pilots/       ScriptedPilot : une tactique par type de Rouge, qui donne une consigne de vol
+                et les gouvernes de FlyTowards ;
                 FrozenPolicyPilot : le self-play, une politique figée de l'équipe apprise
                 (API d'inférence de PPOKit) qui observe et commande depuis le camp rouge
   Observation/  les groupes de task.json du point de vue d'un camp
@@ -185,14 +198,17 @@ Examples/Cloudbreak/
   Visualiser/   la DLL cloudbreak_visualiser : l'observateur cloudbreak_watch de network.json
                 et la vue 3D cloudbreak de ppokit-viewer (elle ne lit que les ports world)
   Tools/        cloudbreak_benchmark : pas par seconde de l'environnement, Rouges scriptés
-                cloudbreak_reward_audit : ce que rapportent des comportements types, canal par canal (n° 115)
+                cloudbreak_reward_audit : ce que rapportent des comportements types, canal par canal (n° 115, 126)
+                cloudbreak_pilot_audit : la même chose pour le pilote (n° 126)
                 ou politique figée ;
                 cloudbreak_trim : la table de trims d'un avion, à enregistrer dans son fichier
-  projects/Cloudbreak/   le projet PPOKit : task.json (contrat cloudbreak@1), network.json,
-                         training.json, curriculum.json, eval/, config/, aircraft/,
-                         weapons/, red_types/
+  projects/Cloudbreak/   le copilote : task.json (contrat cloudbreak@2), network.json,
+                         training.json, curriculum.json, eval/, config/ (mission_control.json :
+                         le pilote qui vole les consignes), aircraft/, weapons/, red_types/
+  projects/CloudbreakPilot/ le pilote : task.json (cloudbreak-pilot@1), config/pilot.json
+                         (consignes, tolérances, jeu du projet voisin), curriculum de 7 stages
 tools/cloudbreak/train_segment.sh          un segment reprenable d'entraînement (CI et Linux)
-.github/workflows/cloudbreak-training.yml  le run CI : prepare, puis trois segments
+.github/workflows/cloudbreak-training.yml  le run CI : prepare, puis jusqu'à dix segments, du copilote ou du pilote
 .github/actions/cloudbreak-segment/        les étapes d'un segment (runtime, artefact, script)
 ```
 
@@ -206,11 +222,11 @@ sol. Repère avion : (avant, droite, haut). Le camp rouge est l'image du camp bl
 demi-tour autour de l'axe vertical passant par l'origine ; un Rouge observe exactement ce
 qu'observe un Bleu dans le jeu retourné (testé valeur par valeur).
 
-Contrat `cloudbreak@1` : 423 valeurs d'observation par avion (vol 20, soi 8, patrouille 21,
-canon 1, horloge 1, équipe 2, équipiers 8 × 10, ennemis 10 × 15, objectifs 2 × 6, lidar
-8 × 16), 6 actions (tangage, roulis, lacet, puissance en gaussien ; `fire` et `engage` en
-Bernoulli, `engage` active seulement si `engage_available`, `fire` seulement si
-`fire_available`), 23 canaux de reward. Tout existe
+Contrat `cloudbreak@2` : 423 valeurs d'observation par avion (vol 20, soi 8 dont la consigne
+en cours, patrouille 21, canon 1, horloge 1, équipe 2, équipiers 8 × 10, ennemis 10 × 15,
+objectifs 2 × 6, lidar 8 × 16), 5 actions (consigne cap, pente, vitesse en gaussien ;
+`fire` et `engage` en Bernoulli, `engage` active seulement si `engage_available`, `fire`
+seulement si `fire_available`), 21 canaux de reward. Le pilote : voir `ARCHITECTURE.md`. Tout existe
 dès le premier stage ; ce qu'un stage n'a pas est masqué.
 
 ## Tester sans entraîner
@@ -280,6 +296,7 @@ travaille sur une copie du projet et ne pousse rien. Ses entrées :
 | Entrée | Rôle |
 |---|---|
 | `mode` | `train` : le curriculum, reprenable ; `smoke` : 3 updates à un stage puis une reprise |
+| `project` | `Cloudbreak` (le copilote, par défaut) ou `CloudbreakPilot` (le pilote) |
 | `max_minutes` | budget d'entraînement du run (900 au plus, et au plus dix jobs de `segment_minutes`) |
 | `segment_minutes` | minutes d'entraînement d'un job (30 à 300, 300 par défaut) : chaque job finit par une évaluation et un journal lisible, le suivant reprend |
 | `from_scratch` | repartir de rien au lieu du LATEST du dépôt |
@@ -289,7 +306,7 @@ travaille sur une copie du projet et ne pousse rien. Ses entrées :
 | `stage` | `train` : dernier stage à franchir (vide : tout le curriculum) ; `smoke` : le stage (vide : le dernier) |
 | `environments` | environnements de collecte (0 : ceux de `training.json`) |
 
-L'artefact `cloudbreak-training` contient `Cloudbreak/checkpoints/` (`latest/`, `best/` et
+L'artefact `cloudbreak-training` contient `<projet>/checkpoints/` (`latest/`, `best/` et
 `best/stages/`, rapports, `metrics.jsonl`, `curriculum-status.json` pour le stage atteint,
 replay de l'évaluation) et les journaux. Le job échoue sur une valeur non finie, ou si le
 run se termine sans tenir les gates de `validation`.

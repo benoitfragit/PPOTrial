@@ -1,0 +1,66 @@
+/**
+ * @file Examples/Cloudbreak/FlightControl/pilot_observation.cpp
+ * @brief The groups of the pilot's observation, in task.json order.
+ */
+#include "pilot_observation.hpp"
+
+#include "cloudbreak_pilot_layout.hpp"
+#include "flight_laws.hpp"
+
+#include <cmath>
+
+namespace ppo::examples::cloudbreak {
+namespace {
+
+using Layout = pilot_task::TaskLayout;
+using shared::obsnorm::Observe;
+using shared::obsnorm::SoftSaturate;
+
+template<typename Group>
+void Set(float* out, typename Group::Feature feature, double value) noexcept
+{
+    out[Group::Offset + static_cast<std::size_t>(feature)] = static_cast<float>(value);
+}
+
+} // namespace
+
+std::size_t PilotObservationSize() noexcept
+{
+    return Layout::Observation::Size;
+}
+
+void WritePilotObservation(Unit const& unit, FlightGoal const& goal, FlightDomains const& domains,
+    PilotSettings const& settings, float* out) noexcept
+{
+    using Flight = Layout::Observation::Flight;
+    using Controls = Layout::Observation::Controls;
+    using Goal = Layout::Observation::Goal;
+    shared::aircraft3d::AircraftState const& flight = unit.flight;
+    Set<Flight>(out, Flight::Feature::Airspeed, Observe(flight.airspeed, domains.airspeed));
+    Set<Flight>(out, Flight::Feature::Altitude, Observe(flight.position.z, domains.altitude));
+    Set<Flight>(out, Flight::Feature::AngleOfAttack, Observe(flight.angleOfAttack, domains.angleOfAttack));
+    Set<Flight>(out, Flight::Feature::Sideslip, Observe(flight.sideslip, domains.sideslip));
+    Set<Flight>(out, Flight::Feature::LoadFactor, Observe(flight.loadFactor, domains.loadFactor));
+    Set<Flight>(out, Flight::Feature::RollRate, Observe(flight.rollRate, domains.rollRate));
+    Set<Flight>(out, Flight::Feature::PitchRate, Observe(flight.pitchRate, domains.pitchRate));
+    Set<Flight>(out, Flight::Feature::YawRate, Observe(flight.yawRate, domains.yawRate));
+    Set<Flight>(out, Flight::Feature::RollSin, std::sin(flight.attitude.roll));
+    Set<Flight>(out, Flight::Feature::RollCos, std::cos(flight.attitude.roll));
+    Set<Flight>(out, Flight::Feature::PitchSin, std::sin(flight.attitude.pitch));
+    Set<Flight>(out, Flight::Feature::PitchCos, std::cos(flight.attitude.pitch));
+    Set<Flight>(out, Flight::Feature::ClimbAngle, SoftSaturate(ClimbAngle(flight) / (2.0 * settings.climbScale)));
+    // The filtered controls the flight model applies: the pilot's actions reach them with a lag.
+    Set<Controls>(out, Controls::Feature::PitchControl, unit.controls.pitch);
+    Set<Controls>(out, Controls::Feature::RollControl, unit.controls.roll);
+    Set<Controls>(out, Controls::Feature::YawControl, unit.controls.yaw);
+    Set<Controls>(out, Controls::Feature::ThrottleControl, shared::obsnorm::Centre(unit.controls.throttle, {0.0, 1.0}));
+    GoalErrors const errors = ErrorsOf(goal, flight);
+    Set<Goal>(out, Goal::Feature::HeadingErrorSin, std::sin(errors.heading));
+    Set<Goal>(out, Goal::Feature::HeadingErrorCos, std::cos(errors.heading));
+    Set<Goal>(out, Goal::Feature::ClimbError, SoftSaturate(errors.climb / settings.climbScale));
+    Set<Goal>(out, Goal::Feature::AirspeedError, SoftSaturate(errors.airspeed / settings.airspeedScale));
+    Set<Goal>(out, Goal::Feature::GoalClimb, SoftSaturate(goal.climbAngle / (2.0 * settings.climbScale)));
+    Set<Goal>(out, Goal::Feature::GoalAirspeed, Observe(goal.airspeed, domains.airspeed));
+}
+
+} // namespace ppo::examples::cloudbreak

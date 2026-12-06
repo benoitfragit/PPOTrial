@@ -1,5 +1,5 @@
 /**
- * @file Examples/Cloudbreak/Pilots/ScriptedPilot/flight_laws.cpp
+ * @file Examples/Cloudbreak/FlightControl/flight_laws.cpp
  * @brief Proportional laws with rate damping, one per axis.
  */
 #include "flight_laws.hpp"

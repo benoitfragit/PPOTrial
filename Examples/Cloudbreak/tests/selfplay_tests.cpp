@@ -156,23 +156,33 @@ void OpponentFiles()
     RejectsNaming([&] { FindOpponent(project.Path()); }, "has no manifest", "a BEST without a manifest is refused");
 }
 
-/** @brief The action rows of a policy become the commands of its team. */
+/** @brief The action rows of a policy become the commands of its team: goals from each aircraft's flight, triggers, modes. */
 void Commands()
 {
-    std::vector<float> actions(2 * Layout::Action::Size, 0.0F);
+    auto const settings = std::make_shared<GameSettings const>(LoadGameSettings(CLOUDBREAK_PROJECT));
+    MissionControlSettings const mission = LoadMissionControlSettings(CLOUDBREAK_PROJECT);
+    Game game(settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
+    game.Configure(ParseStage("commands", R"({"blue":3,"mission":"patrol","arena_km":15,"max_seconds":60})"));
+    std::mt19937 random(5);
+    game.Reset(random);
+    GameState state = game.State();
+    LoseUnit(state.TeamOf(Side::Blue), 2, LossCause::Shot);
+    std::vector<float> actions(3 * Layout::Action::Size, 0.0F);
     float* const second = actions.data() + Layout::Action::Size;
-    second[Layout::Action::Controls::Offset] = 0.25F;
-    second[Layout::Action::Controls::Offset + ControlActions - 1] = -0.5F;
+    second[Layout::Action::Goal::Offset] = 0.5F;
+    second[Layout::Action::Goal::Offset + 2] = 1.0F;
     second[Layout::Action::Fire::Offset] = 1.0F;
     actions[Layout::Action::Engage::Offset] = 1.0F;
     TeamCommands commands{};
     commands[2].fire = true;
-    ReadCommands(actions.data(), 2, commands);
-    Check(commands[1].controls[0] == 0.25 && commands[1].controls[ControlActions - 1] == -0.5 && commands[1].fire
-            && !commands[1].engage,
-        "a row gives its aircraft's controls and decisions");
-    Check(commands[0].engage && !commands[0].fire && commands[0].controls[0] == 0.0, "each row commands its own slot");
-    Check(commands[2].fire, "the slots beyond the team are left as they were");
+    ReadCommands(actions.data(), state, Side::Blue, *settings, mission, commands);
+    Unit const& unit = state.TeamOf(Side::Blue).units[1];
+    double const turn = ppo::shared::math3d::WrapAngle(commands[1].goal.heading - unit.flight.attitude.heading);
+    Check(Near(turn, 0.5 * mission.headingOffset, 1e-9) && Near(commands[1].goal.airspeed, mission.airspeed.maximum, 1e-9)
+            && commands[1].fire && !commands[1].engage,
+        "a row gives its aircraft's goal, relative to its heading, and its decisions");
+    Check(commands[0].engage && !commands[0].fire && commands[0].goal.climbAngle == 0.0, "each row commands its own slot");
+    Check(commands[2].fire, "the slot of a lost aircraft is left as it was");
 }
 
 /** @brief Runs ppokit-run with `arguments` (its output discarded); returns its exit code. */
@@ -219,16 +229,20 @@ std::string OfAnotherContract(std::string policy)
     return policy;
 }
 
-bool SameControls(TeamCommands const& first, TeamCommands const& second, std::size_t count, double tolerance)
+/** @brief Whether two camps' decisions ask the same goals of their aircraft, each measured from its own heading. */
+bool SameGoals(GameState const& firstState, Side firstSide, TeamCommands const& first, GameState const& secondState,
+    Side secondSide, TeamCommands const& second, std::size_t count, double tolerance)
 {
     for (std::size_t slot = 0; slot < count; ++slot)
     {
-        for (std::size_t axis = 0; axis < ControlActions; ++axis)
+        double const firstHeading = firstState.TeamOf(firstSide).units[slot].flight.attitude.heading;
+        double const secondHeading = secondState.TeamOf(secondSide).units[slot].flight.attitude.heading;
+        double const firstTurn = ppo::shared::math3d::WrapAngle(first[slot].goal.heading - firstHeading);
+        double const secondTurn = ppo::shared::math3d::WrapAngle(second[slot].goal.heading - secondHeading);
+        if (!Near(firstTurn, secondTurn, tolerance) || !Near(first[slot].goal.climbAngle, second[slot].goal.climbAngle, tolerance)
+            || !Near(first[slot].goal.airspeed, second[slot].goal.airspeed, 100.0 * tolerance))
         {
-            if (!Near(first[slot].controls[axis], second[slot].controls[axis], tolerance))
-            {
-                return false;
-            }
+            return false;
         }
     }
     return true;
@@ -284,6 +298,7 @@ void TrainedOpponent()
     // The decisions of the frozen opponent.
     auto const settings = std::make_shared<GameSettings const>(LoadGameSettings(project.Path()));
     Observer const observer(settings);
+    MissionControlSettings const mission = LoadMissionControlSettings(project.Path());
     Game game(settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
     game.Configure(ParseStage(SelfplayStage,
         R"({"blue":3,"red":3,"mission":"combat","opponent":"frozen","red_types":{"fighter":1},"objective":true,"hostile_zones":2,"arena_km":15,"max_seconds":300})"));
@@ -292,41 +307,40 @@ void TrainedOpponent()
     GameState const state = game.State();
     FrozenPolicyPilot pilot(project.Path(), CLOUDBREAK_PROGRAM_REGISTRY);
     TeamCommands unloaded{};
-    RejectsNaming([&] { pilot.Decide(state, Side::Red, observer, unloaded); }, "no frozen opponent is loaded",
+    RejectsNaming([&] { pilot.Decide(state, Side::Red, observer, mission, unloaded); }, "no frozen opponent is loaded",
         "a pilot without an opponent refuses to decide");
     Check(pilot.Adopt() && pilot.Loaded() && pilot.Opponent().digest == secondDigest && !pilot.Opponent().best,
         "the pilot takes the project's LATEST");
     Check(FrozenCopies(project) == std::vector<std::string>{secondDigest + ".ppokit"}, "only the current frozen copy stays on disk");
     pilot.StartEpisode();
     TeamCommands red{};
-    pilot.Decide(state, Side::Red, observer, red);
+    pilot.Decide(state, Side::Red, observer, mission, red);
     bool finite = true;
     for (std::size_t slot = 0; slot < 3; ++slot)
     {
-        for (double const control : red[slot].controls)
-        {
-            finite = finite && std::isfinite(control);
-        }
+        finite = finite && std::isfinite(red[slot].goal.heading) && std::isfinite(red[slot].goal.climbAngle)
+            && std::isfinite(red[slot].goal.airspeed);
     }
-    Check(finite, "the frozen opponent answers finite controls");
+    Check(finite, "the frozen opponent answers finite goals");
     TeamCommands again{};
     pilot.StartEpisode();
-    pilot.Decide(state, Side::Red, observer, again);
-    Check(SameControls(red, again, 3, 0.0) && red[0].fire == again[0].fire && red[0].engage == again[0].engage,
+    pilot.Decide(state, Side::Red, observer, mission, again);
+    Check(SameGoals(state, Side::Red, red, state, Side::Red, again, 3, 0.0) && red[0].fire == again[0].fire && red[0].engage == again[0].engage,
         "the frozen opponent decides deterministically");
     // The policy flies either camp: a Red decides what a Blue decides in the game with the camps exchanged.
     TeamCommands blue{};
     pilot.StartEpisode();
-    pilot.Decide(SwapCamps(*settings, state), Side::Blue, observer, blue);
-    Check(SameControls(red, blue, 3, 1e-3), "the Reds of a game decide like the Blues of the game with the camps exchanged");
+    GameState const swapped = SwapCamps(*settings, state);
+    pilot.Decide(swapped, Side::Blue, observer, mission, blue);
+    Check(SameGoals(state, Side::Red, red, swapped, Side::Blue, blue, 3, 1e-3), "the Reds of a game decide like the Blues of the game with the camps exchanged");
     // A lost aircraft is not commanded: its slot keeps what it had.
     GameState lost = state;
     LoseUnit(lost.TeamOf(Side::Red), 1, LossCause::Shot);
     TeamCommands partial{};
-    partial[1].controls[0] = 0.125;
-    pilot.Decide(lost, Side::Red, observer, partial);
-    Check(partial[1].controls[0] == 0.125 && !partial[1].fire, "the slot of a lost Red is left as it was");
-    Check(std::isfinite(partial[0].controls[0]) && std::isfinite(partial[2].controls[0]), "the living Reds are still commanded");
+    partial[1].goal.airspeed = 0.125;
+    pilot.Decide(lost, Side::Red, observer, mission, partial);
+    Check(partial[1].goal.airspeed == 0.125 && !partial[1].fire, "the slot of a lost Red is left as it was");
+    Check(partial[0].goal.airspeed > 0.0 && partial[2].goal.airspeed > 0.0, "the living Reds are still commanded");
 
     // A promoted BEST becomes the opponent, with its generation.
     WriteBest(project, first, firstDigest, 2.0);
@@ -335,8 +349,8 @@ void TrainedOpponent()
     Check(FrozenCopies(project) == std::vector<std::string>{firstDigest + ".ppokit"}, "the copy of the previous opponent is removed");
     TeamCommands changed{};
     pilot.StartEpisode();
-    pilot.Decide(state, Side::Red, observer, changed);
-    Check(!SameControls(red, changed, 3, 0.0), "another opponent decides otherwise");
+    pilot.Decide(state, Side::Red, observer, mission, changed);
+    Check(!SameGoals(state, Side::Red, red, state, Side::Red, changed, 3, 0.0), "another opponent decides otherwise");
 
     // ppokit-run evaluates the LATEST against that BEST and against the scripted Reds.
     fs::remove(project.Checkpoints() / "evaluation_validation.json");
@@ -369,8 +383,8 @@ void TrainedOpponent()
     RejectsNaming([&] { pilot.Adopt(); }, "not a PPOKit artifact", "a file that is not a policy is refused");
     Check(pilot.Loaded() && pilot.Opponent().digest == firstDigest, "after a refusal the pilot keeps its opponent");
     Check(FrozenCopies(project) == std::vector<std::string>{firstDigest + ".ppokit"}, "a refused file leaves no frozen copy");
-    pilot.Decide(state, Side::Red, observer, again);
-    Check(SameControls(changed, again, 3, 0.0), "and that opponent still decides the same");
+    pilot.Decide(state, Side::Red, observer, mission, again);
+    Check(SameGoals(state, Side::Red, changed, state, Side::Red, again, 3, 0.0), "and that opponent still decides the same");
     pilot.Unload();
     Check(!pilot.Loaded() && pilot.Opponent().digest.empty(), "an unloaded pilot has no opponent");
 }

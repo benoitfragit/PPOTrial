@@ -3,8 +3,9 @@
 # stage, without a non-finite value, then a resumed one. CTest runs it for every stage of curriculum.json.
 # A self-play stage starts without a policy file, against its scripted Reds; the resumed run
 # finds the LATEST and trains against it, frozen.
-# Arguments: RUN (ppokit-run), PROJECT (projects/Cloudbreak), WORK (scratch folder), STAGE,
-# EPISODES (evaluation episodes).
+# Arguments: RUN (ppokit-run), PROJECT (projects/Cloudbreak or projects/CloudbreakPilot), WORK
+# (scratch folder), STAGE, EPISODES (evaluation episodes), and for the pilot's project GAME (the
+# game project its copy flies, an absolute path).
 cmake_minimum_required(VERSION 3.19)
 
 file(REMOVE_RECURSE "${WORK}")
@@ -30,6 +31,11 @@ foreach(index RANGE ${last_stage})
     string(JSON curriculum SET "${curriculum}" stages ${index} payload max_seconds 30)
 endforeach()
 file(WRITE "${WORK}/curriculum.json" "${curriculum}")
+if (DEFINED GAME)
+    file(READ "${WORK}/config/pilot.json" pilot)
+    string(JSON pilot SET "${pilot}" game "\"${GAME}\"")
+    file(WRITE "${WORK}/config/pilot.json" "${pilot}")
+endif()
 
 # Runs ppokit-run train and fails with its output on an error or a non-finite value.
 function(train what)

@@ -5,6 +5,7 @@
 #include "frozen_policy_pilot.hpp"
 
 #include "cloudbreak_layout.hpp"
+#include "combat_rules.hpp"
 
 #include "ppokit/artifacts/sha256.hpp"
 #include "ppokit/network/network_library.hpp"
@@ -79,23 +80,31 @@ std::mutex& FreezeMutex()
 
 } // namespace
 
-AircraftCommand ReadCommand(float const* row) noexcept
+AircraftCommand ReadCommand(float const* row, Unit const& unit, GameSettings const& game,
+    MissionControlSettings const& mission) noexcept
 {
     AircraftCommand command{};
-    for (std::size_t axis = 0; axis < ControlActions; ++axis)
+    GoalAction action{};
+    for (std::size_t axis = 0; axis < GoalActions; ++axis)
     {
-        command.controls[axis] = row[Layout::Action::Controls::Offset + axis];
+        action[axis] = row[Layout::Action::Goal::Offset + axis];
     }
+    command.goal = GoalOfAction(action, unit.flight, LoadoutOf(game, unit).aircraft.laws, mission);
     command.fire = row[Layout::Action::Fire::Offset] > DecisionThreshold;
     command.engage = row[Layout::Action::Engage::Offset] > DecisionThreshold;
     return command;
 }
 
-void ReadCommands(float const* actions, std::size_t count, TeamCommands& commands) noexcept
+void ReadCommands(float const* actions, GameState const& state, Side side, GameSettings const& game,
+    MissionControlSettings const& mission, TeamCommands& commands) noexcept
 {
-    for (std::size_t slot = 0; slot < std::min(count, commands.size()); ++slot)
+    Team const& team = state.TeamOf(side);
+    for (std::size_t slot = 0; slot < team.count; ++slot)
     {
-        commands[slot] = ReadCommand(actions + slot * Layout::Action::Size);
+        if (team.units[slot].alive)
+        {
+            commands[slot] = ReadCommand(actions + slot * Layout::Action::Size, team.units[slot], game, mission);
+        }
     }
 }
 
@@ -218,7 +227,8 @@ void FrozenPolicyPilot::StartEpisode()
     }
 }
 
-void FrozenPolicyPilot::Decide(GameState const& state, Side side, Observer const& observer, TeamCommands& commands)
+void FrozenPolicyPilot::Decide(GameState const& state, Side side, Observer const& observer,
+    MissionControlSettings const& mission, TeamCommands& commands)
 {
     if (!policy_)
     {
@@ -244,7 +254,7 @@ void FrozenPolicyPilot::Decide(GameState const& state, Side side, Observer const
         {
             throw std::runtime_error("Cloudbreak: the frozen opponent answered a value that is not finite");
         }
-        commands[slot] = ReadCommand(row);
+        commands[slot] = ReadCommand(row, team.units[slot], observer.Settings(), mission);
     }
 }
 

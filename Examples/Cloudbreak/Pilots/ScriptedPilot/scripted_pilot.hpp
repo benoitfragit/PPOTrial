@@ -35,7 +35,8 @@ public:
     /**
      * @brief The commands of the team at this decision step.
      * @param commands Receives the command of every living unit of the team that has a red
-     *        type; the others are left as they are.
+     *        type (its goal, the controls of the reference pilot that fly it, its trigger);
+     *        the others are left as they are.
      */
     void Decide(GameState const& state, Side side, TeamCommands& commands) noexcept;
 
@@ -100,6 +101,8 @@ private:
     std::array<Memory, TeamCapacity> memory_{};
     /** @brief An enemy has fired during this episode: fighters attack wherever the enemy is. */
     bool provoked_ = false;
+    /** @brief Game time of the previous decision of this episode, in seconds; negative before the first. */
+    double lastDecision_ = -1.0;
 };
 
 } // namespace ppo::examples::cloudbreak

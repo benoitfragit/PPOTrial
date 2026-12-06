@@ -1,0 +1,115 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "cloudbreak_pilot",
+  "contract": "cloudbreak-pilot@1",
+  "namespace": "ppo::examples::cloudbreak::pilot_task",
+  "agents": {
+    "min": 1,
+    "max": 1
+  },
+  "observation": {
+    "flight": {
+      "fields": [
+        "airspeed",
+        "altitude",
+        "angle_of_attack",
+        "sideslip",
+        "load_factor",
+        "roll_rate",
+        "pitch_rate",
+        "yaw_rate",
+        "roll_sin",
+        "roll_cos",
+        "pitch_sin",
+        "pitch_cos",
+        "climb_angle"
+      ]
+    },
+    "controls": {
+      "fields": [
+        "pitch_control",
+        "roll_control",
+        "yaw_control",
+        "throttle_control"
+      ]
+    },
+    "goal": {
+      "fields": [
+        "heading_error_sin",
+        "heading_error_cos",
+        "climb_error",
+        "airspeed_error",
+        "goal_climb",
+        "goal_airspeed"
+      ]
+    }
+  },
+  "actions": {
+    "controls": {
+      "head": "gaussian",
+      "names": [
+        "pitch",
+        "roll",
+        "yaw",
+        "power"
+      ],
+      "bounds": [
+        -1,
+        1
+      ],
+      "map": "clip"
+    }
+  },
+  "rewards": {
+    "Tracking": {
+      "label": "Goal held",
+      "weight": 1
+    },
+    "TrackingProgress": {
+      "label": "Goal approached",
+      "weight": 2
+    },
+    "FlightEnvelope": {
+      "label": "Flight envelope",
+      "weight": 1
+    },
+    "ControlEffort": {
+      "label": "Control effort",
+      "weight": 0.05
+    },
+    "Loss": {
+      "label": "Aircraft lost",
+      "weight": 50
+    }
+  },
+  "metrics": {
+    "success": {
+      "kind": "flag",
+      "label": "Goals held without loss"
+    },
+    "flight_held": {
+      "kind": "flag",
+      "label": "Flight held without loss"
+    },
+    "tracking": {
+      "kind": "number",
+      "label": "Share of settled time within tolerance"
+    },
+    "heading_error_deg": {
+      "kind": "number",
+      "label": "Mean settled heading error (deg)"
+    },
+    "climb_error_deg": {
+      "kind": "number",
+      "label": "Mean settled climb-angle error (deg)"
+    },
+    "airspeed_error_mps": {
+      "kind": "number",
+      "label": "Mean settled airspeed error (m/s)"
+    },
+    "goals": {
+      "kind": "number",
+      "label": "Goals given"
+    }
+  }
+}

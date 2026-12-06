@@ -13,6 +13,7 @@
 #pragma once
 
 #include "game.hpp"
+#include "mission_control.hpp"
 #include "observation.hpp"
 
 #include <cstdint>
@@ -29,10 +30,16 @@ class TeamPolicy;
 
 namespace ppo::examples::cloudbreak {
 
-/** @brief The command of an aircraft, read from its action row of a policy (task.json "actions"). */
-AircraftCommand ReadCommand(float const* row) noexcept;
-/** @brief The commands of the first `count` slots of a team, read from the action rows of a policy. */
-void ReadCommands(float const* actions, std::size_t count, TeamCommands& commands) noexcept;
+/**
+ * @brief The command of an aircraft, read from its action row of a policy (task.json
+ *        "actions"): its goal (taken from its current flight), its trigger, its patrol mode.
+ *        The controls are left at 0: the camp's pilot flies the goal.
+ */
+AircraftCommand ReadCommand(float const* row, Unit const& unit, GameSettings const& game,
+    MissionControlSettings const& mission) noexcept;
+/** @brief The commands of the living aircraft of a camp, read from the action rows of a policy. */
+void ReadCommands(float const* actions, GameState const& state, Side side, GameSettings const& game,
+    MissionControlSettings const& mission, TeamCommands& commands) noexcept;
 
 /** @brief The policy a project offers as the opponent, before it is frozen. */
 struct OpponentSource final
@@ -96,11 +103,13 @@ public:
     /** @brief An episode starts. */
     void StartEpisode();
     /**
-     * @brief The commands of the living aircraft of the team `side`, decided deterministically
-     *        from its observation; the slots of the others are left as they are.
+     * @brief The commands (goals, triggers, patrol modes) of the living aircraft of the team
+     *        `side`, decided deterministically from its observation; the slots of the others
+     *        are left as they are.
      * @throws std::runtime_error when the policy fails or answers a value that is not finite.
      */
-    void Decide(GameState const& state, Side side, Observer const& observer, TeamCommands& commands);
+    void Decide(GameState const& state, Side side, Observer const& observer, MissionControlSettings const& mission,
+        TeamCommands& commands);
 
 private:
     std::filesystem::path project_;

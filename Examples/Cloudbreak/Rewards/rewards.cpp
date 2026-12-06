@@ -16,8 +16,6 @@
 namespace ppo::examples::cloudbreak {
 namespace {
 
-using shared::obsnorm::Centre;
-using shared::obsnorm::Excess;
 
 constexpr char RewardsSchema[] = "cloudbreak.rewards/1";
 
@@ -76,18 +74,29 @@ bool PatrolChannelsActive(GameState const& state, Patrol const& patrol) noexcept
 }
 
 /**
- * @brief Whether the racetrack pays the leader (PatrolTracking, LapCompleted): only while
- *        no enemy is alive, before the step and after it. Once an enemy can be fought the
+ * @brief Whether the racetrack pays the leader (PatrolTracking, LapCompleted): only in a
+ *        mission with racetracks, while no enemy is alive, before the step and after it. Once an enemy can be fought the
  *        racetrack is no longer the objective, and the step that sees an enemy appear or
  *        fall earns nothing from it.
  */
 bool RacetrackRewarded(RewardContext const& context) noexcept
 {
+    if (context.after.mission == Mission::Fly)
+    {
+        // A fly mission asks no lap: its racetracks pay nothing.
+        return false;
+    }
     Side const enemy = shared::world3d::Opponent(context.side);
     return LivingCount(context.before.TeamOf(enemy)) == 0 && LivingCount(context.after.TeamOf(enemy)) == 0;
 }
 
-/** @brief tolerance / (tolerance + distance to the racetrack), for a leader in patrol mode. */
+/**
+ * @brief tolerance / (tolerance + distance to the racetrack) - 1, in (-1, 0], for a leader in
+ *        patrol mode. Its maximum is 0 on the track: a terminal state carries no potential, so
+ *        the lap that ends the mission on the track gives nothing back (a positive potential
+ *        took its whole value away at that step). Discounted, the shaping sums to
+ *        gamma^T Phi_T - Phi_0 whatever the path: it ranks no way of flying above another.
+ */
 double PatrolPotential(GameState const& state, Team const& team, std::size_t slot,
     RewardSettings const& rewards) noexcept
 {
@@ -98,10 +107,10 @@ double PatrolPotential(GameState const& state, Team const& team, std::size_t slo
         return 0.0;
     }
     double const distance = ProjectOnTrack(patrol.track, unit.flight.position).distance;
-    return rewards.patrolTolerance / (rewards.patrolTolerance + distance);
+    return rewards.patrolTolerance / (rewards.patrolTolerance + distance) - 1.0;
 }
 
-/** @brief 1 / (1 + error), error = distance to the wedge place over the scale, for a wingman in patrol mode. */
+/** @brief 1 / (1 + error) - 1, error = distance to the wedge place over the scale, for a wingman in patrol mode (non-positive, as the patrol's). */
 double FormationPotential(GameState const& state, Team const& team, std::size_t slot, GameSettings const& game,
     RewardSettings const& rewards) noexcept
 {
@@ -116,7 +125,7 @@ double FormationPotential(GameState const& state, Team const& team, std::size_t 
         return 0.0;
     }
     double const error = shared::math3d::Distance(unit.flight.position, *place) / rewards.formationScale;
-    return 1.0 / (1.0 + error);
+    return 1.0 / (1.0 + error) - 1.0;
 }
 
 /** @brief Shortest and longest distance at which a shot of the unit, fired now towards a point, harms. */
@@ -191,8 +200,8 @@ double Aim(Vec3 const& nose, Vec3 const& line, Vec3 const& lead) noexcept
 }
 
 /**
- * @brief The best firing position the unit holds on a living enemy, in [0, 1]: how near the
- *        reach of its gun the enemy is, times how well its nose points at it (Aim).
+ * @brief The best firing position the unit holds on a living enemy, minus 1, in [-1, 0]: how
+ *        near the reach of its gun the enemy is, times how well its nose points at it (Aim).
  * @details The proximity makes the potential continuous at the edge of the reach. The largest
  * value over the enemies: no target is assigned. 0 without a living enemy.
  */
@@ -202,6 +211,7 @@ double EngagementPotential(GameState const& state, Side side, Unit const& unit, 
     Team const& enemies = state.TeamOf(shared::world3d::Opponent(side));
     Vec3 const nose = shared::math3d::Rotation(unit.flight.attitude).Forward();
     double best = 0.0;
+    bool anyEnemy = false;
     for (std::size_t slot = 0; slot < enemies.count; ++slot)
     {
         Unit const& enemy = enemies.units[slot];
@@ -215,8 +225,10 @@ double EngagementPotential(GameState const& state, Side side, Unit const& unit, 
         double const proximity = EngagementProximity(distance, span, rewards.engagementScale);
         Vec3 const lead = LeadLine(game, unit, enemy, line, span.longest);
         best = std::max(best, proximity * Aim(nose, line, lead));
+        anyEnemy = true;
     }
-    return best;
+    // Non-positive, as the patrol's: the victory (a terminal state) on a firing position gives nothing back.
+    return anyEnemy ? best - 1.0 : 0.0;
 }
 
 /** @brief Metres a unit still has to close before an enemy is within the reach of its gun; 0 within it. */
@@ -348,13 +360,14 @@ double OutOfArena(RewardContext const& context) noexcept
 
 /**
  * @brief +1 / gates for each gate the unit, a leader in patrol mode, crossed in order in this
- *        step: the +1 of a validated lap, paid gate by gate.
+ *        step: the +1 of a validated lap, paid gate by gate; a broken lap gives back what its
+ *        gates earned, so an incomplete sequence earns nothing in the end.
  */
 double LapCompleted(RewardContext const& context) noexcept
 {
     int const gates = context.game.arena.patrol.lap.gates;
-    int const validated = UnitOf(context.after, context.side, context.slot).events.gatesValidated;
-    return static_cast<double>(validated) / static_cast<double>(gates);
+    UnitStepEvents const& events = UnitOf(context.after, context.side, context.slot).events;
+    return static_cast<double>(events.gatesValidated - events.gatesForfeited) / static_cast<double>(gates);
 }
 
 /**
@@ -502,37 +515,6 @@ double RedZoneDepth(RewardContext const& context) noexcept
     return -deepest * context.game.arena.timing.DecisionStep();
 }
 
-/** @brief -min(largest excess of a flight quantity outside its domain, 1) per second. */
-double FlightEnvelope(RewardContext const& context) noexcept
-{
-    Unit const& unit = UnitOf(context.after, context.side, context.slot);
-    if (!unit.alive)
-    {
-        return 0.0;
-    }
-    FlightDomains const& domains = LoadoutOf(context.game, unit).aircraft.domains;
-    shared::aircraft3d::AircraftState const& flight = unit.flight;
-    double const excess = std::max({Excess(Centre(flight.airspeed, domains.airspeed)),
-        Excess(Centre(flight.position.z, domains.altitude)), Excess(Centre(flight.angleOfAttack, domains.angleOfAttack)),
-        Excess(Centre(flight.sideslip, domains.sideslip)), Excess(Centre(flight.loadFactor, domains.loadFactor)),
-        Excess(Centre(flight.rollRate, domains.rollRate)), Excess(Centre(flight.pitchRate, domains.pitchRate)),
-        Excess(Centre(flight.yawRate, domains.yawRate))});
-    return -std::min(excess, 1.0) * context.game.arena.timing.DecisionStep();
-}
-
-/** @brief -min(squared change of the control actions since the previous step, 1) per second. */
-double ControlEffort(RewardContext const& context) noexcept
-{
-    Unit const& unit = UnitOf(context.after, context.side, context.slot);
-    double squared = 0.0;
-    for (std::size_t axis = 0; axis < ControlActions; ++axis)
-    {
-        double const change = unit.action[axis] - unit.previousAction[axis];
-        squared += change * change;
-    }
-    return -std::min(squared, 1.0) * context.game.arena.timing.DecisionStep();
-}
-
 /**
  * @brief Closest distance two aircraft reach within `horizon` seconds on straight paths.
  * @param offset, closing Position and velocity of the other aircraft relative to the unit.
@@ -635,14 +617,12 @@ double ChannelValue(Channel channel, RewardContext const& context) noexcept
     {
     case Channel::OwnLoss: return OwnLoss(context);
     case Channel::OutOfArena: return OutOfArena(context);
-    case Channel::FlightEnvelope: return FlightEnvelope(context);
     case Channel::PatrolTracking: return RacetrackRewarded(context) ? Shaping(channel, context) : 0.0;
     case Channel::SpeedAltitudeBand:
     case Channel::FormationKeeping:
     case Channel::EnergyAdvantage: return Shaping(channel, context);
     // The distance closed, from anywhere in the arena, and the firing position gained.
     case Channel::Engagement: return PursuitProgress(context) + Shaping(channel, context);
-    case Channel::ControlEffort: return ControlEffort(context);
     case Channel::LapCompleted: return RacetrackRewarded(context) ? LapCompleted(context) : 0.0;
     case Channel::Separation: return Separation(context);
     case Channel::MissionOutcome: return MissionOutcome(context);

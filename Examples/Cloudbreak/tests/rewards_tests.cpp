@@ -6,6 +6,7 @@
  *        behaviour pays more than its shortcuts, both camps are valued alike, the step
  *        clamp, and the discount shared with training.json.
  */
+#include "mission_control.hpp"
 #include "rewards.hpp"
 
 #include "check.hpp"
@@ -77,25 +78,6 @@ void OwnLossAndOutOfArena()
     }
 }
 
-void FlightEnvelope()
-{
-    GameState const before = PatrolInPlace();
-    Check(Near(Value(Channel::FlightEnvelope, before, before, Side::Blue, 0), 0.0), "inside the domain: no cost");
-    FlightDomains const& domains = Settings->blue.aircraft.domains;
-    GameState fast = before;
-    // One whole half-domain above the maximum: an excess of 1, the full cost.
-    fast.TeamOf(Side::Blue).units[0].flight.airspeed =
-        domains.airspeed.maximum + 0.5 * (domains.airspeed.maximum - domains.airspeed.minimum);
-    Check(Near(Value(Channel::FlightEnvelope, before, fast, Side::Blue, 0), -Step, 1e-12),
-        "far outside the domain the cost is one per second");
-    GameState pulling = before;
-    pulling.TeamOf(Side::Blue).units[0].flight.loadFactor = domains.loadFactor.maximum + 1.0;
-    double const cost = Value(Channel::FlightEnvelope, before, pulling, Side::Blue, 0);
-    Check(cost < 0.0 && cost > -Step, "slightly outside the domain the cost is partial");
-    fast.TeamOf(Side::Blue).units[0].flight.airspeed = 1e9;
-    Check(Near(Value(Channel::FlightEnvelope, before, fast, Side::Blue, 0), -Step, 1e-12), "the cost is bounded");
-}
-
 void SpeedAltitudeBand()
 {
     GameState const inside = PatrolInPlace();
@@ -121,30 +103,15 @@ void SpeedAltitudeBand()
     Check(Near(Potential(Channel::SpeedAltitudeBand, ended, 0), -0.5, 1e-12), "a truncation keeps the potential");
 }
 
-void ControlEffort()
-{
-    GameState const before = PatrolInPlace();
-    GameState after = before;
-    Unit& unit = after.TeamOf(Side::Blue).units[0];
-    unit.previousAction = {0.1, 0.0, 0.0, 0.5};
-    unit.action = {0.1, 0.0, 0.0, 0.5};
-    Check(Near(Value(Channel::ControlEffort, before, after, Side::Blue, 0), 0.0), "a held action costs nothing");
-    unit.action = {0.4, -0.4, 0.0, 0.5};
-    Check(Near(Value(Channel::ControlEffort, before, after, Side::Blue, 0), -0.25 * Step, 1e-12),
-        "the cost is the squared change of the actions, per second");
-    unit.action = {-1.0, 1.0, 1.0, -1.0};
-    Check(Near(Value(Channel::ControlEffort, before, after, Side::Blue, 0), -Step, 1e-12), "the cost is bounded");
-}
-
 void PatrolTrackingAndLap()
 {
     GameState const onTrack = PatrolInPlace();
-    Check(Near(Potential(Channel::PatrolTracking, onTrack, 0), 1.0, 1e-9), "a leader on its racetrack: potential 1");
+    Check(Near(Potential(Channel::PatrolTracking, onTrack, 0), 0.0, 1e-9), "a leader on its racetrack: potential 0, its maximum");
     Check(Near(Potential(Channel::PatrolTracking, onTrack, 1), 0.0), "a wingman has no patrol potential");
     GameState away = onTrack;
     Unit& leader = away.TeamOf(Side::Blue).units[0];
     leader.flight.position.z += Rewards.patrolTolerance;
-    Check(Near(Potential(Channel::PatrolTracking, away, 0), 0.5, 1e-9), "one tolerance away: potential one half");
+    Check(Near(Potential(Channel::PatrolTracking, away, 0), -0.5, 1e-9), "one tolerance away: potential minus one half");
     Check(Value(Channel::PatrolTracking, away, onTrack, Side::Blue, 0) > 0.0, "joining the racetrack is rewarded");
     Check(Value(Channel::PatrolTracking, onTrack, away, Side::Blue, 0) < 0.0, "leaving it is charged");
     GameState engaged = onTrack;
@@ -182,11 +149,11 @@ void PatrolTrackingAndLap()
 void FormationKeeping()
 {
     GameState const inPlace = PatrolInPlace();
-    Check(Near(Potential(Channel::FormationKeeping, inPlace, 1), 1.0, 1e-9), "a wingman in place: potential 1");
+    Check(Near(Potential(Channel::FormationKeeping, inPlace, 1), 0.0, 1e-9), "a wingman in place: potential 0, its maximum");
     Check(Near(Potential(Channel::FormationKeeping, inPlace, 0), 0.0), "a leader has no formation potential");
     GameState off = inPlace;
     off.TeamOf(Side::Blue).units[1].flight.position.z += Rewards.formationScale;
-    Check(Near(Potential(Channel::FormationKeeping, off, 1), 0.5, 1e-9), "one scale away: potential one half");
+    Check(Near(Potential(Channel::FormationKeeping, off, 1), -0.5, 1e-9), "one scale away: potential minus one half");
     GameState engaged = inPlace;
     engaged.TeamOf(Side::Blue).patrols[0].mode = PatrolMode::Engaged;
     Check(Near(Potential(Channel::FormationKeeping, engaged, 1), 0.0), "an engaged patrol relaxes its formation");
@@ -195,7 +162,7 @@ void FormationKeeping()
     LoseUnit(promoted.TeamOf(Side::Blue), 0, LossCause::Boundary);
     PromoteLeaders(promoted.TeamOf(Side::Blue));
     Check(Near(Potential(Channel::FormationKeeping, promoted, 1), 0.0), "the new leader has no formation potential");
-    Check(Potential(Channel::PatrolTracking, promoted, 1) > 0.0, "it has the patrol potential instead");
+    Check(Potential(Channel::PatrolTracking, promoted, 1) < 0.0, "it has the patrol potential instead, off its racetrack");
 }
 
 void Separation()
@@ -380,8 +347,10 @@ void ExpectedBehaviourPaysMore()
         return sum;
     };
     Check(Near(lapChannel(lapping), 1.0 / Settings->arena.patrol.lap.gates), "the gate that closes the lap pays its share");
-    Check(Near(lapChannel(orbiting), 0.0) && Near(lapChannel(skimming), 0.0),
-        "an orbit and a path outside the corridor earn nothing of the lap");
+    // The gates of the broken lap had been paid while it was flown: they are given back.
+    double const broken = -static_cast<double>(Settings->arena.patrol.lap.gates - 1) / Settings->arena.patrol.lap.gates;
+    Check(Near(lapChannel(orbiting), broken) && Near(lapChannel(skimming), broken),
+        "an orbit and a path outside the corridor break the lap and give back what its gates earned");
     Check(orbiting.back().TeamOf(Side::Blue).patrols[0].laps == 0, "the orbit validates no lap");
     Check(skimming.back().TeamOf(Side::Blue).patrols[0].laps == 0, "a lap under the corridor is not validated");
     double const lap = discountedReturn(lapping);
@@ -507,6 +476,12 @@ void CombatEvents()
         "a draw at the time limit: the timeout penalty, no outcome");
 }
 
+/** @brief The firing position of the Blue of slot `slot`, in [0, 1]: Engagement's potential plus 1, while an enemy is alive. */
+double FiringPosition(GameState const& state, std::size_t slot)
+{
+    return Potential(Channel::Engagement, state, slot) + 1.0;
+}
+
 /** @brief Longest distance at which a shot of the hunter of Dogfight(), fired level, harms. */
 double LevelGunRange(Unit const& unit)
 {
@@ -617,62 +592,62 @@ void EngagementShaping()
     GameState single = Dogfight();
     LoseUnit(single.TeamOf(Side::Red), 1, LossCause::Shot);
     GameState const tail = single;
-    double const onNose = Potential(Channel::Engagement, tail, 0);
+    double const onNose = FiringPosition(tail, 0);
     // Same velocities: the lead is only the drop of the round, under a degree at 500 m.
     Check(onNose > 0.95 && onNose < 1.0, "nose on an enemy within reach: nearly 1");
     GameState raised = tail;
     double const flight = 500.0 / Settings->blue.weapon.gun.muzzleSpeed;
     raised.TeamOf(Side::Blue).units[0].flight.attitude.pitch =
         std::atan2(0.5 * ppo::shared::math3d::StandardGravity * flight * flight, 500.0);
-    Check(Potential(Channel::Engagement, raised, 0) > onNose, "the nose raised by the drop does better");
+    Check(FiringPosition(raised, 0) > onNose, "the nose raised by the drop does better");
     GameState aside = tail;
     aside.TeamOf(Side::Blue).units[0].flight.attitude.heading = 0.5;
-    Check(Near(Potential(Channel::Engagement, aside, 0), 0.5 * (1.0 - 0.5 / ppo::shared::math3d::Pi), 1e-3),
+    Check(Near(FiringPosition(aside, 0), 0.5 * (1.0 - 0.5 / ppo::shared::math3d::Pi), 1e-3),
         "far off the lead, the aim is half its linear part");
     // The last degrees pay most: 3 degrees off keep about 0.8, 6 degrees about 0.55.
     GameState three = tail;
     three.TeamOf(Side::Blue).units[0].flight.attitude.heading = 3.0 * ppo::shared::math3d::Pi / 180.0;
     GameState six = tail;
     six.TeamOf(Side::Blue).units[0].flight.attitude.heading = 6.0 * ppo::shared::math3d::Pi / 180.0;
-    Check(Potential(Channel::Engagement, three, 0) > 0.7 && Potential(Channel::Engagement, three, 0) < 0.85,
+    Check(FiringPosition(three, 0) > 0.7 && FiringPosition(three, 0) < 0.85,
         "three degrees off: about 0.8");
-    Check(Potential(Channel::Engagement, six, 0) > 0.5 && Potential(Channel::Engagement, six, 0) < 0.6,
+    Check(FiringPosition(six, 0) > 0.5 && FiringPosition(six, 0) < 0.6,
         "six degrees off: about 0.55");
-    Check(onNose - Potential(Channel::Engagement, six, 0) > Potential(Channel::Engagement, six, 0) - Potential(Channel::Engagement, aside, 0),
+    Check(onNose - FiringPosition(six, 0) > FiringPosition(six, 0) - FiringPosition(aside, 0),
         "the last six degrees pay more than the twenty-three before them");
     // A crossing enemy: the nose on where it will be pays more than the nose on where it is.
     GameState crossing = tail;
     crossing.TeamOf(Side::Red).units[0].flight.velocity = {0.0, 100.0, 0.0};
     GameState led = crossing;
     led.TeamOf(Side::Blue).units[0].flight.attitude.heading = std::atan2(100.0 * 500.0 / Settings->blue.weapon.gun.muzzleSpeed, 500.0);
-    Check(Potential(Channel::Engagement, led, 0) > Potential(Channel::Engagement, crossing, 0) + 0.1,
+    Check(FiringPosition(led, 0) > FiringPosition(crossing, 0) + 0.1,
         "the sharp part is on the lead point, not on the enemy");
     GameState slightlyOff = tail;
     slightlyOff.TeamOf(Side::Blue).units[0].flight.attitude.heading = 0.02;
-    Check(Potential(Channel::Engagement, tail, 0) - Potential(Channel::Engagement, slightlyOff, 0) > 0.005,
+    Check(FiringPosition(tail, 0) - FiringPosition(slightlyOff, 0) > 0.005,
         "the last degree of aim still pays");
     GameState behind = tail;
     behind.TeamOf(Side::Blue).units[0].flight.attitude.heading = ppo::shared::math3d::Pi;
-    Check(Near(Potential(Channel::Engagement, behind, 0), 0.0, 1e-6), "an enemy behind: 0");
+    Check(Near(FiringPosition(behind, 0), 0.0, 1e-6), "an enemy behind: 0");
     // Beyond the reach the potential decreases with the metres left to close: one half one scale away.
     Unit const& hunter = tail.TeamOf(Side::Blue).units[0];
     double const range = LevelGunRange(hunter);
     GameState far = tail;
     far.TeamOf(Side::Red).units[0].flight.position = {range + Rewards.engagementScale, 0.0, 1500.0};
-    Check(Near(Potential(Channel::Engagement, far, 0), 0.5 * onNose, 0.01), "one scale beyond the reach: one half");
+    Check(Near(FiringPosition(far, 0), 0.5 * onNose, 0.01), "one scale beyond the reach: one half");
     GameState farther = tail;
     farther.TeamOf(Side::Red).units[0].flight.position = {range + 6.0 * Rewards.engagementScale, 0.0, 1500.0};
-    Check(Potential(Channel::Engagement, farther, 0) > 0.0
-            && Potential(Channel::Engagement, farther, 0) < Potential(Channel::Engagement, far, 0),
+    Check(FiringPosition(farther, 0) > 0.0
+            && FiringPosition(farther, 0) < FiringPosition(far, 0),
         "an enemy across the arena still has a potential, a smaller one");
     GameState tooClose = tail;
     double const arming = Settings->blue.weapon.gun.armingDistance;
     tooClose.TeamOf(Side::Red).units[0].flight.position = {0.4 * arming, 0.0, 1500.0};
-    Check(Near(Potential(Channel::Engagement, tooClose, 0), 0.4, 0.01), "under the arming distance the potential falls to 0");
+    Check(Near(FiringPosition(tooClose, 0), 0.4, 0.01), "under the arming distance the potential falls to 0");
     // The best of the enemies counts: a second Red, off the nose, changes nothing.
     GameState two = Dogfight();
     two.TeamOf(Side::Red).units[1].flight.position = {300.0, 300.0, 1500.0};
-    Check(Near(Potential(Channel::Engagement, two, 0), onNose, 1e-9), "the best enemy is the one that counts");
+    Check(Near(FiringPosition(two, 0), onNose, 1e-9), "the best enemy is the one that counts");
     GameState lost = tail;
     LoseUnit(lost.TeamOf(Side::Red), 0, LossCause::Shot);
     Check(Potential(Channel::Engagement, lost, 0) == 0.0, "a lost enemy is no target");
@@ -681,7 +656,7 @@ void EngagementShaping()
         "gaining a firing position pays what losing it costs");
     GameState over = tail;
     over.outcome = Outcome::Victory;
-    Check(Near(Value(Channel::Engagement, tail, over, Side::Blue, 0), -onNose, 1e-9), "a terminal state carries no potential");
+    Check(Near(Value(Channel::Engagement, tail, over, Side::Blue, 0), 1.0 - onNose, 1e-9), "a terminal state carries no potential: the potential held is given back");
 
     // Following an enemy at a constant distance pays nothing: only the distance closed does.
     GameState chase = CombatState(*Settings, 1, 1);
@@ -701,7 +676,11 @@ void EngagementShaping()
         nearer.TeamOf(Side::Red).units[0].flight.position.x += 10.0;
         closing.push_back(nearer);
     }
-    Check(DiscountedSum(Channel::Engagement, following, 0) <= 0.0, "a minute behind an enemy at the same distance earns nothing");
+    // Its shaping telescopes to gamma^T Phi_T - Phi_0, whatever the path: no pursuit is paid on top.
+    double const shaping = std::pow(Rewards.gamma, static_cast<double>(following.size() - 1)) * Potential(Channel::Engagement, following.back(), 0)
+        - Potential(Channel::Engagement, following.front(), 0);
+    Check(Near(DiscountedSum(Channel::Engagement, following, 0), shaping, 1e-9),
+        "a minute behind an enemy at the same distance earns its potential's shaping only");
     Check(DiscountedSum(Channel::Engagement, closing, 0) > DiscountedSum(Channel::Engagement, following, 0) + 0.05,
         "the same minute spent closing in pays more");
     Check(Value(Channel::Engagement, chase, closing[1], Side::Blue, 0) > Value(Channel::Engagement, chase, following[1], Side::Blue, 0),
@@ -976,11 +955,14 @@ void ClampAndDiscount()
     Check(Near(WeightedReward(raw, weights, Rewards), -Rewards.stepClamp), "a step's total is clamped");
     std::ifstream training(RepositoryProject() / "training.json");
     nlohmann::json const plan = nlohmann::json::parse(training);
-    Check(Near(plan.at("ppo").at("gamma").get<double>(), Rewards.gamma, 1e-12),
-        "rewards.json and training.json share the same discount");
+    // A copilot decision spans k steps of the game whose rewards are summed with the step's
+    // discount: the learner's discount is that of k steps, so that potentials telescope.
+    int const steps = LoadMissionControlSettings(RepositoryProject()).pilotSteps;
+    Check(Near(plan.at("ppo").at("gamma").get<double>(), std::pow(Rewards.gamma, steps), 1e-12),
+        "training.json's discount is rewards.json's to the power of the steps of a decision");
     // A whole episode of every running cost at its worst stays within weight x duration.
     constexpr double LongestEpisodeSeconds = 600.0;
-    for (Channel const channel : {Channel::FlightEnvelope, Channel::ControlEffort, Channel::Separation})
+    for (Channel const channel : {Channel::Separation})
     {
         double const weight = task::TaskLayout::Reward::DefaultWeights[static_cast<std::size_t>(channel)];
         double const worst = weight * Step * (LongestEpisodeSeconds / Step);
@@ -995,9 +977,7 @@ int main()
 {
     return ppo::shared::testing::Run("CloudbreakRewardsTests", [] {
         OwnLossAndOutOfArena();
-        FlightEnvelope();
         SpeedAltitudeBand();
-        ControlEffort();
         PatrolTrackingAndLap();
         FormationKeeping();
         Separation();

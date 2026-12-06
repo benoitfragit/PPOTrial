@@ -8,8 +8,10 @@
 #
 # Environment variables (all optional but RUN):
 #   RUN               ppokit-run (default: build/release/PPOKit/ppokit-run)
-#   PROJECT           project to copy (default: Examples/Cloudbreak/projects/Cloudbreak)
-#   WORK              working folder (default: build/cloudbreak-training); the copy is WORK/Cloudbreak
+#   PROJECT           project to copy (default: Examples/Cloudbreak/projects/Cloudbreak, the
+#                     copilot; Examples/Cloudbreak/projects/CloudbreakPilot is the pilot)
+#   WORK              working folder (default: build/cloudbreak-training); the copy is
+#                     WORK/<name of the project's folder>
 #   MODE              train (default) or smoke
 #   SEGMENT           1 for the first segment of a run (default), 2, 3... for the next ones
 #   MAX_MINUTES       training budget of the whole run, in minutes (default 300)
@@ -23,10 +25,10 @@
 #                     starting checkpoint's weights (restored, else the repository's), even when
 #                     curriculum.json changed since it was saved (ppokit-run transfer)
 #
-# Checkpoints of an earlier segment or run are taken from WORK/restored/Cloudbreak/checkpoints
+# Checkpoints of an earlier segment or run are taken from WORK/restored/<name>/checkpoints
 # when that folder exists (an unpacked artifact); they replace the copy's.
 #
-# Output: WORK/Cloudbreak/checkpoints (LATEST, BEST, reports, journal, stage reached, replay),
+# Output: WORK/<name>/checkpoints (LATEST, BEST, reports, journal, stage reached, replay),
 # WORK/training.log and WORK/evaluation.log; `finished=true|false` in $GITHUB_OUTPUT when set
 # (false: budget and stages remain, a next segment should resume).
 # Exit code: 0; 3 when the run ends without passing the gates of the validation suite
@@ -56,8 +58,9 @@ readonly NOT_PASSED=3
 # Last update of the journal before this segment trained (describe_evaluations).
 segment_start_update=0
 
-copy="$WORK/Cloudbreak"
-restored="$WORK/restored/Cloudbreak/checkpoints"
+name="$(basename "$PROJECT")"
+copy="$WORK/$name"
+restored="$WORK/restored/$name/checkpoints"
 start_weights="$WORK/start-training.ppokit"
 training_log="$WORK/training.log"
 evaluation_log="$WORK/evaluation.log"
@@ -129,6 +132,12 @@ prepare_copy() {
     edits="$edits | .ppo.rollout_steps = $SMOKE_ROLLOUT_STEPS | .ppo.minibatch = $SMOKE_MINIBATCH"
   fi
   jq "$edits" "$PROJECT/training.json" > "$copy/training.json"
+  if [ -f "$PROJECT/config/pilot.json" ]; then
+    # The pilot's game settings are those of a sibling project: the copy names it by its path.
+    local game
+    game="$(cd "$PROJECT" && realpath "$(jq -r '.game' config/pilot.json)")"
+    jq --arg game "$game" '.game = $game' "$PROJECT/config/pilot.json" > "$copy/config/pilot.json"
+  fi
   : > "$training_log"
   : > "$evaluation_log"
 }
@@ -206,23 +215,62 @@ run_is_finished() {
   [ $(($(remaining_minutes) - SEGMENT_MINUTES)) -le 0 ]
 }
 
-# The validation suite on the LATEST, with its replay. Prints ppokit-run's exit code.
+# The validation suite on the LATEST, with its replay when there is a world to replay. Prints ppokit-run's exit code.
 evaluate() {
   local status=0
-  "$RUN" eval --project "$copy" --suite validation --model LATEST --replay > "$evaluation_log" 2>&1 || status=$?
+  local replay=()
+  # Only a task that declares world groups (the copilot's) can be replayed.
+  if jq -e 'has("world")' "$copy/task.json" > /dev/null; then
+    replay=(--replay)
+  fi
+  "$RUN" eval --project "$copy" --suite validation --model LATEST "${replay[@]}" > "$evaluation_log" 2>&1 || status=$?
   echo "$status"
 }
 
 describe_run() {
   local status_file="$copy/checkpoints/curriculum-status.json"
-  echo "### Cloudbreak $MODE, segment $SEGMENT"
+  echo "### $name $MODE, segment $SEGMENT"
   if [ -f "$status_file" ]; then
     jq -r '"Stage reached: \(.stage) (\(.index + 1)/\(.count)), update \(.updates.last), curriculum completed: \(.completed)"' \
       "$status_file"
   fi
   grep -E "^Resuming|^Time budget|^The selected curriculum stage|^curriculum: Promoted" "$training_log" | tail -8 || true
   grep -E "^SHA-256|^evaluation 'validation'|^Replay of" "$evaluation_log" || true
+  describe_report
+  describe_channels
   describe_evaluations
+}
+
+# The final validation report, what a reader needs to trust it: the policy's SHA-256, the
+# stage its episodes were really played at, their number, the gates and every aggregate,
+# the failure causes (defeat, draw, losses_*) included.
+describe_report() {
+  local report="$copy/checkpoints/evaluation_validation.json"
+  [ -f "$report" ] || return 0
+  echo
+  jq -r '"Validation of update \(.update): policy SHA-256 \(.policy_sha256), stage evaluated \((.effective_environment_state | fromjson? | .stage) // "?"), pilot \((.effective_environment_state | fromjson? | .pilot) // "n/a"), \(.episodes | length) episodes (seeds \(.seeds[0])..\(.seeds[-1])), gates passed: \(.passed)"' "$report" || true
+  echo
+  echo "| gate | value | threshold | passed |"
+  echo "|---|---:|---:|---|"
+  jq -r '.gates[] | "| \(.metric) \(.comparison) | \(.value * 1000 | round / 1000) | \(.threshold) | \(.passed) |"' "$report" || true
+  echo
+  echo "| aggregate | value |"
+  echo "|---|---:|"
+  jq -r '.aggregates | to_entries[] | "| \(.key) | \(.value // "n/a" | if type == "number" then . * 1000 | round / 1000 else . end) |"' "$report" || true
+}
+
+# Every reward channel over the last update's training rollouts (stochastic policy): mean per
+# step, raw then weighted, and the mean of one episode. The validation suite reports only the
+# return, not its channels.
+describe_channels() {
+  local journal="$copy/checkpoints/metrics.jsonl"
+  [ -f "$journal" ] || return 0
+  echo
+  echo "| channel (training rollouts, last update) | step mean | weighted step mean | episode mean |"
+  echo "|---|---:|---:|---:|"
+  jq -s -r '[.[] | select(.event == "update")] | last // empty | .rewards | to_entries[]
+    | "| \(.key) | \(.value.step_mean * 1e4 | round / 1e4) | \(.value.weighted_step_mean * 1e4 | round / 1e4) | \(.value.episode_mean * 1000 | round / 1000) |"' \
+    "$journal" || true
 }
 
 # The validation evaluations of this segment's training, one line each: what the deterministic
@@ -230,6 +278,8 @@ describe_run() {
 describe_evaluations() {
   local journal="$copy/checkpoints/metrics.jsonl"
   [ -f "$journal" ] || return 0
+  # Combat columns: the copilot only.
+  jq -e -s 'any(.[]; .event == "evaluation" and (.metrics | has("victory.rate")))' "$journal" > /dev/null || return 0
   echo
   echo "| update | success | victory | draw | defeat | hits | shots | trigger | hits/shot | length |"
   echo "|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
