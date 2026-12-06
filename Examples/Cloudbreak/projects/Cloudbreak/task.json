@@ -287,11 +287,11 @@
     },
     "RedNeutralization": {
       "label": "Enemy neutralization",
-      "weight": 5
+      "weight": 10
     },
     "HitTaken": {
       "label": "Hit taken",
-      "weight": 2
+      "weight": 1
     },
     "FriendlyFire": {
       "label": "Friendly fire",
@@ -327,7 +327,7 @@
     },
     "Timeout": {
       "label": "Timeout",
-      "weight": 2
+      "weight": 8
     }
   },
   "metrics": {
