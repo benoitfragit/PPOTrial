@@ -120,9 +120,9 @@ StageSettings ParseStage(std::string const& name, std::string const& payload)
     if (root.Has("aim_assist_deg"))
     {
         stage.aimAssist = root.Number("aim_assist_deg", 0.0, 45.0) * shared::math3d::DegreesToRadians;
-        if (stage.aimAssist > 0.0 && !stage.gunAssist)
+        if (stage.aimAssist > 0.0 && stage.red == 0)
         {
-            root.Fail("aim_assist_deg", "an aim assist needs the assisted gun (gun_assist)");
+            root.Fail("aim_assist_deg", "an aim assist needs at least one Red to aim at (red)");
         }
     }
     stage.arenaSide = root.Number("arena_km", 5.0, 100.0) * MetresPerKilometre;

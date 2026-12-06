@@ -19,6 +19,9 @@
 #   STAGE             train: last stage of the curriculum to pass (empty: all of it);
 #                     smoke: the stage to exercise (empty: the last one of curriculum.json)
 #   ENVIRONMENTS      environments of the collection (empty or 0: those of training.json)
+#   START_STAGE       train, first segment: start at this stage of curriculum.json from the
+#                     starting checkpoint's weights (restored, else the repository's), even when
+#                     curriculum.json changed since it was saved (ppokit-run transfer)
 #
 # Checkpoints of an earlier segment or run are taken from WORK/restored/Cloudbreak/checkpoints
 # when that folder exists (an unpacked artifact); they replace the copy's.
@@ -41,6 +44,7 @@ FROM_SCRATCH="${FROM_SCRATCH:-false}"
 CONFIRM_ONLY="${CONFIRM_ONLY:-false}"
 STAGE="${STAGE:-}"
 ENVIRONMENTS="${ENVIRONMENTS:-0}"
+START_STAGE="${START_STAGE:-}"
 
 # Updates of the smoke mode (a fresh training, then a resumed one) and its small rollout.
 readonly SMOKE_UPDATES=3
@@ -52,6 +56,7 @@ readonly NOT_PASSED=3
 
 copy="$WORK/Cloudbreak"
 restored="$WORK/restored/Cloudbreak/checkpoints"
+start_weights="$WORK/start-training.ppokit"
 training_log="$WORK/training.log"
 evaluation_log="$WORK/evaluation.log"
 
@@ -83,9 +88,17 @@ check_request() {
   if [ "$FROM_SCRATCH" = "true" ] && [ -d "$restored" ] && [ "$SEGMENT" = "1" ]; then
     fail "from_scratch starts from nothing: it cannot be combined with restored checkpoints (resume_run_id)"
   fi
+  if [ -n "$START_STAGE" ] && { [ "$FROM_SCRATCH" = "true" ] || [ "$MODE" != "train" ] || [ "$CONFIRM_ONLY" = "true" ]; }; then
+    fail "start_stage trains from a checkpoint's weights: not with from_scratch, smoke or confirm_only"
+  fi
   if [ "$CONFIRM_ONLY" = "true" ] && [ "$MODE" = "smoke" ]; then
     fail "confirm_only replays the validation suite: it is not a smoke"
   fi
+}
+
+# Whether this segment starts at START_STAGE from a checkpoint's weights.
+starts_at_stage() {
+  [ -n "$START_STAGE" ] && [ "$SEGMENT" = "1" ] && [ "$MODE" = "train" ] && [ "$CONFIRM_ONLY" != "true" ]
 }
 
 # The copy of the project: the repository's files, the restored checkpoints when there are
@@ -99,6 +112,13 @@ prepare_copy() {
     mv "$restored" "$copy/checkpoints"
   fi
   rm -rf "$WORK/restored"
+  if starts_at_stage; then
+    # Only the weights and the optimiser carry over: the curriculum state of the checkpoint
+    # belongs to the curriculum it was saved with.
+    [ -f "$copy/checkpoints/latest/training.ppokit" ] || fail "start_stage needs a checkpoint to start from"
+    mv "$copy/checkpoints/latest/training.ppokit" "$start_weights"
+    rm -rf "$copy/checkpoints"
+  fi
   local edits='.'
   if [ "$ENVIRONMENTS" -gt 0 ]; then
     edits="$edits | .ppo.environments = $ENVIRONMENTS"
@@ -151,7 +171,10 @@ run_training() {
   if [ -n "$STAGE" ]; then
     options+=(--curriculum-last-stage "$STAGE")
   fi
-  if [ "$SEGMENT" -gt 1 ]; then
+  if starts_at_stage; then
+    "$RUN" transfer --project "$copy" --from "$start_weights" | tee -a "$training_log"
+    options+=(--resume --curriculum-stage "$START_STAGE")
+  elif [ "$SEGMENT" -gt 1 ]; then
     options+=(--resume)
   elif [ "$FROM_SCRATCH" = "true" ]; then
     options+=(--fresh)

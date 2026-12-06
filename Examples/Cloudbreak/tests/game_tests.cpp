@@ -66,9 +66,12 @@ void StagePayloads()
     Check(Near(aimed.aimAssist, 10.0 * ppo::shared::math3d::DegreesToRadians)
             && Near(ParseStage("1v1", StagePayload(aimed)).aimAssist, aimed.aimAssist),
         "the aim assist is read in degrees and written back");
-    RejectsNaming([] { ParseStage("bare", R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"aim_assist_deg":10,"arena_km":15,"max_seconds":300})"); },
-        "curriculum stage 'bare': aim_assist_deg: an aim assist needs the assisted gun (gun_assist)",
-        "an aim assist without the assisted gun is refused");
+    StageSettings const trigger = ParseStage("trigger",
+        R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"aim_assist_deg":6,"arena_km":15,"max_seconds":300})");
+    Check(!trigger.gunAssist && trigger.aimAssist > 0.0, "an aim assist without the assisted gun is accepted: the pilot pulls the trigger");
+    RejectsNaming([] { ParseStage("bare", R"({"blue":1,"mission":"patrol","aim_assist_deg":10,"arena_km":15,"max_seconds":300})"); },
+        "curriculum stage 'bare': aim_assist_deg: an aim assist needs at least one Red to aim at (red)",
+        "an aim assist without Reds is refused");
     RejectsNaming([] { ParseStage("alone", R"({"blue":1,"mission":"combat","arena_km":15,"max_seconds":60})"); },
         "curriculum stage 'alone': mission: a combat stage needs at least one Red", "a combat without Reds is refused");
     RejectsNaming([] { ParseStage("crowd", R"({"blue":1,"red":11,"mission":"combat","red_types":{"drone":1},"arena_km":15,"max_seconds":60})"); },
@@ -286,6 +289,36 @@ void AssistedGun()
     }
     Check(assistedShot && wide.State().TeamOf(Side::Blue).units[0].gun.rounds == Settings->blue.weapon.gun.rounds,
         "an assisted gun fires without any request once an enemy is in reach inside its cone, and stays full");
+    // An aim assist without the assisted gun: the pilot pulls the trigger, the gun leads.
+    StageSettings const triggerStage = ParseStage("trigger",
+        R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"aim_assist_deg":45,"arena_km":15,"max_seconds":300})");
+    Game trigger(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
+    trigger.Configure(triggerStage);
+    std::mt19937 triggerRandom(1);
+    trigger.Reset(triggerRandom);
+    Check(!trigger.State().assistedGuns && FireAvailable(trigger.State(), Side::Blue, 0), "the trigger is the pilot's");
+    int requested = 0;
+    int hits = 0;
+    bool silent = true;
+    for (int step = 0; step < 1500 && trigger.State().outcome == Outcome::Running; ++step)
+    {
+        // Fire only when the nose itself is off the target but the cone holds it.
+        ppo::shared::math3d::Vec3 line{};
+        bool const ask = !HasFiringSolution(trigger.State(), Side::Blue, 0, *Settings)
+            && AssistedFiringLine(trigger.State(), Side::Blue, 0, *Settings, triggerStage.aimAssist, line);
+        TeamCommands commands{};
+        commands[0].fire = ask;
+        requested += ask ? 1 : 0;
+        trigger.Step(commands, TeamCommands{});
+        UnitStepEvents const& events = trigger.State().TeamOf(Side::Blue).units[0].events;
+        silent = silent && (ask || !events.fired);
+        Check(!events.assistedShot, "a shot the pilot asked for is the pilot's");
+        hits += events.hitsDealt;
+    }
+    Check(silent, "without a request the gun stays silent");
+    Check(requested > 0 && hits > 0, "shots asked for with the enemy off the nose but inside the cone are led onto it");
+    Check(trigger.State().TeamOf(Side::Blue).units[0].gun.rounds < Settings->blue.weapon.gun.rounds,
+        "and they spend rounds");
 }
 
 /** @brief An episode starts in the blue start box, separated, in level flight, patrols formed. */

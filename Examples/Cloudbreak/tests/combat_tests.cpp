@@ -116,9 +116,16 @@ void FiringSolution()
     GameState crossing = Duel(400.0);
     crossing.TeamOf(Side::Red).units[0].flight.velocity = {100.0, 100.0, 0.0};
     Check(!HasFiringSolution(crossing, Side::Blue, 0, *Settings), "the nose on a crossing enemy is behind it: no solution");
-    double const flight = 400.0 / Settings->blue.weapon.gun.muzzleSpeed;
-    crossing.TeamOf(Side::Red).units[0].flight.position.y = -100.0 * flight;
-    Check(HasFiringSolution(crossing, Side::Blue, 0, *Settings), "the nose ahead of it by its flight during the bullet's is one");
+    // Ahead of the nose by what it flies while the bullet, slowed by drag, reaches it: a solution.
+    // (The bullets fly here without the aircraft: the hit on a moving enemy is in the game tests.)
+    double const straight = 400.0 / Settings->blue.weapon.gun.muzzleSpeed;
+    double lead = -1.0;
+    for (double y = -100.0 * straight; y >= -100.0 * 2.0 * straight && lead < 0.0; y -= 1.0)
+    {
+        crossing.TeamOf(Side::Red).units[0].flight.position.y = y;
+        lead = HasFiringSolution(crossing, Side::Blue, 0, *Settings) ? -y : -1.0;
+    }
+    Check(lead > 100.0 * straight, "the nose ahead of it by its flight during the bullet's, slowed by drag, is one");
     GameState lost = Duel(400.0);
     LoseUnit(lost.TeamOf(Side::Red), 0, LossCause::Shot);
     Check(!HasFiringSolution(lost, Side::Blue, 0, *Settings), "a lost enemy is no target");
