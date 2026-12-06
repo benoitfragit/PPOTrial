@@ -119,9 +119,6 @@ void PatrolTrackingAndLap()
     back.TeamOf(Side::Blue).units[0].flight.velocity = {0.0, -100.0, 0.0};
     double const backwards = Value(Channel::PatrolTracking, onTrack, back, Side::Blue, 0);
     Check(Near(backwards, 0.0, 1e-9), "flying the racetrack backwards earns nothing");
-    GameState engaged = onTrack;
-    engaged.TeamOf(Side::Blue).patrols[0].mode = PatrolMode::Engaged;
-    Check(Near(Value(Channel::PatrolTracking, onTrack, engaged, Side::Blue, 0), 0.0), "an engaged patrol earns nothing from the racetrack");
     GameState flying = onTrack;
     flying.mission = Mission::Fly;
     Check(Near(Value(Channel::PatrolTracking, flying, flying, Side::Blue, 0), 0.0), "a stage without mission pays no racetrack");
@@ -169,9 +166,10 @@ void FormationKeeping()
     back.TeamOf(Side::Blue).units[1].flight.velocity = {0.0, -100.0, 0.0};
     Check(Near(Value(Channel::FormationKeeping, inPlace, back, Side::Blue, 1), 0.5 * step, 1e-9),
         "in place but flying the other way: the nearness only");
-    GameState engaged = inPlace;
-    engaged.TeamOf(Side::Blue).patrols[0].mode = PatrolMode::Engaged;
-    Check(Near(Value(Channel::FormationKeeping, inPlace, engaged, Side::Blue, 1), 0.0), "an engaged patrol relaxes its formation");
+    GameState const contested = CombatState(*Settings, 3, 1);
+    Check(Near(Value(Channel::FormationKeeping, contested, contested, Side::Blue, 1), 0.0)
+            && Near(Value(Channel::FormationKeeping, inPlace, contested, Side::Blue, 1), 0.0),
+        "with a living enemy the wedge pays nothing: each aircraft fights as it sees fit");
     // The leader lost: the wingman who takes over has no place to hold any more.
     GameState promoted = inPlace;
     LoseUnit(promoted.TeamOf(Side::Blue), 0, LossCause::Boundary);
@@ -258,14 +256,6 @@ void PotentialsTelescope()
             team.units[slot].flight.position = team.units[slot].flight.position
                 + Vec3{90.0 * std::sin(phase), 70.0 * std::cos(1.3 * phase), 40.0 * std::sin(0.5 * phase)};
             team.units[slot].flight.airspeed = 100.0 + 60.0 * std::sin(0.9 * phase);
-        }
-        if (step == 150)
-        {
-            team.patrols[0].mode = PatrolMode::Engaged;
-        }
-        if (step == 260)
-        {
-            team.patrols[0].mode = PatrolMode::Patrol;
         }
         states.push_back(state);
     }

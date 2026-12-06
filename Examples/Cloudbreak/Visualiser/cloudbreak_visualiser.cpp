@@ -170,7 +170,6 @@ struct ShownAircraft final
     bool alive = false;
     bool red = false;
     bool leader = false;
-    bool engaged = false;
     bool firing = false;
     Point position{};
     float roll = 0.F;
@@ -187,7 +186,6 @@ constexpr PpokitColor RedColor = 0xFF5A4DFFU;
 constexpr PpokitColor LostColor = 0x707070FFU;
 constexpr PpokitColor LeaderColor = 0xFFD84DFFU;
 constexpr PpokitColor PatrolTrack = 0x5F8FBFFFU;
-constexpr PpokitColor EngagedTrack = 0xFF9A3DFFU;
 constexpr PpokitColor ZoneColor = 0xC04060FFU;
 constexpr PpokitColor TracerColor = 0xFFF0A0FFU;
 constexpr PpokitColor LidarColor = 0x60E0A0FFU;
@@ -329,7 +327,6 @@ private:
             aircraft.alive = entry[world::aircraft::Alive] > 0.5F;
             aircraft.red = entry[world::aircraft::Side] > 0.5F;
             aircraft.leader = entry[world::aircraft::Leader] > 0.5F;
-            aircraft.engaged = entry[world::aircraft::Engaged] > 0.5F;
             aircraft.firing = entry[world::aircraft::Firing] > 0.5F;
             aircraft.position = {entry[world::aircraft::East], entry[world::aircraft::North], entry[world::aircraft::Up]};
             aircraft.roll = entry[world::aircraft::Roll];
@@ -474,7 +471,7 @@ private:
             {
                 continue;
             }
-            PpokitColor const color = entry[world::patrol::Engaged] > 0.5F ? EngagedTrack : PatrolTrack;
+            PpokitColor const color = PatrolTrack;
             float const heading = entry[world::patrol::Heading];
             float const half = 0.5F * entry[world::patrol::Straight];
             float const radius = entry[world::patrol::TurnRadius];
@@ -662,10 +659,10 @@ private:
             }
             std::size_t const slot = aircraft.red ? index - world::BlueSlots : index;
             char label[48];
-            std::snprintf(label, sizeof(label), "%c%zu %s%s%s", aircraft.red ? 'R' : 'B', slot + 1,
+            std::snprintf(label, sizeof(label), "%c%zu %s%s", aircraft.red ? 'R' : 'B', slot + 1,
                 aircraft.alive ? std::string(static_cast<std::size_t>(std::max(aircraft.hitPoints, 0)), '+').c_str()
                                : "lost",
-                aircraft.leader ? " L" : "", aircraft.engaged ? " eng" : "");
+                aircraft.leader ? " L" : "");
             PpokitColor color = aircraft.red ? RedColor : BlueColor;
             if (static_cast<int>(index) == selected_)
             {

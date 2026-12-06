@@ -1,7 +1,7 @@
 {
   "schema": "ppokit.task/1",
   "name": "cloudbreak",
-  "contract": "cloudbreak@2",
+  "contract": "cloudbreak@3",
   "namespace": "ppo::examples::cloudbreak::task",
   "agents": {
     "min": 1,
@@ -60,13 +60,8 @@
         "slot_offset_right",
         "slot_offset_up",
         "slot_valid",
-        "engaged",
-        "engage_available",
-        "engage_wait",
         "other_patrol_1_present",
-        "other_patrol_1_engaged",
-        "other_patrol_2_present",
-        "other_patrol_2_engaged"
+        "other_patrol_2_present"
       ]
     },
     "gun": {
@@ -146,13 +141,13 @@
   },
   "critic": {
     "own": {
-      "size": 197
+      "size": 192
     },
     "team_mean": {
-      "size": 197
+      "size": 192
     },
     "team_max": {
-      "size": 197
+      "size": 192
     },
     "living_fraction": {
       "size": 1
@@ -186,18 +181,6 @@
           "above": 0.5
         }
       }
-    },
-    "engage": {
-      "head": "bernoulli",
-      "names": [
-        "engage"
-      ],
-      "active": {
-        "engage": {
-          "when": "engage_available",
-          "above": 0.5
-        }
-      }
     }
   },
   "world": {
@@ -221,10 +204,10 @@
       ]
     },
     "aircraft": {
-      "size": 266
+      "size": 247
     },
     "patrols": {
-      "size": 56
+      "size": 49
     },
     "objectives": {
       "size": 12
@@ -405,10 +388,6 @@
     "losses_boundary": {
       "kind": "number",
       "label": "Blues lost at the arena limits"
-    },
-    "engaged_share": {
-      "kind": "number",
-      "label": "Time in engaged mode"
     },
     "laps": {
       "kind": "number",

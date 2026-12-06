@@ -91,7 +91,6 @@ AircraftCommand ReadCommand(float const* row, Unit const& unit, GameSettings con
     }
     command.goal = GoalOfAction(action, unit.flight, LoadoutOf(game, unit).aircraft.laws, mission);
     command.fire = row[Layout::Action::Fire::Offset] > DecisionThreshold;
-    command.engage = row[Layout::Action::Engage::Offset] > DecisionThreshold;
     return command;
 }
 

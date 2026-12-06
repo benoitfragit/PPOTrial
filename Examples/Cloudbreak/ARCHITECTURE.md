@@ -11,7 +11,7 @@ Ce document décrit l'architecture depuis la refonte du 6 décembre 2026 (README
 | Algorithme | PPO mono-agent | MAPPO (critique centralisé de PPOKit) |
 | Projet | `projects/CloudbreakPilot` | `projects/Cloudbreak` |
 | DLL | `cloudbreak_pilot_environment` | `cloudbreak_environment` |
-| Contrat | `cloudbreak-pilot@2` | `cloudbreak@2` |
+| Contrat | `cloudbreak-pilot@2` | `cloudbreak@3` |
 | Fréquence | 10 Hz (pas de décision du jeu) | 5 Hz (`pilot_steps` = 2 pas du pilote) |
 | γ (`training.json`) | 0,997 (λ 0,97) | 0,998001 = 0,999² |
 | Code | `FlightControl/` | `MissionControl/`, `Environment/`, `Rewards/`, `Observation/` |
@@ -55,7 +55,7 @@ Le pilote neuronal ne vole que le type d'avion de son projet ; les autres garden
 Pour k = `pilot_steps` sous-pas : le pilote bleu donne les gouvernes de la consigne tenue ; les
 Rouges scriptés décident à chaque sous-pas ; un Rouge en self-play (politique figée du
 copilote) choisit ses consignes au sous-pas 0 et le pilote les vole à chaque sous-pas ; la
-détente et le mode patrouille/engagé restent tenus. Chaque canal somme ses sous-pas avec
+détente reste tenue. Chaque canal somme ses sous-pas avec
 γs = 0,999 (`rewards.json`) : r = Σ γs^i r_i. Comme γ du projet = γs^k, les potentiels
 télescopent exactement sur le macro-pas (testé, `RewardsTests`). Cet accord est vérifié au
 chargement de l'environnement (`RequireLearnerDiscount`) : un `training.json` dont le γ n'est

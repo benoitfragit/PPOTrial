@@ -132,50 +132,6 @@ bool FireAvailable(GameState const& state, Side side, std::size_t slot) noexcept
     return state.TeamOf(shared::world3d::Opponent(side)).count > 0;
 }
 
-bool EngageAvailable(GameState const& state, Side side, std::size_t slot, PatrolSettings const& settings) noexcept
-{
-    Team const& team = state.TeamOf(side);
-    if (!IsLivingLeader(team, slot))
-    {
-        return false;
-    }
-    if (LivingCount(state.TeamOf(shared::world3d::Opponent(side))) == 0)
-    {
-        return false;
-    }
-    return team.patrols[team.units[slot].patrol].modeSeconds >= settings.engageHysteresis;
-}
-
-double EngageWait(GameState const& state, Side side, std::size_t slot, PatrolSettings const& settings) noexcept
-{
-    Team const& team = state.TeamOf(side);
-    if (slot >= team.count)
-    {
-        return 0.0;
-    }
-    double const elapsed = team.patrols[team.units[slot].patrol].modeSeconds;
-    return std::max(0.0, settings.engageHysteresis - elapsed);
-}
-
-void ChoosePatrolMode(GameState& state, Side side, std::size_t slot, bool engaged,
-    PatrolSettings const& settings) noexcept
-{
-    if (!EngageAvailable(state, side, slot, settings))
-    {
-        return;
-    }
-    Team& team = state.TeamOf(side);
-    Patrol& patrol = team.patrols[team.units[slot].patrol];
-    PatrolMode const chosen = engaged ? PatrolMode::Engaged : PatrolMode::Patrol;
-    if (patrol.mode != chosen)
-    {
-        patrol.mode = chosen;
-        patrol.modeSeconds = 0.0;
-        // An engaged patrol validates no lap: the lap in progress is abandoned.
-        patrol.lap = LapProgress{};
-    }
-}
-
 std::optional<Vec3> WedgePlace(Team const& team, std::size_t slot, PatrolSettings const& settings) noexcept
 {
     if (slot >= team.count || !team.units[slot].alive)
@@ -282,7 +238,7 @@ void TrackLaps(Team& team, PatrolSettings const& settings) noexcept
     for (std::size_t index = 0; index < MaximumPatrols; ++index)
     {
         Patrol& patrol = team.patrols[index];
-        if (!patrol.present || patrol.leader < 0 || patrol.mode != PatrolMode::Patrol)
+        if (!patrol.present || patrol.leader < 0)
         {
             continue;
         }

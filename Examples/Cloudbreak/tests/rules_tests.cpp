@@ -116,23 +116,18 @@ void Wedge()
     Check(!WedgePlace(team, 2, Patrols()), "a wingman who became the leader holds no place");
 }
 
-/** @brief Only a living leader with a living enemy, after the hysteresis, chooses the mode. */
-void EngagedMode()
+/** @brief A request for a shot is read in an episode with enemies, unless the gun is assisted. */
+void FireAvailability()
 {
     GameState state = StateWithTeam(*Settings, Side::Blue, 3);
     Team& team = state.TeamOf(Side::Blue);
-    team.patrols[0].modeSeconds = 60.0;
-    Check(!EngageAvailable(state, Side::Blue, 0, Patrols()), "without any enemy the mode cannot be chosen");
     Check(!FireAvailable(state, Side::Blue, 0), "without any enemy in the episode a request for a shot does not matter");
-    ChoosePatrolMode(state, Side::Blue, 0, true, Patrols());
-    Check(team.patrols[0].mode == PatrolMode::Patrol, "without any enemy every patrol stays in patrol mode");
     // One living Red.
     Team& red = state.TeamOf(Side::Red);
     red.count = 1;
     red.units[0] = FlyingUnit({3000.0, 0.0, 1500.0}, ppo::shared::math3d::Pi);
-    Check(EngageAvailable(state, Side::Blue, 0, Patrols()), "a leader may choose once an enemy is alive");
     Check(FireAvailable(state, Side::Blue, 0) && FireAvailable(state, Side::Blue, 1) && FireAvailable(state, Side::Red, 0),
-        "in an episode with enemies every pilot's request for a shot is read");
+        "in an episode with enemies every pilot's request for a shot is read: no leader allows it");
     Check(!FireAvailable(state, Side::Blue, 5), "a slot outside the team has no gun");
     // Assisted guns: the learned loadout's guns fire by themselves, a red type's gun does not.
     red.units[0].redType = 0;
@@ -143,30 +138,6 @@ void EngagedMode()
         "the request of a pilot whose gun is assisted is not read");
     state.assistedGuns = false;
     Check(!HasAssistedGun(state, team.units[0]), "without assistance no gun is assisted");
-    red.units[0].redType = -1;
-    Check(!EngageAvailable(state, Side::Blue, 1, Patrols()), "a wingman never chooses");
-    ChoosePatrolMode(state, Side::Blue, 1, true, Patrols());
-    Check(team.patrols[0].mode == PatrolMode::Patrol, "a wingman's choice is ignored");
-    team.patrols[0].lap.gatesCrossed = 3;
-    ChoosePatrolMode(state, Side::Blue, 0, true, Patrols());
-    Check(team.patrols[0].mode == PatrolMode::Engaged && Near(team.patrols[0].modeSeconds, 0.0),
-        "the leader engages its patrol and the hysteresis restarts");
-    Check(team.patrols[0].lap.gatesCrossed == 0, "engaging abandons the lap in progress");
-    Check(!EngageAvailable(state, Side::Blue, 0, Patrols()), "the mode is kept during the hysteresis");
-    Check(Near(EngageWait(state, Side::Blue, 0, Patrols()), Patrols().engageHysteresis), "the wait is the hysteresis");
-    ChoosePatrolMode(state, Side::Blue, 0, false, Patrols());
-    Check(team.patrols[0].mode == PatrolMode::Engaged, "a choice during the hysteresis is ignored");
-    team.patrols[0].modeSeconds = Patrols().engageHysteresis;
-    Check(Near(EngageWait(state, Side::Blue, 0, Patrols()), 0.0), "no wait once the hysteresis is over");
-    ChoosePatrolMode(state, Side::Blue, 0, true, Patrols());
-    Check(Near(team.patrols[0].modeSeconds, Patrols().engageHysteresis), "choosing the current mode changes nothing");
-    ChoosePatrolMode(state, Side::Blue, 0, false, Patrols());
-    Check(team.patrols[0].mode == PatrolMode::Patrol, "the leader brings its patrol back to patrol mode");
-    red.units[0].alive = false;
-    team.patrols[0].modeSeconds = 60.0;
-    Check(!EngageAvailable(state, Side::Blue, 0, Patrols()), "a lost enemy no longer allows the choice");
-    LoseUnit(team, 0, LossCause::Boundary);
-    Check(!EngageAvailable(state, Side::Blue, 0, Patrols()), "a lost leader chooses nothing");
 }
 
 /** @brief Aircraft closer than the collision distance are lost together; limits eliminate. */
@@ -243,12 +214,6 @@ void LapsAndMission()
     PromoteLeaders(pair);
     Check(PatrolMissionAccomplished(pair, Patrols()), "a patrol without any aircraft left is not waited for");
 
-    // Engaged: no lap.
-    GameState engaged = StateWithTeam(*Settings, Side::Blue, 1);
-    Team& single = engaged.TeamOf(Side::Blue);
-    single.patrols[0].mode = PatrolMode::Engaged;
-    FlyLeaderAlongTrack(engaged, 0.0, 3.0 * LapLength(single.patrols[0].track));
-    Check(single.patrols[0].laps == 0, "an engaged patrol validates no lap");
 }
 
 /** @brief Defeat, time limit and running, in that order of precedence. */
@@ -280,7 +245,7 @@ int main()
         PatrolComposition();
         LeaderSuccession();
         Wedge();
-        EngagedMode();
+        FireAvailability();
         CollisionsAndLimits();
         LapsAndMission();
         Outcomes();

@@ -67,19 +67,14 @@ double BandPotential(Unit const& unit, RewardSettings const& rewards) noexcept
     return -std::min(std::max(speed, height), 1.0);
 }
 
-/** @brief Whether the patrol channels apply: the mission has racetracks and the patrol is not engaged. */
-bool PatrolChannelsActive(GameState const& state, Patrol const& patrol) noexcept
-{
-    return state.mission != Mission::Fly && patrol.mode == PatrolMode::Patrol;
-}
-
 /**
- * @brief Whether the racetrack pays the leader (PatrolTracking, LapCompleted): only in a
- *        mission with racetracks, while no enemy is alive, before the step and after it. Once an enemy can be fought the
- *        racetrack is no longer the objective, and the step that sees an enemy appear or
- *        fall earns nothing from it.
+ * @brief Whether the patrol pays (PatrolTracking, LapCompleted, FormationKeeping): only in a
+ *        mission with racetracks, while no enemy is alive, before the step and after it. Once
+ *        an enemy can be fought the racetrack and the wedge are no longer the objective, and
+ *        the step that sees an enemy appear or fall earns nothing from them. No aircraft
+ *        chooses a mode: each one fights as it sees fit.
  */
-bool RacetrackRewarded(RewardContext const& context) noexcept
+bool PatrolRewarded(RewardContext const& context) noexcept
 {
     if (context.after.mission == Mission::Fly)
     {
@@ -304,7 +299,7 @@ double Shaping(Channel channel, RewardContext const& context) noexcept
 }
 
 /**
- * @brief Per second, 1 - angle / pi between the velocity of a leader in patrol mode and the
+ * @brief Per second, 1 - angle / pi between the velocity of a patrol leader and the
  *        direction of the point of its racetrack a look-ahead further along the lap: 1 when it
  *        flies there, 0 when it flies away from it.
  * @details The direction term of FlightControl3D, linear in the angle so that its slope is the
@@ -318,7 +313,7 @@ double PatrolDirection(RewardContext const& context) noexcept
     Team const& team = state.TeamOf(context.side);
     Unit const& unit = team.units[context.slot];
     Patrol const& patrol = team.patrols[unit.patrol];
-    if (!unit.alive || Terminal(state) || unit.role != Role::Leader || !PatrolChannelsActive(state, patrol))
+    if (!unit.alive || Terminal(state) || unit.role != Role::Leader)
     {
         return 0.0;
     }
@@ -335,7 +330,7 @@ double PatrolDirection(RewardContext const& context) noexcept
 }
 
 /**
- * @brief Per second, for a wingman in patrol mode: half for flying towards its wedge place
+ * @brief Per second, for a wingman: half for flying towards its wedge place
  *        (1 - angle / pi between its velocity and the direction of the place carried a
  *        look-ahead along the leader's heading), half for being near it (scale / (scale +
  *        distance to the place)).
@@ -348,7 +343,7 @@ double FormationPlace(RewardContext const& context) noexcept
     GameState const& state = context.after;
     Team const& team = state.TeamOf(context.side);
     Unit const& unit = team.units[context.slot];
-    if (!unit.alive || Terminal(state) || !PatrolChannelsActive(state, team.patrols[unit.patrol]))
+    if (!unit.alive || Terminal(state))
     {
         return 0.0;
     }
@@ -645,13 +640,13 @@ double ChannelValue(Channel channel, RewardContext const& context) noexcept
     {
     case Channel::OwnLoss: return OwnLoss(context);
     case Channel::OutOfArena: return OutOfArena(context);
-    case Channel::PatrolTracking: return RacetrackRewarded(context) ? PatrolDirection(context) : 0.0;
-    case Channel::FormationKeeping: return FormationPlace(context);
+    case Channel::PatrolTracking: return PatrolRewarded(context) ? PatrolDirection(context) : 0.0;
+    case Channel::FormationKeeping: return PatrolRewarded(context) ? FormationPlace(context) : 0.0;
     case Channel::SpeedAltitudeBand:
     case Channel::EnergyAdvantage: return Shaping(channel, context);
     // The distance closed, from anywhere in the arena, and the firing position gained.
     case Channel::Engagement: return PursuitProgress(context) + Shaping(channel, context);
-    case Channel::LapCompleted: return RacetrackRewarded(context) ? LapCompleted(context) : 0.0;
+    case Channel::LapCompleted: return PatrolRewarded(context) ? LapCompleted(context) : 0.0;
     case Channel::Separation: return Separation(context);
     case Channel::MissionOutcome: return MissionOutcome(context);
     case Channel::Timeout: return Timeout(context);

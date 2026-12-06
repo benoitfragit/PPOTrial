@@ -9,9 +9,7 @@
  * - event: +1 or -1 at the step where it happens;
  * - running cost: a value in [-1, 0] times the decision step, so a weight is a cost per second;
  * - potential: the channel is F = gamma Phi(s') - Phi(s) (Ng et al.). A terminal state
- *   carries no potential (Phi = 0, for a unit that is lost too); a truncation keeps it. A
- *   potential switched off by the engaged mode is 0 while it is off: the mode is part of the
- *   observed state, so the shaping pushes neither to engage nor to stay.
+ *   carries no potential (Phi = 0, for a unit that is lost too); a truncation keeps it.
  *
  * A unit receives rewards for a step when it acted in it, that is when it was alive before
  * the step. Team channels go to every such unit. The functions are the same for both camps:

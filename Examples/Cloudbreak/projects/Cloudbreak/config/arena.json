@@ -65,8 +65,7 @@
     "wedge": {
       "back_m": 200,
       "side_m": 150
-    },
-    "engage_hysteresis_s": 10
+    }
   },
   "lidar": {
     "azimuth_rays": 16,

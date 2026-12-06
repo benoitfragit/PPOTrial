@@ -139,12 +139,11 @@ void WriteSelf(Viewer const& viewer, shared::ballistics::GunSettings const& gun,
     writer.Set<Layout::Self>(Layout::Self::Feature::FireAvailable, FireAvailable(viewer.state, viewer.side, viewer.slot) ? 1.0 : 0.0);
 }
 
-/** @brief Presence and mode of the team's other patrols, in patrol order. */
+/** @brief Presence of the team's other patrols, in patrol order. */
 void WriteOtherPatrols(Viewer const& viewer, FeatureWriter const& writer) noexcept
 {
     using Feature = Layout::Patrol::Feature;
     constexpr std::array<Feature, 2> Present{Feature::OtherPatrol1Present, Feature::OtherPatrol2Present};
-    constexpr std::array<Feature, 2> Engaged{Feature::OtherPatrol1Engaged, Feature::OtherPatrol2Engaged};
     std::size_t written = 0;
     for (std::size_t patrol = 0; patrol < MaximumPatrols && written < Present.size(); ++patrol)
     {
@@ -155,7 +154,6 @@ void WriteOtherPatrols(Viewer const& viewer, FeatureWriter const& writer) noexce
         Patrol const& other = viewer.team.patrols[patrol];
         bool const active = other.present && other.leader >= 0;
         writer.Set<Layout::Patrol>(Present[written], active ? 1.0 : 0.0);
-        writer.Set<Layout::Patrol>(Engaged[written], active && other.mode == PatrolMode::Engaged ? 1.0 : 0.0);
         ++written;
     }
 }
@@ -181,13 +179,6 @@ void WritePatrol(Viewer const& viewer, GameSettings const& settings, FeatureWrit
         writer.SetVector<Layout::Patrol>(Layout::Patrol::Feature::SlotOffsetForward,
             ScaledVector(viewer.ToBody(*place - viewer.unit.flight.position), scales.wedgeOffset));
         writer.Set<Layout::Patrol>(Layout::Patrol::Feature::SlotValid, 1.0);
-    }
-    writer.Set<Layout::Patrol>(Layout::Patrol::Feature::Engaged, patrol.mode == PatrolMode::Engaged ? 1.0 : 0.0);
-    writer.Set<Layout::Patrol>(Layout::Patrol::Feature::EngageAvailable, EngageAvailable(viewer.state, viewer.side, viewer.slot, rules) ? 1.0 : 0.0);
-    if (rules.engageHysteresis > 0.0)
-    {
-        writer.Set<Layout::Patrol>(Layout::Patrol::Feature::EngageWait,
-            EngageWait(viewer.state, viewer.side, viewer.slot, rules) / rules.engageHysteresis);
     }
     WriteOtherPatrols(viewer, writer);
 }

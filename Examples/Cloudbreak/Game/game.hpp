@@ -34,8 +34,6 @@ struct AircraftCommand final
     std::array<double, ControlActions> controls{};
     /** @brief Asks for a shot; the gun fires only when its rate and its rounds allow. */
     bool fire = false;
-    /** @brief The patrol mode the pilot wants (true: engaged); only a leader allowed to choose is heard. */
-    bool engage = false;
     /** @brief The flight goal the controls fly, recorded on the unit (Unit::goal); the game never steers by it. */
     FlightGoal goal{};
 };

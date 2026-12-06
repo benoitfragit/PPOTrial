@@ -1,7 +1,7 @@
 /**
  * @file Examples/Cloudbreak/Game/rules.hpp
  * @brief The rules of Cloudbreak as functions of the game state: patrols and roles, leader
- *        succession, the wedge, the engaged mode, collisions, arena limits, laps, outcome.
+ *        succession, the wedge, collisions, arena limits, laps, outcome.
  * @details None of these functions flies an aircraft or knows a learner: they read and write
  * a GameState, so each rule is tested on states built by hand. The Game calls them in order
  * (game.cpp). They are the same for both camps.
@@ -43,22 +43,6 @@ bool HasAssistedGun(GameState const& state, Unit const& unit) noexcept;
 bool FireAvailable(GameState const& state, Side side, std::size_t slot) noexcept;
 
 /**
- * @brief Whether the unit may choose its patrol's mode now: it is the living leader, at
- *        least one enemy is alive, and the patrol has kept its mode for the hysteresis time.
- */
-bool EngageAvailable(GameState const& state, Side side, std::size_t slot, PatrolSettings const& settings) noexcept;
-
-/** @brief Time left before the unit's patrol may change mode, in seconds (0 once it may). */
-double EngageWait(GameState const& state, Side side, std::size_t slot, PatrolSettings const& settings) noexcept;
-
-/**
- * @brief Applies a leader's choice of mode (`engaged`) when EngageAvailable allows it; a
- *        change restarts the patrol's hysteresis. Changes nothing otherwise.
- */
-void ChoosePatrolMode(GameState& state, Side side, std::size_t slot, bool engaged,
-    PatrolSettings const& settings) noexcept;
-
-/**
  * @brief Place a wingman holds in its patrol's wedge: behind its leader, on the left for the
  *        first living wingman of the patrol and on the right for the second, at the leader's
  *        height. Nothing for a leader, a lost unit or a patrol without a living leader.
@@ -75,9 +59,8 @@ void ResolveCollisions(GameState& state, double distance) noexcept;
 void ResolveArenaLimits(GameState& state) noexcept;
 
 /**
- * @brief Samples each living leader's position on its racetrack; a patrol in patrol mode
- *        that completes a lap records it (Unit::events, Patrol::laps). An engaged patrol
- *        validates nothing and its lap starts again from nothing.
+ * @brief Samples each living leader's position on its racetrack; a patrol that completes a
+ *        lap records it (Unit::events, Patrol::laps).
  */
 void TrackLaps(Team& team, PatrolSettings const& settings) noexcept;
 

@@ -118,8 +118,6 @@ void BodyAxesAndPatrol()
     float const tangentUp = Feature<Layout::Patrol>(leader, Layout::Patrol::Feature::TrackTangentUp);
     Check(Near(tangentForward * tangentForward + tangentRight * tangentRight + tangentUp * tangentUp, 1.0, 1e-5),
         "the track's direction of flight is a unit vector in body axes");
-    Check(Near(Feature<Layout::Patrol>(leader, Layout::Patrol::Feature::EngageAvailable), 0.0),
-        "without enemy the engage output is not available");
     Check(Near(Feature<Layout::Clock>(leader, Layout::Clock::Feature::TimeRemaining), 1.0),
         "a new episode has all its time left");
     Check(Near(Feature<Layout::Team>(leader, Layout::Team::Feature::MatesAlive), 2.0 / 8.0, 1e-6)
@@ -178,7 +176,7 @@ void CampSymmetry()
     Observer const observer(Settings);
     GameState blue = StateWithTeam(*Settings, Side::Blue, 5);
     Team& blues = blue.TeamOf(Side::Blue);
-    // An irregular scene: attitudes, speeds, a lost unit, an engaged patrol, laps in progress.
+    // An irregular scene: attitudes, speeds, a lost unit, laps in progress.
     blues.units[0].flight.attitude = {0.4, -0.1, 1.1};
     blues.units[0].flight.velocity = {40.0, 80.0, -5.0};
     blues.units[1].flight.position = {-1200.0, 3300.0, 2600.0};
@@ -186,7 +184,6 @@ void CampSymmetry()
     blues.units[3].flight.position = {6900.0, -7000.0, 500.0};
     LoseUnit(blues, 2, LossCause::Boundary);
     PromoteLeaders(blues);
-    blues.patrols[1].mode = PatrolMode::Engaged;
     blues.patrols[0].lap.gatesCrossed = 3;
     blue.seconds = 42.0;
 

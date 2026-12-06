@@ -325,7 +325,6 @@ void Game::TakeCommands(Side side, TeamCommands const& commands)
         {
             unit.action[axis] = std::clamp(commands[slot].controls[axis], -1.0, 1.0);
         }
-        ChoosePatrolMode(state_, side, slot, commands[slot].engage, arena.patrol);
         // An assisted gun, of the learned team's loadout, fires by itself and is kept full.
         // Without it, an aim assist still leads the shots the pilot asks for.
         bool const assisted = HasAssistedGun(state_, unit);
@@ -380,18 +379,6 @@ void Game::CloseStep(Side side)
     ArenaSettings const& arena = settings_->arena;
     double const step = arena.timing.DecisionStep();
     Team& team = state_.TeamOf(side);
-    for (Patrol& patrol : team.patrols)
-    {
-        patrol.modeSeconds += step;
-    }
-    for (std::size_t slot = 0; slot < team.count; ++slot)
-    {
-        Unit& unit = team.units[slot];
-        if (unit.alive && team.patrols[unit.patrol].mode == PatrolMode::Engaged)
-        {
-            unit.engagedSeconds += step;
-        }
-    }
     ApplyZoneHazards(state_, side, arena.hostileZones.damageInterval, step);
     PromoteLeaders(team);
     TrackLaps(team, arena.patrol);

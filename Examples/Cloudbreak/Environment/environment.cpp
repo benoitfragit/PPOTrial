@@ -92,7 +92,6 @@ enum class Metric : std::size_t
     LossesCollision,
     LossesZone,
     LossesBoundary,
-    EngagedShare,
     Laps,
     BlueCount,
     RedCount,
@@ -230,7 +229,6 @@ public:
         double zone = 0.0;
         double collisions = 0.0;
         double boundaries = 0.0;
-        double engaged = 0.0;
         double laps = 0.0;
         for (std::size_t slot = 0; slot < blue.count; ++slot)
         {
@@ -238,7 +236,6 @@ public:
             zone += blue.units[slot].loss == LossCause::Zone ? 1.0 : 0.0;
             collisions += blue.units[slot].loss == LossCause::Collision ? 1.0 : 0.0;
             boundaries += blue.units[slot].loss == LossCause::Boundary ? 1.0 : 0.0;
-            engaged += blue.units[slot].engagedSeconds;
         }
         for (Patrol const& patrol : blue.patrols)
         {
@@ -259,10 +256,6 @@ public:
         if (theirs.present)
         {
             set(Metric::EnemyObjectiveDestroyed, ppo::shared::world3d::Alive(theirs.target) ? 0.0 : 1.0);
-        }
-        if (state.seconds > 0.0)
-        {
-            set(Metric::EngagedShare, engaged / (state.seconds * static_cast<double>(blue.count)));
         }
         set(Metric::Laps, laps);
         set(Metric::BlueCount, static_cast<double>(blue.count));
