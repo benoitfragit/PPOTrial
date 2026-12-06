@@ -257,6 +257,7 @@ describe_run() {
   grep -E "^SHA-256|^evaluation 'validation'|^Replay of" "$evaluation_log" || true
   describe_report
   describe_channels
+  describe_trend
   describe_evaluations
 }
 
@@ -299,6 +300,27 @@ describe_channels() {
   echo "|---|---:|---:|---:|"
   jq -s -r '[.[] | select(.event == "update")] | last // empty | .rewards | to_entries[]
     | "| \(.key) | \(.value.step_mean * 1e4 | round / 1e4) | \(.value.weighted_step_mean * 1e4 | round / 1e4) | \(.value.episode_mean * 1000 | round / 1000) |"' \
+    "$journal" || true
+}
+
+# The training of this segment, one line every 20 updates: what PPO did (return, critic,
+# step size, exploration) and what each channel paid per episode. A stalled or unstable
+# training shows here, without the journal (journal checkpoints/metrics.jsonl).
+describe_trend() {
+  local journal="$copy/checkpoints/metrics.jsonl"
+  [ -f "$journal" ] || return 0
+  echo
+  echo "| update | episodes | return | explained variance | KL | clip | action std | channels per episode |"
+  echo "|---:|---:|---:|---:|---:|---:|---:|---|"
+  jq -r --argjson from "$segment_start_update" 'select(.event == "update" and .update > $from and .update % 20 == 0)
+    | "| \(.update) | \(.episodes) | \(.episode_return_mean * 100 | round / 100) | \(.ppo.explained_variance * 100 | round / 100) | \(.ppo.approx_kl * 1e4 | round / 1e4) | \(.ppo.clip_fraction * 100 | round / 100) | \(.ppo.action_std_mean // 0 | . * 1000 | round / 1000) | \([.rewards | to_entries[] | select((.value.episode_mean | fabs) > 0.005) | "\(.key) \(.value.episode_mean * 100 | round / 100)"] | join(", ")) |"' \
+    "$journal" || true
+  echo
+  echo "| update | laps | lost at the arena limits | flight held | length |"
+  echo "|---:|---:|---:|---:|---:|"
+  jq -r --argjson from "$segment_start_update" 'select(.event == "evaluation" and .suite == "validation" and .update > $from)
+    | .metrics as $m
+    | "| \(.update) | \($m["laps.mean"] // "n/a") | \($m["losses_boundary.mean"] // $m["lost_floor.rate"] // "n/a") | \($m["flight_held.rate"] // "n/a") | \($m.mean_length // 0 | round) |"' \
     "$journal" || true
 }
 
