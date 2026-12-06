@@ -35,6 +35,7 @@
 #include "game.hpp"
 #include "observation.hpp"
 #include "rewards.hpp"
+#include "rules.hpp"
 #include "scripted_pilot.hpp"
 #include "world_ports.hpp"
 #include "world_writer.hpp"
@@ -87,6 +88,8 @@ enum class Metric : std::size_t
     BlueCount,
     RedCount,
     RedType,
+    Shots,
+    TriggerShare,
     Count
 };
 
@@ -165,6 +168,7 @@ public:
         }
         TeamCommands blue{};
         ReadCommands(actions, before_.TeamOf(Side::Blue).count, blue);
+        CountTriggers(blue);
         game_.Step(blue, red);
         CountShots();
         WriteRewards(rewards, rewardChannels);
@@ -264,6 +268,12 @@ public:
                 static_cast<double>(red.count - LivingCount(red)) / static_cast<double>(red.count));
             set(Metric::HitsDealt, static_cast<double>(episode_.hitsDealt));
             set(Metric::HitsTaken, static_cast<double>(episode_.hitsTaken));
+            set(Metric::Shots, static_cast<double>(episode_.shots));
+            if (episode_.triggerDecisions > 0)
+            {
+                set(Metric::TriggerShare,
+                    static_cast<double>(episode_.triggerPulls) / static_cast<double>(episode_.triggerDecisions));
+            }
             set(Metric::LossesShot, shot);
             if (episode_.shots > 0)
             {
@@ -362,6 +372,9 @@ private:
         int shots = 0;
         int hitsDealt = 0;
         int hitsTaken = 0;
+        /** @brief Decisions of living Blues whose trigger was theirs (FireAvailable), and those that pulled it. */
+        int triggerDecisions = 0;
+        int triggerPulls = 0;
     };
 
     /**
@@ -405,6 +418,20 @@ private:
             redPilot_.Reset(game_.State(), Side::Red, random);
         }
         episode_ = EpisodeCounts{};
+    }
+
+    /** @brief Counts the decisions of the step in which a living Blue held the trigger, and pulled it. */
+    void CountTriggers(TeamCommands const& commands) noexcept
+    {
+        Team const& blue = before_.TeamOf(Side::Blue);
+        for (std::size_t slot = 0; slot < blue.count; ++slot)
+        {
+            if (blue.units[slot].alive && FireAvailable(before_, Side::Blue, slot))
+            {
+                ++episode_.triggerDecisions;
+                episode_.triggerPulls += commands[slot].fire ? 1 : 0;
+            }
+        }
     }
 
     /** @brief Adds the step's shots and hits of the blue team to the episode's counts. */

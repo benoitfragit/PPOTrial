@@ -430,6 +430,14 @@
     "red_type": {
       "kind": "number",
       "label": "Red type index"
+    },
+    "shots": {
+      "kind": "number",
+      "label": "Rounds fired by the learned team"
+    },
+    "trigger_share": {
+      "kind": "number",
+      "label": "Share of the decisions with the trigger pulled, where it was the pilot's"
     }
   }
 }
