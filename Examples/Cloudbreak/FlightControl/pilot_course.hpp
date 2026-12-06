@@ -38,7 +38,7 @@ struct PilotSettings final
 {
     /** @brief The Cloudbreak project whose blue aircraft the pilot flies (relative to the pilot project). */
     std::filesystem::path game;
-    /** @brief Discount of the progress potential; it must be the learner's (training.json "gamma"). */
+    /** @brief The learner's discount (training.json "gamma"): the one the audits discount returns with. */
     double gamma{};
     /** @brief Side of the course's arena, in kilometres. */
     double arenaKm{};
@@ -46,10 +46,11 @@ struct PilotSettings final
     double headingTolerance{};
     double climbTolerance{};
     double airspeedTolerance{};
-    /** @brief Errors that count for a full deviation in the progress potential. */
-    double headingScale{};
+    /** @brief Climb angle (radians) and airspeed error (m/s) that count for a full deviation in the observation. */
     double climbScale{};
     double airspeedScale{};
+    /** @brief Share of the yaw action that reaches the rudder in flight (FlightControl3D: 0.4). */
+    double rudderAuthority{};
     /** @brief Time a new goal is given before its tracking is measured, beyond the time to reach it, in seconds. */
     double settle{};
     /** @brief Turn rate (rad/s) and change of airspeed (m/s^2) a pilot can be asked to achieve. */
@@ -57,9 +58,6 @@ struct PilotSettings final
     double acceleration{};
     /** @brief Heights the course keeps the aircraft between, in metres. */
     shared::obsnorm::Domain safeAltitude{};
-    /** @brief Bank and pitch angles beyond which the flight is outside its envelope, in radians. */
-    double bankLimit{};
-    double pitchLimit{};
     /** @brief Margins to the floor, the ceiling and the walls that fill their observation, in metres. */
     double heightMarginScale{};
     double wallMarginScale{};
@@ -102,15 +100,24 @@ PilotStage ParsePilotStage(std::string const& name, std::string const& payload);
 /** @brief Raw values of the pilot's reward channels, in task.json order. */
 enum class PilotChannel : std::size_t
 {
-    Tracking,
-    TrackingProgress,
-    FlightEnvelope,
-    ControlEffort,
+    Direction,
+    Climb,
+    Speed,
     Loss,
     Count
 };
+
 inline constexpr std::size_t PilotChannelCount = static_cast<std::size_t>(PilotChannel::Count);
 using PilotChannelValues = std::array<double, PilotChannelCount>;
+
+/** @brief Index of the yaw action among the control actions of the game (pitch, roll, yaw, power). */
+inline constexpr std::size_t YawAction = 2;
+
+/** @brief The control actions a pilot's actions become: the yaw action keeps its airborne authority. */
+std::array<double, ControlActions> PilotControls(std::array<double, ControlActions> actions, PilotSettings const& settings) noexcept;
+
+/** @brief Unit vector of a goal's heading and climb angle, world frame. */
+shared::math3d::Vec3 GoalDirection(FlightGoal const& goal) noexcept;
 
 /** @brief Errors of a flight on a goal: heading (wrapped) and climb in radians, airspeed in m/s. */
 struct GoalErrors final

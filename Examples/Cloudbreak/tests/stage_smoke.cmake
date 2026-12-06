@@ -29,6 +29,11 @@ string(JSON stage_count LENGTH "${curriculum}" stages)
 math(EXPR last_stage "${stage_count} - 1")
 foreach(index RANGE ${last_stage})
     string(JSON curriculum SET "${curriculum}" stages ${index} payload max_seconds 30)
+    if (DEFINED GAME)
+        # The pilot's last stages ask only for an aircraft kept: a fresh policy can hold one for 30 s
+        # and complete the curriculum, and a completed curriculum has nothing left to resume.
+        string(JSON curriculum SET "${curriculum}" stages ${index} payload tracking_required 1)
+    endif()
 endforeach()
 file(WRITE "${WORK}/curriculum.json" "${curriculum}")
 if (DEFINED GAME)

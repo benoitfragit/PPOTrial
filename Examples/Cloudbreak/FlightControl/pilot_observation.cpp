@@ -34,6 +34,7 @@ void WritePilotObservation(Unit const& unit, FlightGoal const& goal, FlightDomai
     shared::world3d::Arena const& arena, PilotSettings const& settings, float* out) noexcept
 {
     using Navigation = Layout::Observation::Navigation;
+    using Directions = Layout::Observation::Directions;
     using Flight = Layout::Observation::Flight;
     using Controls = Layout::Observation::Controls;
     using Goal = Layout::Observation::Goal;
@@ -63,6 +64,17 @@ void WritePilotObservation(Unit const& unit, FlightGoal const& goal, FlightDomai
     Set<Goal>(out, Goal::Feature::AirspeedError, SoftSaturate(errors.airspeed / settings.airspeedScale));
     Set<Goal>(out, Goal::Feature::GoalClimb, SoftSaturate(goal.climbAngle / (2.0 * settings.climbScale)));
     Set<Goal>(out, Goal::Feature::GoalAirspeed, Observe(goal.airspeed, domains.airspeed));
+    // Where the goal points and where the aircraft flies, in the aircraft's axes (forward,
+    // right, up): what FlightControl3D shows its pilot.
+    shared::math3d::Rotation const axes(flight.attitude);
+    shared::math3d::Vec3 const target = axes.ToBody(GoalDirection(goal));
+    shared::math3d::Vec3 const moving = axes.ToBody(shared::math3d::Normalized(flight.velocity));
+    Set<Directions>(out, Directions::Feature::TargetForward, target.x);
+    Set<Directions>(out, Directions::Feature::TargetRight, target.y);
+    Set<Directions>(out, Directions::Feature::TargetUp, target.z);
+    Set<Directions>(out, Directions::Feature::VelocityForward, moving.x);
+    Set<Directions>(out, Directions::Feature::VelocityRight, moving.y);
+    Set<Directions>(out, Directions::Feature::VelocityUp, moving.z);
     // What the arena leaves: crossing the floor, the ceiling or a wall loses the aircraft.
     shared::math3d::Vec3 const& position = flight.position;
     double const wall = std::min(arena.halfNorth - std::abs(position.x), arena.halfEast - std::abs(position.y));

@@ -7,8 +7,8 @@
  * - Action: the four control actions of the game (pitch, roll, yaw, power), in [-1, 1].
  * - Observation: pilot_observation.hpp.
  * - Episode ends: the loss of the aircraft terminates it, the stage's time limit truncates it.
- * - Rewards: Tracking (closeness to the goal per second), TrackingProgress (potential of the
- *   errors), FlightEnvelope and ControlEffort (costs per second), Loss (event).
+ * - Rewards, paid per second with the shape of FlightControl3D's path term: Direction, Climb
+ *   and Speed (nearness of the heading, of the climb angle and of the airspeed), Loss (event).
  * - Determinism: one generator per environment, seeded by ppokit-run, saved in the training
  *   state; an evaluation episode draws from a generator made of its seed and its place.
  */

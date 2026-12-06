@@ -63,11 +63,17 @@ pas γs^k (copilote) ou celui de `config/pilot.json` (pilote) est refusé, les v
 
 ## Récompenses
 
-**Pilote** (5 canaux) : `Tracking` (produit sur les axes de exp(−½ (e/tol)²), tolérances 5°,
-2°, 5 m/s, par seconde), `TrackingProgress` (potentiel γΦ' − Φ, Φ = −moyenne des erreurs
-normalisées), `FlightEnvelope` (domaines de l'avion, et depuis la décision 129 l'inclinaison
-au-delà de 75° et l'assiette au-delà de 35°, `config/pilot.json` `envelope`), `ControlEffort`
-(coûts par seconde), `Loss`. La mesure d'une
+**Pilote** (4 canaux, la recette de FlightControl3D, décision 136) : `Direction`, `Climb` et
+`Speed` paient chaque seconde tolérance / (tolérance + |erreur|) sur le cap, la pente et la
+vitesse (tolérances 5°, 2°, 5 m/s ; poids 0,05 chacun) : 1 sur la consigne, la moitié à la
+tolérance, et encore une pente loin d'elle. `Loss` (poids 1) retire 1 à la perte de l'avion.
+Les poids tiennent le retour d'un épisode à quelques unités, l'échelle de FlightControl3D : PPOKit
+ne normalise pas la valeur, et avec des poids de 2 (retours vers 250) le critique n'apprenait
+rien (variance expliquée 0).
+Aucun potentiel, aucun coût d'enveloppe ni d'effort : un avion perdu renonce à ce qu'il aurait
+encore gagné. Hyperparamètres, réseau (2 × 128 tanh) et exploration sont ceux de
+FlightControl3D ; la gouverne de direction en vol est bornée à 0,4 (`rudder_authority`),
+comme son `airborneRudderAuthority`. La mesure d'une
 consigne commence après le temps qu'il faut pour l'atteindre (taux de virage 6°/s,
 accélération 0,6 m/s², 3 s de stabilisation) : rien n'est exigé d'infaisable.
 

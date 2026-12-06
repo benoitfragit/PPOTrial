@@ -87,8 +87,12 @@ void SettingsAndStages()
         PilotStage const parsed = ParsePilotStage(stage.at("name"), stage.at("payload").dump());
         Check(parsed.holdAfterSettling == (parsed.name != "cadence"), "only the cadence stage gives goals faster than they can be reached");
     }
-    Check(settings.bankLimit > 0.0 && settings.pitchLimit > 0.0 && settings.heightMarginScale > 0.0 && settings.wallMarginScale > 0.0,
-        "the envelope's attitude limits and the margins' scales are read");
+    Check(settings.rudderAuthority > 0.0 && settings.rudderAuthority < 1.0 && settings.heightMarginScale > 0.0
+            && settings.wallMarginScale > 0.0,
+        "the airborne rudder authority and the margins' scales are read");
+    std::array<double, ControlActions> const controls = PilotControls({0.5, -0.5, 2.0, 0.25}, settings);
+    Check(controls[YawAction] == settings.rudderAuthority && controls[0] == 0.5 && controls[1] == -0.5 && controls[3] == 0.25,
+        "only the yaw action is reduced, to the rudder's airborne authority");
     RejectsNaming([] { ParsePilotStage("bad", R"({"hold_s":[0.01,2],"heading_change_deg":0,"climb_deg":0,"airspeed_mps":[90,100],"max_seconds":60,"tracking_required":0.5})"); },
         "hold_s", "a hold shorter than a decision step is refused");
     RejectsNaming([] { ParsePilotStage("bad", R"({"hold_s":[1,2],"heading_change_deg":0,"climb_deg":0,"airspeed_mps":[90,100],"max_seconds":60,"tracking_required":0.5,"spin":true})"); },
@@ -154,6 +158,23 @@ void Observation()
     using Goal = Layout::Observation::Goal;
     Check(Near(observation[Goal::Offset + static_cast<std::size_t>(Goal::Feature::HeadingErrorSin)], std::sin(0.5), 1e-6),
         "the heading error is observed by its sine");
+    // The directions in the aircraft's axes: a goal along the velocity points where the aircraft flies.
+    using Directions = Layout::Observation::Directions;
+    auto const direction = [&observation](Directions::Feature feature) {
+        return static_cast<double>(observation[Directions::Offset + static_cast<std::size_t>(feature)]);
+    };
+    FlightGoal along = goal;
+    along.heading = std::atan2(unit.flight.velocity.y, unit.flight.velocity.x);
+    along.climbAngle = ClimbAngle(unit.flight);
+    WritePilotObservation(unit, along, LoadoutOf(course.Game(), unit).aircraft.domains, course.State().arena, course.Settings(), observation.data());
+    Check(Near(direction(Directions::Feature::TargetForward), direction(Directions::Feature::VelocityForward), 1e-4)
+            && Near(direction(Directions::Feature::TargetRight), direction(Directions::Feature::VelocityRight), 1e-4)
+            && Near(direction(Directions::Feature::TargetUp), direction(Directions::Feature::VelocityUp), 1e-4),
+        "a goal along the velocity and the velocity have the same direction in the aircraft's axes");
+    Check(direction(Directions::Feature::VelocityForward) > 0.9, "an aircraft flies mostly forward");
+    along.heading += 0.5 * 3.14159265358979323846;
+    WritePilotObservation(unit, along, LoadoutOf(course.Game(), unit).aircraft.domains, course.State().arena, course.Settings(), observation.data());
+    Check(direction(Directions::Feature::TargetRight) > 0.9, "a goal a quarter turn to the right points to the right wing");
     // The margins to the arena's limits: 0 on a limit, growing inside, the nearest wall.
     using Navigation = Layout::Observation::Navigation;
     auto const margin = [&observation](Navigation::Feature feature) {
@@ -209,51 +230,45 @@ void CopilotCadence()
     }
 }
 
-/** @brief Rewards: the progress potential, the loss and the costs. */
+/** @brief Rewards: the direction, the climb and the airspeed paid per second, and the loss. */
 void Rewards()
 {
     PilotCourse course(Project, CLOUDBREAK_JSBSIM_DATA_ROOT);
     course.Configure(StageNamed("level"));
     std::mt19937 random(2);
     course.Reset(random);
+    double const step = course.Game().arena.timing.DecisionStep();
+    auto const value = [](PilotChannelValues const& raw, PilotChannel channel) { return raw[static_cast<std::size_t>(channel)]; };
     PilotChannelValues const held = course.Step(Reference(course));
-    Check(held[static_cast<std::size_t>(PilotChannel::Tracking)] > 0.9 * course.Game().arena.timing.DecisionStep(),
-        "a goal held pays nearly its full closeness per second");
-    Check(held[static_cast<std::size_t>(PilotChannel::Loss)] == 0.0, "no loss, no loss penalty");
-    Check(held[static_cast<std::size_t>(PilotChannel::FlightEnvelope)] == 0.0, "level flight is inside the envelope");
-    PilotChannelValues const jerk = course.Step({1.0, -1.0, 1.0, -1.0});
-    Check(jerk[static_cast<std::size_t>(PilotChannel::ControlEffort)] < 0.0, "a jerk of the controls costs");
-    // Dive into the floor: the aircraft is lost, the episode is a terminal state.
+    Check(value(held, PilotChannel::Direction) > 0.999 * step && value(held, PilotChannel::Direction) <= step,
+        "flying where the goal points pays the full direction reward");
+    Check(value(held, PilotChannel::Climb) > 0.8 * step && value(held, PilotChannel::Speed) > 0.8 * step,
+        "a goal held pays nearly the full climb and airspeed rewards");
+    Check(value(held, PilotChannel::Loss) == 0.0, "no loss, no loss penalty");
+    // Dive into the floor: every term pays less, then the aircraft is lost, a terminal state.
     PilotChannelValues last{};
-    double steepest = 0.0;
-    double envelope = 0.0;
+    PilotChannelValues lowest = held;
     while (!course.Ended())
     {
         last = course.Step({-1.0, 0.0, 0.0, 1.0});
-        if (!course.Ended() && std::abs(course.Aircraft().flight.attitude.pitch) > steepest)
+        if (!course.Ended())
         {
-            steepest = std::abs(course.Aircraft().flight.attitude.pitch);
-            envelope = last[static_cast<std::size_t>(PilotChannel::FlightEnvelope)];
+            for (std::size_t channel = 0; channel < PilotChannelCount; ++channel)
+            {
+                lowest[channel] = std::min(lowest[channel], last[channel]);
+            }
         }
     }
-    Check(steepest > course.Settings().pitchLimit && envelope < 0.0, "a dive steeper than the pitch limit is outside the envelope");
-    Check(course.Terminated() && course.Episode().lost && last[static_cast<std::size_t>(PilotChannel::Loss)] == -1.0,
+    Check(value(lowest, PilotChannel::Direction) < 0.95 * step && value(lowest, PilotChannel::Direction) >= 0.0,
+        "a dive away from a level goal pays less direction, never less than 0");
+    Check(value(lowest, PilotChannel::Climb) < 0.2 * step && value(lowest, PilotChannel::Speed) < value(held, PilotChannel::Speed),
+        "and less climb and airspeed");
+    Check(course.Terminated() && course.Episode().lost && value(last, PilotChannel::Loss) == -1.0,
         "a lost aircraft ends the episode with the loss penalty");
+    Check(value(last, PilotChannel::Direction) == 0.0 && value(last, PilotChannel::Climb) == 0.0 && value(last, PilotChannel::Speed) == 0.0,
+        "and earns nothing at its last step");
     Check(course.Episode().lostAtFloor && !course.Episode().lostAtCeiling && !course.Episode().lostAtWall,
         "a dive is lost at the floor, and nowhere else");
-    // A roll held: beyond the bank limit the attitude costs, whatever the goal.
-    course.Reset(random);
-    double banked = 0.0;
-    for (int step = 0; step < 100 && !course.Ended(); ++step)
-    {
-        PilotChannelValues const rolled = course.Step({0.0, 1.0, 0.0, 0.5});
-        if (!course.Ended() && std::abs(course.Aircraft().flight.attitude.roll) > 1.2 * course.Settings().bankLimit)
-        {
-            banked = rolled[static_cast<std::size_t>(PilotChannel::FlightEnvelope)];
-            break;
-        }
-    }
-    Check(banked < 0.0, "a bank beyond the limit is outside the envelope");
     Check(!course.Succeeded(), "a lost aircraft does not succeed");
 }
 
