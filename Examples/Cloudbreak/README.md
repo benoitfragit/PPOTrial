@@ -176,6 +176,7 @@ l'option la plus simple et réversible).
 | 139 | Pilote | **`cadence` demande ce qu'un copilote peut demander.** Changement de cap par consigne borné à ±45° (`heading_change_deg`, 180° avant), la borne de `heading_offset_deg` du copilote | Run 47661584517 (b481ede) : `level` à `varied` passés en 330 mises à jour sans avion perdu (`varied` : tenue du vol 100 %), puis 270 mises à jour à `cadence` avec 85 % d'avions perdus au plancher et 57 % du temps sous l'altitude de sécurité : des demi-tours tirés toutes les 0,2 à 2 s, que le copilote ne peut pas demander. Référence : 100 %, aucune perte |
 | 140 | Entraînement | **`1v0-fly` n'est plus répété.** Retiré des `rehearsal_weights` de `1v0-patrol`, `2v0` et `3v0` | Run 47669702461 (ddbe93f) : `1v0-fly` ne paie rien tant qu'aucun avion n'est perdu (retour 0), donc ses blocs de 12 mises à jour sur 48 n'apportent que du bruit à la politique. Session 1 : retour −15 → +22, sorties d'arène 100 % → 38 %. Session 2 : le retour retombe après les blocs `1v0-fly` (22,3 → 15,8 ; 9,4 → −2,5), sorties d'arène 69 %, aucun tour |
 | 141 | Récompenses | **`PatrolTracking` et `FormationKeeping` : poids 0,2 → 0,1.** Boucler le tour doit payer plus que continuer à suivre l'hippodrome | Run 47683507569 : retour jusqu'à 36, `PatrolTracking` 28,4 par épisode, plus que la référence (26,4) qui termine en 153 s ; 1,2 de portes ; aucun tour. À 0,2 par seconde, suivre l'hippodrome 100 s de plus (l'horizon de γ) rapporte environ 17, le tour bouclé 10,4 : tourner sans finir payait plus. À 0,1 : 8,5 contre 10,4 ; audit `1v0-patrol` : référence 33,2, meilleur vol sans tour possible 19 (300 s × 0,1 × 0,9 − 8), vol sans but 7,3 |
+| 142 | Entraînement | **La limite de temps termine l'épisode du copilote.** L'environnement la rapporte comme une terminaison (`StepEnd::Terminated`) et plus comme une troncature ; un potentiel y vaut zéro, comme à une défaite ou à une mission accomplie | Le copilote observe le temps restant et `Timeout` se paie à la limite : rien ne suit cet état. Rapportée comme une troncature, PPO prolongeait le retour par la valeur que le critique donne à un état sur lequel il n'apprend jamais (plus de temps restant) ; cette valeur s'enchaînait à la pénalité d'une mise à jour à l'autre, sans borne. À `1v0-patrol`, le retour montait puis s'effondrait, sans aucun tour (runs 47669702461, 47683507569, 47691871480). Avec ce seul changement, depuis zéro et aux mêmes poids (essai CI 47709668456, repris par 47723645289), tours en évaluation déterministe sur 26 : 0 jusqu'à la mise à jour 310, 4 à 320, 0 de 330 à 370, 5 à 380, 13 à 410, 21 à 460, 23 à 490, 26 à 500 (porte 0,92 passée). Confirmation sur des graines indépendantes : à faire |
 
 ## Carte des modules (état M8)
 
@@ -248,8 +249,9 @@ Cloner, construire, jouer un 9v9 :
 
 ```
 git clone https://github.com/benoitfragit/PPOTrial && cd PPOTrial
-cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_CLOUDBREAK=ON && cmake --build build/release --target ppokit-run ppokit_graph_network cloudbreak_environment
-build/release/PPOKit/ppokit-run play --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 9v9 --episodes 1
+cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_CLOUDBREAK=ON && cmake --build build/release --target cloudbreak_environment cloudbreak_visualiser
+cmake --install build/release --component projects
+build/release/_deps/ppostudio-src/bin/ppokit-run play --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 9v9 --episodes 1
 ```
 
 `play` joue le BEST du projet, sinon son LATEST. **Le LATEST commité est celui d'un smoke
@@ -264,9 +266,10 @@ l'épisode, voir « Voir un épisode, voir un replay ».
 
 ```
 cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_CLOUDBREAK=ON
-cmake --build build/release --target ppokit-run ppokit_graph_network cloudbreak_environment
-build/release/PPOKit/ppokit-run train --project Examples/Cloudbreak/projects/Cloudbreak
-build/release/PPOKit/ppokit-run play  --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 3v0
+cmake --build build/release --target cloudbreak_environment cloudbreak_visualiser
+cmake --install build/release --component projects
+build/release/_deps/ppostudio-src/bin/ppokit-run train --project Examples/Cloudbreak/projects/Cloudbreak
+build/release/_deps/ppostudio-src/bin/ppokit-run play  --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 3v0
 ```
 
 `train` reprend le LATEST du projet (`--fresh` repart de zéro) ; `eval` joue la suite

@@ -10,7 +10,7 @@
  * field is an error, so a scenario can never silently change meaning.
  *
  * Read next: flight_config.hpp (field meanings and units), flight_reward_tuning.cpp
- * (the reward weights of task.json, given by ppokit-run).
+ * (runtime edits of reward weights).
  */
 #include "flight_config.hpp"
 #include "flight_aircraft_performance.hpp"
