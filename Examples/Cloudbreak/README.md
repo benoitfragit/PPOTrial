@@ -249,8 +249,9 @@ Cloner, construire, jouer un 9v9 :
 
 ```
 git clone https://github.com/benoitfragit/PPOTrial && cd PPOTrial
-cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_CLOUDBREAK=ON && cmake --build build/release --target ppokit-run ppokit_graph_network cloudbreak_environment
-build/release/PPOKit/ppokit-run play --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 9v9 --episodes 1
+cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_CLOUDBREAK=ON && cmake --build build/release --target cloudbreak_environment cloudbreak_visualiser
+cmake --install build/release --component projects
+build/release/_deps/ppostudio-src/bin/ppokit-run play --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 9v9 --episodes 1
 ```
 
 `play` joue le BEST du projet, sinon son LATEST. **Le LATEST commité est celui d'un smoke
@@ -265,9 +266,10 @@ l'épisode, voir « Voir un épisode, voir un replay ».
 
 ```
 cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_CLOUDBREAK=ON
-cmake --build build/release --target ppokit-run ppokit_graph_network cloudbreak_environment
-build/release/PPOKit/ppokit-run train --project Examples/Cloudbreak/projects/Cloudbreak
-build/release/PPOKit/ppokit-run play  --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 3v0
+cmake --build build/release --target cloudbreak_environment cloudbreak_visualiser
+cmake --install build/release --component projects
+build/release/_deps/ppostudio-src/bin/ppokit-run train --project Examples/Cloudbreak/projects/Cloudbreak
+build/release/_deps/ppostudio-src/bin/ppokit-run play  --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 3v0
 ```
 
 `train` reprend le LATEST du projet (`--fresh` repart de zéro) ; `eval` joue la suite

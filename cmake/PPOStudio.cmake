@@ -48,6 +48,15 @@ message(STATUS "PPOStudio ${PPOStudio_VERSION}: ${_ppostudio_root}")
 set(PPOSTUDIO_BIN_DIR "${_ppostudio_root}/bin")
 
 
+# The registry of this build (ppokit_write_program_registry) also lists the PPOStudio programs
+# and the network library, as the PPOKit build did: the examples' own lookups (e.g. the frozen
+# Cloudbreak pilot) find them there.
+ppokit_register_program(ppokit_graph_network)
+ppokit_register_program(ppokit-run)
+if (TARGET ppokit-viewer)
+    ppokit_register_program(ppokit-viewer)
+endif()
+
 # ppo_install_beside_project(PROJECT <project folder> TARGETS <environment and component DLLs>...)
 #     The project is the entry point: project.json names its environment and network libraries
 #     and network.json its components, and ppokit-run looks for them in the project folder.

@@ -124,7 +124,7 @@ jobs:
 
       - name: Name the runtime of these sources
         id: key
-        run: echo "key=cloudbreak-runtime-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', '*.cmake', 'tools/cloudbreak/runtime_paths.txt', 'PPOKit/**', 'Framework/**', 'Examples/**', '!Examples/*/projects/*/checkpoints/**') }}" >> "$GITHUB_OUTPUT"
+        run: echo "key=cloudbreak-runtime-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', '*.cmake', 'tools/cloudbreak/runtime_paths.txt', 'cmake/**', 'Framework/**', 'Examples/**', '!Examples/*/projects/*/checkpoints/**') }}" >> "$GITHUB_OUTPUT"
 
       # A cache is found by its key and its paths together: the list is written once, in
       # tools/cloudbreak/runtime_paths.txt, for this job and for the segments.
@@ -151,9 +151,14 @@ jobs:
           -DCMAKE_C_COMPILER=gcc-13 -DCMAKE_CXX_COMPILER=g++-13
           -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_CLOUDBREAK=ON
 
-      - name: Build ppokit-run, the Cloudbreak libraries and their tests
+      - name: Build the Cloudbreak libraries and their tests
         if: ${{ steps.runtime.outputs.cache-hit != 'true' }}
         run: cmake --build build/release --config Release --parallel 4
+
+      # Each project is the entry point: its DLLs go beside its project.json.
+      - name: Install the project DLLs
+        if: ${{ steps.runtime.outputs.cache-hit != 'true' }}
+        run: cmake --install build/release --config Release --component projects
 
       # The shared 3D bricks and Cloudbreak, their smokes under ppokit-run included.
       - name: Test Cloudbreak and its bricks
