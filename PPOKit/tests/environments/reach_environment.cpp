@@ -45,7 +45,8 @@ public:
     ReachEnvironment(std::filesystem::path const& project, std::uint64_t seed)
         : task_(static_cast<std::uint32_t>(seed)),
           deferClock_(std::filesystem::exists(project / "defer-clock.fixture")),
-          slowStep_(std::filesystem::exists(project / "slow-step.fixture"))
+          slowStep_(std::filesystem::exists(project / "slow-step.fixture")),
+          keepWeights_(std::filesystem::exists(project / "keep-weights.fixture"))
     {
         // Lets a test see what ppokit-run has done by the time an environment cannot be created.
         if (std::filesystem::exists(project / "refuse-creation.fixture"))
@@ -140,7 +141,13 @@ public:
         metrics[1] = distance_;
     }
 
-    void SetWeights(double const* weights) { task_.SetRewardWeights({weights, weights + Channels}); }
+    /** @brief Takes the weights of task.json, unless the fixture makes it keep those it started with. */
+    void SetWeights(double const* weights)
+    {
+        // Lets a test see that ppokit-run refuses an environment that does not apply task.json's weights.
+        if (keepWeights_) return;
+        task_.SetRewardWeights({weights, weights + Channels});
+    }
 
     void Weights(double* weights) const
     {
@@ -188,6 +195,7 @@ private:
     ReachTask task_;
     bool const deferClock_;
     bool const slowStep_;
+    bool const keepWeights_;
     std::optional<float> pendingClock_;
     bool reached_ = false;
     double distance_ = 0.0;

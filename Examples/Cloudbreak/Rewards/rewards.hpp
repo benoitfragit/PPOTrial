@@ -49,11 +49,6 @@ struct RewardSettings final
     /** @brief Distance outside the band that counts for a full deviation. */
     double airspeedScale{};
     double altitudeScale{};
-    /**
-     * @brief Distance ahead of the point a patrol is paid to fly towards, in metres: along the
-     *        racetrack for a leader, along the leader's heading from the wedge place for a wingman.
-     */
-    double patrolLookahead{};
     /** @brief Distance to the wedge place at which a wingman's nearness is one half, in metres. */
     double formationScale{};
     /**
