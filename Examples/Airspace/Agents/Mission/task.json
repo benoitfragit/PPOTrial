@@ -44,19 +44,19 @@
     },
     "secondary_target_destruction": {
       "label": "Secondary target destruction",
-      "weight": 1.0
+      "weight": 0.15
     },
     "ownship_destruction": {
       "label": "Ownship destruction",
-      "weight": 1.0
+      "weight": 1.1
     },
     "wingmen_destruction": {
       "label": "Wingmen destruction",
-      "weight": 1.0
+      "weight": 0.8
     },
     "civilian_destruction": {
       "label": "Civilian destruction",
-      "weight": 1.0
+      "weight": 0.9
     },
     "missionfailure": {
       "label": "MissionFailure",
@@ -68,23 +68,23 @@
     },
     "danger": {
       "label": "Danger",
-      "weight": 1.0
+      "weight": 0.7
     },
     "out_of_area": {
       "label": "Out Of Area",
-      "weight": 1.0
+      "weight": 0.25
     },
     "range": {
       "label": "Range",
-      "weight": 1.0
+      "weight": 0.9
     },
     "fuel": {
       "label": "Fuel",
-      "weight": 1.0
+      "weight": 0.02
     },
     "neardanger": {
       "label": "NearDanger",
-      "weight": 1.0
+      "weight": 0.4
     }
   },
   "metrics": {
