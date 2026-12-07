@@ -158,11 +158,12 @@ target_link_libraries(cloudbreak_benchmark PRIVATE Threads::Threads)
 # Qualification before training: what reference and faulty copilots earn on a stage of the
 # copilots' curriculum, and reference and faulty pilots on a stage of the pilot's.
 add_executable(cloudbreak_reward_audit Tools/cloudbreak_reward_audit.cpp)
-target_link_libraries(cloudbreak_reward_audit PRIVATE CloudbreakMissionControl CloudbreakPilots CloudbreakObservation)
+target_link_libraries(cloudbreak_reward_audit PRIVATE CloudbreakMissionControl CloudbreakPilots CloudbreakObservation
+    PPOKit::Schema)
 target_compile_definitions(cloudbreak_reward_audit PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}"
     CLOUDBREAK_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
 add_executable(cloudbreak_pilot_audit Tools/cloudbreak_pilot_audit.cpp)
-target_link_libraries(cloudbreak_pilot_audit PRIVATE CloudbreakPilotCourse)
+target_link_libraries(cloudbreak_pilot_audit PRIVATE CloudbreakPilotCourse PPOKit::Schema)
 target_compile_definitions(cloudbreak_pilot_audit PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}")
 
 # Computes the trim table of an aircraft type, to record in aircraft/<name>.json.
@@ -199,9 +200,10 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     target_compile_definitions(CloudbreakPilotCourseTests PRIVATE CLOUDBREAK_PILOT_PROJECT="${CLOUDBREAK_PILOT_PROJECT}")
     cloudbreak_add_test(CloudbreakQualificationTests qualification_tests.cpp CloudbreakMissionControl CloudbreakPilotCourse)
     target_compile_definitions(CloudbreakQualificationTests PRIVATE CLOUDBREAK_PILOT_PROJECT="${CLOUDBREAK_PILOT_PROJECT}")
-    # The environment library as ppokit-run drives it: how an episode ends for the learner.
+    # The environment library as ppokit-run drives it: how an episode ends for the learner,
+    # and the metrics it reports under the names of task.json.
     cloudbreak_add_test(CloudbreakEnvironmentTests environment_tests.cpp CloudbreakTaskLayout PPOKit::Network
-        nlohmann_json::nlohmann_json)
+        PPOKit::Schema nlohmann_json::nlohmann_json)
     add_dependencies(CloudbreakEnvironmentTests cloudbreak_environment)
     target_compile_definitions(CloudbreakEnvironmentTests PRIVATE
         CLOUDBREAK_ENVIRONMENT_LIBRARY="$<TARGET_FILE:cloudbreak_environment>")

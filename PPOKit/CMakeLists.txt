@@ -47,7 +47,7 @@ target_link_libraries(ppokit_schema PUBLIC PPOKit::Component PPOKit::Artifacts P
 
 # --- ppokit::editor : editable block graphs behind the network editor (no GUI) ---
 add_library(ppokit_editor STATIC src/editor/graph_document.cpp src/editor/ppo_help.cpp src/editor/run_series.cpp
-    src/editor/train_settings_document.cpp src/editor/live_weights.cpp src/editor/probe_series.cpp
+    src/editor/train_settings_document.cpp src/editor/task_rewards.cpp src/editor/probe_series.cpp
     src/editor/run_health.cpp src/editor/recent_projects.cpp
     src/editor/process.cpp src/editor/evaluation_document.cpp src/editor/loaded_model.cpp
     src/editor/settings_layout.cpp src/editor/train_start.cpp src/editor/task_actions.cpp
@@ -282,9 +282,9 @@ if (PPO_BUILD_CORE_TESTS)
     add_executable(PPOKitRecentProjectsTests tests/recent_projects_tests.cpp)
     target_link_libraries(PPOKitRecentProjectsTests PRIVATE PPOKit::Editor)
     add_test(NAME PPOKitRecentProjectsTests COMMAND PPOKitRecentProjectsTests)
-    add_executable(PPOKitLiveWeightsTests tests/live_weights_tests.cpp)
-    target_link_libraries(PPOKitLiveWeightsTests PRIVATE PPOKit::Editor)
-    add_test(NAME PPOKitLiveWeightsTests COMMAND PPOKitLiveWeightsTests)
+    add_executable(PPOKitTaskRewardsTests tests/task_rewards_tests.cpp)
+    target_link_libraries(PPOKitTaskRewardsTests PRIVATE PPOKit::Editor)
+    add_test(NAME PPOKitTaskRewardsTests COMMAND PPOKitTaskRewardsTests)
     add_executable(PPOKitTrainSettingsTests tests/train_settings_tests.cpp)
     target_link_libraries(PPOKitTrainSettingsTests PRIVATE PPOKit::Editor)
     add_test(NAME PPOKitTrainSettingsTests COMMAND PPOKitTrainSettingsTests)
