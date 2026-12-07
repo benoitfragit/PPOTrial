@@ -1,18 +1,23 @@
 /**
  * @file PPOKit/studio/tests/training_dashboard_view_tests.cpp
  * @brief The run dashboard, run headless on a journal written like a live run: every tab
- *        and reward view, a growing journal followed on disk, the weights of a run resumed
- *        after task.json changed (read only), a malformed append; then the summary line, the
- *        breakdown of the return and the questions of Learning (verdict, figures, link to the
- *        setting) read as text.
+ *        and reward view, a growing journal followed on disk, weights changed while the
+ *        studio supervises the run, a malformed append; then the summary line, the breakdown
+ *        of the return and the questions of Learning (verdict, figures, link to the setting)
+ *        read as text.
  */
 #include "training_dashboard_view.hpp"
+
+#include "ppokit/ipc/control.hpp"
+#include "ppokit/runtime/weight_request.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <implot.h>
 
+#include <chrono>
 #include <filesystem>
+#include <thread>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -54,6 +59,28 @@ void Frame(studio::TrainingDashboardView& view, std::string* text = nullptr)
     }
     ImGui::End();
     ImGui::Render();
+}
+
+/**
+ * @brief Runs the studio's control session and draws the dashboard until `done`.
+ * @param done The event awaited, checked after each tick and frame.
+ * @return False when `done` is still false at a bounded deadline.
+ */
+template <class Done>
+bool Pump(ipc::Supervisor& supervisor, studio::TrainingDashboardView& view, Done done)
+{
+    auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        supervisor.Tick();
+        Frame(view);
+        if (done())
+        {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return false;
 }
 
 /** @brief The text of a tab, once it is the selected one. */
@@ -199,16 +226,13 @@ int Run()
     header.task = "team_reach";
     header.channels = {{"distance", "Distance to the targets", 1.0}, {"effort", "Control effort", 0.1}};
     header.settings = runtime::PpoSettingsValues(runtime::TeamPpoSettings{});
-    runtime::RunLogWriter started(path, header);
-    runtime::RewardLedger startedLedger({1.0, 0.1}, 1);
+    runtime::RunLogWriter writer(path, header);
+    runtime::RewardLedger ledger({1.0, 0.1}, 1);
     for (std::uint64_t update = 1; update <= 4; ++update)
     {
-        WriteUpdate(started, startedLedger, update);
+        WriteUpdate(writer, ledger, update);
     }
-    // task.json gives the second channel another weight, then the run resumes: its journal says so.
-    header.channels[1].weight = 0.3;
-    runtime::RewardLedger ledger({1.0, 0.3}, 1);
-    runtime::RunLogWriter writer = runtime::RunLogWriter::Resume(path, header, 4, &ledger);
+    writer.WriteWeights({5, {1.0, 0.1}, {1.0, 0.3}});
 
     studio::TrainingDashboardView view(path);
     Check(view.Log() != nullptr && view.Log()->updates.size() == 4, "the journal is loaded");
@@ -225,15 +249,13 @@ int Run()
         std::string const young = TabText(view, Tab::Rewards);
         Check(Has(young, "Return per episode") && Has(young, "Needs about 15 updates to show a trend."),
             "four updates: the return has no trend yet, and says so: " + young);
-        Check(Has(young, "Weight history") && Has(young, "The weights are those of the project's task.json.")
-                && Has(young, "Change them in the Task page while nothing runs")
-                && Has(young, "Distance to the targets") && Has(young, "Control effort") && Has(young, "0.3"),
-            "the run shows its weights read only, the one task.json changed included, says where they are "
-            "changed, and offers the history of the change its resume journaled: " + young);
+        Check(Has(young, "Weight history") && Has(young, "Weights can be changed while a training started from the studio")
+                && !Has(young, "change a weight and it applies to the running training")
+                && Has(young, "Distance to the targets") && Has(young, "Control effort"),
+            "a run the studio does not supervise shows its weights read-only, says when they can be changed, "
+            "and offers the history of the change it journaled: " + young);
         view.SetHistoryShown(true);
-        std::string const history = TabText(view, Tab::Rewards);
-        Check(Has(history, "From update 5:") && Has(history, "Control effort 0.1 -> 0.3"),
-            "the weight history lists the change: " + history);
+        Check(Has(TabText(view, Tab::Rewards), "From update 5:"), "the weight history lists the change");
         view.SetHistoryShown(false);
         std::string const probes = TabText(view, Tab::Probes);
         Check(Has(probes, "No probes in this run."), "without probes the tab keeps its explanation: " + probes);
@@ -288,7 +310,38 @@ int Run()
         }
     }
 
+    // Weights changed while the studio supervises the run: the run answers at its next update.
     view.SelectTab(studio::TrainingDashboardView::Tab::Rewards);
+    Check(view.Weights().Current(1) == 0.3, "the weights in force include the journaled change");
+    {
+        ipc::Supervisor supervisor;
+        ipc::Worker worker(supervisor.Endpoint(), true);
+        view.SetSupervisor(&supervisor);
+        Check(Pump(supervisor, view, [&] { return supervisor.Connected(); }), "the run joins the studio's session");
+        std::string const supervised = TabText(view, studio::TrainingDashboardView::Tab::Rewards);
+        Check(Has(supervised, "change a weight and it applies to the running training")
+                && !Has(supervised, "Weights can be changed while a training started from the studio"),
+            "a supervised training takes weight changes, and the tab says so: " + supervised);
+        view.Weights().SetDraft(0, 2.0);
+        std::optional<runtime::WeightRequest> const sent = view.Weights().SendLive();
+        Check(sent && supervisor.SetRewards(*sent)
+                && view.Weights().Status() == editor::LiveWeights::State::Pending,
+            "the edited weight is sent on the control channel");
+        std::optional<runtime::WeightRequest> request;
+        Check(Pump(supervisor, view, [&] { request = worker.TakeWeights(); return request.has_value(); })
+                && request->weights.size() == 1 && request->weights[0].first == 0 && request->weights[0].second == 2.0,
+            "the run receives the edited channel only");
+        if (request)
+        {
+            writer.WriteWeights({7, {1.0, 0.3}, {2.0, 0.3}});
+            worker.Answer({request->id, true, "Applied from update 7."});
+        }
+        Check(Pump(supervisor, view, [&] {
+                  return view.Weights().Status() == editor::LiveWeights::State::Applied && view.Weights().Current(0) == 2.0;
+              }) && !view.Weights().AnyEdited(),
+            "the answer and the new weight in force are shown");
+        view.SetSupervisor(nullptr);
+    }
 
     // A corrupted line: the last good journal stays on screen with the error.
     {
@@ -299,7 +352,7 @@ int Run()
     {
         Frame(view);
     }
-    Check(view.Log()->updates.size() == 6 && view.Error().find("line 10") != std::string::npos,
+    Check(view.Log()->updates.size() == 6 && view.Error().find("line 11") != std::string::npos,
         "a malformed journal keeps the last good one, got: " + view.Error());
 
     VerdictsFirst();
