@@ -841,6 +841,17 @@ std::uint64_t ShapeHash(TaskSchema const& schema)
     return HashCanonical(canonical);
 }
 
+std::vector<double> RewardWeights(TaskSchema const& schema)
+{
+    std::vector<double> weights;
+    weights.reserve(schema.rewards.size());
+    for (RewardChannel const& channel : schema.rewards)
+    {
+        weights.push_back(channel.weight);
+    }
+    return weights;
+}
+
 std::uint64_t SemanticHash(TaskSchema const& schema)
 {
     Json fields = Json::array({"ppokit.policy-contract/1", ShapeHash(schema), schema.minimumAgents,
