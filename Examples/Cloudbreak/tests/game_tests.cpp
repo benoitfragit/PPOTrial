@@ -24,6 +24,8 @@ using ppo::shared::testing::Near;
 using ppo::shared::testing::RejectsNaming;
 
 std::shared_ptr<GameSettings const> const Settings = RepositorySettings();
+/** @brief The same with a gun on every aircraft, for the assisted gun. */
+std::shared_ptr<GameSettings const> const Armed = ArmedSettings();
 
 StageSettings Stage(std::size_t blue, char const* mission, double seconds)
 {
@@ -178,10 +180,10 @@ void SelfplayEpisode()
         "against its scripted Reds a self-play stage has the Blues' objective, the Blues' zones and typed Reds");
 }
 
-/** @brief A combat episode: the Reds start in their half, mirrored, typed and armed; guns fire through the game. */
+/** @brief A combat episode: the Reds start in their half, mirrored, typed and armed; guns (of the engine's tests) fire through the game. */
 void CombatEpisode()
 {
-    Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
+    Game game(Armed, CLOUDBREAK_JSBSIM_DATA_ROOT);
     game.Configure(ParseStage("3v4",
         R"({"blue":3,"red":4,"mission":"combat","red_types":{"drone":1,"fighter":0},"arena_km":15,"max_seconds":300})"));
     std::mt19937 random(21);
@@ -193,17 +195,17 @@ void CombatEpisode()
     for (std::size_t slot = 0; slot < reds.count; ++slot)
     {
         Unit const& red = reds.units[slot];
-        Check(red.alive && red.redType == RedTypeIndex(*Settings, "drone"), "a type without weight is never drawn");
+        Check(red.alive && red.redType == RedTypeIndex(*Armed, "drone"), "a type without weight is never drawn");
         Check(red.flight.position.x > 0.0 && std::cos(red.flight.attitude.heading) < 0.0,
             "a Red starts in the northern half, heading south: the Blues' start turned by half a turn");
-        Check(red.gun.rounds == Settings->redTypes[static_cast<std::size_t>(red.redType)].loadout.weapon.gun.rounds
+        Check(red.gun.rounds == Armed->redTypes[static_cast<std::size_t>(red.redType)].loadout.weapon.gun.rounds
                 && red.hitPoints == red.maximumHitPoints && red.hitPoints > 0,
             "a Red starts with a full gun and all its hit points");
     }
     for (std::size_t slot = 0; slot < blues.count; ++slot)
     {
         Check(blues.units[slot].redType == -1 && blues.units[slot].flight.position.x < 0.0
-                && blues.units[slot].gun.rounds == Settings->blue.weapon.gun.rounds,
+                && blues.units[slot].gun.rounds == Armed->blue.weapon.gun.rounds,
             "a Blue has the learned team's loadout and starts in the southern half");
     }
     Check(reds.patrols[0].present && reds.patrols[1].present && !reds.patrols[2].present && reds.patrols[0].leader >= 0,
@@ -219,10 +221,10 @@ void CombatEpisode()
     }
     Check(shots == 5 && BulletsInFlight(game.State()) == 5, "a second of requests is five shots, still in flight");
     Check(!game.State().TeamOf(Side::Blue).units[1].events.fired
-            && game.State().TeamOf(Side::Blue).units[1].gun.rounds == Settings->blue.weapon.gun.rounds,
+            && game.State().TeamOf(Side::Blue).units[1].gun.rounds == Armed->blue.weapon.gun.rounds,
         "an aircraft that does not ask does not fire");
     // The same seed and the same commands give the same episode, bullets included.
-    Game again(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
+    Game again(Armed, CLOUDBREAK_JSBSIM_DATA_ROOT);
     again.Configure(game.Stage());
     std::mt19937 sameRandom(21);
     again.Reset(sameRandom);
@@ -233,6 +235,24 @@ void CombatEpisode()
     Check(again.State().TeamOf(Side::Red).units[3].flight.position.x == game.State().TeamOf(Side::Red).units[3].flight.position.x
             && again.State().tracers[4].bullet.position.z == game.State().tracers[4].bullet.position.z,
         "same seed, same commands: the same episode bit for bit, both teams and bullets");
+    // The project's game: missiles and no gun on both sides.
+    Game unarmed(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
+    unarmed.Configure(game.Stage());
+    std::mt19937 unarmedRandom(21);
+    unarmed.Reset(unarmedRandom);
+    for (Side const side : {Side::Blue, Side::Red})
+    {
+        Team const& team = unarmed.State().TeamOf(side);
+        for (std::size_t slot = 0; slot < team.count; ++slot)
+        {
+            Unit const& unit = team.units[slot];
+            Check(unit.missiles == LoadoutOf(*Settings, unit).missile.rounds && unit.missiles > 0 && unit.gun.rounds == 0,
+                "in the project's game every aircraft starts with its missiles and no gun");
+        }
+    }
+    unarmed.Step(firing, TeamCommands{});
+    Check(!unarmed.State().TeamOf(Side::Blue).units[0].events.fired && BulletsInFlight(unarmed.State()) == 0,
+        "a request to fire does nothing without a gun");
 }
 
 /** @brief "start": "around": each Red starts near a Blue, in an engagement case drawn at every episode. */
@@ -296,7 +316,7 @@ void AssistedGun()
         "an assisted gun without Reds is refused");
     // At the start the Red is kilometres away: no firing solution, so the gun stays silent
     // whatever the pilot asks, and full.
-    Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
+    Game game(Armed, CLOUDBREAK_JSBSIM_DATA_ROOT);
     game.Configure(stage);
     std::mt19937 random(21);
     game.Reset(random);
@@ -308,7 +328,7 @@ void AssistedGun()
         game.Step(firing, TeamCommands{});
         shots += game.State().TeamOf(Side::Blue).units[0].events.fired ? 1 : 0;
     }
-    Check(shots == 0 && game.State().TeamOf(Side::Blue).units[0].gun.rounds == Settings->blue.weapon.gun.rounds,
+    Check(shots == 0 && game.State().TeamOf(Side::Blue).units[0].gun.rounds == Armed->blue.weapon.gun.rounds,
         "an assisted gun does not read the pilot's request: without a firing solution it stays silent");
     Check(game.State().assistedGuns && !FireAvailable(game.State(), Side::Blue, 0),
         "the episode of such a stage tells its pilots that firing is not theirs to decide");
@@ -321,7 +341,7 @@ void AssistedGun()
     StageSettings const wideStage = ParseStage("1v1",
         R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"gun_assist":true,"aim_assist_deg":45,"arena_km":15,"max_seconds":300})");
     // Seed 1: flying straight, the Blue meets the Red within the reach of its gun.
-    Game wide(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
+    Game wide(Armed, CLOUDBREAK_JSBSIM_DATA_ROOT);
     wide.Configure(wideStage);
     std::mt19937 wideRandom(1);
     wide.Reset(wideRandom);
@@ -334,12 +354,12 @@ void AssistedGun()
         Check(!wide.State().TeamOf(Side::Red).units[0].events.assistedShot, "a scripted Red has no assisted gun");
         assistedShot = events.assistedShot;
     }
-    Check(assistedShot && wide.State().TeamOf(Side::Blue).units[0].gun.rounds == Settings->blue.weapon.gun.rounds,
+    Check(assistedShot && wide.State().TeamOf(Side::Blue).units[0].gun.rounds == Armed->blue.weapon.gun.rounds,
         "an assisted gun fires without any request once an enemy is in reach inside its cone, and stays full");
     // An aim assist without the assisted gun: the pilot pulls the trigger, the gun leads.
     StageSettings const triggerStage = ParseStage("trigger",
         R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"aim_assist_deg":45,"arena_km":15,"max_seconds":300})");
-    Game trigger(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
+    Game trigger(Armed, CLOUDBREAK_JSBSIM_DATA_ROOT);
     trigger.Configure(triggerStage);
     std::mt19937 triggerRandom(1);
     trigger.Reset(triggerRandom);
@@ -351,8 +371,8 @@ void AssistedGun()
     {
         // Fire only when the nose itself is off the target but the cone holds it.
         ppo::shared::math3d::Vec3 line{};
-        bool const ask = !HasFiringSolution(trigger.State(), Side::Blue, 0, *Settings)
-            && AssistedFiringLine(trigger.State(), Side::Blue, 0, *Settings, triggerStage.aimAssist, line);
+        bool const ask = !HasFiringSolution(trigger.State(), Side::Blue, 0, *Armed)
+            && AssistedFiringLine(trigger.State(), Side::Blue, 0, *Armed, triggerStage.aimAssist, line);
         TeamCommands commands{};
         commands[0].fire = ask;
         requested += ask ? 1 : 0;
@@ -364,7 +384,7 @@ void AssistedGun()
     }
     Check(silent, "without a request the gun stays silent");
     Check(requested > 0 && hits > 0, "shots asked for with the enemy off the nose but inside the cone are led onto it");
-    Check(trigger.State().TeamOf(Side::Blue).units[0].gun.rounds < Settings->blue.weapon.gun.rounds,
+    Check(trigger.State().TeamOf(Side::Blue).units[0].gun.rounds < Armed->blue.weapon.gun.rounds,
         "and they spend rounds");
 }
 

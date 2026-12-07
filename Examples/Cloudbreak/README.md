@@ -179,6 +179,7 @@ l'option la plus simple et réversible).
 | 142 | Entraînement | **La limite de temps termine l'épisode du copilote.** L'environnement la rapporte comme une terminaison (`StepEnd::Terminated`) et plus comme une troncature ; un potentiel y vaut zéro, comme à une défaite ou à une mission accomplie | Le copilote observe le temps restant et `Timeout` se paie à la limite : rien ne suit cet état. Rapportée comme une troncature, PPO prolongeait le retour par la valeur que le critique donne à un état sur lequel il n'apprend jamais (plus de temps restant) ; cette valeur s'enchaînait à la pénalité d'une mise à jour à l'autre, sans borne. À `1v0-patrol`, le retour montait puis s'effondrait, sans aucun tour (runs 47669702461, 47683507569, 47691871480). Avec ce seul changement, depuis zéro et aux mêmes poids (essai CI 47709668456, repris par 47723645289), tours en évaluation déterministe sur 26 : 0 jusqu'à la mise à jour 310, 4 à 320, 0 de 330 à 370, 5 à 380, 13 à 410, 21 à 460, 23 à 490, 26 à 500 (porte 0,92 passée). Confirmation sur des graines indépendantes : à faire |
 | 143 | Entraînement | **Curriculum de patrouille depuis `2v0`, stage `4v0`, plafond `4v4` (demande de Benoît).** `1v0-fly` et `1v0-patrol` retirés : la formation s'apprend dès la première mise à jour. `4v0` suit `3v0` : une patrouille de trois (leader et deux ailiers en wedge) sur l'hippodrome 0 et un avion seul sur l'hippodrome 1 (`PatrolSize` = 3), mission accomplie quand chaque patrouille a fait ses tours ; répétition `2v0` 1, `3v0` 2, `4v0` 6. Retirés : `5v4` à `9v9`, `sp-6v6` et `sp-9v9` ; `sp-3v3` reste (le test de self-play s'y entraîne), répété avec `4v3` et `4v4`. 19 stages ; `qualification.json` suit (`4v0` : sentinelle sur le pilote de référence, 26 sur 26, aucune perte) | Essais CI, pilote entraîné et copilote neuf, curriculum depuis `2v0` : graine 1 (run 47742718370) `2v0` passé à la mise à jour 150 et `3v0` à 190, en 2 h environ ; graine 2 (run 47744334907) à 1050 et 1080, en 10 h environ ; aucun avion perdu. Sur 100 graines jamais vues (920001 à 920100), le modèle final de la graine 2 boucle 95 % des `2v0` et 82 % des `3v0`, sans perte. Avec `1v0` d'abord et le pilote de référence (run 47727408151), `2v0` restait entre 4 et 23 % de tours après 912 mises à jour |
 | 144 | Pilote | **Le pilote entraîné vole par défaut** (`config/mission_control.json` : `neural`, `../CloudbreakPilot`, `checkpoints/latest/policy.ppokit`). Il est versionné comme le T6 de FlightControl3D (`latest/`, `best/`, `generation.json`, état ; 4,5 Mo) : run 47669906564, curriculum du pilote terminé à la mise à jour 410, SHA-256 `95a34e1226ad…`, validation de `cadence` 25 sur 26 (un avion perdu au plancher) | Un copilote appris sur le pilote de référence ne vole pas avec le pilote entraîné (0 sur 26 à `1v0-patrol`), alors que le pilote entraîné vole bien les consignes de l'as (26 sur 26) : copilote et pilote s'apprennent ensemble. Les tests qui copient le projet nomment le pilote par son chemin dans le dépôt (`PointPilotAtRepository`, `tests/pilot_path.cmake`), comme `train_segment.sh` ; `CloudbreakMissionControlTests` vérifie qu'il se charge |
+| 145 | Jeu | **Le missile de jeu « dart » est la seule arme des deux camps, entrées réduites (demandes de Benoît, 7 décembre), contrat `cloudbreak@5`.** Missile : règle arcade, rien de réel. Vitesse constante, il vise sa cible en virant d'au plus un taux fixe, vit 15 s, perd sa cible pour de bon si elle sort d'un cône de ±45° et la détruit en un coup ; un seul en vol par avion, 2 par avion. Bleus : `weapons/dart.json` (250 m/s, 25°/s, distance de tir de référence 1 200 m) ; Rouges : `weapons/dart_red.json`, un peu plus faible (230 m/s, 22°/s, 1 000 m). Accroche = la cible la plus proche du nez dans le cône et à moins de 5 km : un avion ennemi, ou l'objectif au sol ennemi (un missile le détruit). Les chasseurs scriptés tirent sur l'avion accroché à leur distance de tir, les `striker` sur l'objectif ; tout pilote scripté non passif poursuivi par un missile vire perpendiculairement à sa ligne de visée. Plus aucun canon dans le projet : `blue_weapon` d'`arena.json` et `weapon` des types rouges deviennent optionnels, la précision de tir d'un type rouge n'existe qu'avec un canon ; le moteur garde le canon, testé avec `tests/data/weapons/m3.json` (`ArmProject`). Observation 441 → 366 : vol 20 → 7 (vitesse, altitude, pente, cap en sin/cos, nord, est), soi 11 → 8 (sans munitions, cadence ni tir possible), groupe canon retiré, ennemis 17 → 11 (sans distance, tir, temps depuis le tir ni direction du nez), objectifs 6 → 7 (`lockable`) ; lidar 16 × 8 gardé. Sans roulis ni tangage observés, les vecteurs relatifs (piste, place dans le wedge, équipiers, ennemis, objectifs) et le lidar passent du repère avion au repère à plat du cap : dans le virage de l'hippodrome (inclinaison d'environ 45°, la moitié du tour), le repère avion mettait 71 % d'un écart latéral dans « haut ». Actions : consigne + `missile` (`fire` retiré) ; `missile_available` exige une accroche. Rewards 21 → 18 : `ShotCost`, `NearMiss` et `FriendlyFire` retirés, aucun poids changé ; `Engagement` paie la poursuite jusqu'à la distance de tir du missile, plus le potentiel proximité de cette distance × visée (linéaire en l'angle au nez). Métriques `ammunition_efficiency`, `shots`, `trigger_share` retirées. Étape `1v1-trigger` retirée ; `gun_assist` et `aim_assist` retirés de `1v1` et `2v1` (`missile_assist` gardé). Seuils recalés sous la référence. Checkpoint versionné régénéré | Le canon commandé par consignes était trop précis pour le copilote (n° 115, 126) et ses entrées alourdissaient le réseau. Audit `ace` (pilote entraîné, 26 graines de validation, Rouges au missile), succès : `1v1`, `2v1`, `1v1-free`, `2v1-free` 100 %, `1v1-fighter` 96, `2v1-fighter` 85, `2v2-rookie` 69, `2v2` 73, `2v2-objective` 42, `3v2` 73, `3v3` 23, `3v3-zones` 23, `4v3` 58, `4v4` 19 ; `holdfire` (ne tire jamais) 0 % hors tir assisté, `cruise` 27 % au plus. Seuils : 0,92 jusqu'à `1v1-fighter`, puis 0,80, 0,65, 0,70, 0,40, 0,70, 0,20, 0,20, 0,55 et 0,15 ; toutes les étapes scriptées sont qualifiées (`qualification.json`). Un modèle `cloudbreak@3` ne se charge plus : le copilote repart de zéro |
 
 ## Carte des modules (état M8)
 
@@ -190,7 +191,7 @@ Examples/Shared/            briques 3D sans RL ni PPOKit
   Aircraft3D  un avion JSBSim : seul endroit qui parle à JSBSim (pieds, NED, géodésie)
   Sensors3D   lidar 3D azimut x site sur une scène World3D
   Ballistics  balle (gravité, traînée selon la densité, létalité), canon à cadence imposée,
-              table de portée
+              table de portée (le projet n'emporte plus de canon : gardé pour les tests du moteur)
   Combat      ce qu'une balle touche pendant un pas (segment contre sphères) et ce que coûte
               une zone hostile
 Examples/Cloudbreak/
@@ -218,7 +219,7 @@ Examples/Cloudbreak/
                 cloudbreak_pilot_audit : la même chose pour le pilote (n° 126)
                 ou politique figée ;
                 cloudbreak_trim : la table de trims d'un avion, à enregistrer dans son fichier
-  projects/Cloudbreak/   le copilote : task.json (contrat cloudbreak@2), network.json,
+  projects/Cloudbreak/   le copilote : task.json (contrat cloudbreak@5), network.json,
                          training.json, curriculum.json, eval/, config/ (mission_control.json :
                          le pilote qui vole les consignes), aircraft/, weapons/, red_types/
   projects/CloudbreakPilot/ le pilote : task.json (cloudbreak-pilot@2), config/pilot.json
@@ -235,14 +236,16 @@ pilotes scriptés s'ignorent. Le pilote figé lit l'observation de son camp, com
 l'équipe apprise, et il est le seul module du jeu à parler à l'inférence de PPOKit.
 
 Repère monde : plan tangent (nord, est, haut) en mètres, origine au centre de l'arène, au
-sol. Repère avion : (avant, droite, haut). Le camp rouge est l'image du camp bleu par un
+sol. Repère avion : (avant, droite, haut). Le copilote observe dans le repère à plat de son cap
+(avant et droite horizontaux, haut vertical), lidar compris : il ne voit ni roulis ni tangage (décision 145). Le camp rouge est l'image du camp bleu par un
 demi-tour autour de l'axe vertical passant par l'origine ; un Rouge observe exactement ce
 qu'observe un Bleu dans le jeu retourné (testé valeur par valeur).
 
-Contrat `cloudbreak@3` : 418 valeurs d'observation par avion (vol 20, soi 8 dont la consigne
-en cours, patrouille 16, canon 1, horloge 1, équipe 2, équipiers 8 × 10, ennemis 10 × 15,
-objectifs 2 × 6, lidar 8 × 16), 4 actions (consigne cap, pente, vitesse en gaussien ;
-`fire` en Bernoulli, active seulement si `fire_available`), 21 canaux de reward. Aucun mode
+Contrat `cloudbreak@5` : 366 valeurs d'observation par avion (vol 7, soi 8 dont la consigne
+en cours et le missile, patrouille 16, horloge 1, équipe 2, équipiers 8 × 10, ennemis 10 × 11,
+objectifs 2 × 7, lidar 8 × 16), 4 actions (consigne cap, pente, vitesse en gaussien ;
+`missile` en Bernoulli, active seulement si `missile_available`), 18 canaux de reward. Le
+missile, seule arme des deux camps, est une règle de jeu arcade (décision 145). Aucun mode
 engagé (décision 138) : chaque avion tire à sa guise. Le pilote : voir `ARCHITECTURE.md`. Tout existe
 dès le premier stage ; ce qu'un stage n'a pas est masqué.
 
@@ -258,12 +261,12 @@ build/release/_deps/ppostudio-src/bin/ppokit-run play --project Examples/Cloudbr
 ```
 
 `play` joue le BEST du projet, sinon son LATEST. **Le LATEST commité est celui d'un smoke
-local du bloc A, pas un modèle entraîné** : 270 s d'entraînement (11 updates, 2 threads,
-conteneur Linux), SHA-256 `8576907d6a87…`, stage atteint `1v0-patrol`. Il sait voler, pas
-encore boucler l'hippodrome ; il n'a jamais vu un Rouge, un 9v9 est donc perdu d'avance. Il
-sert à vérifier que tout tourne : `--curriculum-stage` accepte chacun des 31 stages
-(`sp-9v9` oppose ce LATEST à lui-même), et `train` reprend de ce LATEST. Pour voir
-l'épisode, voir « Voir un épisode, voir un replay ».
+local, pas un modèle entraîné** : 270 s d'entraînement de zéro (9 updates, 2 threads,
+conteneur Linux), contrat `cloudbreak@5`, consignes volées par le pilote entraîné
+(`95a34e1226ad…`), SHA-256 `096a9c4fa48e…`, stage `2v0`. Il ne sait pas encore tenir la
+patrouille et n'a jamais vu un Rouge. Il sert à vérifier que tout tourne : `--curriculum-stage`
+accepte chacun des 18 stages (`sp-3v3` oppose ce LATEST à lui-même), et `train` reprend de ce
+LATEST. Pour voir l'épisode, voir « Voir un épisode, voir un replay ».
 
 ## Prise en main
 

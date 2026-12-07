@@ -37,8 +37,8 @@ bool HasAssistedGun(GameState const& state, Unit const& unit) noexcept;
 /**
  * @brief Whether the unit's request for a shot is read and can matter now: its gun is not
  *        assisted, and the episode has enemies (the opposing team is not empty).
- * @details What the policy is told (observation fire_available) and what switches its fire
- * action on: an action the game does not read, or that has no one to aim at, is not learned.
+ * @details The copilot has no gun to fire (cloudbreak@5): this rule of the engine's gun is
+ * kept for a contract that would give it one.
  */
 bool FireAvailable(GameState const& state, Side side, std::size_t slot) noexcept;
 

@@ -21,7 +21,7 @@
  * - Episode ends: a defeat, an accomplished mission and the time limit terminate the team's
  *   episode. The copilots see the clock and are paid Timeout at the limit: nothing follows it,
  *   so the learner bootstraps no value there.
- * - Copilot and pilot: a row's action is a copilot's decision (goal, trigger, patrol mode;
+ * - Copilot and pilot: a row's action is a copilot's decision (goal and missile launch;
  *   MissionControl/mission_control.hpp). It is flown for config/mission_control.json
  *   "pilot_steps" steps of the game by the camp's pilot (FlightControl/goal_pilot.hpp: the
  *   reference flight laws, or a frozen neural pilot), never trained here.
@@ -86,7 +86,6 @@ enum class Metric : std::size_t
     RedNeutralization,
     HitsDealt,
     HitsTaken,
-    AmmunitionEfficiency,
     ObjectiveSurvived,
     EnemyObjectiveDestroyed,
     LossesShot,
@@ -97,8 +96,8 @@ enum class Metric : std::size_t
     BlueCount,
     RedCount,
     RedType,
-    Shots,
-    TriggerShare,
+    Missiles,
+    MissileHits,
     Count
 };
 
@@ -174,7 +173,6 @@ public:
         before_ = game_.State();
         TeamCommands blue{};
         ReadCommands(actions, before_, Side::Blue, *settings_, mission_, blue);
-        CountTriggers(blue);
         OpponentPilot& reds = before_.frozenOpponent ? static_cast<OpponentPilot&>(frozenReds_) : scriptedReds_;
         FlyMacroStep(game_, blue, pilot_, reds, &shotCounter_, mission_, rewards_, weights_, stepBefore_, macro_);
         WriteRewards(rewards, rewardChannels);
@@ -272,18 +270,9 @@ public:
                 static_cast<double>(red.count - LivingCount(red)) / static_cast<double>(red.count));
             set(Metric::HitsDealt, static_cast<double>(episode_.hitsDealt));
             set(Metric::HitsTaken, static_cast<double>(episode_.hitsTaken));
-            set(Metric::Shots, static_cast<double>(episode_.shots));
-            if (episode_.triggerDecisions > 0)
-            {
-                set(Metric::TriggerShare,
-                    static_cast<double>(episode_.triggerPulls) / static_cast<double>(episode_.triggerDecisions));
-            }
             set(Metric::LossesShot, shot);
-            if (episode_.shots > 0)
-            {
-                set(Metric::AmmunitionEfficiency,
-                    static_cast<double>(episode_.hitsDealt) / static_cast<double>(episode_.shots));
-            }
+            set(Metric::Missiles, static_cast<double>(episode_.missiles));
+            set(Metric::MissileHits, static_cast<double>(episode_.missileHits));
             // The type of the Reds when they all share it; a mix has no single type.
             bool sameType = true;
             for (std::size_t slot = 1; slot < red.count; ++slot)
@@ -376,15 +365,14 @@ private:
     /** @brief The pilot that flies the goals: "reference", or the SHA-256 of the neural pilot's policy. */
     std::string PilotIdentity() const { return pilot_.Neural() ? pilot_.Digest() : std::string(ReferencePilotName); }
 
-    /** @brief What the learned team did with its guns during the episode, for the metrics. */
+    /** @brief What the learned team did with its missiles during the episode, for the metrics. */
     struct EpisodeCounts final
     {
-        int shots = 0;
         int hitsDealt = 0;
         int hitsTaken = 0;
-        /** @brief Decisions of living Blues whose trigger was theirs (FireAvailable), and those that pulled it. */
-        int triggerDecisions = 0;
-        int triggerPulls = 0;
+        /** @brief Missiles launched, and enemies they destroyed. */
+        int missiles = 0;
+        int missileHits = 0;
     };
 
     /** @brief The scripted Reds decide at every step of the game, as they always did. */
@@ -433,7 +421,7 @@ private:
         TeamCommands held_{};
     };
 
-    /** @brief Adds each step's shots and hits of the blue team to the episode's counts. */
+    /** @brief Adds each step's launches and hits of the blue team to the episode's counts. */
     class ShotCounter final : public StepWatcher
     {
     public:
@@ -444,9 +432,10 @@ private:
             for (std::size_t slot = 0; slot < blue.count; ++slot)
             {
                 UnitStepEvents const& events = blue.units[slot].events;
-                counts_.shots += events.fired ? 1 : 0;
                 counts_.hitsDealt += events.hitsDealt;
                 counts_.hitsTaken += events.hitsTaken;
+                counts_.missiles += events.launched ? 1 : 0;
+                counts_.missileHits += events.missileHits;
             }
         }
 
@@ -495,20 +484,6 @@ private:
             redPilot_.Reset(game_.State(), Side::Red, random);
         }
         episode_ = EpisodeCounts{};
-    }
-
-    /** @brief Counts the decisions of the step in which a living Blue held the trigger, and pulled it. */
-    void CountTriggers(TeamCommands const& commands) noexcept
-    {
-        Team const& blue = before_.TeamOf(Side::Blue);
-        for (std::size_t slot = 0; slot < blue.count; ++slot)
-        {
-            if (blue.units[slot].alive && FireAvailable(before_, Side::Blue, slot))
-            {
-                ++episode_.triggerDecisions;
-                episode_.triggerPulls += commands[slot].fire ? 1 : 0;
-            }
-        }
     }
 
     /** @brief Each blue row's reward and weighted channels for the decision just flown. */

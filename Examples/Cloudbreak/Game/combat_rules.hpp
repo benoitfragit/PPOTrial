@@ -66,7 +66,8 @@ bool AssistedFiringLine(GameState const& state, Side side, std::size_t slot, Gam
  *        (distance - shortest range) / (longest range - shortest range).
  * @details 0 at the arming distance, 1 at the lethal range of a shot fired now towards the
  * point, from the range table of the unit's weapon (its airspeed, the elevation of the line,
- * the air density around it). Not bounded: negative too close, above 1 out of reach.
+ * the air density around it). Not bounded: negative too close, above 1 out of reach;
+ * infinite for a unit without a gun.
  */
 double GunReach(GameSettings const& settings, Unit const& unit, shared::math3d::Vec3 point) noexcept;
 

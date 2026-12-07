@@ -88,86 +88,37 @@ bool PatrolRewarded(RewardContext const& context) noexcept
     return LivingCount(context.before.TeamOf(enemy)) == 0 && LivingCount(context.after.TeamOf(enemy)) == 0;
 }
 
-/** @brief Shortest and longest distance at which a shot of the unit, fired now towards a point, harms. */
-struct GunSpan final
-{
-    double shortest{};
-    double longest{};
-};
-
-GunSpan GunSpanTowards(GameSettings const& game, Unit const& unit, Vec3 line) noexcept
-{
-    shared::ballistics::RangeTable const& table = *LoadoutOf(game, unit).weapon.range;
-    double const shortest = table.MinimumRange();
-    double const longest = table.MaximumRange(unit.flight.airspeed, shared::math3d::ElevationOf(line),
-        unit.flight.airDensity);
-    return {shortest, std::max(longest, shortest)};
-}
-
 /**
- * @brief How near the gun's reach an enemy at `distance` is, in [0, 1]: 1 within the reach,
- *        scale / (scale + metres beyond it) farther, and distance / arming distance closer.
+ * @brief How near the launch distance of the unit's missile an enemy at `distance` is, in
+ *        [0, 1]: 1 within it, scale / (scale + metres beyond it) farther.
  */
-double EngagementProximity(double distance, GunSpan span, double scale) noexcept
+double EngagementProximity(double distance, double launch, double scale) noexcept
 {
-    if (distance < span.shortest)
-    {
-        return distance / span.shortest;
-    }
-    if (distance <= span.longest)
-    {
-        return 1.0;
-    }
-    return scale / (scale + distance - span.longest);
+    return distance <= launch ? 1.0 : scale / (scale + distance - launch);
 }
 
-/** @brief Width of the sharp part of the aim, in radians: about the lead error a trained pilot keeps. */
-constexpr double AimSharpness = 3.0 * shared::math3d::Pi / 180.0;
-/** @brief Share of the aim left to a nose far off the lead point: the rest is earned in its last degrees. */
-constexpr double AimFloor = 0.5;
-
-/**
- * @brief Where to point the nose to hit an enemy, seen from the unit: the enemy where it will
- *        be when a round arrives, the round's drop compensated.
- * @details The straight-line guess of a pilot: the round keeps its muzzle speed (it slows,
- * so the true lead is a little larger), the enemy its velocity. Beyond the reach of the gun
- * the flight time stays that of the reach: the lead is continuous and bounded.
- */
-Vec3 LeadLine(GameSettings const& game, Unit const& unit, Unit const& enemy, Vec3 const& line, double reach) noexcept
+/** @brief How well the nose points at an enemy, in [0, 1]: linear in the angle off the line of sight, 1 on it, 0 behind. */
+double Aim(Vec3 const& nose, Vec3 const& line) noexcept
 {
-    double const flight = std::min(shared::math3d::Norm(line), reach) / LoadoutOf(game, unit).weapon.gun.muzzleSpeed;
-    Vec3 lead = line + (enemy.flight.velocity - unit.flight.velocity) * flight;
-    lead.z += 0.5 * shared::math3d::StandardGravity * flight * flight;
-    return lead;
+    double const cosine = std::clamp(shared::math3d::Dot(nose, shared::math3d::Normalized(line)), -1.0, 1.0);
+    return 1.0 - std::acos(cosine) / shared::math3d::Pi;
 }
 
 /**
- * @brief How well the nose points at an enemy, in [0, 1]: linear in the angle off the line of
- *        sight (1 on it, 0 behind), times a sharp bonus around the lead point:
- *        AimFloor + (1 - AimFloor) exp(-(angle off the lead / AimSharpness)^2 / 2).
- * @details The linear part guides from any angle; the sharp part makes the last degrees,
- * those that decide a hit, pay most: 3 degrees off the lead keep about 0.8, 6 degrees 0.55,
- * 10 degrees and more about half of the linear part.
- */
-double Aim(Vec3 const& nose, Vec3 const& line, Vec3 const& lead) noexcept
-{
-    auto const angle = [&nose](Vec3 const& towards) {
-        double const cosine = std::clamp(shared::math3d::Dot(nose, shared::math3d::Normalized(towards)), -1.0, 1.0);
-        return std::acos(cosine);
-    };
-    double const offLead = angle(lead) / AimSharpness;
-    return (1.0 - angle(line) / shared::math3d::Pi) * (AimFloor + (1.0 - AimFloor) * std::exp(-0.5 * offLead * offLead));
-}
-
-/**
- * @brief The best firing position the unit holds on a living enemy, minus 1, in [-1, 0]: how
- *        near the reach of its gun the enemy is, times how well its nose points at it (Aim).
- * @details The proximity makes the potential continuous at the edge of the reach. The largest
- * value over the enemies: no target is assigned. 0 without a living enemy.
+ * @brief The best launch position the unit holds on a living enemy, minus 1, in [-1, 0]: how
+ *        near the launch distance of its missile the enemy is, times how well its nose points
+ *        at it (Aim): the missile locks the enemy nearest the nose.
+ * @details The proximity makes the potential continuous at the launch distance. The largest
+ * value over the enemies: no target is assigned. 0 without a living enemy or without missiles.
  */
 double EngagementPotential(GameState const& state, Side side, Unit const& unit, GameSettings const& game,
     RewardSettings const& rewards) noexcept
 {
+    MissileType const& missile = LoadoutOf(game, unit).missile;
+    if (!missile.Carried())
+    {
+        return 0.0;
+    }
     Team const& enemies = state.TeamOf(shared::world3d::Opponent(side));
     Vec3 const nose = shared::math3d::Rotation(unit.flight.attitude).Forward();
     double best = 0.0;
@@ -180,35 +131,41 @@ double EngagementPotential(GameState const& state, Side side, Unit const& unit, 
             continue;
         }
         Vec3 const line = enemy.flight.position - unit.flight.position;
-        double const distance = shared::math3d::Norm(line);
-        GunSpan const span = GunSpanTowards(game, unit, line);
-        double const proximity = EngagementProximity(distance, span, rewards.engagementScale);
-        Vec3 const lead = LeadLine(game, unit, enemy, line, span.longest);
-        best = std::max(best, proximity * Aim(nose, line, lead));
+        double const proximity =
+            EngagementProximity(shared::math3d::Norm(line), missile.launchDistance, rewards.engagementScale);
+        best = std::max(best, proximity * Aim(nose, line));
         anyEnemy = true;
     }
-    // Non-positive, as the patrol's: the victory (a terminal state) on a firing position gives nothing back.
+    // Non-positive, as the patrol's: the victory (a terminal state) on a launch position gives nothing back.
     return anyEnemy ? best - 1.0 : 0.0;
 }
 
-/** @brief Metres a unit still has to close before an enemy is within the reach of its gun; 0 within it. */
+/**
+ * @brief Metres a unit still has to close before an enemy is within the launch distance of
+ *        its missile; 0 within it, and for a unit without missiles.
+ */
 double DistanceBeyondReach(GameSettings const& game, Unit const& unit, Unit const& enemy) noexcept
 {
-    Vec3 const line = enemy.flight.position - unit.flight.position;
-    return std::max(0.0, shared::math3d::Norm(line) - GunSpanTowards(game, unit, line).longest);
+    MissileType const& missile = LoadoutOf(game, unit).missile;
+    if (!missile.Carried())
+    {
+        return 0.0;
+    }
+    double const distance = shared::math3d::Norm(enemy.flight.position - unit.flight.position);
+    return std::max(0.0, distance - missile.launchDistance);
 }
 
 /**
  * @brief Progress of the team towards the living enemies, paid at every step: for each enemy
  *        alive before and after the step, the metres by which the aircraft of the team nearest
- *        to a firing distance came nearer to it by its own flight; the mean over those
+ *        to its launch distance came nearer to it by its own flight; the mean over those
  *        enemies, over the engagement scale.
  * @details Two distances closed are compared, and the smaller one is paid: the real one,
  * both aircraft where they are, and the team's own, the enemy held where it was before the
  * step. So the progress of an episode never exceeds the distance really closed (following
  * an enemy at the same distance pays nothing, opening out gives back what closing in paid),
  * and what the enemy closes by itself is not the team's: waiting for a pursuer, or fleeing
- * one that catches up, earns nothing. Nothing more is earned once within the gun's reach. No
+ * one that catches up, earns nothing. Nothing more is earned once within the launch distance. No
  * target is assigned: the aircraft of the team compete to be the nearest, and the same value
  * goes to each of them. 0 without a living enemy.
  */
@@ -417,7 +374,7 @@ double MissionOutcome(RewardContext const& context) noexcept
     return context.side == Side::Blue ? blue : -blue;
 }
 
-/** @brief +1 per hit of the unit's bullets on an enemy aircraft during the step. */
+/** @brief +1 per hit of the unit's missiles on an enemy aircraft during the step. */
 double HitDealt(RewardContext const& context) noexcept
 {
     return static_cast<double>(UnitOf(context.after, context.side, context.slot).events.hitsDealt);
@@ -429,39 +386,7 @@ double HitTaken(RewardContext const& context) noexcept
     return -static_cast<double>(UnitOf(context.after, context.side, context.slot).events.hitsTaken);
 }
 
-/** @brief -1 per hit of the unit's bullets on a teammate during the step. */
-double FriendlyFire(RewardContext const& context) noexcept
-{
-    return -static_cast<double>(UnitOf(context.after, context.side, context.slot).events.friendlyHits);
-}
-
-/**
- * @brief -1 when a round really left the unit's gun at this step at its pilot's request, in an
- *        episode that has enemies: with no one to shoot at, a shot teaches nothing about
- *        shooting, and a shot of an assisted gun is not the pilot's doing.
- */
-double ShotCost(RewardContext const& context) noexcept
-{
-    if (context.after.TeamOf(shared::world3d::Opponent(context.side)).count == 0)
-    {
-        return 0.0;
-    }
-    UnitStepEvents const& events = UnitOf(context.after, context.side, context.slot).events;
-    return events.fired && !events.assistedShot ? -1.0 : 0.0;
-}
-
-/**
- * @brief Quality of the round the pilot fired at this step (UnitStepEvents::shotQuality): 1
- *        when it will pass on an enemy, one half at the near-miss radius; 0 without a shot
- *        and for a shot of an assisted gun, which is not the pilot's doing.
- */
-double NearMiss(RewardContext const& context) noexcept
-{
-    UnitStepEvents const& events = UnitOf(context.after, context.side, context.slot).events;
-    return events.assistedShot ? 0.0 : events.shotQuality;
-}
-
-/** @brief +1 per hit of the unit's bullets on the enemy's ground objective during the step. */
+/** @brief +1 per hit of the unit's missiles on the enemy's ground objective during the step. */
 double ObjectiveStrike(RewardContext const& context) noexcept
 {
     return static_cast<double>(UnitOf(context.after, context.side, context.slot).events.objectiveHits);
@@ -647,7 +572,7 @@ double ChannelValue(Channel channel, RewardContext const& context) noexcept
     case Channel::FormationKeeping: return PatrolRewarded(context) ? FormationPlace(context) : 0.0;
     case Channel::SpeedAltitudeBand:
     case Channel::EnergyAdvantage: return Shaping(channel, context);
-    // The distance closed, from anywhere in the arena, and the firing position gained.
+    // The distance closed, from anywhere in the arena, and the launch position gained.
     case Channel::Engagement: return PursuitProgress(context) + Shaping(channel, context);
     case Channel::LapCompleted: return PatrolRewarded(context) ? LapCompleted(context) : 0.0;
     case Channel::Separation: return Separation(context);
@@ -656,9 +581,6 @@ double ChannelValue(Channel channel, RewardContext const& context) noexcept
     case Channel::HitDealt: return HitDealt(context);
     case Channel::RedNeutralization: return RedNeutralization(context);
     case Channel::HitTaken: return HitTaken(context);
-    case Channel::FriendlyFire: return FriendlyFire(context);
-    case Channel::ShotCost: return ShotCost(context);
-    case Channel::NearMiss: return NearMiss(context);
     case Channel::ObjectiveStrike: return ObjectiveStrike(context);
     case Channel::ThreatContainment: return ThreatContainment(context);
     case Channel::ObjectiveSurvival: return ObjectiveSurvival(context);

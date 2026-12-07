@@ -5,7 +5,6 @@
       "flight":          {"type": "input", "from": "observation.flight"},
       "self":            {"type": "input", "from": "observation.self"},
       "patrol":          {"type": "input", "from": "observation.patrol"},
-      "gun":             {"type": "input", "from": "observation.gun"},
       "clock":           {"type": "input", "from": "observation.clock"},
       "team":            {"type": "input", "from": "observation.team"},
       "mates":           {"type": "input", "from": "observation.mates"},
@@ -36,7 +35,7 @@
     },
     "edges": [
       ["flight", "own.in1"], ["self", "own.in2"], ["patrol", "own.in3"],
-      ["gun", "own.in4"], ["clock", "own.in5"], ["team", "own.in6"],
+      ["clock", "own.in4"], ["team", "own.in5"],
       ["enemies", "enemy_embed"], ["own", "enemy_query"], ["enemy_query", "enemy_attend.query"],
       ["enemy_embed", "enemy_attend.set"], ["enemy_embed", "enemy_mean"], ["enemy_embed", "enemy_max"],
       ["mates", "mate_embed"], ["own", "mate_query"], ["mate_query", "mate_attend.query"],
@@ -84,13 +83,14 @@
       "objectives": {"type": "input", "from": "world.objectives"},
       "zones":      {"type": "input", "from": "world.zones"},
       "tracers":    {"type": "input", "from": "world.tracers"},
+      "missiles":   {"type": "input", "from": "world.missiles"},
       "lidar":      {"type": "input", "from": "world.lidar"},
       "watch":      {"type": "component:cloudbreak_watch@1", "config": {"port": 47002, "rate": 30}}
     },
     "edges": [
       ["scene", "watch.scene"], ["aircraft", "watch.aircraft"], ["patrols", "watch.patrols"],
       ["objectives", "watch.objectives"], ["zones", "watch.zones"], ["tracers", "watch.tracers"],
-      ["lidar", "watch.lidar"]
+      ["missiles", "watch.missiles"], ["lidar", "watch.lidar"]
     ]
   }
 }

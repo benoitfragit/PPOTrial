@@ -19,6 +19,7 @@ using shared::math3d::DegreesToRadians;
 constexpr char AircraftSchema[] = "cloudbreak.aircraft/1";
 constexpr char ArenaSchema[] = "cloudbreak.arena/1";
 constexpr char WeaponSchema[] = "cloudbreak.weapon/1";
+constexpr char MissileSchema[] = "cloudbreak.missile/1";
 constexpr char RedTypeSchema[] = "cloudbreak.red_type/1";
 
 /** @brief Checks the "schema" field of a file's root object. */
@@ -94,17 +95,21 @@ Coordination ReadCoordination(ConfigNode& behaviour)
     behaviour.Fail("coordination", "'" + text + "' is not one of none, pincer, cover");
 }
 
-ScriptedBehaviour ReadBehaviour(ConfigNode behaviour, shared::obsnorm::Domain airspeedDomain)
+/** @brief The behaviour of a red type; its gunnery (fire cone, range, reaction, aim error) only with a gun. */
+ScriptedBehaviour ReadBehaviour(ConfigNode behaviour, shared::obsnorm::Domain airspeedDomain, bool gun)
 {
     ScriptedBehaviour result{};
     result.tactic = ReadTactic(behaviour);
     result.coordination = ReadCoordination(behaviour);
     result.cruiseSpeed = behaviour.Number("cruise_speed_mps", airspeedDomain.minimum, airspeedDomain.maximum);
     result.pursuitRange = behaviour.Number("pursuit_range_m", 0.0, 100000.0);
-    result.fireCone = behaviour.Number("fire_cone_rad", 0.001, 1.0);
-    result.fireRangeShare = behaviour.Number("fire_range_share", 0.05, 1.0);
-    result.reaction = behaviour.Number("reaction_s", 0.0, 30.0);
-    result.aimError = behaviour.Number("aim_error_rad", 0.0, 0.5);
+    if (gun)
+    {
+        result.fireCone = behaviour.Number("fire_cone_rad", 0.001, 1.0);
+        result.fireRangeShare = behaviour.Number("fire_range_share", 0.05, 1.0);
+        result.reaction = behaviour.Number("reaction_s", 0.0, 30.0);
+        result.aimError = behaviour.Number("aim_error_rad", 0.0, 0.5);
+    }
     if (behaviour.Has("attack_bank_rad"))
     {
         result.attackBank = behaviour.Number("attack_bank_rad", 0.05, 1.5);
@@ -286,6 +291,25 @@ Weapon LoadWeapon(std::filesystem::path const& project, std::string const& name,
     return weapon;
 }
 
+MissileType LoadMissileType(std::filesystem::path const& project, std::string const& name)
+{
+    std::filesystem::path const file = project / "weapons" / (name + ".json");
+    nlohmann::json const document = ReadJsonFile(file);
+    ConfigNode root(document, file.filename().string(), "");
+    RequireSchema(root, MissileSchema);
+    MissileType missile{};
+    missile.name = name;
+    missile.speed = root.Number("speed_mps", 10.0, 2000.0);
+    missile.turnRate = root.Number("turn_rate_deg_s", 1.0, 360.0) * DegreesToRadians;
+    missile.lifetime = root.Number("lifetime_s", 0.5, 120.0);
+    missile.seekerCone = root.Number("seeker_cone_deg", 1.0, 90.0) * DegreesToRadians;
+    missile.lockRange = root.Number("lock_range_m", 10.0, 100000.0);
+    missile.launchDistance = root.Number("launch_distance_m", 10.0, missile.lockRange);
+    missile.rounds = root.Integer("rounds", 1, 100);
+    root.Finish();
+    return missile;
+}
+
 std::vector<RedType> LoadRedTypes(std::filesystem::path const& project, double physicsStep)
 {
     std::vector<std::filesystem::path> files;
@@ -311,8 +335,18 @@ std::vector<RedType> LoadRedTypes(std::filesystem::path const& project, double p
         RedType type{};
         type.name = file.stem().string();
         type.loadout.aircraft = LoadAircraftType(project, root.Text("aircraft"));
-        type.loadout.weapon = LoadWeapon(project, root.Text("weapon"), physicsStep);
-        type.behaviour = ReadBehaviour(root.Object("behaviour"), type.loadout.aircraft.domains.airspeed);
+        // A red type carries a gun only when its file names one.
+        if (root.Has("weapon"))
+        {
+            type.loadout.weapon = LoadWeapon(project, root.Text("weapon"), physicsStep);
+        }
+        // A red type carries missiles only when its file names them.
+        if (root.Has("missile"))
+        {
+            type.loadout.missile = LoadMissileType(project, root.Text("missile"));
+        }
+        type.behaviour = ReadBehaviour(root.Object("behaviour"), type.loadout.aircraft.domains.airspeed,
+            type.loadout.weapon.Carried());
         root.Finish();
         types.push_back(std::move(type));
     }
@@ -353,7 +387,6 @@ ArenaSettings LoadArenaSettings(std::filesystem::path const& project)
     settings.observation.relativeVelocity = observation.Number("relative_velocity_mps", 1.0, 1000.0);
     settings.observation.trackOffset = observation.Number("track_offset_m", 100.0, 100000.0);
     settings.observation.wedgeOffset = observation.Number("wedge_offset_m", 10.0, 10000.0);
-    settings.observation.shotMemory = observation.Number("shot_memory_s", 0.1, 600.0);
     observation.Finish();
     ConfigNode objective = root.Object("objective");
     settings.objective.northFraction = objective.Number("north_fraction", -1.0, 0.0);
@@ -395,7 +428,15 @@ ArenaSettings LoadArenaSettings(std::filesystem::path const& project)
     settings.scriptedPilot.mateSeparation = pilot.Number("mate_separation_m", 0.0, 5000.0);
     pilot.Finish();
     settings.blueAircraft = root.Text("blue_aircraft");
-    settings.blueWeapon = root.Text("blue_weapon");
+    // The learned team carries a gun, and missiles, only when the arena names them.
+    if (root.Has("blue_weapon"))
+    {
+        settings.blueWeapon = root.Text("blue_weapon");
+    }
+    if (root.Has("blue_missile"))
+    {
+        settings.blueMissile = root.Text("blue_missile");
+    }
     settings.collisionDistance = root.Number("collision_distance_m", 1.0, 500.0);
     settings.nearMissRadius = root.Number("near_miss_radius_m", 1.0, 5000.0);
     // Kept as text: stage.hpp validates it like any stage of curriculum.json.

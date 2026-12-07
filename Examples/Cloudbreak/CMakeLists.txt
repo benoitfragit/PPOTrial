@@ -46,6 +46,7 @@ add_library(CloudbreakGame STATIC
     Game/combat_rules.hpp Game/combat_rules.cpp
     Game/config_reader.hpp Game/config_reader.cpp
     Game/game.hpp Game/game.cpp
+    Game/missile_rules.hpp Game/missile_rules.cpp
     Game/racetrack.hpp Game/racetrack.cpp
     Game/rules.hpp Game/rules.cpp
     Game/settings.hpp Game/settings.cpp
@@ -181,7 +182,8 @@ function(cloudbreak_add_test name source)
     target_compile_features(${name} PRIVATE cxx_std_17)
     target_include_directories(${name} PRIVATE "${CMAKE_SOURCE_DIR}/Examples/Shared/Testing")
     target_compile_definitions(${name} PRIVATE CLOUDBREAK_PROJECT="${CLOUDBREAK_PROJECT}"
-        CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}")
+        CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}"
+        CLOUDBREAK_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
     target_link_libraries(${name} PRIVATE ${ARGN})
     # A test function may hold several game states (about 35 KB each): an MSVC Debug frame
     # outgrows the 1 MB stack that Windows gives a program (stack overflow, reported as a
@@ -197,6 +199,7 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     cloudbreak_add_test(CloudbreakRulesTests rules_tests.cpp CloudbreakGame)
     cloudbreak_add_test(CloudbreakGameTests game_tests.cpp CloudbreakGame)
     cloudbreak_add_test(CloudbreakCombatTests combat_tests.cpp CloudbreakGame)
+    cloudbreak_add_test(CloudbreakMissileTests missile_tests.cpp CloudbreakPilots)
     cloudbreak_add_test(CloudbreakScriptedPilotTests scripted_pilot_tests.cpp CloudbreakPilots)
     cloudbreak_add_test(CloudbreakObservationTests observation_tests.cpp CloudbreakObservation)
     cloudbreak_add_test(CloudbreakRewardsTests rewards_tests.cpp CloudbreakRewards CloudbreakMissionControl)

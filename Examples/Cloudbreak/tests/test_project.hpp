@@ -100,4 +100,31 @@ private:
     std::filesystem::path path_;
 };
 
+/**
+ * @brief Gives every aircraft of a project copy the gun of the engine's tests: no project
+ *        carries one (the missile is the only weapon), but the engine still flies bullets.
+ * @details Copies tests/data/weapons/m3.json into the copy, names it as the Blues' weapon
+ *          and every red type's, with the gunnery of tests/data/red_type_guns.json.
+ */
+inline void ArmProject(TemporaryProject const& project)
+{
+    std::filesystem::path const data(CLOUDBREAK_TEST_DATA);
+    std::filesystem::copy_file(data / "weapons" / "m3.json", project.Path() / "weapons" / "m3.json",
+        std::filesystem::copy_options::overwrite_existing);
+    nlohmann::json guns;
+    {
+        std::ifstream input(data / "red_type_guns.json");
+        guns = nlohmann::json::parse(input);
+    }
+    project.Edit("config/arena.json", [](nlohmann::json& arena) { arena["blue_weapon"] = "m3"; });
+    for (auto const& entry : std::filesystem::directory_iterator(project.Path() / "red_types"))
+    {
+        std::string const name = entry.path().stem().string();
+        project.Edit("red_types/" + entry.path().filename().string(), [&](nlohmann::json& type) {
+            type["weapon"] = "m3";
+            type["behaviour"].update(guns.at(name));
+        });
+    }
+}
+
 } // namespace ppo::examples::cloudbreak::tests

@@ -11,7 +11,7 @@ Ce document décrit l'architecture depuis la refonte du 6 décembre 2026 (README
 | Algorithme | PPO mono-agent | MAPPO (critique centralisé de PPOKit) |
 | Projet | `projects/CloudbreakPilot` | `projects/Cloudbreak` |
 | DLL | `cloudbreak_pilot_environment` | `cloudbreak_environment` |
-| Contrat | `cloudbreak-pilot@2` | `cloudbreak@3` |
+| Contrat | `cloudbreak-pilot@2` | `cloudbreak@5` |
 | Fréquence | 10 Hz (pas de décision du jeu) | 5 Hz (`pilot_steps` = 2 pas du pilote) |
 | γ (`training.json`) | 0,997 (λ 0,97) | 0,998001 = 0,999² |
 | Code | `FlightControl/` | `MissionControl/`, `Environment/`, `Rewards/`, `Observation/` |
@@ -79,8 +79,9 @@ comme son `airborneRudderAuthority`. La mesure d'une
 consigne commence après le temps qu'il faut pour l'atteindre (taux de virage 6°/s,
 accélération 0,6 m/s², 3 s de stabilisation) : rien n'est exigé d'infaisable.
 
-**Copilote** (21 canaux, 23 avant) : `FlightEnvelope` et `ControlEffort` sortent, ils
-appartiennent au pilote. Le potentiel `Engagement`
+**Copilote** (18 canaux, 23 au départ) : `FlightEnvelope` et `ControlEffort` sortent, ils
+appartiennent au pilote ; `ShotCost`, `NearMiss` et `FriendlyFire` sortent avec le canon, le
+missile étant la seule arme (décision 145 du README). Le potentiel `Engagement`
 vaut au plus 0 : la fin d'un épisode réussi ne coûte rien et la mise en forme reste
 invariante (Σ γ^t F = γ^T Φ_T − Φ_0). `LapCompleted` ne paie pas en mission de vol libre.
 `PatrolTracking` n'est plus un potentiel (décision 137) : c'est le terme de direction de
