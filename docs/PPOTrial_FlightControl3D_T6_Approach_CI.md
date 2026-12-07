@@ -131,8 +131,6 @@ guident l'apprentissage sans pouvoir être exploités en boucle.
 
 ### Poids et horizon
 
-Les poids sont ceux du `task.json` du projet, leur seule source sous `ppokit-run`.
-
 | Canal | Poids | Rôle |
 |---|---:|---|
 | `Stop` | 10 | objectif principal |
@@ -141,7 +139,7 @@ Les poids sont ceux du `task.json` du projet, leur seule source sous `ppokit-run
 | `Path` | 4 | progression vers le point d'aboutissement (`pathTolerance` = 1 500 m) |
 | `VerticalSpeed` | 2 | taux de chute |
 | `Speed` | 2 | vitesse en vol, freinage au sol |
-| `Direction` | 2,012 | alignement ; 10° d'écart coûtent environ 3 sur 200 s |
+| `Direction` | 0,5 | alignement ; 10° d'écart coûtent moins de 1 sur 200 s |
 
 L'amplitude totale du shaping (8) reste inférieure aux récompenses
 d'atterrissage (15) : l'objectif terminal domine. Les récompenses restent de

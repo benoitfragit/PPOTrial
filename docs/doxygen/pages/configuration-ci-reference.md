@@ -27,8 +27,7 @@ Un entraînement `ppokit-run train` n'ouvre aucune fenêtre ; la vue est un proc
 | Paramètres physiques et capacités SNA | `Platforms/Mobile/*.json` | Entités et `FlightModelSystem` / `SNASystem`. |
 | Zones | `Platforms/RestrictedZone/*.json` | Entité de zone et pseudo-LiDAR. |
 | P/N, objectifs, rouges, zones et spawn | `scenario.json` du projet BluePatrol | `LoadScenario`, `ParseSpawnSettings`, `InitializerContext`. |
-| Hippodrome, wedge, défenses | `blue_patrol_training.json` du projet BluePatrol | `patrol_config.hpp` et contrôleur MAPPO. |
-| Poids des récompenses (entraînement, reprise, évaluation, lecture) | `task.json` du projet (BluePatrol, RLMission, RLSNA, T6, PC7, Cloudbreak) | `ppokit-run`, qui les donne à l'environnement avant le premier pas. |
+| Hippodrome, wedge, défenses, poids | `blue_patrol_training.json` du projet BluePatrol | `patrol_config.hpp` et contrôleur MAPPO. |
 | PPO et rollout du projet partagé | `training.json` du projet BluePatrol | Learner `ppokit_graph_network`. |
 | Séquences d'entraînement V3 et gates CI | `Examples/BlueDefense/curricula/BluePatrolCurriculumV3.json`, `tools/ci/adaptive_curriculum/gates.json` | Lanceurs CI externes, distincts de Train dans Studio. |
 | Profils agents | `AgentProfiles.json` | Catalogue/Meta/Serializer. |
