@@ -4,8 +4,13 @@
  * @details The project's environment DLL (ppokit/environment/environment_abi.h) simulates
  * the example; its network DLL (ppokit/network/network_abi.h) decides and learns. ppokit-run
  * owns the loop between them and everything around it: the checkpoints, the run journal,
- * the control session with the studio (pause, play, stop, weights), and the observers of
+ * the control session with the studio (pause, play, stop), and the observers of
  * network.json (Visualiseur blocks), called after every step.
+ *
+ * Reward weights: task.json is their only source. Every environment ppokit-run creates
+ * (training, evaluation, play) is given the weights of task.json (ApplyTaskWeights), for a new
+ * run and for a resumed one alike. The weights recorded with a checkpoint or a BEST tell what
+ * the run was paid then: they are shown when task.json has changed since, and never applied.
  *
  * @verbatim
  * ppokit-run train --project DIR [--updates N | --until-update N] [--save-every N] [--fresh | --resume] [--until-passed SUITE]
@@ -80,7 +85,6 @@
 #include "ppokit/runtime/step_pool.hpp"
 #include "ppokit/runtime/writer_lock.hpp"
 #include "ppokit/runtime/publication.hpp"
-#include "ppokit/runtime/weight_request.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
 #include "ppokit/schema/project.hpp"
 #include "ppokit/schema/policy_reference.hpp"
@@ -747,33 +751,6 @@ std::unique_ptr<Actor> OpenActor(RunSetup const& setup, fs::path const& file, st
     return actor;
 }
 
-/** @brief Weights in force at update `updates` of an earlier journal of this run, if any. */
-std::vector<double> WeightsInForce(fs::path const& journal, std::uint64_t updates, std::size_t channels)
-{
-    if (!fs::exists(journal))
-    {
-        return {};
-    }
-    runtime::RunLog const log = runtime::LoadRunLog(journal);
-    if (log.header.channels.size() != channels)
-    {
-        return {};
-    }
-    std::vector<double> weights;
-    for (runtime::RunChannel const& channel : log.header.channels)
-    {
-        weights.push_back(channel.weight);
-    }
-    for (runtime::WeightChange const& change : log.weightChanges)
-    {
-        if (change.fromUpdate <= updates + 1 && change.weights.size() == channels)
-        {
-            weights = change.weights;
-        }
-    }
-    return weights;
-}
-
 /** @brief A single agent's update, in the journal's names. */
 runtime::NamedValues Metrics(PpokitUpdateStatistics const& statistics)
 {
@@ -937,19 +914,78 @@ PlayedEpisode PlayEpisode(environment::Environment& environment, Actor& actor, S
     return played;
 }
 
-/** @brief Apply weight overrides only after validating the full channel vector. */
-std::vector<double> EffectiveWeights(environment::Environment& environment, std::size_t channels,
-    std::vector<double> const& requested)
+/**
+ * @brief Whether an environment reports the weight it was given. An environment may keep its
+ *        weights in single precision: the comparison allows that rounding, and nothing more.
+ */
+bool SameWeight(double reported, double given) noexcept
 {
-    std::vector<double> weights(channels);
-    environment.Weights(weights.data());
-    if (requested.empty() || requested == weights) return weights;
-    if (requested.size() != channels || !std::all_of(requested.begin(), requested.end(),
-            [](double value) { return std::isfinite(value); }))
-        throw std::runtime_error("evaluation reward vector is incompatible with the task");
-    environment.SetWeights(requested.data());
-    environment.Weights(weights.data());
-    return weights;
+    constexpr double SinglePrecision = 1e-6;
+    return std::abs(reported - given) <= SinglePrecision * std::max(1.0, std::abs(given));
+}
+
+/**
+ * @brief Gives an environment the weights of task.json, and checks that it applies them.
+ * @details Called for every environment ppokit-run creates, once its training state and its
+ * curriculum stage are in place: whatever the library started with or an earlier run saved,
+ * the weights of the following steps are those of task.json.
+ * @return The weights as the environment reports them: those of task.json, in the precision
+ *         the environment multiplies its channels with.
+ * @throws std::runtime_error naming the channel whose weight the environment does not apply.
+ */
+std::vector<double> ApplyTaskWeights(environment::Environment& environment, schema::TaskSchema const& task)
+{
+    std::vector<double> const weights = schema::RewardWeights(task);
+    environment.SetWeights(weights.data());
+    std::vector<double> applied(weights.size());
+    environment.Weights(applied.data());
+    for (std::size_t channel = 0; channel < weights.size(); ++channel)
+    {
+        if (!SameWeight(applied[channel], weights[channel]))
+        {
+            throw std::runtime_error("the environment does not apply the weight of reward channel '"
+                + task.rewards[channel].name + "' of task.json: it reports "
+                + nlohmann::json(applied[channel]).dump() + " instead of " + nlohmann::json(weights[channel]).dump());
+        }
+    }
+    return applied;
+}
+
+/**
+ * @brief The channels whose weight in force differs from the one recorded with a checkpoint
+ *        or a saved model, one "name now (recorded then)" each; empty when nothing differs
+ *        or nothing comparable was recorded.
+ * @param weights Weights in force, as the environment reports them (ApplyTaskWeights): what a
+ *        run records, so an environment that keeps single precision compares equal to itself.
+ */
+std::vector<std::string> WeightDifferences(schema::TaskSchema const& task, std::vector<double> const& weights,
+    std::vector<double> const& recorded)
+{
+    std::vector<std::string> differences;
+    if (recorded.size() != weights.size()) return differences;
+    for (std::size_t channel = 0; channel < weights.size(); ++channel)
+    {
+        if (recorded[channel] != weights[channel])
+        {
+            differences.push_back(task.rewards[channel].name + " " + nlohmann::json(task.rewards[channel].weight).dump()
+                + " (" + nlohmann::json(recorded[channel]).dump() + " recorded)");
+        }
+    }
+    return differences;
+}
+
+/**
+ * @brief Says, for eval and play, that task.json has changed the reward weights since the
+ *        model was saved: the rewards reported are those of task.json.
+ */
+void AnnounceWeightDifferences(schema::TaskSchema const& task, std::vector<double> const& weights,
+    std::vector<double> const& recorded)
+{
+    std::vector<std::string> const differences = WeightDifferences(task, weights, recorded);
+    if (differences.empty()) return;
+    std::cout << "Reward weights: those of task.json; they differ from the ones recorded with the model:";
+    for (std::string const& difference : differences) std::cout << "\n  " << difference;
+    std::cout << std::endl;
 }
 
 /** @brief Transactional training state stored in one publication generation. */
@@ -1170,29 +1206,6 @@ public:
     void ForgetTrainingStates()
     {
         for (auto const& entry : environments_) entry->environment.RestoreTrainingState({});
-    }
-
-    /**
-     * @brief Weights of the reward channels of every environment.
-     * @param previous Weights in force: put back in the environments already changed when one refuses.
-     */
-    void SetWeights(std::vector<double> const& weights, std::vector<double> const& previous)
-    {
-        for (std::size_t index = 0; index < environments_.size(); ++index)
-        {
-            try
-            {
-                environments_[index]->environment.SetWeights(weights.data());
-            }
-            catch (...)
-            {
-                for (std::size_t changed = 0; changed < index; ++changed)
-                {
-                    environments_[changed]->environment.SetWeights(previous.data());
-                }
-                throw;
-            }
-        }
     }
 
     /**
@@ -1419,48 +1432,63 @@ private:
     std::uint64_t stage_ = 0;
 };
 
-/** @brief The studio's weights, applied to every environment of the run, the ledger and the journal. */
-runtime::WeightAnswer ApplyWeights(runtime::WeightRequest const& request, TrainingEnvironments& environments,
-    runtime::RewardLedger& ledger, runtime::RunLogWriter& journal, std::uint64_t fromUpdate)
-{
-    std::vector<double> const previous = ledger.Weights();
-    std::vector<double> next = previous;
-    for (auto const& [channel, weight] : request.weights)
-    {
-        if (channel >= next.size() || !std::isfinite(weight))
-        {
-            return {request.id, false, "Refused: unknown channel or non-finite weight"};
-        }
-        next[channel] = weight;
-    }
-    try
-    {
-        environments.SetWeights(next, previous);
-    }
-    catch (std::exception const& error)
-    {
-        return {request.id, false, std::string("Refused by the environment: ") + error.what()};
-    }
-    ledger.SetWeights(next);
-    journal.WriteWeights({fromUpdate, previous, next});
-    return {request.id, true, "Applied from update " + std::to_string(fromUpdate)};
-}
-
 /**
- * @brief The weights a training run starts with: every environment gets the requested ones
- *        (EffectiveWeights), and they all answer the same.
- * @return The weights in force, as environment 0 reports them.
+ * @brief Gives every environment of a training run the weights of task.json (ApplyTaskWeights).
+ * @return The weights in force, as the environments report them.
  */
-std::vector<double> EffectiveTrainingWeights(TrainingEnvironments& environments, std::size_t channels,
-    std::vector<double> const& requested)
+std::vector<double> ApplyTaskWeights(TrainingEnvironments& environments, schema::TaskSchema const& task)
 {
-    std::vector<double> const weights = EffectiveWeights(environments.At(0).environment, channels, requested);
+    std::vector<double> const weights = ApplyTaskWeights(environments.At(0).environment, task);
     for (std::size_t index = 1; index < environments.Count(); ++index)
     {
-        if (EffectiveWeights(environments.At(index).environment, channels, requested) != weights)
+        if (ApplyTaskWeights(environments.At(index).environment, task) != weights)
             throw std::runtime_error("the environments of the run do not report the same reward weights");
     }
     return weights;
+}
+
+/**
+ * @brief The reward weights recorded with the generation a run resumes: those of its manifest,
+ *        else those its journal had in force at that update; empty when neither tells.
+ * @details Traceability only: they are compared with the weights of task.json to show what
+ * changed since the checkpoint (AnnounceTrainingWeights), and never applied.
+ */
+std::vector<double> WeightsRecordedAtResume(std::optional<runtime::PublishedGeneration> const& generation,
+    fs::path const& journal, std::uint64_t updates, std::size_t channels)
+{
+    if (generation) return generation->rewardWeights;
+    if (!fs::exists(journal)) return {};
+    runtime::RunLog const log = runtime::LoadRunLog(journal);
+    if (log.header.channels.size() != channels) return {};
+    return runtime::WeightsAfter(log, updates);
+}
+
+/**
+ * @brief Prints the reward weights a training starts with, one channel a line: those of
+ *        task.json. A channel whose weight was another when the resumed checkpoint was saved
+ *        says so on its line.
+ * @param weights Weights in force, as the environments report them (ApplyTaskWeights).
+ * @param recorded Weights recorded with the resumed checkpoint; empty for a run that starts.
+ */
+void AnnounceTrainingWeights(schema::TaskSchema const& task, std::vector<double> const& weights,
+    std::vector<double> const& recorded)
+{
+    bool const comparable = recorded.size() == weights.size();
+    std::size_t changed = 0;
+    for (std::size_t channel = 0; comparable && channel < weights.size(); ++channel)
+        changed += recorded[channel] != weights[channel] ? 1 : 0;
+    std::cout << "Reward weights (task.json)";
+    if (changed != 0)
+        std::cout << ", " << changed << " changed since the checkpoint was saved (its weights are not restored)";
+    std::cout << ":\n";
+    for (std::size_t channel = 0; channel < weights.size(); ++channel)
+    {
+        std::cout << "  " << task.rewards[channel].name << " " << nlohmann::json(task.rewards[channel].weight).dump();
+        if (comparable && recorded[channel] != weights[channel])
+            std::cout << "  (was " << nlohmann::json(recorded[channel]).dump() << " in the checkpoint)";
+        std::cout << "\n";
+    }
+    std::cout << std::flush;
 }
 
 struct CurriculumEvaluationContext final
@@ -1501,9 +1529,9 @@ std::optional<CurriculumEvaluationContext> RequestedStage(RunSetup const& setup,
  *        training run's, e.g. its curriculum level); nothing: as the environment starts.
  */
 eval::EvaluationReport RunCampaign(RunSetup const& setup, eval::EvaluationSuite const& suite, Actor& actor,
-    runtime::ObserverSet& observers, std::optional<std::string> const& trainingState,
-    std::vector<double> const& weights, ipc::Worker* control, nlohmann::json* context = nullptr,
-    CurriculumEvaluationContext const* curriculum = nullptr, view::ReplayWriter* replay = nullptr)
+    runtime::ObserverSet& observers, std::optional<std::string> const& trainingState, ipc::Worker* control,
+    nlohmann::json* context = nullptr, CurriculumEvaluationContext const* curriculum = nullptr,
+    view::ReplayWriter* replay = nullptr)
 {
     eval::EvaluationReport report;
     report.suite = suite.name;
@@ -1521,7 +1549,7 @@ eval::EvaluationReport RunCampaign(RunSetup const& setup, eval::EvaluationSuite 
             instance->SetLearning(false);
             if (trainingState) instance->RestoreTrainingState(DecodeTrainingState(*trainingState).environment);
             if (curriculum) instance->ApplyCurriculumStage(curriculum->name, curriculum->payload);
-            auto const effective = EffectiveWeights(*instance, setup.task.rewards.size(), weights);
+            auto const effective = ApplyTaskWeights(*instance, setup.task);
             if (context && index == 0)
             {
                 (*context)["effective_environment_state"] = instance->TrainingState();
@@ -1654,8 +1682,8 @@ struct CampaignOutcome final
 };
 
 /**
- * @brief Evaluate the just-published generation with its own actor, environment state and weights,
- *        and report each result to the common curriculum engine.
+ * @brief Evaluate the just-published generation with its own actor and environment state, and
+ *        report each result to the common curriculum engine.
  * @return Whether the requested suite or the common curriculum ended training, and whether a
  *         promotion changed the stage of the training environments (the caller then abandons
  *         the episodes in progress).
@@ -1682,8 +1710,8 @@ CampaignOutcome RunDueCampaigns(RunSetup const& setup, Options const& options, s
             continue;
         }
         auto const actor = OpenActor(setup, file, generation->policyDigest);
-        auto report = RunCampaign(setup, suite, *actor, observers, generation->state,
-            generation->rewardWeights, control, nullptr, evaluationContext ? &*evaluationContext : nullptr);
+        auto report = RunCampaign(setup, suite, *actor, observers, generation->state, control, nullptr,
+            evaluationContext ? &*evaluationContext : nullptr);
         report.policySha256 = generation->policyDigest;
         // The campaign was played at the stage being learned: the BEST ranks by stage first.
         if (curriculum) report.curriculum = eval::CurriculumStage{curriculum->Stage(), curriculum->StageName()};
@@ -2422,10 +2450,11 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     std::uint64_t updates = trainee->Updates();
     std::size_t const initialCurriculumStage = curriculum ? curriculum->Stage() : 0;
     std::size_t const channels = setup.task.rewards.size();
-    std::vector<double> restoredWeights;
-    if (generation) restoredWeights = generation->rewardWeights;
-    else if (resume) restoredWeights = WeightsInForce(journalPath, updates, channels);
-    auto const weights = EffectiveTrainingWeights(environments, channels, restoredWeights);
+    // The reward weights are those of task.json, for a run that starts and for one that
+    // resumes alike. The ones recorded with the resumed checkpoint are compared, never applied.
+    auto const weights = ApplyTaskWeights(environments, setup.task);
+    std::vector<double> recordedWeights;
+    if (resume) recordedWeights = WeightsRecordedAtResume(generation, journalPath, updates, channels);
 
     runtime::RunHeader header;
     header.task = setup.task.name;
@@ -2465,6 +2494,7 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
     std::cout << "Training environment seed " << environmentSeed << ", checkpoint every " << saveEvery
               << ", budget " << (absoluteLimit ? "absolute" : "additional") << ".\n";
     AnnounceCollection(setup, environments);
+    AnnounceTrainingWeights(setup.task, weights, recordedWeights);
     if (curriculum)
         std::cout << "Curriculum stage " << curriculum->Stage() + 1 << "/" << curriculum->Stages()
                   << " '" << curriculum->StageName() << "'.\n";
@@ -2549,11 +2579,6 @@ int Train(RunSetup const& setup, Options const& options, ipc::Worker* control)
         std::cout << "update " << updates << "/" << target << "  episodes " << rewards.episodes << "  mean return "
                   << rewards.episodeReturnMean << "  explained variance " << statistics.explainedVariance
                   << std::endl;
-        if (control)
-        {
-            if (auto const request = control->TakeWeights())
-                control->Answer(ApplyWeights(*request, environments, ledger, journal, updates + 1));
-        }
         bool const stop = control && control->Stopping();
         bool const globalOutOfTime = options.maxSeconds > 0.0 && elapsed >= options.maxSeconds;
         double const stageElapsed = std::chrono::duration<double>(
@@ -2662,7 +2687,8 @@ struct SelectedPolicy final
     std::string digest;
     std::string role;
     schema::PolicyReference const* reference = nullptr;
-    std::vector<double> weights;
+    /** @brief Reward weights recorded with the model, if any: compared with task.json's, never applied. */
+    std::vector<double> recordedWeights;
 };
 
 /** @brief Recognize a published file even when the selected path is a symlink or a hard link. */
@@ -2729,7 +2755,7 @@ bool SelectBestIfAny(SelectedPolicy& result, RunSetup const& setup, Options cons
         result.update = best->update;
         result.digest = best->sha256;
         result.state = best->environmentState;
-        result.weights = best->rewardWeights;
+        result.recordedWeights = best->rewardWeights;
         result.source = "best";
         result.role = "BEST";
         if (!result.state && options.evaluationState.empty())
@@ -2811,7 +2837,7 @@ SelectedPolicy ChoosePolicy(RunSetup const& setup, Options const& options, eval:
                 result.digest = trainingFile ? generation->trainingDigest : generation->policyDigest;
                 result.state = generation->state;
                 result.source = "checkpoint";
-                result.weights = generation->rewardWeights;
+                result.recordedWeights = generation->rewardWeights;
             }
             else
             {
@@ -2826,7 +2852,6 @@ SelectedPolicy ChoosePolicy(RunSetup const& setup, Options const& options, eval:
         // Same wrapper as checkpoints/environment_state/<update>.json. The state itself is environment-specific.
         auto const override = nlohmann::json::parse(input);
         result.state = override.at("state").get<std::string>();
-        if (override.contains("reward_weights")) result.weights = override.at("reward_weights").get<std::vector<double>>();
         result.source = "explicit";
     }
     if (result.digest.empty()) result.digest = artifacts::Sha256OfFile(result.file);
@@ -2863,7 +2888,7 @@ int Play(RunSetup const& setup, Options const& options, ipc::Worker* control)
     {
         environment.ApplyCurriculumStage(stage->name, stage->payload);
     }
-    (void)EffectiveWeights(environment, setup.task.rewards.size(), selected.weights);
+    AnnounceWeightDifferences(setup.task, ApplyTaskWeights(environment, setup.task), selected.recordedWeights);
     runtime::ObserverSet observers(
         setup.task, setup.graphs.observers, setup.environment->Info().agentCapacity, setup.settings.seed);
     StepSignals signals(setup.environment->Info());
@@ -2955,8 +2980,11 @@ int Evaluate(RunSetup const& setup, Options const& options, ipc::Worker* control
         std::unique_ptr<Actor> const actor = OpenActor(setup, policyFile, selected.digest);
         nlohmann::json context = nlohmann::json::object();
         std::unique_ptr<view::ReplayWriter> const replay = OpenReplay(setup, options, suite);
-        auto report = RunCampaign(setup, suite, *actor, observers, selected.state, selected.weights, control, &context,
+        auto report = RunCampaign(setup, suite, *actor, observers, selected.state, control, &context,
             stage ? &*stage : nullptr, replay.get());
+        if (context.contains("reward_weights"))
+            AnnounceWeightDifferences(setup.task, context.at("reward_weights").get<std::vector<double>>(),
+                selected.recordedWeights);
         if (replay)
             std::cout << "Replay of " << replay->Frames() << " frames: "
                       << ReplayPath(setup.project.Checkpoints(), suite.name).string() << '\n';
