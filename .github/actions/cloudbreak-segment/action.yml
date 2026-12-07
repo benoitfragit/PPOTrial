@@ -57,6 +57,49 @@ runs:
         github-token: ${{ inputs.github-token }}
         path: build/cloudbreak-training/restored
 
+    # TRIAL ONLY, not for merge: the pilot trained in run 47669906564 (c99280b, whole pilot
+    # curriculum passed at update 410) flies the copilot's goals. The prepare job built and
+    # tested the sources with the reference pilot; the segments switch to the trained one.
+    - name: Download the trained pilot (trial)
+      uses: actions/download-artifact@v4
+      with:
+        name: cloudbreak-training-CloudbreakPilot
+        run-id: 47669906564
+        github-token: ${{ inputs.github-token }}
+        path: build/trial-pilot
+
+    - name: Fly the copilot with the trained pilot (trial)
+      shell: bash
+      run: |
+        set -euo pipefail
+        policy="$(find build/trial-pilot -path '*/checkpoints/latest/policy.ppokit' | head -n 1)"
+        [ -n "$policy" ] || { echo "::error::no checkpoints/latest/policy.ppokit in the pilot artifact"; exit 1; }
+        pilot=Examples/Cloudbreak/projects/CloudbreakPilot
+        rm -rf "$pilot/checkpoints"
+        cp -r "$(dirname "$(dirname "$policy")")" "$pilot/checkpoints"
+        echo "Trained pilot: $(sha256sum "$pilot/checkpoints/latest/policy.ppokit")"
+        mission=Examples/Cloudbreak/projects/Cloudbreak/config/mission_control.json
+        jq '.pilot = {"kind": "neural", "project": "../CloudbreakPilot", "policy": "checkpoints/latest/policy.ppokit", "replaces": "reference"}' "$mission" > "$mission.trial"
+        mv "$mission.trial" "$mission"
+        cat "$mission"
+
+    # TRIAL ONLY: the copy's curriculum has no 1v0 stage and a stage 4v0 after 3v0 (a wedge of
+    # three and a single aircraft on a second racetrack); every segment does the same.
+    - name: Curriculum 2v0, 3v0, 4v0 (trial)
+      shell: bash
+      run: |
+        set -euo pipefail
+        curriculum=Examples/Cloudbreak/projects/Cloudbreak/curriculum.json
+        jq '.stages |= (map(select(.name != "1v0-fly" and .name != "1v0-patrol")) as $s
+          | ($s | map(.name) | index("3v0")) as $i
+          | $s[:$i + 1]
+            + [{"name": "4v0", "payload": {"blue": 4, "mission": "patrol", "arena_km": 15, "max_seconds": 300},
+                "promotion": {"source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.92},
+                "rehearsal_weights": {"2v0": 1, "3v0": 2, "4v0": 6}}]
+            + $s[$i + 1:])' "$curriculum" > "$curriculum.trial"
+        mv "$curriculum.trial" "$curriculum"
+        jq -c '.stages[0:4][] | {name, payload, rehearsal_weights}' "$curriculum"
+
     - name: Download the checkpoints of the previous segment
       if: ${{ inputs.segment != '1' }}
       uses: actions/download-artifact@v4
