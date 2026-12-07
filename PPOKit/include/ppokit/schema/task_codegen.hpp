@@ -3,11 +3,8 @@
  * @brief Generation of the C++ layout header of a task from its validated schema.
  * @details The generated header only contains constants: offsets and sizes of every
  * observation, critic and action group, named slot enums, reward channel names,
- * labels and weights, and the shape hash. Example code includes it instead
+ * labels and default weights, and the shape hash. Example code includes it instead
  * of hard-coding offsets, and can `static_assert` that its own constants agree.
- * The weights (Reward::DefaultWeights) are those task.json had when the header was
- * generated: what an environment starts with, before ppokit-run gives it the weights
- * task.json has when a run starts. The header is never a second place to set them.
  *
  * CMake: `ppokit_generate_task_layout(TARGET <consumer> TASK task.json HEADER <name>.hpp)`
  * (PPOKit/cmake/PPOKitTask.cmake) regenerates the header whenever the task file changes.

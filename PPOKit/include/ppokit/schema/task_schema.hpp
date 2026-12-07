@@ -221,11 +221,7 @@ struct RewardChannel final
     std::string name;
     /** @brief Human-readable label for logs and the studio; defaults to the name. */
     std::string label;
-    /**
-     * @brief Weight of the channel ("weight", 1 when task.json gives none). task.json is the
-     *        only source of the reward weights: ppokit-run gives them to the environment for
-     *        every training, evaluation and play.
-     */
+    /** @brief Default weight of the channel. */
     double weight = 1.0;
 };
 
@@ -339,13 +335,10 @@ TaskSchema LoadTaskSchema(std::filesystem::path const& path);
 /**
  * @brief FNV-1a 64 hash of the shapes and names that a trained network depends on.
  * @details Covers observation and critic groups, action groups and reward channel
- * names, in order. Labels, weights and the namespace are excluded: changing
+ * names, in order. Labels, default weights and the namespace are excluded: changing
  * them does not invalidate a checkpoint.
  */
 std::uint64_t ShapeHash(TaskSchema const& schema);
-
-/** @brief The reward weights of a task, one per channel in the order of task.json. */
-std::vector<double> RewardWeights(TaskSchema const& schema);
 
 /** @brief Version 1 of the policy contract: tensor order, masks, action semantics and observation conventions. */
 std::uint64_t SemanticHash(TaskSchema const& schema);
