@@ -18,9 +18,8 @@
  * - Stages: ppokit-run owns the curriculum; the environment applies the payload it is given
  *   (apply_curriculum_stage) between two episodes. Without one it plays the default stage of
  *   config/arena.json.
- * - Episode ends: a defeat, an accomplished mission and the time limit terminate the team's
- *   episode. The copilots see the clock and are paid Timeout at the limit: nothing follows it,
- *   so the learner bootstraps no value there.
+ * - Episode ends: a defeat or an accomplished mission terminates the team's episode; the
+ *   time limit truncates it (the learner bootstraps the value).
  * - Copilot and pilot: a row's action is a copilot's decision (goal, trigger, patrol mode;
  *   MissionControl/mission_control.hpp). It is flown for config/mission_control.json
  *   "pilot_steps" steps of the game by the camp's pilot (FlightControl/goal_pilot.hpp: the
@@ -99,15 +98,6 @@ enum class Metric : std::size_t
     RedType,
     Shots,
     TriggerShare,
-    GatesValidated,
-    GatesForfeited,
-    InCorridor,
-    TrackDistance,
-    TrackDistanceMaximum,
-    TrackHeight,
-    LossesFloor,
-    LossesCeiling,
-    LossesWall,
     Count
 };
 
@@ -147,7 +137,7 @@ public:
           frozenPilot_(project, CLOUDBREAK_PROGRAM_REGISTRY),
           scriptedReds_(redPilot_),
           frozenReds_(frozenPilot_, pilot_, observer_, mission_),
-          episodeWatcher_(episode_, settings_->arena.patrol),
+          shotCounter_(episode_),
           rewards_(LoadRewardSettings(project)),
           seed_(static_cast<std::uint32_t>(seed)),
           random_(seed_),
@@ -185,7 +175,7 @@ public:
         ReadCommands(actions, before_, Side::Blue, *settings_, mission_, blue);
         CountTriggers(blue);
         OpponentPilot& reds = before_.frozenOpponent ? static_cast<OpponentPilot&>(frozenReds_) : scriptedReds_;
-        FlyMacroStep(game_, blue, pilot_, reds, &episodeWatcher_, mission_, rewards_, weights_, stepBefore_, macro_);
+        FlyMacroStep(game_, blue, pilot_, reds, &shotCounter_, mission_, rewards_, weights_, stepBefore_, macro_);
         WriteRewards(rewards, rewardChannels);
         WriteTeam(observations, available, world);
         switch (game_.State().outcome)
@@ -243,22 +233,13 @@ public:
         double zone = 0.0;
         double collisions = 0.0;
         double boundaries = 0.0;
-        double floor = 0.0;
-        double ceiling = 0.0;
         double laps = 0.0;
         for (std::size_t slot = 0; slot < blue.count; ++slot)
         {
             shot += blue.units[slot].loss == LossCause::Shot ? 1.0 : 0.0;
             zone += blue.units[slot].loss == LossCause::Zone ? 1.0 : 0.0;
             collisions += blue.units[slot].loss == LossCause::Collision ? 1.0 : 0.0;
-            if (blue.units[slot].loss == LossCause::Boundary)
-            {
-                // Which limit: a lost aircraft keeps the flight state it left the arena with.
-                double const height = blue.units[slot].flight.position.z;
-                boundaries += 1.0;
-                floor += height <= state.arena.floor ? 1.0 : 0.0;
-                ceiling += height >= state.arena.ceiling ? 1.0 : 0.0;
-            }
+            boundaries += blue.units[slot].loss == LossCause::Boundary ? 1.0 : 0.0;
         }
         for (Patrol const& patrol : blue.patrols)
         {
@@ -266,10 +247,6 @@ public:
         }
         set(Metric::LossesCollision, collisions);
         set(Metric::LossesBoundary, boundaries);
-        set(Metric::LossesFloor, floor);
-        set(Metric::LossesCeiling, ceiling);
-        // The walls, and a flight model that left its valid domain (no height to compare).
-        set(Metric::LossesWall, boundaries - floor - ceiling);
         if (state.zoneCount > 0)
         {
             set(Metric::LossesZone, zone);
@@ -285,18 +262,6 @@ public:
             set(Metric::EnemyObjectiveDestroyed, ppo::shared::world3d::Alive(theirs.target) ? 0.0 : 1.0);
         }
         set(Metric::Laps, laps);
-        PatrolFlight const& flight = episode_.patrol;
-        if (state.mission == Mission::Patrol && flight.steps > 0)
-        {
-            // How the leaders flew their racetracks: what tells why laps are validated or not.
-            double const steps = static_cast<double>(flight.steps);
-            set(Metric::GatesValidated, static_cast<double>(flight.gatesValidated));
-            set(Metric::GatesForfeited, static_cast<double>(flight.gatesForfeited));
-            set(Metric::InCorridor, static_cast<double>(flight.corridorSteps) / steps);
-            set(Metric::TrackDistance, flight.distanceSum / steps);
-            set(Metric::TrackDistanceMaximum, flight.distanceMaximum);
-            set(Metric::TrackHeight, flight.heightSum / steps);
-        }
         set(Metric::BlueCount, static_cast<double>(blue.count));
         set(Metric::RedCount, static_cast<double>(red.count));
         if (red.count > 0)
@@ -410,7 +375,7 @@ private:
     /** @brief The pilot that flies the goals: "reference", or the SHA-256 of the neural pilot's policy. */
     std::string PilotIdentity() const { return pilot_.Neural() ? pilot_.Digest() : std::string(ReferencePilotName); }
 
-    /** @brief What the learned team did with its guns and on its racetracks in the episode, for the metrics. */
+    /** @brief What the learned team did with its guns during the episode, for the metrics. */
     struct EpisodeCounts final
     {
         int shots = 0;
@@ -419,8 +384,6 @@ private:
         /** @brief Decisions of living Blues whose trigger was theirs (FireAvailable), and those that pulled it. */
         int triggerDecisions = 0;
         int triggerPulls = 0;
-        /** @brief How its leaders flew their racetracks. */
-        PatrolFlight patrol{};
     };
 
     /** @brief The scripted Reds decide at every step of the game, as they always did. */
@@ -469,14 +432,11 @@ private:
         TeamCommands held_{};
     };
 
-    /** @brief Adds each step's shots, hits and patrol flight of the blue team to the episode's counts. */
-    class EpisodeWatcher final : public StepWatcher
+    /** @brief Adds each step's shots and hits of the blue team to the episode's counts. */
+    class ShotCounter final : public StepWatcher
     {
     public:
-        EpisodeWatcher(EpisodeCounts& counts, PatrolSettings const& patrol) noexcept
-            : counts_(counts), patrol_(patrol)
-        {
-        }
+        explicit ShotCounter(EpisodeCounts& counts) noexcept : counts_(counts) {}
         void Stepped(GameState const& state) override
         {
             Team const& blue = state.TeamOf(Side::Blue);
@@ -487,12 +447,10 @@ private:
                 counts_.hitsDealt += events.hitsDealt;
                 counts_.hitsTaken += events.hitsTaken;
             }
-            RecordPatrolFlight(blue, patrol_, counts_.patrol);
         }
 
     private:
         EpisodeCounts& counts_;
-        PatrolSettings const& patrol_;
     };
 
     /**
@@ -593,7 +551,7 @@ private:
     FrozenPolicyPilot frozenPilot_;
     ScriptedReds scriptedReds_;
     FrozenReds frozenReds_;
-    EpisodeWatcher episodeWatcher_;
+    ShotCounter shotCounter_;
     /** @brief For each self-play stage applied so far, the opponent's generation at its start. */
     std::map<std::string, int> stageStartGenerations_;
     EpisodeCounts episode_{};

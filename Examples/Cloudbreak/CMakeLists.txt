@@ -158,12 +158,11 @@ target_link_libraries(cloudbreak_benchmark PRIVATE Threads::Threads)
 # Qualification before training: what reference and faulty copilots earn on a stage of the
 # copilots' curriculum, and reference and faulty pilots on a stage of the pilot's.
 add_executable(cloudbreak_reward_audit Tools/cloudbreak_reward_audit.cpp)
-target_link_libraries(cloudbreak_reward_audit PRIVATE CloudbreakMissionControl CloudbreakPilots CloudbreakObservation
-    PPOKit::Schema)
+target_link_libraries(cloudbreak_reward_audit PRIVATE CloudbreakMissionControl CloudbreakPilots CloudbreakObservation)
 target_compile_definitions(cloudbreak_reward_audit PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}"
     CLOUDBREAK_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
 add_executable(cloudbreak_pilot_audit Tools/cloudbreak_pilot_audit.cpp)
-target_link_libraries(cloudbreak_pilot_audit PRIVATE CloudbreakPilotCourse PPOKit::Schema)
+target_link_libraries(cloudbreak_pilot_audit PRIVATE CloudbreakPilotCourse)
 target_compile_definitions(cloudbreak_pilot_audit PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}")
 
 # Computes the trim table of an aircraft type, to record in aircraft/<name>.json.

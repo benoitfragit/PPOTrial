@@ -4,10 +4,10 @@
  * @details A line says whether the run is still training; a summary line says, in plain
  * words, whether it is going well (editor/run_health.hpp). Four tabs:
  * - Rewards: the return per episode and what its trend means; "Where the return comes from"
- *   (one row per reward channel: its share, its reward per episode, its weight, read only:
- *   the weights are those of the project's task.json, edited in the Task page); the weight
- *   history (a run resumed after task.json changed) and the reward curves per channel (per
- *   step weighted or raw, per episode, cumulative) behind links;
+ *   (one row per reward channel: its share, its reward per episode, its weight, which can be
+ *   changed while the studio supervises the training); the weight history
+ *   and the reward curves per channel (per step weighted or raw, per episode, cumulative)
+ *   behind links;
  * - Learning: at most three questions, the verdict first then the curves with their
  *   thresholds (pace of the policy, exploration, critic), with a link to the Training
  *   setting a verdict says to change; the other statistics behind a link;
@@ -16,15 +16,18 @@
  * - Settings: the run's hyper-parameters, read only.
  * Every curve, statistic and parameter has a help tooltip (ppokit/editor/ppo_help.hpp).
  *
- * With "Follow" on, the journal is re-read when it grows.
+ * With "Follow" on, the journal is re-read when it grows. The weights edited here are sent
+ * on the control channel of the training the studio supervises (ppokit/ipc/control.hpp).
  *
  * Needs a current ImGui and ImPlot context, nothing else (the tests run it headless).
  */
 #pragma once
 
+#include "ppokit/editor/live_weights.hpp"
 #include "ppokit/editor/probe_series.hpp"
 #include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/run_series.hpp"
+#include "ppokit/ipc/control.hpp"
 #include "ppokit/runtime/run_log.hpp"
 
 #include <cstdint>
@@ -84,6 +87,12 @@ public:
     void SetRewardView(editor::RewardView view);
     /** @brief Opens a tab at the next Draw. */
     void SelectTab(Tab tab) noexcept { pendingTab_ = tab; }
+    /** @brief The weights being edited for the running training. */
+    editor::LiveWeights& Weights() noexcept { return weights_; }
+    /** @brief Takes the supervised training's answer to the weights sent, if it has arrived. */
+    void PollSupervisor();
+    /** @brief Routes weight edits to the supervised training; null when the studio supervises none. */
+    void SetSupervisor(ipc::Supervisor* supervisor) noexcept;
 
 private:
     /** @brief SetSelected for the tab requested by SelectTab. */
@@ -94,12 +103,18 @@ private:
     void DrawRunState(std::size_t updates, double elapsed);
     /** @brief Takes a new journal on screen. */
     void ShowLog(runtime::RunLog log);
+    /** @brief Whether the run takes weight changes now. */
+    bool WeightsEditable() const;
     void DrawRewards();
     /** @brief The return per episode: its latest value, what its trend means, its curve. */
     void DrawReturn();
     /** @brief "Where the return comes from": share, reward per episode and weight of each channel. */
     void DrawBreakdown();
-    void DrawChannelRow(std::size_t channel);
+    void DrawChannelRow(std::size_t channel, bool editable);
+    /** @brief Apply at next update, Discard, and the answer of the run. */
+    void DrawWeightActions();
+    /** @brief Sends the edited weights to the supervised training. */
+    void SendWeights();
     void DrawWeightHistory();
     /** @brief One curve per channel, in the reward view chosen. */
     void DrawRewardCurves();
@@ -141,11 +156,8 @@ private:
     bool otherStatisticsShown_ = false;
     std::optional<std::string> settingRequest_;
     std::vector<double> weightChanges_;
-    /**
-     * @brief Reward weights of the run after its last update, one per channel: those of
-     *        task.json when the run started, then when it last resumed.
-     */
-    std::vector<double> weights_;
+    editor::LiveWeights weights_;
+    ipc::Supervisor* supervisor_ = nullptr;
     std::size_t probeNetwork_ = 0;
     editor::ProbeStatistic probeStatistic_ = editor::ProbeStatistic::Deviation;
 };

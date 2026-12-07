@@ -1,7 +1,6 @@
 # PPOKit — état courant
 
-Mise à jour : 6 décembre 2026 (source unique des poids de récompense), après le nettoyage de
-cohérence du 2 décembre qui a suivi la PR #118.
+Mise à jour : 2 décembre 2026, après le nettoyage de cohérence qui a suivi la PR #118.
 
 Ce fichier dit où en est PPOKit, en peu de lignes. Le journal daté de la consolidation
 (PR #105 et #118 : ce qui a été fait, lot par lot, et pourquoi) est dans
@@ -21,14 +20,9 @@ Le rangement des modèles est décrit dans
   L'inférence joue le BEST s'il existe, sinon le LATEST. BluePatrol range les siens sous
   `checkpoints/shared/`, les autres projets sous `checkpoints/`.
 - **Une génération publiée d'un bloc.** Learner, politique, état d'environnement, état de
-  curriculum et poids de récompense en vigueur sont publiés ensemble (`generation.json`,
+  curriculum et poids de récompense sont publiés ensemble (`generation.json`,
   `ppokit.generation/2`). `--fresh`, `--resume`, Pause, Resume et Stop passent par ce même
-  chemin. Les poids publiés sont une trace : aucune reprise ne les restaure.
-- **Une seule source des poids de récompense.** `task.json`, pour PPO comme pour MAPPO.
-  `ppokit-run` les donne à chaque environnement qu'il crée (entraînement, reprise,
-  évaluation, lecture), vérifie que l'environnement les applique et les écrit au démarrage
-  d'un entraînement, avec ce qui a changé depuis le checkpoint. Le Studio les modifie dans
-  `task.json`, page Task, quand rien ne tourne.
+  chemin.
 - **Un seul curriculum par projet.** `CurriculumEngine` est l'unique machine d'état
   (promotion par épisodes, par évaluation indépendante ou par budget d'updates,
   répétitions déterministes, état versionné lié à la configuration). Le projet déclare son
@@ -38,8 +32,9 @@ Le rangement des modèles est décrit dans
   BEST de chaque gate quittée est conservé entier dans `best/stages/<gate>/`. Le workflow
   de validation d'inférence lit ces dossiers.
 - **Un seul protocole de contrôle.** Le Studio supervise `ppokit-run` par la session UDP
-  `udp/1` : pause, reprise, arrêt avec sauvegarde, environnement observé. Le journal
-  `metrics.jsonl` reste l'historique du run ; le Studio le relit sur disque.
+  `udp/1` : pause, reprise, arrêt avec sauvegarde, poids de récompense appliqués à la
+  frontière d'update, environnement observé. Le journal `metrics.jsonl` reste l'historique
+  du run ; le Studio le relit sur disque.
 - **Un format par fichier.** Checkpoints `ppokit.artifact/1` (avec `semantic_v1` pour les
   graphes), manifestes de BEST `ppokit.best/2`, générations `ppokit.generation/2`. Aucun
   format antérieur n'est lu.
@@ -59,26 +54,10 @@ Le rangement des modèles est décrit dans
 - Le LATEST de BluePatrol s'appelle `training.ppokit`, comme dans les autres projets
   (octets inchangés).
 
-## Retiré par la source unique des poids de récompense (6 décembre)
-
-- La restauration des poids à la reprise (depuis `generation.json`, sinon depuis le
-  journal) : une reprise appliquait les poids du checkpoint à la place de ceux de
-  `task.json`.
-- Le changement de poids pendant un run : la commande de la session (type 8), sa réponse,
-  la demande de poids du Studio et son test, l'écriture d'un changement de poids par le
-  ledger. Le journal garde l'événement `weights`, écrit à la reprise quand `task.json` a
-  changé.
-
 ## Limites connues
 
 - Un artefact CI BluePatrol antérieur au renommage du LATEST n'est plus reprenable par
   les workflows : repartir d'un run postérieur, ou de zéro.
-- FlightControl3D (`reward.weights` de `scenario.json`), BluePatrol
-  (`blue_patrol_training.json`) et Airspace (`settings/Training/*.json`) gardent dans leurs
-  propres fichiers les poids avec lesquels leur simulateur démarre hors de `ppokit-run`.
-  Sous `ppokit-run`, ces valeurs ne décident de rien : celles de `task.json` les remplacent
-  avant le premier pas. Les retirer change le schéma de scénario figé par le contrat de
-  FlightControl3D et les réglages des agents Blue et RLMission : non fait.
 - Chaque agent garde deux descriptions de son réseau : celle compilée ou lue par l'agent
   du simulateur (`Agents/*/graph.json`, `graph_blocks.json`) et celle du projet
   (`network.json`). Les réunir touche le contrôleur rouge RLMission : non fait.

@@ -2,8 +2,8 @@
  * @file Examples/Cloudbreak/tests/rules_tests.cpp
  * @brief Regressions of the rules on states built by hand: patrols of three and their
  *        leaders (P = 1 and the largest team included), leader succession with a new lap,
- *        the wedge, the course a patrol asks to fly, collisions, arena limits, laps of the
- *        leader alone, the record of a patrol's flight, mission success and outcome.
+ *        the wedge, the engaged mode and its hysteresis, collisions, arena limits, laps of
+ *        the leader alone, mission success and outcome.
  */
 #include "rules.hpp"
 
@@ -116,56 +116,6 @@ void Wedge()
     Check(!WedgePlace(team, 2, Patrols()), "a wingman who became the leader holds no place");
 }
 
-/**
- * @brief The course of a patrol: a leader is sent to the point of its racetrack a look-ahead
- *        further along the lap than its own projection, a wingman to its wedge place carried
- *        as far along the leader's heading.
- */
-void Course()
-{
-    using ppo::shared::math3d::Dot;
-    using ppo::shared::math3d::Norm;
-    using ppo::shared::math3d::Pi;
-    GameState state = StateWithTeam(*Settings, Side::Blue, 3);
-    Team& team = state.TeamOf(Side::Blue);
-    Racetrack const& track = team.patrols[0].track;
-    double const ahead = Patrols().lookahead;
-    Unit& leader = team.units[0];
-    // Where the course of the leader ends, measured from the track point `arc` it is sent to.
-    auto const missesBy = [&](double arc) {
-        return Norm(leader.flight.position + PatrolCourse(team, 0, Patrols()) - PointOnTrack(track, arc));
-    };
-    leader.flight.position = PointOnTrack(track, 500.0);
-    Check(Near(missesBy(500.0 + ahead), 0.0, 1e-6), "on a straight leg the course ends a look-ahead further along the leg");
-    // The middle of the first turn: the point is further along the arc, so the course is a
-    // chord, half the arc's angle inside the tangent.
-    double const inTurn = track.straight + 0.5 * Pi * track.turnRadius;
-    leader.flight.position = PointOnTrack(track, inTurn);
-    Vec3 const chord = PatrolCourse(team, 0, Patrols());
-    Vec3 const tangent = ProjectOnTrack(track, leader.flight.position).tangent;
-    Check(Near(missesBy(inTurn + ahead), 0.0, 1e-6)
-            && Near(std::acos(Dot(chord, tangent) / Norm(chord)), 0.5 * ahead / track.turnRadius, 1e-6),
-        "in a turn the course follows the arc: it is not the tangent of the track");
-    // Out of the corridor and above the track: the course leads back to the track, ahead of the projection.
-    leader.flight.position = PointOnTrack(track, 1500.0) + Vec3{0.0, 0.0, 300.0}
-        + (PointOnTrack(track, 1500.0) - track.center) * (900.0 / Norm(PointOnTrack(track, 1500.0) - track.center));
-    Check(ProjectOnTrack(track, leader.flight.position).distance > Patrols().lap.corridorHalfWidth
-            && Near(missesBy(ProjectOnTrack(track, leader.flight.position).arc + ahead), 0.0, 1e-6)
-            && PatrolCourse(team, 0, Patrols()).z < 0.0,
-        "outside the corridor the course leads back to the track, ahead of the aircraft");
-    // Near the end of the lap the point is on the next lap's first leg.
-    leader.flight.position = PointOnTrack(track, LapLength(track) - 200.0);
-    Check(Near(missesBy(ahead - 200.0), 0.0, 1e-6), "before the last gate the course ends on the first leg of the next lap");
-    // A wingman: its wedge place, carried a look-ahead along the leader's heading.
-    leader.flight.attitude.heading = 0.5;
-    Vec3 const carried = *WedgePlace(team, 2, Patrols()) + Vec3{std::cos(0.5), std::sin(0.5), 0.0} * ahead;
-    Check(Near(Norm(team.units[2].flight.position + PatrolCourse(team, 2, Patrols()) - carried), 0.0, 1e-6),
-        "a wingman's course ends at its wedge place carried ahead along the leader's heading");
-    LoseUnit(team, 2, LossCause::Boundary);
-    Check(Norm(PatrolCourse(team, 2, Patrols())) == 0.0 && Norm(PatrolCourse(team, 7, Patrols())) == 0.0,
-        "a lost unit and an absent slot have no course");
-}
-
 /** @brief A request for a shot is read in an episode with enemies, unless the gun is assisted. */
 void FireAvailability()
 {
@@ -266,70 +216,6 @@ void LapsAndMission()
 
 }
 
-/**
- * @brief The record of a patrol's flight: where each living leader is relative to its
- *        racetrack, height included, and its gates; it agrees with the lap rule on the corridor.
- */
-void PatrolFlightRecord()
-{
-    GameState state = StateWithTeam(*Settings, Side::Blue, 3);
-    Team& team = state.TeamOf(Side::Blue);
-    Patrol const& patrol = team.patrols[0];
-    Unit& leader = team.units[static_cast<std::size_t>(patrol.leader)];
-    Vec3 const onTrack = PointOnTrack(patrol.track, 500.0);
-    PatrolFlight flight{};
-    // Only the leader is measured: the wingmen may be anywhere.
-    team.units[1].flight.position = {6000.0, 6000.0, 3000.0};
-    leader.flight.position = onTrack;
-    RecordPatrolFlight(team, Patrols(), flight);
-    Check(flight.steps == 1 && flight.corridorSteps == 1, "a leader on its racetrack is inside the corridor");
-    Check(Near(flight.distanceSum, 0.0, 1e-6) && Near(flight.heightSum, 0.0), "on the racetrack the distance is zero");
-    leader.flight.position = onTrack + Vec3{0.0, 0.0, 400.0};
-    leader.events.gatesValidated = 2;
-    RecordPatrolFlight(team, Patrols(), flight);
-    leader.flight.position = onTrack + Vec3{0.0, 0.0, -700.0};
-    leader.events = UnitStepEvents{};
-    leader.events.gatesForfeited = 2;
-    RecordPatrolFlight(team, Patrols(), flight);
-    Check(flight.steps == 3 && flight.corridorSteps == 2, "700 m under the racetrack is outside a corridor of 600 m");
-    Check(Near(flight.distanceSum, 1100.0, 1e-6) && Near(flight.distanceMaximum, 700.0, 1e-6),
-        "the distance to the racetrack counts the height");
-    Check(Near(flight.heightSum, -300.0), "the height is counted from the racetrack, negative below it");
-    Check(flight.gatesValidated == 2 && flight.gatesForfeited == 2, "the gates of each step are added");
-    for (std::size_t slot = 0; slot < team.count; ++slot)
-    {
-        LoseUnit(team, slot, LossCause::Boundary);
-    }
-    PromoteLeaders(team);
-    RecordPatrolFlight(team, Patrols(), flight);
-    Check(flight.steps == 3, "a patrol without a living leader is not measured");
-
-    // The lap rule and the record judge the corridor alike: a lap flown 400 m above the
-    // racetrack is validated and recorded inside, the same lap 700 m above is neither.
-    for (double const height : {400.0, 700.0})
-    {
-        GameState flown = StateWithTeam(*Settings, Side::Blue, 1);
-        Team& solo = flown.TeamOf(Side::Blue);
-        Racetrack const& track = solo.patrols[0].track;
-        PatrolFlight record{};
-        for (double arc = 0.0; arc <= 2.0 * LapLength(track); arc += 10.0)
-        {
-            solo.units[0].events = UnitStepEvents{};
-            solo.units[0].flight.position = PointOnTrack(track, arc) + Vec3{0.0, 0.0, height};
-            TrackLaps(solo, Patrols());
-            RecordPatrolFlight(solo, Patrols(), record);
-        }
-        bool const inside = height <= Patrols().lap.corridorHalfWidth;
-        Check(record.corridorSteps == (inside ? record.steps : 0),
-            "every step of the lap is on the same side of the corridor");
-        Check(solo.patrols[0].laps == (inside ? 1 : 0), "a lap is validated inside the corridor only");
-        Check(record.gatesValidated == (inside ? Patrols().lap.gates + solo.patrols[0].lap.gatesCrossed : 0),
-            "the record holds the gates of the validated lap and of the lap in progress");
-        Check(record.gatesForfeited == 0, "no gate is given back by a lap that is not broken");
-        Check(Near(record.heightSum, height * record.steps, 1e-6), "the mean height is the height flown");
-    }
-}
-
 /** @brief Defeat, time limit and running, in that order of precedence. */
 void Outcomes()
 {
@@ -359,11 +245,9 @@ int main()
         PatrolComposition();
         LeaderSuccession();
         Wedge();
-        Course();
         FireAvailability();
         CollisionsAndLimits();
         LapsAndMission();
-        PatrolFlightRecord();
         Outcomes();
     });
 }

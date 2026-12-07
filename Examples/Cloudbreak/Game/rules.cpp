@@ -163,29 +163,6 @@ std::optional<Vec3> WedgePlace(Team const& team, std::size_t slot, PatrolSetting
         lead.position.y - settings.wedgeBack * sine + side * cosine, lead.position.z};
 }
 
-Vec3 PatrolCourse(Team const& team, std::size_t slot, PatrolSettings const& settings) noexcept
-{
-    if (slot >= team.count || !team.units[slot].alive)
-    {
-        return Vec3{};
-    }
-    Unit const& unit = team.units[slot];
-    Patrol const& patrol = team.patrols[unit.patrol];
-    if (unit.role == Role::Leader)
-    {
-        TrackProjection const projection = ProjectOnTrack(patrol.track, unit.flight.position);
-        return PointOnTrack(patrol.track, projection.arc + settings.lookahead) - unit.flight.position;
-    }
-    std::optional<Vec3> const place = WedgePlace(team, slot, settings);
-    if (!place)
-    {
-        return Vec3{};
-    }
-    double const heading = team.units[static_cast<std::size_t>(patrol.leader)].flight.attitude.heading;
-    Vec3 const ahead{std::cos(heading), std::sin(heading), 0.0};
-    return *place + ahead * settings.lookahead - unit.flight.position;
-}
-
 void LoseUnit(Team& team, std::size_t slot, LossCause cause) noexcept
 {
     Unit& unit = team.units[slot];
@@ -302,26 +279,6 @@ bool PatrolMissionAccomplished(Team const& team, PatrolSettings const& settings)
         }
     }
     return anyLeader;
-}
-
-void RecordPatrolFlight(Team const& team, PatrolSettings const& settings, PatrolFlight& flight) noexcept
-{
-    for (Patrol const& patrol : team.patrols)
-    {
-        if (!patrol.present || patrol.leader < 0)
-        {
-            continue;
-        }
-        Unit const& leader = team.units[static_cast<std::size_t>(patrol.leader)];
-        TrackProjection const sample = ProjectOnTrack(patrol.track, leader.flight.position);
-        ++flight.steps;
-        flight.corridorSteps += sample.distance <= settings.lap.corridorHalfWidth ? 1 : 0;
-        flight.gatesValidated += leader.events.gatesValidated;
-        flight.gatesForfeited += leader.events.gatesForfeited;
-        flight.distanceSum += sample.distance;
-        flight.distanceMaximum = std::max(flight.distanceMaximum, sample.distance);
-        flight.heightSum += leader.flight.position.z - patrol.track.center.z;
-    }
 }
 
 void DecideOutcome(GameState& state, PatrolSettings const& settings) noexcept
