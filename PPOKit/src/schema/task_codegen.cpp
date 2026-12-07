@@ -325,6 +325,7 @@ void WriteRewards(CodeWriter& code, TaskSchema const& schema)
     code.Line("static constexpr std::size_t Count = " + std::to_string(names.size()) + ";");
     WriteNameArray(code, "Names", "Count", names);
     WriteNameArray(code, "Labels", "Count", labels);
+    code.Line("/** @brief The weights of task.json when this header was generated; a run takes those of task.json. */");
     code.Line("static constexpr std::array<double, Count> DefaultWeights{" + weights + "};");
     code.Close(";");
 }

@@ -19,7 +19,10 @@ struct PublishedGeneration final
     std::string trainingDigest;
     std::string policyDigest;
     std::string state;
-    /** @brief Reward weights in force from the next collection of this generation; never empty. */
+    /**
+     * @brief Reward weights the run trained with (those of task.json when it started); never
+     *        empty. A trace: a resumed run compares them with task.json and never restores them.
+     */
     std::vector<double> rewardWeights;
 };
 

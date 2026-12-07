@@ -2,7 +2,7 @@
   "schema": "ppokit.curriculum-status/1",
   "plan": "cloudbreak",
   "stage": "1v0-patrol",
-  "active_stage": "1v0-fly",
+  "active_stage": "1v0-patrol",
   "index": 1,
   "count": 32,
   "completed": false,

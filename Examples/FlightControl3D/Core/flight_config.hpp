@@ -7,10 +7,12 @@
  * (time step, aircraft), the mission (limits), the rewards (weights), the spawns (start
  * envelope), the run profile of ppokit-run (budget, seeds) and the diagnostics.
  *
- * Not here: no stage mutates Config, except the environment DLL, which replaces reward
- * weights on a request of the studio (see flight_reward_tuning.hpp). The JSON schema is part of the
- * checkpoint contract: field names, order of aggregate initialization and validation
- * rules must not change without a new contract version.
+ * Not here: no stage mutates Config, except the environment DLL, which replaces the reward
+ * weights by those of the project's task.json when ppokit-run gives them, before the first
+ * episode (see flight_reward_tuning.hpp): under ppokit-run the "reward.weights" of the
+ * scenario decide nothing. The JSON schema is part of the checkpoint contract: field names,
+ * order of aggregate initialization and validation rules must not change without a new
+ * contract version.
  *
  * Units are encoded in the field names (Meters, Mps, Degrees, Seconds); fields without a
  * suffix are documented individually.
@@ -179,7 +181,11 @@ struct InitialSettings final
     double mixture{1.0};
 };
 
-/** @brief Reward weights and the Path shaping scale ("reward" JSON section). */
+/**
+ * @brief Reward weights and the Path shaping scale ("reward" JSON section).
+ * @details The weights of the section are those of the simulator used without ppokit-run;
+ * ppokit-run replaces them by those of task.json, the only source for a run.
+ */
 struct RewardSettings final
 {
     /** @brief Weight of each channel, in Reward order; Crash is non-positive, the others non-negative. */
