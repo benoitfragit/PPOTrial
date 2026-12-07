@@ -574,6 +574,46 @@ PPOKIT_NETWORK_EXPORT int ppokit_team_learner_observe(PpokitTeamLearner* learner
         ReadStepEnds(ends, learner->ends);
         *updated = learner->learner.Observe(observations, available, rewards, learner->ends.data()) ? 1 : 0;
         if (*updated != 0) learner->FinishUpdate();
+        // TEMPORARY-DIAGNOSTIC (not to be committed): critic targets of the update just made.
+        if (*updated != 0 && std::getenv("PPOKIT_CRITIC_DIAGNOSTIC") != nullptr)
+        {
+            auto const& rollout = learner->learner.Rollout();
+            double targetSum = 0.0, targetMin = 1e300, targetMax = -1e300, valueSum = 0.0;
+            double truncatedNext = 0.0, truncatedReward = 0.0, truncatedValue = 0.0, terminatedReward = 0.0;
+            double truncatedNextMin = 1e300;
+            std::size_t members = 0, truncated = 0, terminated = 0;
+            for (std::size_t index = 0; index < rollout.Size(); ++index)
+            {
+                auto const& row = rollout[index];
+                if (!row.member) continue;
+                ++members;
+                targetSum += row.valueTarget;
+                valueSum += row.value;
+                targetMin = std::min<double>(targetMin, row.valueTarget);
+                targetMax = std::max<double>(targetMax, row.valueTarget);
+                if (row.end == ppokit::runtime::StepEnd::Truncated)
+                {
+                    ++truncated;
+                    truncatedNext += row.nextValue;
+                    truncatedNextMin = std::min<double>(truncatedNextMin, row.nextValue);
+                    truncatedReward += row.reward;
+                    truncatedValue += row.value;
+                }
+                else if (row.end == ppokit::runtime::StepEnd::Terminated)
+                {
+                    ++terminated;
+                    terminatedReward += row.reward;
+                }
+            }
+            std::fprintf(stderr,
+                "critic-diagnostic update %llu rows %zu target mean %.3f min %.3f max %.3f value mean %.3f | "
+                "truncated %zu reward %.3f V(before) %.3f V(final) mean %.3f min %.3f | terminated %zu reward %.3f\n",
+                static_cast<unsigned long long>(learner->learner.Updates()), members,
+                members ? targetSum / members : 0.0, targetMin, targetMax, members ? valueSum / members : 0.0, truncated,
+                truncated ? truncatedReward / truncated : 0.0, truncated ? truncatedValue / truncated : 0.0,
+                truncated ? truncatedNext / truncated : 0.0, truncated ? truncatedNextMin : 0.0, terminated,
+                terminated ? terminatedReward / terminated : 0.0);
+        }
     });
 }
 
