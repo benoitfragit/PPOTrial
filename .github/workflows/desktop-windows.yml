@@ -19,7 +19,9 @@ on:
 jobs:
   desktop:
     runs-on: windows-2022
-    timeout-minutes: 60
+    # Debug builds and tests in about 55 minutes since Cloudbreak (its smokes run under the
+    # Debug ppokit-run): the limit keeps room for a slower runner.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
