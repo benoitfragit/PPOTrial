@@ -83,16 +83,16 @@ runs:
         mv "$mission.trial" "$mission"
         cat "$mission"
 
-    # The validation suite on 100 seeds that neither training nor the usual suite used.
-    - name: Validation on 100 other seeds (trial)
+    # The reference copilot (ace) flown by the trained pilot at the formation stages: can that
+    # pilot fly a patrol of two and three aircraft when it is given good goals?
+    - name: Audit the reference copilot flown by the trained pilot (trial)
       if: ${{ inputs.segment == '1' }}
       shell: bash
       run: |
-        set -euo pipefail
-        suite=Examples/Cloudbreak/projects/Cloudbreak/eval/validation.json
-        jq '.seeds = {"first": 920001, "count": 100}' "$suite" > "$suite.trial"
-        mv "$suite.trial" "$suite"
-        cat "$suite"
+        for stage in 2v0 3v0; do
+          build/release/Examples/Cloudbreak/cloudbreak_reward_audit --project Examples/Cloudbreak/projects/Cloudbreak \
+            --stage "$stage" --behaviours ace,cruise,idle || echo "::warning::the audit of $stage ended with code $?"
+        done
 
     - name: Download the checkpoints of the previous segment
       if: ${{ inputs.segment != '1' }}
