@@ -3,6 +3,7 @@
  */
 #pragma once
 
+#include "ppokit/runtime/weight_request.hpp"
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -17,6 +18,7 @@ enum class Command : std::uint16_t
     Pause = 5,
     Resume,
     Stop,
+    SetRewards,
     /** @brief Choose the environment the observers (the viewer) watch during training. */
     Observe
 };
@@ -65,11 +67,13 @@ class Supervisor final
     void Tick();
     /** @brief Queue a command. Stop supersedes all pending commands and remains latched. */
     bool Request(Command command);
+    bool SetRewards(runtime::WeightRequest const &request);
     /**
      * @brief Ask the run to show environment `environment` to its observers from its next step.
      * @return False while another command is pending or the run is stopping.
      */
     bool Observe(std::uint32_t environment);
+    std::optional<runtime::WeightAnswer> TakeAnswer();
     /** @brief Latest command outcome, including receipt and indeterminate application. */
     std::optional<CommandResult> LastCommandResult() const;
     State LastState() const noexcept;
@@ -86,8 +90,7 @@ class Supervisor final
 class Worker final
 {
   public:
-    /** @param training Whether the process trains: only a training lets its supervisor choose the watched environment. */
-    explicit Worker(std::string const &endpoint, bool training);
+    explicit Worker(std::string const &endpoint, bool canSetRewards);
     ~Worker();
     Worker(Worker const &) = delete;
     Worker &operator=(Worker const &) = delete;
@@ -105,6 +108,9 @@ class Worker final
     void SetObservableEnvironments(std::uint32_t environments) noexcept;
     /** @brief Environment the supervisor last asked to observe (0 until it asks); read at each step. */
     std::uint32_t ObservedEnvironment() const noexcept;
+    /** @brief Only the learner thread takes and applies reward changes at a complete update. */
+    std::optional<runtime::WeightRequest> TakeWeights();
+    void Answer(runtime::WeightAnswer const &answer);
     /** @brief Signal successful completion after the last write. OS exit is observed separately. */
     void Finish();
     /** @brief Best-effort terminal diagnostic. The OS exit code remains authoritative. */

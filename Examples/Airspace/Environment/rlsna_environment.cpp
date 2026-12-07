@@ -22,7 +22,6 @@
 #include "ppokit/environment/sdk.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -115,19 +114,12 @@ public:
 
     void EpisodeMetrics(double* metrics) const { evaluation_.Metrics(metrics); }
 
-    /**
-     * @brief The weights of the training rewards (ppokit-run gives those of task.json). A project
-     *        without a training scenario keeps them only to answer Weights: its evaluation
-     *        cases pay no reward.
-     */
     void SetWeights(double const* weights)
     {
         if (training_)
         {
             training_->SetWeights(weights);
-            return;
         }
-        std::copy(weights, weights + Channels, weightsWithoutTraining_.begin());
     }
 
     void Weights(double* weights) const
@@ -137,7 +129,7 @@ public:
             training_->Weights(weights);
             return;
         }
-        std::copy(weightsWithoutTraining_.begin(), weightsWithoutTraining_.end(), weights);
+        std::fill(weights, weights + Channels, 0.0);
     }
 
 private:
@@ -162,8 +154,6 @@ private:
     }
 
     std::optional<ppo::examples::airspace::TrainingScenario> training_;
-    /** @brief The weights given to a project without a training scenario (SetWeights). */
-    std::array<double, Channels> weightsWithoutTraining_{};
     ppo::examples::airspace::EvaluationEpisodes<rl::SNAProdAgent> evaluation_{"RLSNA", ActionSize};
     std::size_t nextCase_ = 0;
     /** @brief ppokit-run trains (set_learning 1, the ABI's default) or plays. */

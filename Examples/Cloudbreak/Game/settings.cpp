@@ -172,7 +172,6 @@ PatrolSettings ReadPatrol(ConfigNode patrol, double floor, double ceiling)
     result.wedgeBack = wedge.Number("back_m", 20.0, 2000.0);
     result.wedgeSide = wedge.Number("side_m", 20.0, 2000.0);
     wedge.Finish();
-    result.lookahead = patrol.Number("lookahead_m", 10.0, 100000.0);
     patrol.Finish();
     return result;
 }

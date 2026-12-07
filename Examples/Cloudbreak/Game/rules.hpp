@@ -49,17 +49,6 @@ bool FireAvailable(GameState const& state, Side side, std::size_t slot) noexcept
  */
 std::optional<Vec3> WedgePlace(Team const& team, std::size_t slot, PatrolSettings const& settings) noexcept;
 
-/**
- * @brief Line from a unit to the point its patrol asks it to fly towards, in world axes; zero
- *        for a lost unit and for a wingman whose patrol has no living leader.
- * @details A leader flies its racetrack: the point of the track a look-ahead
- * (PatrolSettings::lookahead) further along the lap than the leader's own projection. A
- * wingman holds its wedge place: that place carried a look-ahead along the leader's heading,
- * so that a wingman in place flies the leader's heading. The patrol rewards and the
- * observation read this one line: a copilot observes the direction it is paid to fly.
- */
-Vec3 PatrolCourse(Team const& team, std::size_t slot, PatrolSettings const& settings) noexcept;
-
 /** @brief Marks a living unit lost for `cause` at this step. */
 void LoseUnit(Team& team, std::size_t slot, LossCause cause) noexcept;
 
@@ -69,21 +58,6 @@ void ResolveCollisions(GameState& state, double distance) noexcept;
 /** @brief A living aircraft outside the arena, or whose flight state is not finite, is lost. */
 void ResolveArenaLimits(GameState& state) noexcept;
 
-/** @brief A limit of the arena. */
-enum class ArenaLimit : std::uint8_t
-{
-    Floor,
-    Ceiling,
-    Wall,
-};
-
-/**
- * @brief The limit a unit lost at the arena's boundary (LossCause::Boundary) left by: a lost
- *        aircraft keeps the flight state it left with. A flight model that left its valid
- *        domain has no height to compare: it counts with the walls.
- */
-ArenaLimit LimitLeft(shared::world3d::Arena const& arena, Unit const& unit) noexcept;
-
 /**
  * @brief Samples each living leader's position on its racetrack; a patrol that completes a
  *        lap records it (Unit::events, Patrol::laps).
@@ -92,32 +66,6 @@ void TrackLaps(Team& team, PatrolSettings const& settings) noexcept;
 
 /** @brief Whether every patrol that still has a leader has validated the laps required. */
 bool PatrolMissionAccomplished(Team const& team, PatrolSettings const& settings) noexcept;
-
-/**
- * @brief How the leaders of a team flew their racetracks, summed over steps of the game: what
- *        tells why laps are or are not validated (episode metrics, reward audit).
- */
-struct PatrolFlight final
-{
-    /** @brief Steps of a living leader, and those of them inside its racetrack's corridor. */
-    int steps = 0;
-    int corridorSteps = 0;
-    /** @brief Gates validated, and gates of broken laps given back (UnitStepEvents). */
-    int gatesValidated = 0;
-    int gatesForfeited = 0;
-    /** @brief Sum and largest value of the distance to the racetrack, height included, in metres. */
-    double distanceSum = 0.0;
-    double distanceMaximum = 0.0;
-    /** @brief Sum of the height above the racetrack (negative below it), in metres. */
-    double heightSum = 0.0;
-};
-
-/**
- * @brief Adds the step that just ended to a team's patrol flight: for each patrol's living
- *        leader, where it is relative to its racetrack (the measures TrackLaps judges a lap
- *        on) and the gates it validated or gave back in the step.
- */
-void RecordPatrolFlight(Team const& team, PatrolSettings const& settings, PatrolFlight& flight) noexcept;
 
 /**
  * @brief Sets the outcome of the episode after a step: defeat when the learned team is
