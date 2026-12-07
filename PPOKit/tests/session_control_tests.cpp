@@ -89,33 +89,20 @@ void CheckRetries()
     ipc::Worker other(isolated.Endpoint(), false);
     Await(host, [&] { return host.Connected(); });
     Await(isolated, [&] { return isolated.Connected(); });
-    Check(host.SetRewards({42, {{0, 0.0}, {1, -1.5}}}), "first request was refused");
-    std::optional<runtime::WeightRequest> request;
-    Await(host,
-          [&]
-          {
-              request = worker.TakeWeights();
-              return request.has_value();
-          });
-    Await(host, [&] { return CommandIs(host, ipc::Command::SetRewards, ipc::CommandState::Received); });
-    Check(request->weights.size() == 2 && request->weights[1].second == -1.5, "reward payload changed");
-    // Withhold the application ACK for several retry periods, like a long optimizer update.
+    Check(host.Request(ipc::Command::Pause), "first request was refused");
+    Await(host, [&] { return CommandIs(host, ipc::Command::Pause, ipc::CommandState::Received); });
+    // The learner reaches no simulation boundary for several retry periods, like during a long
+    // optimizer update: the pause stays received, and is not confirmed before the run pauses.
     auto const delay = std::chrono::steady_clock::now() + 450ms;
     Await(host, [&] { return std::chrono::steady_clock::now() >= delay; });
-    Check(!worker.TakeWeights() && !host.TakeAnswer(), "reward request was applied or confirmed twice");
-    worker.Answer({request->id, true, "Applied"});
-    std::optional<runtime::WeightAnswer> answer;
-    Await(host,
-          [&]
-          {
-              answer = host.TakeAnswer();
-              return answer.has_value();
-          });
-    Check(answer->applied && answer->id == 42, "final reward ACK not correlated");
-    Check(CommandIs(host, ipc::Command::SetRewards, ipc::CommandState::Applied),
-          "application ACK was not distinguished from receipt");
+    Check(CommandIs(host, ipc::Command::Pause, ipc::CommandState::Received),
+          "a pause was confirmed before the run paused");
+    // The application ACK is another answer than the receipt: it comes once the run has paused.
+    auto paused = std::async(std::launch::async, [&] { return worker.Continue(); });
+    Await(host, [&] { return CommandIs(host, ipc::Command::Pause, ipc::CommandState::Applied); });
     host.Request(ipc::Command::Stop);
     Await(host, [&] { return worker.Stopping(); });
+    Check(!paused.get(), "a stop did not end the pause");
     Check(!worker.Continue() && other.Continue(), "stop escaped its session");
     Await(host, [&] { return CommandIs(host, ipc::Command::Stop, ipc::CommandState::Applied); });
     Check(!host.Request(ipc::Command::Resume), "resume cleared a latched stop");
@@ -159,19 +146,17 @@ void CheckIndeterminateAndLateAnswer()
     ipc::Supervisor host;
     ipc::Worker worker(host.Endpoint(), true);
     Await(host, [&] { return host.Connected(); });
-    Check(host.SetRewards({7, {{0, 2.0}}}), "indeterminate reward request was refused");
-    std::optional<runtime::WeightRequest> request;
-    Await(host, [&] {
-        request = worker.TakeWeights();
-        return request.has_value() && CommandIs(host, ipc::Command::SetRewards, ipc::CommandState::Received);
-    });
-    Await(host, [&] { return CommandIs(host, ipc::Command::SetRewards, ipc::CommandState::Indeterminate); }, 12s);
-    auto answer = host.TakeAnswer();
-    Check(answer && !answer->applied && answer->id == 7
-            && answer->message.find("not confirmed") != std::string::npos,
+    Check(host.Request(ipc::Command::Pause), "indeterminate pause was refused");
+    Await(host, [&] { return CommandIs(host, ipc::Command::Pause, ipc::CommandState::Received); });
+    // The learner reaches no simulation boundary before the deadline of the command.
+    Await(host, [&] { return CommandIs(host, ipc::Command::Pause, ipc::CommandState::Indeterminate); }, 12s);
+    Check(host.LastCommandResult()->message.find("not confirmed") != std::string::npos,
         "missing application ACK was not exposed as indeterminate");
-    worker.Answer({request->id, true, "Applied late"});
-    Await(host, [&] { return CommandIs(host, ipc::Command::SetRewards, ipc::CommandState::Applied); });
+    auto paused = std::async(std::launch::async, [&] { return worker.Continue(); });
+    Await(host, [&] { return CommandIs(host, ipc::Command::Pause, ipc::CommandState::Applied); });
+    Check(host.Request(ipc::Command::Resume), "resume after a late answer was refused");
+    Await(host, [&] { return CommandIs(host, ipc::Command::Resume, ipc::CommandState::Applied); });
+    Check(paused.get(), "a resumed run did not continue");
     worker.Finish();
 }
 

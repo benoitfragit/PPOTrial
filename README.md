@@ -179,9 +179,11 @@ Red neutralization, Threat containment, Objective survival,
 Mission outcome, Timeout, Blue separation, Restricted zone clearance
 Boundary clearance, Low speed risk et Own loss.
 
-La géométrie et les poids de récompense de l'environnement sont définis dans
-`Examples/BlueDefense/projects/BluePatrol/blue_patrol_training.json`. Le learner
-partagé lit ses paramètres PPO et son rollout dans le `training.json` du projet.
+La géométrie de l'environnement est définie dans
+`Examples/BlueDefense/projects/BluePatrol/blue_patrol_training.json`. Les poids des
+récompenses sont ceux du `task.json` du projet, seule source pour l'entraînement, la
+reprise, l'évaluation et la lecture (voir `PPOKit/README.md`). Le learner partagé lit ses
+paramètres PPO et son rollout dans le `training.json` du projet.
 La comparaison des réglages et des modèles avec master est détaillée dans
 [l'audit PPOKit](docs/audits/ppokit-integration/customization-master-2026-11-27.md).
 

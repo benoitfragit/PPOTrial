@@ -46,7 +46,7 @@ enum class Outcome : std::uint8_t
     Victory,
     /** @brief Every aircraft of the learned team was lost, or its objective was destroyed. */
     Defeat,
-    /** @brief The time limit was reached: a draw, an end of the mission like the others for the learner. */
+    /** @brief The time limit was reached: a draw, a truncation for the learner. */
     TimeLimit,
 };
 

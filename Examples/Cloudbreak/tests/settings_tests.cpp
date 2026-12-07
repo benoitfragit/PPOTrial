@@ -140,6 +140,8 @@ void FaultyWeaponsAndRedTypesAreRefused()
         "rookie.json: behaviour.attack_bank_rad", "an attack bank beyond the laws' range is refused");
     ProjectRejected("config/arena.json", [](Json& arena) { arena["scripted_pilot"]["lookahead_s"] = 0; },
         "arena.json: scripted_pilot.lookahead_s", "a scripted pilot that does not look ahead");
+    ProjectRejected("config/arena.json", [](Json& arena) { arena["patrol"]["lookahead_m"] = 0; },
+        "arena.json: patrol.lookahead_m", "a patrol that asks to fly towards the aircraft's own place");
 }
 
 /** @brief Every kind of fault names its file and its field. */
