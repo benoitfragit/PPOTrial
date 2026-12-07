@@ -288,24 +288,6 @@ bool SameChannels(RunHeader const& a, RunHeader const& b)
     return true;
 }
 
-/** @brief Weights in force after update `update` of a journal. */
-std::vector<double> WeightsAfter(RunLog const& log, std::uint64_t update)
-{
-    std::vector<double> weights;
-    for (RunChannel const& channel : log.header.channels)
-    {
-        weights.push_back(channel.weight);
-    }
-    for (WeightChange const& change : log.weightChanges)
-    {
-        if (change.fromUpdate <= update + 1)
-        {
-            weights = change.weights;
-        }
-    }
-    return weights;
-}
-
 /** @brief The lines of `text` describing updates up to `update`, start event first. */
 std::string HistoryUpTo(std::string const& text, std::uint64_t update)
 {
@@ -366,6 +348,23 @@ std::string WithEnvironmentsOf(RunHeader const& header, std::string history)
 }
 
 } // namespace
+
+std::vector<double> WeightsAfter(RunLog const& log, std::uint64_t update)
+{
+    std::vector<double> weights;
+    for (RunChannel const& channel : log.header.channels)
+    {
+        weights.push_back(channel.weight);
+    }
+    for (WeightChange const& change : log.weightChanges)
+    {
+        if (change.fromUpdate <= update + 1)
+        {
+            weights = change.weights;
+        }
+    }
+    return weights;
+}
 
 RunLogWriter RunLogWriter::Resume(std::filesystem::path path, RunHeader const& header, std::uint64_t resumedUpdates,
     RewardLedger* ledger)
