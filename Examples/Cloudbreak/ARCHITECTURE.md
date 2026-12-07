@@ -11,7 +11,7 @@ Ce document décrit l'architecture depuis la refonte du 6 décembre 2026 (README
 | Algorithme | PPO mono-agent | MAPPO (critique centralisé de PPOKit) |
 | Projet | `projects/CloudbreakPilot` | `projects/Cloudbreak` |
 | DLL | `cloudbreak_pilot_environment` | `cloudbreak_environment` |
-| Contrat | `cloudbreak-pilot@2` | `cloudbreak@4` |
+| Contrat | `cloudbreak-pilot@2` | `cloudbreak@3` |
 | Fréquence | 10 Hz (pas de décision du jeu) | 5 Hz (`pilot_steps` = 2 pas du pilote) |
 | γ (`training.json`) | 0,997 (λ 0,97) | 0,998001 = 0,999² |
 | Code | `FlightControl/` | `MissionControl/`, `Environment/`, `Rewards/`, `Observation/` |
@@ -83,17 +83,11 @@ vaut au plus 0 : la fin d'un épisode réussi ne coûte rien et la mise en forme
 invariante (Σ γ^t F = γ^T Φ_T − Φ_0). `LapCompleted` ne paie pas en mission de vol libre.
 `PatrolTracking` n'est plus un potentiel (décision 137) : c'est le terme de direction de
 FlightControl3D, payé chaque seconde au leader en patrouille, 1 − angle / π entre sa vitesse et
-la direction du point de l'hippodrome situé `patrol.lookahead_m` (`arena.json`, 1 km) plus
-loin sur le tour (poids 0,1). `FormationKeeping` suit le même principe pour un ailier : chaque
-seconde, la moitié pour voler vers sa place de wedge (portée 1 km en avant le long du cap du
-leader), la moitié pour en être proche (`formation_scale_m` / (échelle + distance)), poids
-0,1. Un potentiel seul ne donnait aucun objectif par seconde.
-
-**Le copilote observe le cap que sa récompense mesure (décision 143).** Cette direction est
-une seule fonction du jeu, `PatrolCourse` (`Game/rules`), lue par `PatrolTracking`, par
-`FormationKeeping` et par l'observation (`course_forward`, `course_right`, `course_up` :
-vecteur unitaire dans des axes à plat tournés au cap de l'avion, le repère des consignes que
-donne un copilote).
+la direction du point de l'hippodrome situé `patrol_lookahead_m` (1 km) plus loin sur le tour
+(poids 0,1). `FormationKeeping` suit le même principe pour un ailier : chaque seconde, la
+moitié pour voler vers sa place de wedge (portée 1 km en avant le long du cap du leader), la
+moitié pour en être proche (`formation_scale_m` / (échelle + distance)), poids 0,1. Un
+potentiel seul ne donnait aucun objectif par seconde.
 
 **La limite de temps termine l'épisode (décision 142).** Le copilote observe l'horloge et
 `Timeout` est payé à la limite : c'est une fin de mission comme une défaite, sans rien après.
@@ -109,9 +103,7 @@ les portes déjà payées sont reprises (`gatesForfeited`, `LapCompleted` = (val
 ## Qualification avant entraînement (CB04)
 
 Les deux outils jouent les **graines de validation** du projet avec le **γ de son
-`training.json`** et les **poids de son `task.json`**, lus au lancement (la source unique des
-poids ; une copie du projet avec d'autres poids ou d'autres réglages s'audite sans
-recompiler) ; ils donnent les retours actualisés canal par canal.
+`training.json`** et ses **poids** ; ils donnent les retours actualisés canal par canal.
 
 `cloudbreak_pilot_audit --project projects/CloudbreakPilot --stage S` (26 épisodes) : la
 référence `FlyTowards` est première en retour à chaque stage devant neutre, molle, bang-bang
@@ -170,24 +162,6 @@ droit » et « ralenti » : le classement des récompenses est le bon. Les porte
 `1v1-fighter` restent dans `curriculum.json` mais **aucun contrôleur de référence ne les
 qualifie** : un run qualifié s'arrête à `2v1-free` (entrée `stage`).
 
-Comportements dégénérés de la patrouille (décision 145, `--behaviours ace,noisy,above,orbit,cruise,idle`),
-mesurés à `1v0-patrol` sur 26 épisodes, avec le vol du leader sur son hippodrome :
-
-| Comportement | Succès | Retour | Actualisé | Portes validées | Dans le couloir | Écart moyen |
-|---|---:|---:|---:|---:|---:|---:|
-| `ace` : la référence | 100 % | 33,2 | 13,2 | 26 | 90 % | 265 m |
-| `noisy` : la référence sous le bruit d'exploration (σ = 0,135) | 100 % | 33,3 | 13,1 | 26 | 90 % | 267 m |
-| `above` : son cap, 100 m au-dessus du couloir | 0 % | 15,0 | 6,9 | 0 | 3 % | 731 m |
-| `cruise` : vol droit | 0 % | 7,3 | 3,3 | 0 | 7 % | 3 946 m |
-| `orbit` : le plus grand changement de cap à chaque décision | 0 % (avion perdu) | −10,7 | 0,2 | 0 | 8 % | 2 215 m |
-| `idle` : action nulle | 0 % (avion perdu) | −18,1 | −5,1 | 0 | 7 % | 4 585 m |
-
-Boucler le tour domine tout le reste, en retour brut comme actualisé. Le bruit d'exploration
-ne casse pas le tour : la référence bruitée garde 100 % des tours avec σ = 0,37 et 0,61, et
-96 % avec σ = 1. La référence garde aussi 100 % des tours avec une décision toutes les 0,5,
-1 ou 2,5 s (`pilot_steps` 5, 10, 25). Un changement de cap maximal tenu (`orbit`) fait perdre
-l'avion : le pilote de référence ne tient pas l'altitude à son inclinaison maximale (57°).
-
 **Amendement 3, les consignes suffisent-elles à viser ?** Pas pour l'as de référence contre
 un chasseur : contre le `rookie`, il garde la cible à moins de 10° du nez ~40 % du temps
 mais ne tire que ~5 balles par match (cône de 1,7°) ; un gain de visée ×3 (« sharp ») fait
@@ -202,9 +176,6 @@ appris.
 - Fin d'épisode : la limite de temps arrive à l'apprenant comme une terminaison, avec la
   pénalité `Timeout` sur ce pas et plus de temps dans l'observation
   (`CloudbreakEnvironmentTests`, à travers la DLL comme `ppokit-run` la pilote).
-- Métriques : un piqué depuis le départ est rapporté perdu au plancher, sous son hippodrome et
-  hors de son couloir, sous les noms de `task.json` (`CloudbreakEnvironmentTests`) ; le relevé
-  du vol d'une patrouille juge le couloir comme la règle du tour (`CloudbreakRulesTests`).
 - Reprise : smoke `train --fresh` puis `--resume` pour chaque stage des deux projets
   (`Cloudbreak_stage_smoke_*`, `CloudbreakPilot_stage_smoke_*`).
 - Inférence déterministe : même graine, même épisode (tests d'environnement) ; le copilote
@@ -231,28 +202,6 @@ valeur, chaque agrégat (taux de défaite, de nul, `losses_*` : les causes d'éc
 canal de récompense de la dernière mise à jour (brut, pondéré, par épisode ; la suite de
 validation ne donne que le retour total).
 
-Observabilité de l'entraînement (CB17, décision 144). Le résumé donne aussi les poids de
-récompense appliqués (ceux de `task.json`, et ce qui a changé depuis le checkpoint repris),
-puis deux tableaux du segment :
-
-- toutes les 20 mises à jour : épisodes, retour, variance expliquée et perte du critique, KL,
-  part écrêtée, entropie, écart type moyen des actions, avantage moyen en valeur absolue, et
-  ce que chaque canal a payé par épisode d'entraînement (politique stochastique) ;
-- à chaque évaluation `validation` (politique déterministe) : tours, portes validées, portes
-  rendues par des tours cassés, part du temps du leader dans le couloir, écart moyen et
-  hauteur par rapport à l'hippodrome, avions perdus au plancher, au plafond, à un mur, vols
-  tenus, durée.
-
-Métriques d'épisode ajoutées au copilote : `gates_validated`, `gates_forfeited`,
-`in_corridor`, `track_distance_m`, `track_distance_max_m`, `track_height_m` (mission de
-patrouille seulement), `losses_floor`, `losses_ceiling`, `losses_wall`. Elles ne font pas
-partie du contrat : un checkpoint antérieur se charge toujours.
-
-Ce que le moteur n'expose pas, et qui n'est donc pas dans le rapport : l'écart type par action
-(seule la moyenne existe), les statistiques des cibles du critique, et le taux de réussite des
-épisodes d'entraînement (lu indirectement dans le canal `MissionOutcome` par épisode). Les
-ajouter demande de changer l'interface C de la bibliothèque de réseau de PPOKit.
-
 ## Incompatibilités
 
 - Contrat `cloudbreak@2` : les actions changent (consignes au lieu des gouvernes) ; les
@@ -260,13 +209,14 @@ ajouter demande de changer l'interface C de la bibliothèque de réseau de PPOKi
 - Un run CI d'avant la refonte ne se reprend pas (`resume_run_id`) : `from_scratch`.
 - Contrat `cloudbreak-pilot@2` (marges dans l'observation) : les pilotes `@1` ne se chargent
   plus ; les artefacts `cloudbreak-training` d'avant la décision 135 ne se reprennent pas.
-- Contrat `cloudbreak@4` (cap de la patrouille dans l'observation, 421 valeurs) : les
-  copilotes `@3` ne se chargent plus. LATEST versionné régénéré (11 mises à jour).
 
 ## Non démontré
 
-- Que le copilote atteigne les seuils au-delà de `1v0-fly` par apprentissage : seuls les
-  contrôleurs de référence le montrent.
+- Que le copilote atteigne les seuils au-delà de `1v0-patrol` par apprentissage : seuls les
+  contrôleurs de référence le montrent. À `1v0-patrol`, un entraînement CI depuis zéro passe la
+  porte (26 tours sur 26 en évaluation déterministe à la mise à jour 500, décision 142) ; la
+  confirmation sur des graines indépendantes et la tenue de ce résultat quand l'entraînement
+  continue ne sont pas faites.
 - Que le pilote appris atteigne ses seuils : seul le pilote de référence le montre. Mesuré
   en local (10 minutes, 230 mises à jour) : les cinq premiers stages passent sans perte ; à
   `varied`, 19 à 27 % d'avions perdus au plancher (virage à basse vitesse, gaz trop faibles,
