@@ -91,9 +91,15 @@ runs:
       run: |
         set -euo pipefail
         curriculum=Examples/Cloudbreak/projects/Cloudbreak/curriculum.json
-        jq '.stages |= map(select(.name != "1v0-fly" and .name != "1v0-patrol"))' "$curriculum" > "$curriculum.trial"
+        jq '.stages |= (map(select(.name != "1v0-fly" and .name != "1v0-patrol")) as $s
+          | ($s | map(.name) | index("3v0")) as $i
+          | $s[:$i + 1]
+            + [{"name": "4v0", "payload": {"blue": 4, "mission": "patrol", "arena_km": 15, "max_seconds": 300},
+                "promotion": {"source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.92},
+                "rehearsal_weights": {"2v0": 1, "3v0": 2, "4v0": 6}}]
+            + $s[$i + 1:])' "$curriculum" > "$curriculum.trial"
         mv "$curriculum.trial" "$curriculum"
-        jq -c '.stages[0:2][] | {name, rehearsal_weights}' "$curriculum"
+        jq -c '.stages[0:4][] | {name, payload, rehearsal_weights}' "$curriculum"
 
     # The validation suite on 100 seeds that neither training nor the usual suite used.
     - name: Validation on 100 other seeds (trial)
@@ -106,15 +112,15 @@ runs:
         mv "$suite.trial" "$suite"
         cat "$suite"
 
-    # TRIAL ONLY: the validation is played at 2v0 (leader and one wingman) instead of the
-    # stage the run reached (3v0): the script plays the stage named by curriculum-status.json.
-    - name: Play the validation at 2v0 (trial)
+    # TRIAL ONLY: the validation is played at 4v0 (a wedge of three and a single aircraft on a
+    # second racetrack) with a copilot trained up to 3v0.
+    - name: Play the validation at 4v0 (trial)
       if: ${{ inputs.segment == '1' }}
       shell: bash
       run: |
         set -euo pipefail
         status=build/cloudbreak-training/restored/Cloudbreak/checkpoints/curriculum-status.json
-        jq '.stage = "2v0"' "$status" > "$status.trial"
+        jq '.stage = "4v0"' "$status" > "$status.trial"
         mv "$status.trial" "$status"
         cat "$status"
 
