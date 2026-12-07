@@ -69,6 +69,21 @@ void ResolveCollisions(GameState& state, double distance) noexcept;
 /** @brief A living aircraft outside the arena, or whose flight state is not finite, is lost. */
 void ResolveArenaLimits(GameState& state) noexcept;
 
+/** @brief A limit of the arena. */
+enum class ArenaLimit : std::uint8_t
+{
+    Floor,
+    Ceiling,
+    Wall,
+};
+
+/**
+ * @brief The limit a unit lost at the arena's boundary (LossCause::Boundary) left by: a lost
+ *        aircraft keeps the flight state it left with. A flight model that left its valid
+ *        domain has no height to compare: it counts with the walls.
+ */
+ArenaLimit LimitLeft(shared::world3d::Arena const& arena, Unit const& unit) noexcept;
+
 /**
  * @brief Samples each living leader's position on its racetrack; a patrol that completes a
  *        lap records it (Unit::events, Patrol::laps).

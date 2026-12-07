@@ -220,6 +220,14 @@ void CollisionsAndLimits()
     Check(!blue.units[0].alive && !blue.units[1].alive && !blue.units[2].alive && blue.units[3].alive,
         "under the floor, past a wall or with a failed flight model an aircraft is lost");
     Check(blue.units[0].loss == LossCause::Boundary, "the cause is the boundary");
+    // The limit an aircraft left by is read on the flight state it was lost with.
+    Check(LimitLeft(limits.arena, blue.units[0]) == ArenaLimit::Floor, "lost under the floor: it left by the floor");
+    Check(LimitLeft(limits.arena, blue.units[1]) == ArenaLimit::Wall, "lost past a wall: it left by a wall");
+    Check(LimitLeft(limits.arena, blue.units[2]) == ArenaLimit::Wall,
+        "a failed flight model is neither at the floor nor at the ceiling: it counts with the walls");
+    Unit high = blue.units[3];
+    high.flight.position.z = limits.arena.ceiling + 1.0;
+    Check(LimitLeft(limits.arena, high) == ArenaLimit::Ceiling, "above the ceiling: it left by the ceiling");
 }
 
 /** @brief The leader validates its lap alone; an engaged patrol validates nothing. */

@@ -256,6 +256,16 @@ void ResolveArenaLimits(GameState& state) noexcept
     }
 }
 
+ArenaLimit LimitLeft(shared::world3d::Arena const& arena, Unit const& unit) noexcept
+{
+    double const height = unit.flight.position.z;
+    if (height <= arena.floor)
+    {
+        return ArenaLimit::Floor;
+    }
+    return height >= arena.ceiling ? ArenaLimit::Ceiling : ArenaLimit::Wall;
+}
+
 void TrackLaps(Team& team, PatrolSettings const& settings) noexcept
 {
     for (std::size_t index = 0; index < MaximumPatrols; ++index)

@@ -6,12 +6,10 @@
 
 #include "ppokit/schema/task_schema.hpp"
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <stdexcept>
 #include <string>
-#include <vector>
 
 namespace ppo::examples::cloudbreak {
 
@@ -24,14 +22,16 @@ namespace ppo::examples::cloudbreak {
 template <std::size_t Channels>
 std::array<double, Channels> TaskWeights(std::string const& project)
 {
-    std::vector<double> const values =
-        ppokit::schema::RewardWeights(ppokit::schema::LoadTaskSchema(project + "/task.json"));
-    if (values.size() != Channels)
+    ppokit::schema::TaskSchema const task = ppokit::schema::LoadTaskSchema(project + "/task.json");
+    if (task.rewards.size() != Channels)
     {
         throw std::runtime_error(project + "/task.json does not declare the reward channels this tool was built with");
     }
     std::array<double, Channels> weights{};
-    std::copy(values.begin(), values.end(), weights.begin());
+    for (std::size_t channel = 0; channel < Channels; ++channel)
+    {
+        weights[channel] = task.rewards[channel].weight;
+    }
     return weights;
 }
 

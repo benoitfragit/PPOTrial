@@ -253,11 +253,10 @@ public:
             collisions += blue.units[slot].loss == LossCause::Collision ? 1.0 : 0.0;
             if (blue.units[slot].loss == LossCause::Boundary)
             {
-                // Which limit: a lost aircraft keeps the flight state it left the arena with.
-                double const height = blue.units[slot].flight.position.z;
+                ArenaLimit const limit = LimitLeft(state.arena, blue.units[slot]);
                 boundaries += 1.0;
-                floor += height <= state.arena.floor ? 1.0 : 0.0;
-                ceiling += height >= state.arena.ceiling ? 1.0 : 0.0;
+                floor += limit == ArenaLimit::Floor ? 1.0 : 0.0;
+                ceiling += limit == ArenaLimit::Ceiling ? 1.0 : 0.0;
             }
         }
         for (Patrol const& patrol : blue.patrols)
@@ -268,7 +267,6 @@ public:
         set(Metric::LossesBoundary, boundaries);
         set(Metric::LossesFloor, floor);
         set(Metric::LossesCeiling, ceiling);
-        // The walls, and a flight model that left its valid domain (no height to compare).
         set(Metric::LossesWall, boundaries - floor - ceiling);
         if (state.zoneCount > 0)
         {

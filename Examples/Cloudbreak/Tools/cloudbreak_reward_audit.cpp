@@ -27,6 +27,7 @@
  *
  * For the patrol stages the leaders' flight on their racetracks is reported (PatrolFlight):
  * gates validated and given back, share of the time inside the corridor, distance and height.
+ * The Blues lost at the limits of the arena are counted by limit (LimitLeft).
  *
  * With --observations, the blue observations of the first behaviour are checked: per feature
  * of task.json, the range seen and the share of values beyond 1 in magnitude (saturation).
@@ -167,6 +168,10 @@ struct Tally final
     int draws = 0;
     int defeats = 0;
     int losses = 0;
+    /** @brief Blues lost at the floor, at the ceiling and at a wall of the arena (LimitLeft). */
+    int floorLosses = 0;
+    int ceilingLosses = 0;
+    int wallLosses = 0;
     int laps = 0;
     double hits = 0.0;
     double shots = 0.0;
@@ -509,6 +514,17 @@ Tally Audit(std::shared_ptr<GameSettings const> const& settings, MissionControlS
         tally.draws += end.outcome == Outcome::TimeLimit ? 1 : 0;
         tally.defeats += end.outcome == Outcome::Defeat ? 1 : 0;
         tally.losses += static_cast<int>(count - LivingCount(end.TeamOf(Side::Blue)));
+        for (std::size_t slot = 0; slot < count; ++slot)
+        {
+            Unit const& unit = end.TeamOf(Side::Blue).units[slot];
+            if (unit.loss == LossCause::Boundary)
+            {
+                ArenaLimit const limit = LimitLeft(end.arena, unit);
+                tally.floorLosses += limit == ArenaLimit::Floor ? 1 : 0;
+                tally.ceilingLosses += limit == ArenaLimit::Ceiling ? 1 : 0;
+                tally.wallLosses += limit == ArenaLimit::Wall ? 1 : 0;
+            }
+        }
         tally.seconds += end.seconds;
         for (Patrol const& patrol : end.TeamOf(Side::Blue).patrols)
         {
@@ -645,6 +661,9 @@ int main(int argc, char** argv)
         row("draw %", [&](Tally const& t) { return 100.0 * t.draws / t.episodes; });
         row("defeat %", [&](Tally const& t) { return 100.0 * t.defeats / t.episodes; });
         row("blue losses", [&](Tally const& t) { return per(t, t.losses); });
+        row("  at the floor", [&](Tally const& t) { return per(t, t.floorLosses); });
+        row("  at the ceiling", [&](Tally const& t) { return per(t, t.ceilingLosses); });
+        row("  at a wall", [&](Tally const& t) { return per(t, t.wallLosses); });
         row("laps", [&](Tally const& t) { return per(t, t.laps); });
         if (stage.mission == Mission::Patrol)
         {
