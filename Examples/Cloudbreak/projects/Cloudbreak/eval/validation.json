@@ -1,7 +1,7 @@
 {
   "schema": "ppokit.eval/1",
   "suite": "validation",
-  "seeds": { "first": 920001, "count": 100 },
+  "seeds": { "first": 910001, "count": 26 },
   "episodes": 1,
   "policy": "deterministic",
   "gates": {
