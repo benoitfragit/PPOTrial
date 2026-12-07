@@ -57,6 +57,32 @@ runs:
         github-token: ${{ inputs.github-token }}
         path: build/cloudbreak-training/restored
 
+    # TRIAL ONLY, not for merge: the pilot trained in run 47669906564 (c99280b, whole pilot
+    # curriculum passed at update 410) flies the copilot's goals. The prepare job built and
+    # tested the sources with the reference pilot; the segments switch to the trained one.
+    - name: Download the trained pilot (trial)
+      uses: actions/download-artifact@v4
+      with:
+        name: cloudbreak-training-CloudbreakPilot
+        run-id: 47669906564
+        github-token: ${{ inputs.github-token }}
+        path: build/trial-pilot
+
+    - name: Fly the copilot with the trained pilot (trial)
+      shell: bash
+      run: |
+        set -euo pipefail
+        policy="$(find build/trial-pilot -path '*/checkpoints/latest/policy.ppokit' | head -n 1)"
+        [ -n "$policy" ] || { echo "::error::no checkpoints/latest/policy.ppokit in the pilot artifact"; exit 1; }
+        pilot=Examples/Cloudbreak/projects/CloudbreakPilot
+        rm -rf "$pilot/checkpoints"
+        cp -r "$(dirname "$(dirname "$policy")")" "$pilot/checkpoints"
+        echo "Trained pilot: $(sha256sum "$pilot/checkpoints/latest/policy.ppokit")"
+        mission=Examples/Cloudbreak/projects/Cloudbreak/config/mission_control.json
+        jq '.pilot = {"kind": "neural", "project": "../CloudbreakPilot", "policy": "checkpoints/latest/policy.ppokit", "replaces": "reference"}' "$mission" > "$mission.trial"
+        mv "$mission.trial" "$mission"
+        cat "$mission"
+
     - name: Download the checkpoints of the previous segment
       if: ${{ inputs.segment != '1' }}
       uses: actions/download-artifact@v4
@@ -69,7 +95,14 @@ runs:
       shell: bash
       env:
         SEGMENT: ${{ inputs.segment }}
+        CLOUDBREAK_TRIAL_TRACE: "1"
       run: tools/cloudbreak/train_segment.sh
+
+    # TRIAL ONLY: what the evaluation printed about each Blue (loss, place, raw goal actions).
+    - name: Show the trace of the evaluation (trial)
+      if: ${{ always() }}
+      shell: bash
+      run: grep -h "TRIAL-TRACE" build/cloudbreak-training/evaluation.log build/cloudbreak-training/training.log || echo "no trace"
 
     # LATEST, BEST and best/stages, reports, journal, stage reached and evaluation replay.
     - name: Publish the resumable checkpoints

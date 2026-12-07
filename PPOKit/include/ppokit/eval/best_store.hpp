@@ -64,7 +64,6 @@ struct BestRecord final
     EvaluationReport report;
     /** @brief The environment state used for this campaign (absent in legacy records). */
     std::optional<std::string> environmentState;
-    /** @brief Reward weights of the run that published this model (absent in legacy records): a trace, never applied. */
     std::vector<double> rewardWeights;
 };
 

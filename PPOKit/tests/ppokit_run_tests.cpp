@@ -823,6 +823,10 @@ void ConcurrentWriters(fs::path const& root)
     Check(Contains(Run("train --fresh --updates 1 --project \"" + other.string() + "\"").output, "writer lock"),
         "two project roots cannot overwrite shared model paths");
     Check(PollUntil(supervisor, [&] { return supervisor.Connected(); }), "the training handshake completes");
+    Check(supervisor.SetRewards({17, {{0, -2.0}}}), "queue a reward edit");
+    std::optional<ppokit::runtime::WeightAnswer> answer;
+    Check(PollUntil(supervisor, [&] { answer = supervisor.TakeAnswer(); return answer.has_value(); })
+        && answer->id == 17 && answer->applied, "the learner confirms the edit at an update boundary");
     supervisor.Request(ppokit::ipc::Command::Stop);
     Check(PollUntil(supervisor, [&] { return owner.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }),
         "cooperative training stop finishes within its deadline");
@@ -918,7 +922,7 @@ void RunState(fs::path const& root)
         "the report identifies the selected training file and uses its published environment state");
 
     Check(report.at("reward_weights") == generation.at("reward_weights"),
-        "the evaluation reports the reward weights of task.json, which the generation recorded");
+        "evaluation uses the reward weights published with the loaded actor");
     auto damaged = generation;
     damaged.erase("reward_weights");
     WriteJson(project / "checkpoints/generation.json", damaged);
@@ -1814,192 +1818,6 @@ fs::path MakeTeamGraphProject(fs::path const& folder, std::size_t environments)
     return folder;
 }
 
-/** @brief Sets the weight task.json gives Progress, the first reward channel of the reach and team_line tasks. */
-void SetProgressWeight(fs::path const& project, double weight)
-{
-    Json task = ReadJson(project / "task.json");
-    task["rewards"]["Progress"]["weight"] = weight;
-    WriteJson(project / "task.json", task);
-}
-
-/** @brief The rewards of update `update` in the project's journal. */
-ppokit::runtime::RewardSummary RewardsOfUpdate(fs::path const& project, std::uint64_t update)
-{
-    ppokit::runtime::RunLog const log = ppokit::runtime::LoadRunLog(project / "checkpoints" / "metrics.jsonl");
-    for (ppokit::runtime::UpdateRecord const& record : log.updates)
-    {
-        if (record.update == update) return record.rewards;
-    }
-    throw std::runtime_error("the journal has no update " + std::to_string(update));
-}
-
-/** @brief Equal up to the rounding of a few sums. */
-bool Close(double left, double right)
-{
-    return std::abs(left - right) <= 1e-9 * std::max({1.0, std::abs(left), std::abs(right)});
-}
-
-/**
- * @brief task.json is the only source of the reward weights, for a learner of one agent (PPO,
- *        the reach project) and for a team (MAPPO, the team_line project with the PPOKit graph
- *        networks) alike: a run that starts, a run that resumes, an evaluation and a play all
- *        take its weights, and the ones recorded with a checkpoint are shown when they differ,
- *        never restored.
- * @param make Makes the project of one of the two learners in a folder, with a suite "campaign".
- * @param summedReward Whether the learner's reward is the sum of the channels (reach); the
- *        team_line environment bounds that sum.
- * @details Progress, the first channel of both tasks, goes from 0.2 to 0.1 in task.json after
- * two updates. Two projects make the same start: `changed` then resumes with the edited
- * task.json and no option, `kept` resumes as it is. The dynamics do not depend on the weights,
- * so update 3 collects the same steps in both: only what Progress pays differs.
- */
-template<class MakeProjectIn>
-void TaskWeightsRule(fs::path const& root, std::string const& learner, MakeProjectIn make, bool summedReward)
-{
-    // Static: the lambdas below read them without a capture, which MSVC requires otherwise.
-    static constexpr double SavedWeight = 0.2;
-    static constexpr double TaskWeight = 0.1;
-    static constexpr double LaterWeight = 0.05;
-    static constexpr std::size_t Progress = 0;
-    std::string const sameWeights = "Reward weights (task.json):\n  Progress ";
-    std::string const changedWeights =
-        "Reward weights (task.json), 1 changed since the checkpoint was saved (its weights are not restored):\n  Progress ";
-    auto const weightOf = [](fs::path const& project) {
-        return ReadJson(project / "checkpoints" / "generation.json").at("reward_weights").at(Progress).get<double>();
-    };
-    auto const changes = [](fs::path const& project) {
-        return ppokit::runtime::LoadRunLog(project / "checkpoints" / "metrics.jsonl").weightChanges;
-    };
-    auto const paysOnce = [](fs::path const& project, std::uint64_t update, double weight) {
-        ppokit::runtime::ChannelSummary const channel = RewardsOfUpdate(project, update).channels.at(Progress);
-        return channel.stepMean != 0.0 && Close(channel.weightedStepMean, weight * channel.stepMean);
-    };
-
-    fs::path const changed = make(root / (learner + "-weights-changed"));
-    fs::path const kept = make(root / (learner + "-weights-kept"));
-    for (fs::path const* project : {&changed, &kept})
-    {
-        SetProgressWeight(*project, SavedWeight);
-        Outcome const first = Run("train --fresh --updates 2 --project \"" + project->string() + "\"");
-        Check(first.code == 0 && Contains(first.output, sameWeights + "0.2\n") && weightOf(*project) == SavedWeight
-                && changes(*project).empty() && paysOnce(*project, 1, SavedWeight) && paysOnce(*project, 2, SavedWeight),
-            learner + ": a run that starts trains with the weights of task.json and says them: " + first.output);
-    }
-
-    // The reference case: the checkpoint was saved with 0.2, task.json now says 0.1.
-    std::string const at = " --project \"" + changed.string() + "\"";
-    SetProgressWeight(changed, TaskWeight);
-    Outcome const resumed = Run("train --resume --updates 1" + at);
-    std::vector<ppokit::runtime::WeightChange> journaled = changes(changed);
-    Check(resumed.code == 0 && Contains(resumed.output, changedWeights + "0.1  (was 0.2 in the checkpoint)\n")
-            && weightOf(changed) == TaskWeight && journaled.size() == 1 && journaled.front().fromUpdate == 3
-            && journaled.front().previous.at(Progress) == SavedWeight
-            && journaled.front().weights.at(Progress) == TaskWeight,
-        learner + ": a resumed run takes the weight of task.json without any option, shows the difference, journals"
-            " and saves it: " + resumed.output);
-    Outcome const same = Run("train --resume --updates 1 --project \"" + kept.string() + "\"");
-    Check(same.code == 0 && Contains(same.output, sameWeights + "0.2\n") && !Contains(same.output, "changed since")
-            && weightOf(kept) == SavedWeight && changes(kept).empty(),
-        learner + ": a resumed run whose task.json did not change reports no difference: " + same.output);
-
-    // Update 3 played the same steps with and without the edit: the raw channel is the same and
-    // each run weighs it once, with the weight of its task.json.
-    ppokit::runtime::RewardSummary const paid = RewardsOfUpdate(changed, 3);
-    ppokit::runtime::RewardSummary const reference = RewardsOfUpdate(kept, 3);
-    Check(paid.steps == reference.steps && paid.steps != 0 && paid.episodes == reference.episodes
-            && Close(paid.channels.at(Progress).stepMean, reference.channels.at(Progress).stepMean),
-        learner + ": the edit of a weight does not change the steps played: " + std::to_string(paid.steps) + "/"
-            + std::to_string(reference.steps) + " steps, " + std::to_string(paid.episodes) + "/"
-            + std::to_string(reference.episodes) + " episodes, raw " + std::to_string(paid.channels.at(Progress).stepMean)
-            + "/" + std::to_string(reference.channels.at(Progress).stepMean));
-    Check(paysOnce(changed, 3, TaskWeight) && paysOnce(kept, 3, SavedWeight) && paysOnce(changed, 2, SavedWeight),
-        learner + ": from the resumed update the channel is weighted once with the weight of task.json, and the"
-            " earlier updates keep their history");
-    if (summedReward)
-    {
-        double channelsOfAnEpisode = 0.0;
-        for (ppokit::runtime::ChannelSummary const& channel : paid.channels) channelsOfAnEpisode += channel.episodeMean;
-        Check(Close(paid.episodeReturnMean, channelsOfAnEpisode),
-            learner + ": the learner's reward is the sum of what the channels paid");
-    }
-    Check(CheckpointBody(changed / "checkpoints" / "latest.ppokit") != CheckpointBody(kept / "checkpoints" / "latest.ppokit"),
-        learner + ": the learner trained on the rewards of the edited task.json");
-
-    Outcome const next = Run("train --resume --updates 1" + at);
-    Check(next.code == 0 && Contains(next.output, sameWeights + "0.1\n") && !Contains(next.output, "changed since")
-            && weightOf(changed) == TaskWeight && changes(changed).size() == 1,
-        learner + ": the next resume has nothing more to report: " + next.output);
-
-    // Evaluation and play read task.json too; the model and what was recorded with it stay as saved.
-    fs::path const reportPath = changed / "checkpoints" / "evaluation_campaign.json";
-    std::string const differs = "Reward weights: those of task.json; they differ from the ones recorded with the model:\n"
-                                "  Progress 0.05 (0.1 recorded)\n";
-    Outcome const evaluated = Run("eval --suite campaign" + at);
-    Check(evaluated.code == 0 && !Contains(evaluated.output, "they differ")
-            && ReadJson(reportPath).at("reward_weights").at(Progress) == TaskWeight,
-        learner + ": an evaluation plays with the weights of task.json: " + evaluated.output);
-    SetProgressWeight(changed, LaterWeight);
-    std::string const savedModel = CheckpointBody(changed / "checkpoints" / "policy.ppokit");
-    Outcome const reevaluated = Run("eval --suite campaign" + at);
-    Check(reevaluated.code == 0 && Contains(reevaluated.output, differs)
-            && ReadJson(reportPath).at("reward_weights").at(Progress) == LaterWeight,
-        learner + ": an evaluation after an edit of task.json plays with its weights and shows the difference: "
-            + reevaluated.output);
-    Outcome const played = Run("play --episodes 1" + at);
-    Check(played.code == 0 && Contains(played.output, differs),
-        learner + ": play shows the same difference: " + played.output);
-    Check(weightOf(changed) == TaskWeight && CheckpointBody(changed / "checkpoints" / "policy.ppokit") == savedModel,
-        learner + ": evaluation and play leave the model and the weights recorded with it as they were saved");
-
-    // A checkpoint of an earlier ppokit-run has no generation manifest: its journal tells the
-    // weights it trained with, and the weights of task.json are still the ones applied.
-    fs::remove(changed / "checkpoints" / "generation.json");
-    Outcome const former = Run("train --resume --updates 1" + at);
-    journaled = changes(changed);
-    Check(former.code == 0 && Contains(former.output, changedWeights + "0.05  (was 0.1 in the checkpoint)\n")
-            && weightOf(changed) == LaterWeight && journaled.size() == 2 && journaled.back().fromUpdate == 5
-            && journaled.back().previous.at(Progress) == TaskWeight && journaled.back().weights.at(Progress) == LaterWeight
-            && paysOnce(changed, 5, LaterWeight),
-        learner + ": a checkpoint without a manifest resumes with the weights of task.json: " + former.output);
-}
-
-/**
- * @brief The rule holds for both learners, and an environment that does not apply the weights
- *        it is given is refused before anything of the former run is touched.
- */
-void TaskWeightsAreTheOnlySource(fs::path const& root)
-{
-    TaskWeightsRule(root, "ppo", [](fs::path const& folder) {
-        fs::path const project = MakeProject(folder, 100.0);
-        WriteSuite(project, "campaign", ">= 0", 100);
-        return project;
-    }, true);
-    TaskWeightsRule(root, "mappo", [](fs::path const& folder) {
-        fs::path const project = MakeTeamGraphProject(folder, 1);
-        WriteSuite(project, "campaign", ">= 0", 100, {}, false);
-        return project;
-    }, false);
-
-    fs::path const deaf = MakeProject(root / "weights-not-applied", 100.0);
-    WriteSuite(deaf, "campaign", ">= 0", 100);
-    std::string const at = " --project \"" + deaf.string() + "\"";
-    Check(Run("train --fresh --updates 1" + at).code == 0, "a run with the weights of task.json trains");
-    auto const before = Fingerprint(deaf / "checkpoints");
-    SetProgressWeight(deaf, 0.2);
-    std::ofstream(deaf / "keep-weights.fixture") << "the environment keeps the weights it started with";
-    for (std::string const command : {"train --fresh --updates 1", "train --resume --updates 1",
-             "eval --suite campaign", "play --episodes 1"})
-    {
-        Outcome const refused = Run(command + at);
-        Check(refused.code == 1
-                && Contains(refused.output, "the environment does not apply the weight of reward channel 'Progress' of"
-                                            " task.json: it reports 1.0 instead of 0.2"),
-            "an environment that keeps other weights than those of task.json is refused (" + command + "): "
-                + refused.output);
-    }
-    Check(Fingerprint(deaf / "checkpoints") == before, "the refused commands leave the former run as it was");
-}
-
 /**
  * @brief A team (MAPPO, PPOKit graph networks) on several environments: the threads change
  *        nothing; curriculum stages that change the team reach every environment between two
@@ -2316,7 +2134,6 @@ int main()
         RefusedFreshRunKeepsTheFormerRun(root);
         CampaignEndsTraining(root);
         RunState(root);
-        TaskWeightsAreTheOnlySource(root);
         FreshAfterSuiteEdits(root);
         ConcurrentWriters(root);
         Contracts(root);
