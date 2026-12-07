@@ -64,6 +64,18 @@ runs:
         name: ${{ env.ARTIFACT }}
         path: build/cloudbreak-training/restored
 
+    # TRIAL ONLY: second seed of the patrol relaunched from scratch under cloudbreak@5 (the
+    # official run, on claude/cloudbreak-patrouille-4v0, keeps the seed of training.json).
+    # Every segment sets the same seed, in the job only: the prepare job's tests read the tree.
+    - name: Seed 2 (trial)
+      shell: bash
+      run: |
+        set -euo pipefail
+        training=Examples/Cloudbreak/projects/Cloudbreak/training.json
+        jq '.ppo.seed = 2' "$training" > "$training.trial"
+        mv "$training.trial" "$training"
+        jq -c '.ppo | {seed}' "$training"
+
     - name: Train, evaluate and report
       id: train
       shell: bash

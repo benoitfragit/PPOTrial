@@ -116,7 +116,11 @@ struct Weapon final
 {
     std::string name;
     shared::ballistics::GunSettings gun{};
+    /** @brief Its range table; null for a loadout without a gun. */
     std::shared_ptr<shared::ballistics::RangeTable const> range;
+
+    /** @brief Whether the loadout carries a gun at all. */
+    bool Carried() const noexcept { return range != nullptr; }
 };
 
 /**
@@ -126,11 +130,53 @@ struct Weapon final
  */
 Weapon LoadWeapon(std::filesystem::path const& project, std::string const& name, double physicsStep);
 
+/**
+ * @brief A missile of the game: an arcade homing round, not the model of any real weapon.
+ * @details It flies at a constant speed and turns towards the target it locked at launch (an
+ * enemy aircraft or the enemy ground objective), by
+ * at most a fixed turn rate; it loses its target for good when the target leaves its seeker
+ * cone, and it is gone at the end of its lifetime. Near and behind a target it cannot miss;
+ * far, or when the target turns hard across its path, the target escapes it.
+ */
+struct MissileType final
+{
+    std::string name;
+    /** @brief Constant speed, in m/s. */
+    double speed{};
+    /** @brief Largest turn rate of its flight path, in rad/s. */
+    double turnRate{};
+    /** @brief Flight time after which it is gone, in seconds. */
+    double lifetime{};
+    /** @brief Half-angle of the seeker cone around its flight path, in radians. */
+    double seekerCone{};
+    /** @brief Farthest enemy it can lock at launch, in metres. */
+    double lockRange{};
+    /**
+     * @brief Distance under which the reference launches at the enemy it locks, in metres:
+     *        the rule of the scripted pilots and of an assisted launch, and the reach that
+     *        the Engagement reward leads to.
+     */
+    double launchDistance{};
+    /** @brief Missiles an aircraft carries; 0 for an aircraft without missiles. */
+    int rounds{};
+
+    /** @brief Whether the loadout carries missiles at all. */
+    bool Carried() const noexcept { return rounds > 0; }
+};
+
+/**
+ * @brief Reads weapons/<name>.json of a project, a missile (schema cloudbreak.missile/1).
+ * @throws ConfigError naming the file and the field.
+ */
+MissileType LoadMissileType(std::filesystem::path const& project, std::string const& name);
+
 /** @brief What an aircraft of the game flies and fires. */
 struct Loadout final
 {
     AircraftType aircraft{};
     Weapon weapon{};
+    /** @brief Its missiles; none when `missile.rounds` is 0. */
+    MissileType missile{};
 };
 
 /** @brief What a scripted Red does with its patrol and with the Blues. */
@@ -165,13 +211,13 @@ struct ScriptedBehaviour final
     double cruiseSpeed{};
     /** @brief Distance under which a fighter attacks a Blue, in metres (aggressiveness). */
     double pursuitRange{};
-    /** @brief Largest angle between its nose and its aim at which it fires, in radians (precision). */
+    /** @brief Largest angle between its nose and its aim at which its gun fires, in radians (precision); gun only. */
     double fireCone{};
-    /** @brief Share of its gun's range within which it fires, in (0, 1]. */
+    /** @brief Share of its gun's range within which it fires, in (0, 1]; gun only. */
     double fireRangeShare{};
-    /** @brief Time its aim must hold before the first shot, in seconds (reactivity). */
+    /** @brief Time its aim must hold before the first shot, in seconds (reactivity); gun only. */
     double reaction{};
-    /** @brief Largest constant error of its aim, drawn for each episode, in radians (precision). */
+    /** @brief Largest constant error of its aim, drawn for each episode, in radians (precision); gun only. */
     double aimError{};
     /**
      * @brief Largest bank it takes while it attacks, in radians (manoeuvrability): a smaller
@@ -255,12 +301,6 @@ struct PatrolSettings final
     /** @brief Place of a wingman behind and beside its leader, in metres. */
     double wedgeBack{};
     double wedgeSide{};
-    /**
-     * @brief Distance ahead of the point a patrol asks an aircraft to fly towards, in metres:
-     *        along the racetrack for a leader, along the leader's heading from the wedge place
-     *        for a wingman (PatrolCourse).
-     */
-    double lookahead{};
 };
 
 /** @brief The lidar every aircraft carries, and the safety sphere it sees around a teammate. */
@@ -281,8 +321,6 @@ struct ObservationScales final
     double trackOffset{};
     /** @brief Offset to the wingman's place in the wedge, in metres. */
     double wedgeOffset{};
-    /** @brief Time since an enemy's last shot that brings the feature to 1, in seconds. */
-    double shotMemory{};
 };
 
 /** @brief The ground objective of a camp: where it stands (blue layout), what destroys it, what threatens it. */
@@ -366,8 +404,10 @@ struct ArenaSettings final
     HostileZoneSettings hostileZones{};
     /** @brief Aircraft type (aircraft/<name>.json) of the learned team. */
     std::string blueAircraft;
-    /** @brief Weapon of the learned team (weapons/<name>.json). */
+    /** @brief Gun of the learned team (weapons/<name>.json); empty for none. */
     std::string blueWeapon;
+    /** @brief Missile of the learned team (weapons/<name>.json); empty for none. */
+    std::string blueMissile;
     /** @brief Two aircraft closer than this are both lost, in metres. */
     double collisionDistance{};
     /** @brief Predicted miss distance at which a round's quality (UnitStepEvents::shotQuality) is one half, in metres. */
@@ -418,8 +458,8 @@ struct GameSettings final
 };
 
 /**
- * @brief Reads the settings of a project: config/arena.json, the aircraft and the weapon it
- *        names, and every red type.
+ * @brief Reads the settings of a project: config/arena.json, the aircraft, the weapon and the
+ *        missile it names, and every red type.
  * @throws ConfigError naming the file and the field.
  */
 GameSettings LoadGameSettings(std::filesystem::path const& project);
