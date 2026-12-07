@@ -1624,9 +1624,8 @@ void ProjectWindow::DrawTaskRewards()
     }
     if (edited)
     {
-        ChangeRewardWeights(rewardWeights_);
         // Saved or refused, the fields show the weights of task.json again.
-        rewardWeights_ = schema::RewardWeights(*task_);
+        ChangeRewardWeights(rewardWeights_);
     }
     MutedWrapped(locked ? "Stop the running process to change a weight: a run takes its weights when it starts."
                         : "A weight is saved in task.json when its field is left. task.json is the only place "
@@ -1799,26 +1798,33 @@ bool ProjectWindow::ChangeRewardWeights(std::vector<double> const& weights)
         Report("task.json cannot be read: fix it before changing a reward weight.", true);
         return false;
     }
+    bool saved = false;
     if (ConfigurationLocked())
     {
         Report("Stop the running process before changing a reward weight: a run takes its weights when it starts.",
             true);
-        return false;
     }
-    try
+    else
     {
-        editor::SaveRewardWeights(project_, weights);
-        // The page shows what the file now holds, read again.
-        task_->rewards = schema::LoadTaskSchema(project_.Task()).rewards;
+        try
+        {
+            editor::SaveRewardWeights(project_, weights);
+            // The page shows what the file now holds, read again.
+            task_->rewards = schema::LoadTaskSchema(project_.Task()).rewards;
+            saved = true;
+            Report("task.json saved: the next training, new or resumed, an evaluation and Play take these reward "
+                   "weights.",
+                false);
+        }
+        catch (std::exception const& error)
+        {
+            Report(std::string("task.json was not changed: ") + error.what(), true);
+        }
     }
-    catch (std::exception const& error)
-    {
-        Report(std::string("task.json was not changed: ") + error.what(), true);
-        return false;
-    }
-    Report("task.json saved: the next training, new or resumed, an evaluation and Play take these reward weights.",
-        false);
-    return true;
+    // Saved or refused, the fields of the Task page show the weights of task.json again. Last:
+    // `weights` may be these fields.
+    rewardWeights_ = schema::RewardWeights(*task_);
+    return saved;
 }
 
 bool ProjectWindow::ChangeActionKind(std::string const& group, editor::ActionKind const& kind)
