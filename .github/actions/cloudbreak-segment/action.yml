@@ -106,6 +106,18 @@ runs:
         mv "$suite.trial" "$suite"
         cat "$suite"
 
+    # TRIAL ONLY: the validation is played at 2v0 (leader and one wingman) instead of the
+    # stage the run reached (3v0): the script plays the stage named by curriculum-status.json.
+    - name: Play the validation at 2v0 (trial)
+      if: ${{ inputs.segment == '1' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        status=build/cloudbreak-training/restored/Cloudbreak/checkpoints/curriculum-status.json
+        jq '.stage = "2v0"' "$status" > "$status.trial"
+        mv "$status.trial" "$status"
+        cat "$status"
+
     - name: Download the checkpoints of the previous segment
       if: ${{ inputs.segment != '1' }}
       uses: actions/download-artifact@v4
