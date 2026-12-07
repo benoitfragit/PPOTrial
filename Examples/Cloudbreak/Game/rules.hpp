@@ -79,6 +79,32 @@ void TrackLaps(Team& team, PatrolSettings const& settings) noexcept;
 bool PatrolMissionAccomplished(Team const& team, PatrolSettings const& settings) noexcept;
 
 /**
+ * @brief How the leaders of a team flew their racetracks, summed over steps of the game: what
+ *        tells why laps are or are not validated (episode metrics, reward audit).
+ */
+struct PatrolFlight final
+{
+    /** @brief Steps of a living leader, and those of them inside its racetrack's corridor. */
+    int steps = 0;
+    int corridorSteps = 0;
+    /** @brief Gates validated, and gates of broken laps given back (UnitStepEvents). */
+    int gatesValidated = 0;
+    int gatesForfeited = 0;
+    /** @brief Sum and largest value of the distance to the racetrack, height included, in metres. */
+    double distanceSum = 0.0;
+    double distanceMaximum = 0.0;
+    /** @brief Sum of the height above the racetrack (negative below it), in metres. */
+    double heightSum = 0.0;
+};
+
+/**
+ * @brief Adds the step that just ended to a team's patrol flight: for each patrol's living
+ *        leader, where it is relative to its racetrack (the measures TrackLaps judges a lap
+ *        on) and the gates it validated or gave back in the step.
+ */
+void RecordPatrolFlight(Team const& team, PatrolSettings const& settings, PatrolFlight& flight) noexcept;
+
+/**
  * @brief Sets the outcome of the episode after a step: defeat when the learned team is
  *        entirely lost, mission success for a patrol mission, time limit, else running.
  */

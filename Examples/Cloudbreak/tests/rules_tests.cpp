@@ -3,7 +3,7 @@
  * @brief Regressions of the rules on states built by hand: patrols of three and their
  *        leaders (P = 1 and the largest team included), leader succession with a new lap,
  *        the wedge, the course a patrol asks to fly, collisions, arena limits, laps of the
- *        leader alone, mission success and outcome.
+ *        leader alone, the record of a patrol's flight, mission success and outcome.
  */
 #include "rules.hpp"
 
@@ -266,6 +266,70 @@ void LapsAndMission()
 
 }
 
+/**
+ * @brief The record of a patrol's flight: where each living leader is relative to its
+ *        racetrack, height included, and its gates; it agrees with the lap rule on the corridor.
+ */
+void PatrolFlightRecord()
+{
+    GameState state = StateWithTeam(*Settings, Side::Blue, 3);
+    Team& team = state.TeamOf(Side::Blue);
+    Patrol const& patrol = team.patrols[0];
+    Unit& leader = team.units[static_cast<std::size_t>(patrol.leader)];
+    Vec3 const onTrack = PointOnTrack(patrol.track, 500.0);
+    PatrolFlight flight{};
+    // Only the leader is measured: the wingmen may be anywhere.
+    team.units[1].flight.position = {6000.0, 6000.0, 3000.0};
+    leader.flight.position = onTrack;
+    RecordPatrolFlight(team, Patrols(), flight);
+    Check(flight.steps == 1 && flight.corridorSteps == 1, "a leader on its racetrack is inside the corridor");
+    Check(Near(flight.distanceSum, 0.0, 1e-6) && Near(flight.heightSum, 0.0), "on the racetrack the distance is zero");
+    leader.flight.position = onTrack + Vec3{0.0, 0.0, 400.0};
+    leader.events.gatesValidated = 2;
+    RecordPatrolFlight(team, Patrols(), flight);
+    leader.flight.position = onTrack + Vec3{0.0, 0.0, -700.0};
+    leader.events = UnitStepEvents{};
+    leader.events.gatesForfeited = 2;
+    RecordPatrolFlight(team, Patrols(), flight);
+    Check(flight.steps == 3 && flight.corridorSteps == 2, "700 m under the racetrack is outside a corridor of 600 m");
+    Check(Near(flight.distanceSum, 1100.0, 1e-6) && Near(flight.distanceMaximum, 700.0, 1e-6),
+        "the distance to the racetrack counts the height");
+    Check(Near(flight.heightSum, -300.0), "the height is counted from the racetrack, negative below it");
+    Check(flight.gatesValidated == 2 && flight.gatesForfeited == 2, "the gates of each step are added");
+    for (std::size_t slot = 0; slot < team.count; ++slot)
+    {
+        LoseUnit(team, slot, LossCause::Boundary);
+    }
+    PromoteLeaders(team);
+    RecordPatrolFlight(team, Patrols(), flight);
+    Check(flight.steps == 3, "a patrol without a living leader is not measured");
+
+    // The lap rule and the record judge the corridor alike: a lap flown 400 m above the
+    // racetrack is validated and recorded inside, the same lap 700 m above is neither.
+    for (double const height : {400.0, 700.0})
+    {
+        GameState flown = StateWithTeam(*Settings, Side::Blue, 1);
+        Team& solo = flown.TeamOf(Side::Blue);
+        Racetrack const& track = solo.patrols[0].track;
+        PatrolFlight record{};
+        for (double arc = 0.0; arc <= 2.0 * LapLength(track); arc += 10.0)
+        {
+            solo.units[0].events = UnitStepEvents{};
+            solo.units[0].flight.position = PointOnTrack(track, arc) + Vec3{0.0, 0.0, height};
+            TrackLaps(solo, Patrols());
+            RecordPatrolFlight(solo, Patrols(), record);
+        }
+        bool const inside = height <= Patrols().lap.corridorHalfWidth;
+        Check(record.corridorSteps == (inside ? record.steps : 0),
+            "every step of the lap is on the same side of the corridor");
+        Check(solo.patrols[0].laps == (inside ? 1 : 0), "a lap is validated inside the corridor only");
+        Check(record.gatesValidated == (inside ? Patrols().lap.gates + solo.patrols[0].lap.gatesCrossed : 0),
+            "the record holds the gates of the validated lap and of the lap in progress");
+        Check(record.gatesForfeited == 0, "no gate is given back by a lap that is not broken");
+        Check(Near(record.heightSum, height * record.steps, 1e-6), "the mean height is the height flown");
+    }
+}
+
 /** @brief Defeat, time limit and running, in that order of precedence. */
 void Outcomes()
 {
@@ -299,6 +363,7 @@ int main()
         FireAvailability();
         CollisionsAndLimits();
         LapsAndMission();
+        PatrolFlightRecord();
         Outcomes();
     });
 }

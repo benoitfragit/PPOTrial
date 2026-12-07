@@ -415,6 +415,42 @@
     "trigger_share": {
       "kind": "number",
       "label": "Share of the decisions with the trigger pulled, where it was the pilot's"
+    },
+    "gates_validated": {
+      "kind": "number",
+      "label": "Gates validated by the leaders"
+    },
+    "gates_forfeited": {
+      "kind": "number",
+      "label": "Gates given back by broken laps"
+    },
+    "in_corridor": {
+      "kind": "number",
+      "label": "Share of the time a leader is inside its racetrack's corridor"
+    },
+    "track_distance_m": {
+      "kind": "number",
+      "label": "Mean distance from a leader to its racetrack (m)"
+    },
+    "track_distance_max_m": {
+      "kind": "number",
+      "label": "Largest distance from a leader to its racetrack (m)"
+    },
+    "track_height_m": {
+      "kind": "number",
+      "label": "Mean height of a leader above its racetrack (m)"
+    },
+    "losses_floor": {
+      "kind": "number",
+      "label": "Blues lost at the floor"
+    },
+    "losses_ceiling": {
+      "kind": "number",
+      "label": "Blues lost at the ceiling"
+    },
+    "losses_wall": {
+      "kind": "number",
+      "label": "Blues lost at a wall"
     }
   }
 }

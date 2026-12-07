@@ -304,6 +304,26 @@ bool PatrolMissionAccomplished(Team const& team, PatrolSettings const& settings)
     return anyLeader;
 }
 
+void RecordPatrolFlight(Team const& team, PatrolSettings const& settings, PatrolFlight& flight) noexcept
+{
+    for (Patrol const& patrol : team.patrols)
+    {
+        if (!patrol.present || patrol.leader < 0)
+        {
+            continue;
+        }
+        Unit const& leader = team.units[static_cast<std::size_t>(patrol.leader)];
+        TrackProjection const sample = ProjectOnTrack(patrol.track, leader.flight.position);
+        ++flight.steps;
+        flight.corridorSteps += sample.distance <= settings.lap.corridorHalfWidth ? 1 : 0;
+        flight.gatesValidated += leader.events.gatesValidated;
+        flight.gatesForfeited += leader.events.gatesForfeited;
+        flight.distanceSum += sample.distance;
+        flight.distanceMaximum = std::max(flight.distanceMaximum, sample.distance);
+        flight.heightSum += leader.flight.position.z - patrol.track.center.z;
+    }
+}
+
 void DecideOutcome(GameState& state, PatrolSettings const& settings) noexcept
 {
     Team const& blue = state.TeamOf(Side::Blue);
