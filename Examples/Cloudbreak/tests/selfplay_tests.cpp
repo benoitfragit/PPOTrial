@@ -53,6 +53,7 @@ public:
         fs::remove_all(path_);
         fs::copy(RepositoryProject(), path_, fs::copy_options::recursive);
         fs::remove_all(path_ / "checkpoints");
+        ppo::examples::cloudbreak::tests::PointPilotAtRepository(path_);
     }
     ~ProjectCopy()
     {

@@ -3,7 +3,7 @@
 Jeu vidéo 3D arcade d'avions, sur une dynamique JSBSim, entièrement piloté par PPOKit
 (`ppokit-run`, `ppokit-studio`, `ppokit-viewer`). Une équipe de Bleus apprise en MAPPO
 affronte des Rouges scriptés, puis, au dernier bloc du curriculum, le BEST bleu figé
-(self-play), de 1v0 jusqu'à 9v9. C'est uniquement de la simulation de jeu, pour apprendre
+(self-play), de 2v0 jusqu'à 4v4. C'est uniquement de la simulation de jeu, pour apprendre
 PPO et MAPPO : aucun matériel réel, aucune donnée réelle.
 
 Le cahier des charges est le prompt `claude/cloudbreak-prompt.md` du projet (version du
@@ -177,6 +177,8 @@ l'option la plus simple et réversible).
 | 140 | Entraînement | **`1v0-fly` n'est plus répété.** Retiré des `rehearsal_weights` de `1v0-patrol`, `2v0` et `3v0` | Run 47669702461 (ddbe93f) : `1v0-fly` ne paie rien tant qu'aucun avion n'est perdu (retour 0), donc ses blocs de 12 mises à jour sur 48 n'apportent que du bruit à la politique. Session 1 : retour −15 → +22, sorties d'arène 100 % → 38 %. Session 2 : le retour retombe après les blocs `1v0-fly` (22,3 → 15,8 ; 9,4 → −2,5), sorties d'arène 69 %, aucun tour |
 | 141 | Récompenses | **`PatrolTracking` et `FormationKeeping` : poids 0,2 → 0,1.** Boucler le tour doit payer plus que continuer à suivre l'hippodrome | Run 47683507569 : retour jusqu'à 36, `PatrolTracking` 28,4 par épisode, plus que la référence (26,4) qui termine en 153 s ; 1,2 de portes ; aucun tour. À 0,2 par seconde, suivre l'hippodrome 100 s de plus (l'horizon de γ) rapporte environ 17, le tour bouclé 10,4 : tourner sans finir payait plus. À 0,1 : 8,5 contre 10,4 ; audit `1v0-patrol` : référence 33,2, meilleur vol sans tour possible 19 (300 s × 0,1 × 0,9 − 8), vol sans but 7,3 |
 | 142 | Entraînement | **La limite de temps termine l'épisode du copilote.** L'environnement la rapporte comme une terminaison (`StepEnd::Terminated`) et plus comme une troncature ; un potentiel y vaut zéro, comme à une défaite ou à une mission accomplie | Le copilote observe le temps restant et `Timeout` se paie à la limite : rien ne suit cet état. Rapportée comme une troncature, PPO prolongeait le retour par la valeur que le critique donne à un état sur lequel il n'apprend jamais (plus de temps restant) ; cette valeur s'enchaînait à la pénalité d'une mise à jour à l'autre, sans borne. À `1v0-patrol`, le retour montait puis s'effondrait, sans aucun tour (runs 47669702461, 47683507569, 47691871480). Avec ce seul changement, depuis zéro et aux mêmes poids (essai CI 47709668456, repris par 47723645289), tours en évaluation déterministe sur 26 : 0 jusqu'à la mise à jour 310, 4 à 320, 0 de 330 à 370, 5 à 380, 13 à 410, 21 à 460, 23 à 490, 26 à 500 (porte 0,92 passée). Confirmation sur des graines indépendantes : à faire |
+| 143 | Entraînement | **Curriculum de patrouille depuis `2v0`, stage `4v0`, plafond `4v4` (demande de Benoît).** `1v0-fly` et `1v0-patrol` retirés : la formation s'apprend dès la première mise à jour. `4v0` suit `3v0` : une patrouille de trois (leader et deux ailiers en wedge) sur l'hippodrome 0 et un avion seul sur l'hippodrome 1 (`PatrolSize` = 3), mission accomplie quand chaque patrouille a fait ses tours ; répétition `2v0` 1, `3v0` 2, `4v0` 6. Retirés : `5v4` à `9v9`, `sp-6v6` et `sp-9v9` ; `sp-3v3` reste (le test de self-play s'y entraîne), répété avec `4v3` et `4v4`. 19 stages ; `qualification.json` suit (`4v0` : sentinelle sur le pilote de référence, 26 sur 26, aucune perte) | Essais CI, pilote entraîné et copilote neuf, curriculum depuis `2v0` : graine 1 (run 47742718370) `2v0` passé à la mise à jour 150 et `3v0` à 190, en 2 h environ ; graine 2 (run 47744334907) à 1050 et 1080, en 10 h environ ; aucun avion perdu. Sur 100 graines jamais vues (920001 à 920100), le modèle final de la graine 2 boucle 95 % des `2v0` et 82 % des `3v0`, sans perte. Avec `1v0` d'abord et le pilote de référence (run 47727408151), `2v0` restait entre 4 et 23 % de tours après 912 mises à jour |
+| 144 | Pilote | **Le pilote entraîné vole par défaut** (`config/mission_control.json` : `neural`, `../CloudbreakPilot`, `checkpoints/latest/policy.ppokit`). Il est versionné comme le T6 de FlightControl3D (`latest/`, `best/`, `generation.json`, état ; 4,5 Mo) : run 47669906564, curriculum du pilote terminé à la mise à jour 410, SHA-256 `95a34e1226ad…`, validation de `cadence` 25 sur 26 (un avion perdu au plancher) | Un copilote appris sur le pilote de référence ne vole pas avec le pilote entraîné (0 sur 26 à `1v0-patrol`), alors que le pilote entraîné vole bien les consignes de l'as (26 sur 26) : copilote et pilote s'apprennent ensemble. Les tests qui copient le projet nomment le pilote par son chemin dans le dépôt (`PointPilotAtRepository`, `tests/pilot_path.cmake`), comme `train_segment.sh` ; `CloudbreakMissionControlTests` vérifie qu'il se charge |
 
 ## Carte des modules (état M8)
 
@@ -220,7 +222,8 @@ Examples/Cloudbreak/
                          training.json, curriculum.json, eval/, config/ (mission_control.json :
                          le pilote qui vole les consignes), aircraft/, weapons/, red_types/
   projects/CloudbreakPilot/ le pilote : task.json (cloudbreak-pilot@2), config/pilot.json
-                         (consignes, tolérances, jeu du projet voisin), curriculum de 8 stages
+                         (consignes, tolérances, jeu du projet voisin), curriculum de 8 stages,
+                         checkpoints/ (le pilote entraîné, qui vole par défaut)
 tools/cloudbreak/train_segment.sh          un segment reprenable d'entraînement (CI et Linux)
 .github/workflows/cloudbreak-training.yml  le run CI : prepare, puis jusqu'à dix segments, du copilote ou du pilote
 .github/actions/cloudbreak-segment/        les étapes d'un segment (runtime, artefact, script)
@@ -245,13 +248,13 @@ dès le premier stage ; ce qu'un stage n'a pas est masqué.
 
 ## Tester sans entraîner
 
-Cloner, construire, jouer un 9v9 :
+Cloner, construire, jouer un 4v0 :
 
 ```
 git clone https://github.com/benoitfragit/PPOTrial && cd PPOTrial
 cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_CLOUDBREAK=ON && cmake --build build/release --target cloudbreak_environment cloudbreak_visualiser
 cmake --install build/release --component projects
-build/release/_deps/ppostudio-src/bin/ppokit-run play --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 9v9 --episodes 1
+build/release/_deps/ppostudio-src/bin/ppokit-run play --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 4v0 --episodes 1
 ```
 
 `play` joue le BEST du projet, sinon son LATEST. **Le LATEST commité est celui d'un smoke
@@ -275,7 +278,7 @@ build/release/_deps/ppostudio-src/bin/ppokit-run play  --project Examples/Cloudb
 `train` reprend le LATEST du projet (`--fresh` repart de zéro) ; `eval` joue la suite
 `validation` et écrit son rapport dans `checkpoints/`.
 
-`train` suit `curriculum.json` (blocs A à F, 31 stages de `1v0-fly` à `sp-9v9`) et
+`train` suit `curriculum.json` (19 stages, de la patrouille `2v0` au self-play `sp-3v3`) et
 écrit le LATEST dans `checkpoints/latest/` ; `--threads auto|N` règle la collecte. `play` et
 `eval` jouent le stage où en est l'entraînement, ou celui nommé par `--curriculum-stage`.
 Sous Windows, les mêmes commandes avec le build bureau (`build/release`), ou depuis
@@ -372,7 +375,7 @@ même arme, un objectif par camp, des zones symétriques.
   la bibliothèque réseau ; l'adversaire précédent reste en place.
 
 ```
-ppokit-run play --project <projet> --curriculum-stage sp-9v9     # le LATEST contre lui-même tant qu'il n'y a pas de BEST
+ppokit-run play --project <projet> --curriculum-stage sp-3v3     # le LATEST contre lui-même tant qu'il n'y a pas de BEST
 cloudbreak_benchmark --project <projet> --blue 9 --red 9 --opponent frozen
 ```
 

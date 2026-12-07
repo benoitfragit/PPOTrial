@@ -20,6 +20,30 @@ inline std::filesystem::path RepositoryProject()
     return std::filesystem::path(CLOUDBREAK_PROJECT);
 }
 
+/**
+ * @brief In a copy of the project, names the neural pilot of config/mission_control.json by its
+ *        path in the repository: the project's relative path ("../CloudbreakPilot") does not
+ *        lead to it from the copy.
+ */
+inline void PointPilotAtRepository(std::filesystem::path const& copy)
+{
+    std::filesystem::path const file = copy / "config" / "mission_control.json";
+    nlohmann::ordered_json document;
+    {
+        std::ifstream input(file);
+        document = nlohmann::ordered_json::parse(input);
+    }
+    nlohmann::ordered_json& pilot = document.at("pilot");
+    if (pilot.value("kind", std::string()) != "neural")
+    {
+        return;
+    }
+    std::filesystem::path const project = std::filesystem::absolute(RepositoryProject() / pilot.at("project").get<std::string>());
+    pilot["project"] = project.lexically_normal().generic_string();
+    std::ofstream output(file);
+    output << document.dump(2) << '\n';
+}
+
 /** @brief A private copy of the project's configuration folders, removed with the object. */
 class TemporaryProject final
 {
@@ -37,6 +61,7 @@ public:
                     std::filesystem::copy_options::recursive);
             }
         }
+        PointPilotAtRepository(path_);
     }
 
     ~TemporaryProject()

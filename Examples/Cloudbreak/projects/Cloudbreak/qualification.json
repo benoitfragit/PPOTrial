@@ -2,10 +2,9 @@
   "schema": "cloudbreak.qualification/1",
   "measure": "cloudbreak_reward_audit --project projects/Cloudbreak --stage <stage>: success rate of the reference copilot (flown by the reference pilot) over the seeds of eval/validation.json",
   "stages": {
-    "1v0-fly": {"reference": "sentinel", "success": 1.0, "qualified": true},
-    "1v0-patrol": {"reference": "sentinel", "success": 1.0, "qualified": true},
     "2v0": {"reference": "sentinel", "success": 1.0, "qualified": true},
     "3v0": {"reference": "sentinel", "success": 1.0, "qualified": true},
+    "4v0": {"reference": "sentinel", "success": 1.0, "qualified": true},
     "1v1": {"reference": "ace", "success": 1.0, "qualified": true},
     "2v1": {"reference": "ace", "success": 1.0, "qualified": true},
     "1v1-trigger": {"reference": "ace", "success": 0.808, "qualified": true},
@@ -21,18 +20,6 @@
     "3v3-zones": {"reference": null, "qualified": false},
     "4v3": {"reference": null, "qualified": false},
     "4v4": {"reference": null, "qualified": false},
-    "5v4": {"reference": null, "qualified": false},
-    "5v5": {"reference": null, "qualified": false},
-    "6v5": {"reference": null, "qualified": false},
-    "6v6": {"reference": null, "qualified": false},
-    "7v6": {"reference": null, "qualified": false},
-    "7v7": {"reference": null, "qualified": false},
-    "8v7": {"reference": null, "qualified": false},
-    "8v8": {"reference": null, "qualified": false},
-    "9v8": {"reference": null, "qualified": false},
-    "9v9": {"reference": null, "qualified": false},
-    "sp-3v3": {"reference": null, "qualified": false},
-    "sp-6v6": {"reference": null, "qualified": false},
-    "sp-9v9": {"reference": null, "qualified": false}
+    "sp-3v3": {"reference": null, "qualified": false}
   }
 }
