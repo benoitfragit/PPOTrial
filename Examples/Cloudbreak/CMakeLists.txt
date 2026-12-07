@@ -179,6 +179,10 @@ function(cloudbreak_add_test name source)
     target_compile_definitions(${name} PRIVATE CLOUDBREAK_PROJECT="${CLOUDBREAK_PROJECT}"
         CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}")
     target_link_libraries(${name} PRIVATE ${ARGN})
+    # A test function may hold several game states (about 35 KB each): an MSVC Debug frame
+    # outgrows the 1 MB stack that Windows gives a program (stack overflow, reported as a
+    # segmentation fault). The tests get the 8 MB that Linux gives them.
+    target_link_options(${name} PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>)
     add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
