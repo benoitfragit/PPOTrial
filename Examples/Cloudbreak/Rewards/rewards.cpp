@@ -302,44 +302,49 @@ double Shaping(Channel channel, RewardContext const& context) noexcept
 }
 
 /**
- * @brief Per second, 1 - angle / pi between the velocity of a patrol leader and the
- *        direction of the point of its racetrack a look-ahead further along the lap: 1 when it
- *        flies there, 0 when it flies away from it.
+ * @brief 1 - angle / pi between a velocity and the line it is asked to fly along: 1 along the
+ *        line, 0 away from it; 0 without a line or without a velocity.
+ */
+double Alignment(Vec3 line, Vec3 velocity) noexcept
+{
+    double const length = shared::math3d::Norm(line) * shared::math3d::Norm(velocity);
+    if (length <= 0.0)
+    {
+        return 0.0;
+    }
+    return 1.0 - std::acos(std::clamp(shared::math3d::Dot(line, velocity) / length, -1.0, 1.0)) / shared::math3d::Pi;
+}
+
+/**
+ * @brief Per second, 1 - angle / pi between the velocity of a patrol leader and its patrol's
+ *        course (PatrolCourse: the point of its racetrack a look-ahead further along the lap):
+ *        1 when it flies there, 0 when it flies away from it.
  * @details The direction term of FlightControl3D, linear in the angle so that its slope is the
  * same far from the direction and close to it. It is a reward of the flight itself, not a
  * potential: flying the racetrack is the mission. A leader off the racetrack is paid for
- * flying back to it, one on it for flying along it.
+ * flying back to it, one on it for flying along it. The copilot observes the same course.
  */
 double PatrolDirection(RewardContext const& context) noexcept
 {
     GameState const& state = context.after;
     Team const& team = state.TeamOf(context.side);
     Unit const& unit = team.units[context.slot];
-    Patrol const& patrol = team.patrols[unit.patrol];
     if (!unit.alive || Terminal(state) || unit.role != Role::Leader)
     {
         return 0.0;
     }
-    TrackProjection const projection = ProjectOnTrack(patrol.track, unit.flight.position);
-    double const ahead = std::fmod(projection.arc + context.rewards.patrolLookahead, LapLength(patrol.track));
-    Vec3 const line = PointOnTrack(patrol.track, ahead) - unit.flight.position;
-    double const length = shared::math3d::Norm(line) * shared::math3d::Norm(unit.flight.velocity);
-    if (length <= 0.0)
-    {
-        return 0.0;
-    }
-    double const angle = std::acos(std::clamp(shared::math3d::Dot(line, unit.flight.velocity) / length, -1.0, 1.0));
-    return (1.0 - angle / shared::math3d::Pi) * context.game.arena.timing.DecisionStep();
+    Vec3 const course = PatrolCourse(team, context.slot, context.game.arena.patrol);
+    return Alignment(course, unit.flight.velocity) * context.game.arena.timing.DecisionStep();
 }
 
 /**
- * @brief Per second, for a wingman: half for flying towards its wedge place
- *        (1 - angle / pi between its velocity and the direction of the place carried a
- *        look-ahead along the leader's heading), half for being near it (scale / (scale +
- *        distance to the place)).
+ * @brief Per second, for a wingman: half for flying along its patrol's course
+ *        (1 - angle / pi between its velocity and PatrolCourse: its wedge place carried a
+ *        look-ahead along the leader's heading), half for being near the place (scale /
+ *        (scale + distance to the place)).
  * @details The wingman is given a place and paid for going to it and for holding it, as the
  * leader is for its racetrack. Aiming at the place carried ahead, a wingman in place flies the
- * leader's heading.
+ * leader's heading. The copilot observes the same course.
  */
 double FormationPlace(RewardContext const& context) noexcept
 {
@@ -355,15 +360,8 @@ double FormationPlace(RewardContext const& context) noexcept
     {
         return 0.0;
     }
-    double const heading = team.units[static_cast<std::size_t>(team.patrols[unit.patrol].leader)].flight.attitude.heading;
-    Vec3 const ahead{std::cos(heading), std::sin(heading), 0.0};
-    Vec3 const line = *place + ahead * context.rewards.patrolLookahead - unit.flight.position;
-    double const length = shared::math3d::Norm(line) * shared::math3d::Norm(unit.flight.velocity);
-    double direction = 0.0;
-    if (length > 0.0)
-    {
-        direction = 1.0 - std::acos(std::clamp(shared::math3d::Dot(line, unit.flight.velocity) / length, -1.0, 1.0)) / shared::math3d::Pi;
-    }
+    double const direction =
+        Alignment(PatrolCourse(team, context.slot, context.game.arena.patrol), unit.flight.velocity);
     double const scale = context.rewards.formationScale;
     double const nearness = scale / (scale + shared::math3d::Distance(unit.flight.position, *place));
     return 0.5 * (direction + nearness) * context.game.arena.timing.DecisionStep();
@@ -604,7 +602,6 @@ RewardSettings LoadRewardSettings(std::filesystem::path const& project)
     settings.airspeedScale = band.Number("airspeed_scale_mps", 1.0, 1000.0);
     settings.altitudeScale = band.Number("altitude_scale_m", 1.0, 20000.0);
     band.Finish();
-    settings.patrolLookahead = root.Number("patrol_lookahead_m", 10.0, 100000.0);
     settings.formationScale = root.Number("formation_scale_m", 1.0, 10000.0);
     settings.engagementScale = root.Number("engagement_scale_m", 1.0, 100000.0);
     settings.energyScale = root.Number("energy_scale_m", 1.0, 100000.0);

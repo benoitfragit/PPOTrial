@@ -167,7 +167,7 @@ private:
      */
     void MoveDeck(std::size_t steps);
 
-    /** @brief Base configuration (reward weights may be replaced at a rollout boundary). */
+    /** @brief Base configuration (ppokit-run replaces its reward weights by those of task.json). */
     Config config_;
     /** @brief Configuration of the current episode, with its sampled runway. */
     Config episodeConfig_;
