@@ -15,7 +15,7 @@
     "initial_log_std": -2.0,
     "minimum_log_std": -3.5,
     "maximum_log_std": -1.0,
-    "seed": 3
+    "seed": 1
   },
   "probes": {
     "every": 10
