@@ -11,7 +11,6 @@
 #include <cmath>
 #include <condition_variable>
 #include <mutex>
-#include <nlohmann/json.hpp>
 #include <random>
 #include <stdexcept>
 #include <string_view>
@@ -40,8 +39,8 @@ enum class Type : std::uint16_t
     Pause,
     Resume,
     Stop,
-    SetRewards,
-    Ack,
+    // 8 is not used: the values of the frames after it stay what the wire has always carried.
+    Ack = 9,
     Nack,
     Stopped,
     Error,
@@ -223,8 +222,6 @@ struct Supervisor::Impl
     std::string error;
     bool stop = false, accepted = false, deadlineReported = false;
     std::optional<Frame> pending;
-    std::optional<std::uint64_t> weightsId;
-    std::optional<runtime::WeightAnswer> answer;
     std::optional<CommandResult> result;
     std::uint64_t resultCorrelation = 0;
     Clock::time_point seen{}, sent{}, issued{};
@@ -243,12 +240,7 @@ struct Supervisor::Impl
         if (stop || (pending && type != Type::Stop) || payload.size() > Maximum - Header)
             return false;
         if (type == Type::Stop)
-        {
             stop = true;
-            if (weightsId)
-                answer = runtime::WeightAnswer{*weightsId, false, "Run is stopping"};
-            weightsId.reset();
-        }
         pending = Frame{type, ++sequence, 0, std::move(payload)};
         accepted = false;
         deadlineReported = false;
@@ -307,13 +299,8 @@ struct Supervisor::Impl
             }
             return;
         }
-        if (current && weightsId)
-            answer = runtime::WeightAnswer{*weightsId, frame.type == Type::Ack, frame.payload};
         if (current)
-        {
-            weightsId.reset();
             pending.reset();
-        }
         result->state = frame.type == Type::Ack ? CommandState::Applied : CommandState::Rejected;
         result->message = frame.payload;
     }
@@ -346,13 +333,8 @@ void Supervisor::Tick()
         s.result->message = s.accepted
             ? "Command received but its application was not confirmed"
             : "Command delivery was not confirmed";
-        if (s.weightsId)
-            s.answer = runtime::WeightAnswer{*s.weightsId, false, s.result->message};
         if (!s.stop)
-        {
-            s.weightsId.reset();
             s.pending.reset();
-        }
     }
     if (s.peer && now - s.sent >= (s.pending ? Retry : Heartbeat))
     {
@@ -365,27 +347,14 @@ void Supervisor::Tick()
 }
 bool Supervisor::Request(Command command)
 {
-    // Commands with a payload have their own request (SetRewards, Observe).
-    if (command == Command::SetRewards || command == Command::Observe)
+    // A command with a payload has its own request (Observe).
+    if (command == Command::Observe)
         return false;
     return impl_->Queue(static_cast<Type>(command), command, {});
 }
 bool Supervisor::Observe(std::uint32_t environment)
 {
     return impl_->Queue(Type::Observe, Command::Observe, std::to_string(environment));
-}
-bool Supervisor::SetRewards(runtime::WeightRequest const &request)
-{
-    if (!impl_->Queue(Type::SetRewards, Command::SetRewards, nlohmann::json(request.weights).dump()))
-        return false;
-    impl_->weightsId = request.id;
-    return true;
-}
-std::optional<runtime::WeightAnswer> Supervisor::TakeAnswer()
-{
-    auto answer = std::move(impl_->answer);
-    impl_->answer.reset();
-    return answer;
 }
 std::optional<CommandResult> Supervisor::LastCommandResult() const
 {
@@ -409,7 +378,8 @@ struct Worker::Impl
 {
     Address address;
     Socket socket;
-    bool canSetRewards;
+    /** @brief Whether the process trains (Worker's constructor). */
+    bool training;
     std::atomic<bool> done{false}, stop{false}, pause{false};
     std::atomic<State> state{State::Running};
     /**
@@ -420,16 +390,14 @@ struct Worker::Impl
     std::mutex mutex;
     std::condition_variable wake;
     std::string terminalError;
-    std::optional<runtime::WeightRequest> weights;
-    std::optional<runtime::WeightAnswer> answer;
     std::uint64_t sequence = 0, lastCommand = 0;
     Frame reply;
-    bool handshake = false, waitingForWeights = false;
+    bool handshake = false;
     Clock::time_point lastSeen{}, lastSend{};
     std::thread thread;
 
     Impl(std::string const &endpoint, bool train)
-        : address(ParseAddress(endpoint)), canSetRewards(train), thread(&Impl::Loop, this)
+        : address(ParseAddress(endpoint)), training(train), thread(&Impl::Loop, this)
     {
     }
     ~Impl()
@@ -457,8 +425,7 @@ struct Worker::Impl
         if (!handshake)
             return;
         lastSeen = Clock::now();
-        bool const command =
-            (frame.type >= Type::Pause && frame.type <= Type::SetRewards) || frame.type == Type::Observe;
+        bool const command = (frame.type >= Type::Pause && frame.type <= Type::Stop) || frame.type == Type::Observe;
         if (!command)
             return;
         if (frame.sequence == lastCommand)
@@ -469,8 +436,7 @@ struct Worker::Impl
         if (frame.sequence < lastCommand)
             return;
         lastCommand = frame.sequence;
-        waitingForWeights = frame.type == Type::SetRewards;
-        if (frame.type != Type::SetRewards && frame.type != Type::Observe && !frame.payload.empty())
+        if (frame.type != Type::Observe && !frame.payload.empty())
         {
             Reply(Type::Nack, "Unexpected payload");
             return;
@@ -486,38 +452,10 @@ struct Worker::Impl
             ReadObserved(frame.payload);
             return;
         }
-        if (frame.type == Type::SetRewards)
-        {
-            if (!canSetRewards)
-            {
-                Reply(Type::Nack, "Reward editing requires training");
-                return;
-            }
-            try
-            {
-                auto entries = nlohmann::json::parse(frame.payload).get<std::vector<runtime::ChannelWeight>>();
-                if (entries.empty())
-                {
-                    Reply(Type::Nack, "No reward weights");
-                    return;
-                }
-                std::lock_guard<std::mutex> lock(mutex);
-                weights = runtime::WeightRequest{lastCommand, std::move(entries)};
-            }
-            catch (nlohmann::json::exception const &)
-            {
-                Reply(Type::Nack, "Invalid reward values");
-                return;
-            }
-        }
-        else
         {
             std::lock_guard<std::mutex> lock(mutex);
             if (frame.type == Type::Stop)
-            {
                 stop = true;
-                weights.reset();
-            }
             pause = frame.type == Type::Pause;
         }
         Reply(Type::Ack, "received");
@@ -533,7 +471,7 @@ struct Worker::Impl
             Reply(Type::Nack, "Invalid environment");
             return;
         }
-        if (!canSetRewards)
+        if (!training)
         {
             Reply(Type::Nack, "Choosing the watched environment requires training");
             return;
@@ -574,18 +512,10 @@ struct Worker::Impl
             if (lastCommand && reply.payload == "received")
             {
                 std::lock_guard<std::mutex> lock(mutex);
-                if (answer && answer->id == lastCommand)
-                {
-                    Reply(answer->applied ? Type::Ack : Type::Nack, answer->message.substr(0, Maximum - Header));
-                    answer.reset();
-                }
-                else if (stop && state.load() >= State::Stopping)
+                if (stop && state.load() >= State::Stopping)
                     Reply(Type::Ack, "Stop applied");
-                else if (!canSetRewards || !waitingForWeights)
-                {
-                    if ((pause && state == State::Paused) || (!pause && !stop && state == State::Running))
-                        Reply(Type::Ack, "Applied");
-                }
+                else if ((pause && state == State::Paused) || (!pause && !stop && state == State::Running))
+                    Reply(Type::Ack, "Applied");
             }
             std::this_thread::sleep_for(TickInterval);
         }
@@ -631,18 +561,6 @@ void Worker::SetObservableEnvironments(std::uint32_t environments) noexcept
 std::uint32_t Worker::ObservedEnvironment() const noexcept
 {
     return impl_->observed.load();
-}
-std::optional<runtime::WeightRequest> Worker::TakeWeights()
-{
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    auto request = std::move(impl_->weights);
-    impl_->weights.reset();
-    return request;
-}
-void Worker::Answer(runtime::WeightAnswer const &answer)
-{
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    impl_->answer = answer;
 }
 void Worker::Fail(std::string const &reason)
 {
