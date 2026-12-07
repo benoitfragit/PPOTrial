@@ -38,8 +38,8 @@ Le bloc `blueDefense` paramètre `blueController`, `blueTeam.activeCount`, `redT
 | `training.*` | Réglages du backend Blue historique ; la graine sert aussi à l'environnement. Le projet partagé lit son rollout et ses réglages PPO dans `training.json`. |
 | `evaluation.*` | Réglages d'épisode et de métriques. La suite `eval/validation.json` du projet partagé définit ses graines, le nombre de cas et sa fréquence. |
 | `rewards.clamp` | Borne scalaire absolue de la récompense. |
-| `rewards.weights` | **Sept noms hérités** mis en correspondance avec les canaux généralisés par le C++. |
-| `rewards.generalized.ownLossWeight/lowSpeedRiskWeight` | Poids supplémentaires des pertes individuelles et de basse vitesse. |
+| `rewards.weights` | **Sept noms hérités** mis en correspondance avec les canaux généralisés par le C++ : poids de l'agent lancé sans `ppokit-run`. Sous `ppokit-run`, les poids appliqués sont ceux du `task.json` du projet, leur seule source. |
+| `rewards.generalized.ownLossWeight/lowSpeedRiskWeight` | Poids supplémentaires des pertes individuelles et de basse vitesse, au même titre. |
 | `rewards.shaping` | Coefficients du suivi, de formation et de l'effort de contrôle. |
 
 La référence exacte des **15 canaux généralisés** et de leur affectation par rôle est \ref blue_mappo_reference. Modifier un poids n'est pas équivalent à changer une condition de destruction.
@@ -57,7 +57,7 @@ Studio ne les exécute pas. Les contraintes de reprise sont décrites dans
 - `Environment.json` : `environment.maxEast`, `maxNorth`, `timeStep` (positions en mètres, temps en secondes).
 - `Platforms/Mobile/*.json` : paramètres de vol et SNA, dont `FlightModel.CruiseSpeed`, limites d'accélération, vitesse minimale, carburant.
 - `Platforms/RestrictedZone/restrictedzone.json`, `sam.json` : zones et géométrie.
-- `Training/RLMission.json`, `Training/RLSNA.json` : `training.rolloutSteps` (limite de pas d'un épisode sous `ppokit-run`), `rewards.clamp` et `rewards.weights` du `TrainingAgent`. Les hyperparamètres PPO sont dans `training.json` des projets `Examples/Airspace/projects/RLMission` et `RLSNA` ; la fréquence d'évaluation dans leur `eval/campaign.json` (`during_training.every_updates`).
+- `Training/RLMission.json`, `Training/RLSNA.json` : `training.rolloutSteps` (limite de pas d'un épisode sous `ppokit-run`), `rewards.clamp` et `rewards.weights` du `TrainingAgent` (sous `ppokit-run`, les poids appliqués sont ceux du `task.json` du projet, leur seule source). Les hyperparamètres PPO sont dans `training.json` des projets `Examples/Airspace/projects/RLMission` et `RLSNA` ; la fréquence d'évaluation dans leur `eval/campaign.json` (`during_training.every_updates`).
 - `Evaluation/Cases/RLMission.json`, `RLSNA.json` : ensembles de tests historiques; `Evaluation/InitialStates.json` : états initiaux nommés.
 
 Les fichiers JSON de chaque projet se trouvent dans son dossier sous `Examples`.

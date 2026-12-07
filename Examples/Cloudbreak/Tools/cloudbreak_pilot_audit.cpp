@@ -4,9 +4,10 @@
  *        faulty pilots achieve and earn on the pilot's course, channel by channel, so that the
  *        gate is shown reachable (the reference flight laws pass it) and the reward shown to
  *        rank them as intended.
- * @details The course, the rewards and the weights are those of the CloudbreakPilot
- * environment (PilotCourse, task.json default weights), the discount config/pilot.json's
- * "gamma" (which training.json repeats), the episodes those of the validation suite.
+ * @details The course and the rewards are those of the CloudbreakPilot environment
+ * (PilotCourse), the weights those of the project's task.json, read when the tool runs, the
+ * discount config/pilot.json's "gamma" (which training.json repeats), the episodes those of
+ * the validation suite.
  *
  * Pilots: reference (the flight laws, FlyTowards), neutral (the zero action: the trim of the
  * start), sluggish (the reference's actions times 0.3), bang (full deflection in the
@@ -20,6 +21,7 @@
 #include "combat_rules.hpp"
 #include "flight_laws.hpp"
 #include "pilot_course.hpp"
+#include "task_weights.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -115,6 +117,7 @@ std::array<double, ControlActions> ActionsOf(Pilot pilot, PilotCourse const& cou
 
 Tally Audit(std::string const& project, PilotStage const& stage, Pilot pilot, std::vector<std::uint32_t> const& seeds)
 {
+    std::array<double, PilotChannelCount> const weights = TaskWeights<PilotChannelCount>(project);
     PilotCourse course(project, CLOUDBREAK_JSBSIM_DATA_ROOT);
     course.Configure(stage);
     double const gamma = course.Settings().gamma;
@@ -130,7 +133,7 @@ Tally Audit(std::string const& project, PilotStage const& stage, Pilot pilot, st
             PilotChannelValues const raw = course.Step(ActionsOf(pilot, course, noise));
             for (std::size_t channel = 0; channel < PilotChannelCount; ++channel)
             {
-                double const weighted = Layout::Reward::DefaultWeights[channel] * raw[channel];
+                double const weighted = weights[channel] * raw[channel];
                 tally.channels[channel] += weighted;
                 tally.total += weighted;
                 tally.discounted += discount * weighted;
