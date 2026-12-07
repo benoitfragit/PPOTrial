@@ -99,8 +99,9 @@ void SpeedAltitudeBand()
     GameState ended = slow;
     ended.outcome = Outcome::MissionSuccess;
     Check(Near(Potential(Channel::SpeedAltitudeBand, ended, 0), 0.0), "a terminal state has no potential");
+    // The time limit ends the mission like a success or a defeat: the learner gets no value after it.
     ended.outcome = Outcome::TimeLimit;
-    Check(Near(Potential(Channel::SpeedAltitudeBand, ended, 0), -0.5, 1e-12), "a truncation keeps the potential");
+    Check(Near(Potential(Channel::SpeedAltitudeBand, ended, 0), 0.0), "the time limit has no potential either");
 }
 
 void PatrolTrackingAndLap()

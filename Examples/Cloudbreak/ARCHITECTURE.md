@@ -89,6 +89,13 @@ moitié pour voler vers sa place de wedge (portée 1 km en avant le long du cap 
 moitié pour en être proche (`formation_scale_m` / (échelle + distance)), poids 0,1. Un
 potentiel seul ne donnait aucun objectif par seconde.
 
+**La limite de temps termine l'épisode (décision 142).** Le copilote observe l'horloge et
+`Timeout` est payé à la limite : c'est une fin de mission comme une défaite, sans rien après.
+L'environnement la rapporte comme une terminaison (`StepEnd::Terminated`), pas comme une
+troncature : PPO ne prolonge pas la valeur au-delà. Rapportée comme une troncature, la valeur
+d'un état que le critique n'apprend jamais (plus de temps) s'enchaînait à la pénalité d'une
+mise à jour à l'autre, sans borne, et l'entraînement s'effondrait.
+
 **CB02, tours non farmables** : sortir du couloir ou ne plus avancer perd le tour en cours ;
 les portes déjà payées sont reprises (`gatesForfeited`, `LapCompleted` = (validées − perdues)
 / portes). Tourner en rond sur une porte rapporte 0 (testé).
@@ -166,6 +173,9 @@ appris.
 
 - GAE, bootstrap et masques : tests du moteur (`ppokit_core_tests`), inchangés ; γ du projet
   = γs^k (test) ; fin réussie à potentiel nul (test).
+- Fin d'épisode : la limite de temps arrive à l'apprenant comme une terminaison, avec la
+  pénalité `Timeout` sur ce pas et plus de temps dans l'observation
+  (`CloudbreakEnvironmentTests`, à travers la DLL comme `ppokit-run` la pilote).
 - Reprise : smoke `train --fresh` puis `--resume` pour chaque stage des deux projets
   (`Cloudbreak_stage_smoke_*`, `CloudbreakPilot_stage_smoke_*`).
 - Inférence déterministe : même graine, même épisode (tests d'environnement) ; le copilote
@@ -202,8 +212,11 @@ validation ne donne que le retour total).
 
 ## Non démontré
 
-- Que le copilote atteigne les seuils au-delà de `1v0-fly` par apprentissage : seuls les
-  contrôleurs de référence le montrent.
+- Que le copilote atteigne les seuils au-delà de `1v0-patrol` par apprentissage : seuls les
+  contrôleurs de référence le montrent. À `1v0-patrol`, un entraînement CI depuis zéro passe la
+  porte (26 tours sur 26 en évaluation déterministe à la mise à jour 500, décision 142) ; la
+  confirmation sur des graines indépendantes et la tenue de ce résultat quand l'entraînement
+  continue ne sont pas faites.
 - Que le pilote appris atteigne ses seuils : seul le pilote de référence le montre. Mesuré
   en local (10 minutes, 230 mises à jour) : les cinq premiers stages passent sans perte ; à
   `varied`, 19 à 27 % d'avions perdus au plancher (virage à basse vitesse, gaz trop faibles,

@@ -18,8 +18,9 @@
  * - Stages: ppokit-run owns the curriculum; the environment applies the payload it is given
  *   (apply_curriculum_stage) between two episodes. Without one it plays the default stage of
  *   config/arena.json.
- * - Episode ends: a defeat or an accomplished mission terminates the team's episode; the
- *   time limit truncates it (the learner bootstraps the value).
+ * - Episode ends: a defeat, an accomplished mission and the time limit terminate the team's
+ *   episode. The copilots see the clock and are paid Timeout at the limit: nothing follows it,
+ *   so the learner bootstraps no value there.
  * - Copilot and pilot: a row's action is a copilot's decision (goal, trigger, patrol mode;
  *   MissionControl/mission_control.hpp). It is flown for config/mission_control.json
  *   "pilot_steps" steps of the game by the camp's pilot (FlightControl/goal_pilot.hpp: the
@@ -181,7 +182,11 @@ public:
         switch (game_.State().outcome)
         {
         case Outcome::Running: return ppokit::runtime::StepEnd::Running;
-        case Outcome::TimeLimit: return ppokit::runtime::StepEnd::Truncated;
+        // The copilots see the clock and are paid Timeout at the limit: the limit is an end of
+        // the mission like the others, with nothing after it. Reported as a truncation, the
+        // critic would be asked the value of a state it never trains on (no time left), and
+        // would chain its own estimate to the penalty update after update, without bound.
+        case Outcome::TimeLimit:
         case Outcome::Defeat:
         case Outcome::Victory:
         case Outcome::MissionSuccess: return ppokit::runtime::StepEnd::Terminated;
