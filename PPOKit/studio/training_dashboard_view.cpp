@@ -168,6 +168,24 @@ void TrainingDashboardView::ShowLog(runtime::RunLog log)
         visible_.assign(log_->header.channels.size(), true);
     }
     RebuildSeries();
+    weights_.Sync(*log_);
+}
+
+void TrainingDashboardView::SetSupervisor(ipc::Supervisor* supervisor) noexcept
+{
+    supervisor_ = supervisor;
+}
+
+void TrainingDashboardView::PollSupervisor()
+{
+    if (!supervisor_)
+    {
+        return;
+    }
+    if (std::optional<runtime::WeightAnswer> const answer = supervisor_->TakeAnswer())
+    {
+        weights_.Receive(*answer);
+    }
 }
 
 void TrainingDashboardView::RebuildSeries()
@@ -192,7 +210,6 @@ void TrainingDashboardView::RebuildSeries()
     {
         weightChanges_.push_back(static_cast<double>(change.fromUpdate));
     }
-    weights_ = runtime::WeightsAfter(*log_, log_->updates.empty() ? 0 : log_->updates.back().update);
 }
 
 std::string TrainingDashboardView::Subtitle() const
@@ -215,6 +232,7 @@ std::optional<std::string> TrainingDashboardView::TakeSettingRequest()
 
 void TrainingDashboardView::Draw()
 {
+    PollSupervisor();
     if (follow_ && ++framesSinceRefresh_ >= FollowInterval)
     {
         framesSinceRefresh_ = 0;
@@ -231,7 +249,10 @@ void TrainingDashboardView::Draw()
     ImGui::Spacing();
     if (ImGui::BeginTabBar("dashboard", ImGuiTabBarFlags_DrawSelectedOverline))
     {
-        if (ImGui::BeginTabItem("Rewards", nullptr, TabFlags(Tab::Rewards)))
+        // The tab title says when edited weights are not sent yet.
+        int const rewardFlags = TabFlags(Tab::Rewards)
+            | (weights_.AnyEdited() ? ImGuiTabItemFlags_UnsavedDocument : ImGuiTabItemFlags_None);
+        if (ImGui::BeginTabItem("Rewards", nullptr, rewardFlags))
         {
             DrawRewards();
             ImGui::EndTabItem();
@@ -319,6 +340,11 @@ void TrainingDashboardView::DrawRunState(std::size_t updates, double elapsed)
     }
 }
 
+bool TrainingDashboardView::WeightsEditable() const
+{
+    return supervisor_ != nullptr && supervisor_->Connected();
+}
+
 void TrainingDashboardView::DrawRewards()
 {
     DrawReturn();
@@ -330,7 +356,7 @@ void TrainingDashboardView::DrawRewards()
         {
             historyShown_ = !historyShown_;
         }
-        ItemTooltip("The weights task.json had changed when this run resumed, update by update.");
+        ItemTooltip("The weight changes made during this run, update by update.");
         ImGui::SameLine();
     }
     if (ImGui::TextLink(curvesShown_ ? "Hide the reward curves per channel###reward-curves"
@@ -379,9 +405,15 @@ void TrainingDashboardView::DrawReturn()
 
 void TrainingDashboardView::DrawBreakdown()
 {
-    SectionHeader("Where the return comes from", "per episode");
-    MutedWrapped("The weights are those of the project's task.json. Change them in the Task page while "
-                 "nothing runs: the next training, resumed or new, takes them.");
+    bool const editable = WeightsEditable();
+    SectionHeader("Where the return comes from",
+        editable ? "per episode \xC2\xB7 change a weight and it applies to the running training" : "per episode");
+    if (!editable && !supervisor_)
+    {
+        MutedWrapped("Weights can be changed while a training started from the studio is running. The "
+                     "weights in force are shown below; otherwise, change them in the run's settings "
+                     "and restart it.");
+    }
     if (breakdown_.empty())
     {
         MutedWrapped("No episode has ended yet: the rewards per episode and their shares come with the first one.");
@@ -395,15 +427,19 @@ void TrainingDashboardView::DrawBreakdown()
         ImGui::PushStyleColor(ImGuiCol_Text, MutedText);
         ImGui::TableHeadersRow();
         ImGui::PopStyleColor();
-        for (std::size_t channel = 0; channel < weights_.size(); ++channel)
+        for (std::size_t channel = 0; channel < weights_.Channels(); ++channel)
         {
-            DrawChannelRow(channel);
+            DrawChannelRow(channel, editable);
         }
         ImGui::EndTable();
     }
+    if (editable)
+    {
+        DrawWeightActions();
+    }
 }
 
-void TrainingDashboardView::DrawChannelRow(std::size_t channel)
+void TrainingDashboardView::DrawChannelRow(std::size_t channel, bool editable)
 {
     runtime::RunChannel const& entry = log_->header.channels[channel];
     ImGui::PushID(static_cast<int>(channel));
@@ -429,22 +465,90 @@ void TrainingDashboardView::DrawChannelRow(std::size_t channel)
         MonoText(SignedText(breakdown_[channel].reward).c_str(), ImGui::GetStyleColorVec4(ImGuiCol_Text));
     }
     ImGui::TableNextColumn();
-    char weight[32];
-    std::snprintf(weight, sizeof(weight), "%g", weights_[channel]);
-    ImGui::AlignTextToFramePadding();
-    MonoText(weight, ImGui::GetStyleColorVec4(ImGuiCol_Text));
-    if (weights_[channel] != entry.weight)
+    if (!editable)
     {
-        char help[96];
-        std::snprintf(help, sizeof(help), "At the start of the run: %g", entry.weight);
+        char weight[32];
+        std::snprintf(weight, sizeof(weight), "%g", weights_.Current(channel));
+        ImGui::AlignTextToFramePadding();
+        MonoText(weight, ImGui::GetStyleColorVec4(ImGuiCol_Text));
+    }
+    else
+    {
+        double draft = weights_.Draft(channel);
+        // About 1 % of the weight per pixel, so that small and large weights both drag well.
+        float const speed = static_cast<float>(std::max(std::abs(weights_.Current(channel)), 0.1) * 0.01);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.F);
+        PushMonoFont();
+        if (ImGui::DragScalar("##draft", ImGuiDataType_Double, &draft, speed, nullptr, nullptr, "%.4g"))
+        {
+            weights_.SetDraft(channel, draft);
+        }
+        PopMonoFont();
+        char help[160];
+        std::snprintf(help, sizeof(help), "Drag, or double-click to type. Sent only when you press Apply.\n"
+                                          "In force: %g (at start: %g)", weights_.Current(channel), entry.weight);
         ItemTooltip(help);
+        if (weights_.Edited(channel))
+        {
+            ImGui::SameLine();
+            ImGui::TextColored(HealthColor(editor::Health::Watch), "edited \xC2\xB7 in force %g", weights_.Current(channel));
+        }
     }
     ImGui::PopID();
 }
 
+void TrainingDashboardView::DrawWeightActions()
+{
+    bool const pending = weights_.Status() == editor::LiveWeights::State::Pending;
+    ImGui::BeginDisabled(!weights_.AnyEdited() || pending);
+    if (ImGui::Button("Apply at next update"))
+    {
+        SendWeights();
+    }
+    ItemTooltip("Send the edited weights to the run; it answers at its next update, saves them with its "
+                "settings, and the change appears as a vertical line on the return.");
+    ImGui::SameLine();
+    if (ImGui::Button("Discard"))
+    {
+        weights_.Discard();
+    }
+    ItemTooltip("Back to the weights in force");
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    switch (weights_.Status())
+    {
+    case editor::LiveWeights::State::Idle:
+        break;
+    case editor::LiveWeights::State::Pending:
+        ImGui::TextColored(HealthColor(editor::Health::Watch), "%s (the run must be training)", weights_.Message().c_str());
+        break;
+    case editor::LiveWeights::State::Applied:
+        ImGui::TextColored(HealthColor(editor::Health::Good), "%s", weights_.Message().c_str());
+        break;
+    case editor::LiveWeights::State::Refused:
+        ImGui::TextColored(HealthColor(editor::Health::Watch), "%s", weights_.Message().c_str());
+        break;
+    }
+}
+
+void TrainingDashboardView::SendWeights()
+{
+    if (!supervisor_)
+    {
+        return;
+    }
+    if (std::optional<runtime::WeightRequest> const request = weights_.SendLive())
+    {
+        if (!supervisor_->SetRewards(*request))
+        {
+            weights_.Receive({request->id, false, "Another command is pending or the request is too large"});
+        }
+    }
+}
+
 void TrainingDashboardView::DrawWeightHistory()
 {
-    SectionHeader("Weight history", "task.json changed between two sessions of this run");
+    SectionHeader("Weight history", "changes during this run");
     for (runtime::WeightChange const& change : log_->weightChanges)
     {
         std::string line = "From update " + std::to_string(change.fromUpdate) + ":";
@@ -497,7 +601,7 @@ void TrainingDashboardView::DrawRewardCurves()
         ImGui::PopID();
         char help[160];
         std::snprintf(help, sizeof(help), "Channel %s\nweight now: %g (at start: %g)", entry.name.c_str(),
-            weights_[channel], entry.weight);
+            weights_.Current(channel), entry.weight);
         ItemTooltip(help);
     }
     if (ImPlot::BeginPlot("##rewards", ImVec2(-1.F, RewardPlotHeight)))
