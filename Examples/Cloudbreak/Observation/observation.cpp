@@ -180,16 +180,6 @@ void WritePatrol(Viewer const& viewer, GameSettings const& settings, FeatureWrit
             ScaledVector(viewer.ToBody(*place - viewer.unit.flight.position), scales.wedgeOffset));
         writer.Set<Layout::Patrol>(Layout::Patrol::Feature::SlotValid, 1.0);
     }
-    // The direction the patrol asks to fly, the one its reward measures. It is level and
-    // turned to the viewer's heading, not to its roll or pitch: the frame of the goals a
-    // copilot gives (a heading relative to its own, a climb angle).
-    Vec3 const course = PatrolCourse(viewer.team, viewer.slot, rules);
-    double const length = shared::math3d::Norm(course);
-    if (length > 0.0)
-    {
-        Rotation const level(shared::math3d::Attitude{0.0, 0.0, viewer.unit.flight.attitude.heading});
-        writer.SetVector<Layout::Patrol>(Layout::Patrol::Feature::CourseForward, level.ToBody(course * (1.0 / length)));
-    }
     WriteOtherPatrols(viewer, writer);
 }
 

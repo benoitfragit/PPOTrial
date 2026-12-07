@@ -53,29 +53,40 @@ void Ledger()
     Check(Near(first.channels[0].cumulative, 6.0) && Near(first.channels[1].cumulative, -6.0),
         "ledger: cumulative totals since the start");
 
+    ledger.SetWeights({1.0, 0.0}); // the second channel is switched off from now on
     ledger.Record(1, step);
-    ledger.EndEpisode(1); // 6 and -6
+    ledger.EndEpisode(1); // 6 and -4 (the last step weighs 0 on channel 1)
     RewardSummary const second = ledger.Summarize();
     Check(second.steps == 1 && second.episodes == 1, "ledger: a new window after Summarize");
-    Check(Near(second.channels[0].episodeMean, 6.0) && Near(second.channels[1].episodeMean, -6.0),
+    Check(Near(second.channels[0].episodeMean, 6.0) && Near(second.channels[1].episodeMean, -4.0),
         "ledger: a running episode carries over to the next window");
-    Check(Near(second.channels[1].weightedStepMean, -2.0) && Near(second.channels[1].cumulative, -8.0),
-        "ledger: the weights of the run weigh every step");
+    Check(Near(second.channels[1].weightedStepMean, 0.0) && Near(second.channels[1].cumulative, -6.0),
+        "ledger: a step is weighted with the weights in force when recorded");
 
     // An episode the host abandons counts for no episode and does not leak into the next one,
     // while its steps stay in what the learner received.
-    ledger.Record(0, step); // weighted: 2, -2
+    ledger.Record(0, step); // weighted: 2, 0
     ledger.AbandonEpisode(0);
     ledger.Record(0, step);
     ledger.EndEpisode(0);
     RewardSummary const third = ledger.Summarize();
     Check(third.steps == 2 && third.episodes == 1 && Near(third.channels[0].episodeMean, 2.0)
-            && Near(third.episodeReturnMean, 0.0),
+            && Near(third.episodeReturnMean, 2.0),
         "ledger: an abandoned episode is not added to the next episode");
     Check(Near(third.channels[0].weightedStepMean, 2.0) && Near(third.channels[0].cumulative, 12.0),
         "ledger: the steps of an abandoned episode stay in the step means and the totals");
 
     bool refused = false;
+    try
+    {
+        ledger.SetWeights({1.0});
+    }
+    catch (std::invalid_argument const&)
+    {
+        refused = true;
+    }
+    Check(refused, "ledger: one weight per channel");
+    refused = false;
     try
     {
         ledger.Record(2, step);
@@ -93,15 +104,6 @@ std::string ReadText(std::filesystem::path const& path)
     std::stringstream text;
     text << file.rdbuf();
     return text.str();
-}
-
-/**
- * @brief Appends the `weights` event of a journal written before task.json became the only
- *        source of the weights: they could then change while a run trained.
- */
-void AppendEarlierWeightChange(std::filesystem::path const& path, std::string const& event)
-{
-    std::ofstream(path, std::ios::app) << event << '\n';
 }
 
 void JournalRoundTrip()
@@ -131,6 +133,7 @@ void JournalRoundTrip()
             writer.WriteUpdate(record);
             if (update == 2)
             {
+                writer.WriteWeights({3, {1.0, 0.1}, {1.0, 0.2}});
                 EvaluationRecord campaign;
                 campaign.update = 2;
                 campaign.suite = "validation";
@@ -143,7 +146,6 @@ void JournalRoundTrip()
             }
         }
     }
-    AppendEarlierWeightChange(path, R"({"event":"weights","from_update":3,"previous":[1.0,0.1],"weights":[1.0,0.2]})");
     RunLog const log = LoadRunLog(path);
     Check(log.header.task == "corridor" && log.header.channels.size() == 2
             && log.header.channels[1].label == "Time penalty",
@@ -159,9 +161,8 @@ void JournalRoundTrip()
         "journal: PPO statistics read back");
     Check(std::isnan(log.updates[0].ppo[5].second), "journal: a NaN statistic survives as NaN (null in JSON)");
     Check(log.weightChanges.size() == 1 && log.weightChanges[0].fromUpdate == 3
-            && Near(log.weightChanges[0].weights[1], 0.2) && Near(WeightsAfter(log, 1)[1], 0.1)
-            && Near(WeightsAfter(log, 2)[1], 0.2),
-        "journal: a weight change of an earlier journal reads back, and applies from its update");
+            && Near(log.weightChanges[0].weights[1], 0.2),
+        "journal: weight changes read back");
     Check(log.evaluations.size() == 1 && log.evaluations[0].suite == "validation" && log.evaluations[0].episodes == 20
             && !log.evaluations[0].passed && log.evaluations[0].metrics[1].first == "stopped.rate"
             && Near(log.evaluations[0].metrics[1].second, 0.85) && std::isnan(log.evaluations[0].metrics[2].second)
@@ -262,8 +263,8 @@ void ResumedJournal()
     {
         RunLogWriter writer(path, header);
         writeUpdates(writer, 1, 5);
+        writer.WriteWeights({4, {1.0, -10.0}, {1.0, -20.0}});
     }
-    AppendEarlierWeightChange(path, R"({"event":"weights","from_update":4,"previous":[1.0,-10.0],"weights":[1.0,-20.0]})");
     // The resumed process has a fresh ledger. Events after its checkpoint belong to the discarded future.
     ledger = RewardLedger({1.0, -5.0}, 1);
     header.channels[1].weight = -5.0;
