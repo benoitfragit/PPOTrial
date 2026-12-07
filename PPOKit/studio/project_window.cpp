@@ -12,7 +12,6 @@
 #include "ppokit/editor/graph_document.hpp"
 #include "ppokit/editor/run_health.hpp"
 #include "ppokit/editor/task_actions.hpp"
-#include "ppokit/editor/task_rewards.hpp"
 #include "ppokit/artifacts/artifact.hpp"
 #include "ppokit/eval/best_store.hpp"
 #include "ppokit/schema/block_graph_schema.hpp"
@@ -94,8 +93,6 @@ constexpr float RunStateDotInEms = 0.42F;
 constexpr char LaunchSettingsLabel[] = "Launch settings...";
 /** @brief Width of the selector of an action's kind, in font sizes. */
 constexpr float ActionKindSelectorWidthInEms = 9.F;
-/** @brief Width of the field of a reward weight, in font sizes. */
-constexpr float RewardWeightWidthInEms = 7.F;
 /** @brief Width, in font sizes, of the selector of the environment the viewer watches. */
 constexpr float WatchedEnvironmentWidthInEms = 6.F;
 /** @brief Title, and identifier, of the confirmation of a change of kind. */
@@ -268,7 +265,6 @@ void ProjectWindow::Open()
             ReportUnreadable(Section::Task, "task.json", error.what());
         }
     }
-    rewardWeights_ = task_ ? schema::RewardWeights(*task_) : std::vector<double>{};
     if (task_ && std::filesystem::exists(project_.Network()))
     {
         try
@@ -521,6 +517,7 @@ bool ProjectWindow::Launch(schema::ProjectCommand command)
         }
         process_.Start(program, launchArguments, project_.root);
         control_ = std::move(session);
+        dashboard_->SetSupervisor(command == schema::ProjectCommand::Train ? control_.get() : nullptr);
     }
     catch (std::exception const& error)
     {
@@ -698,6 +695,7 @@ void ProjectWindow::Poll()
         if (escalated_) Report(what + " exceeded its stop timeout and was terminated.", true);
         if (viewerForRun_) RequestViewerStop();
         viewerForRun_ = false;
+        dashboard_->SetSupervisor(nullptr);
         control_.reset();
         if (evaluation_ && *running_ != schema::ProjectCommand::Inference) evaluation_->RefreshResults();
         running_.reset();
@@ -1355,6 +1353,7 @@ void ProjectWindow::DrawOverview()
     if (!overviewReadAt_ || now - *overviewReadAt_ >= OverviewPeriod)
     {
         overviewReadAt_ = now;
+        dashboard_->PollSupervisor();
         dashboard_->Refresh();
         scenario_.ReloadCurriculumStatus();
         overview_ = Overview();
@@ -1525,7 +1524,7 @@ void ProjectWindow::DrawTask()
     if (BeginViewColumn("task"))
     {
         ViewHeader("Task", "What the agent sees, what it controls and what it is rewarded for. Set by the environment: "
-                           "read only, except the kind of an action and the reward weights.");
+                           "read only, except the kind of an action.");
         // Without a task the first line of the view says why (DrawSectionIssues).
         if (task_)
         {
@@ -1593,44 +1592,34 @@ void ProjectWindow::DrawTaskRewards()
     std::size_t const channels = task_->rewards.size();
     std::string const count = std::to_string(channels) + (channels == 1 ? " channel" : " channels");
     SectionHeader("It is rewarded for", count.c_str());
-    bool const locked = ConfigurationLocked();
-    // A field that was edited and left: its weight is saved once the table is drawn.
-    bool edited = false;
     if (ImGui::BeginTable("rewards", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit))
     {
         ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Channel", ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableSetupColumn("Weight", ImGuiTableColumnFlags_WidthFixed);
-        for (std::size_t index = 0; index < channels; ++index)
+        for (schema::RewardChannel const& channel : task_->rewards)
         {
-            schema::RewardChannel const& channel = task_->rewards[index];
-            ImGui::PushID(static_cast<int>(index));
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(channel.label.empty() ? channel.name.c_str() : channel.label.c_str());
             ImGui::TableNextColumn();
-            ImGui::AlignTextToFramePadding();
             MonoText(channel.name.c_str(), FaintText);
             ImGui::TableNextColumn();
-            ImGui::BeginDisabled(locked);
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * RewardWeightWidthInEms);
-            ImGui::InputDouble("##weight", &rewardWeights_[index], 0.0, 0.0, "%g");
-            edited = edited || ImGui::IsItemDeactivatedAfterEdit();
-            ImGui::EndDisabled();
-            ImGui::PopID();
+            char weight[32];
+            std::snprintf(weight, sizeof weight, "weight %g", channel.weight);
+            MonoText(weight, FaintText);
         }
         ImGui::EndTable();
     }
-    if (edited)
+    // Where the weights are changed: a sentence that ends on a link.
+    ImGui::TextColored(MutedText, "Their weights can be changed during a training in");
+    ImGui::SameLine(0.F, ImGui::CalcTextSize(" ").x);
+    if (ImGui::TextLink("Run"))
     {
-        // Saved or refused, the fields show the weights of task.json again.
-        ChangeRewardWeights(rewardWeights_);
+        section_ = Section::Run;
+        dashboard_->SelectTab(TrainingDashboardView::Tab::Rewards);
     }
-    MutedWrapped(locked ? "Stop the running process to change a weight: a run takes its weights when it starts."
-                        : "A weight is saved in task.json when its field is left. task.json is the only place "
-                          "the weights are read from: the next training, new or resumed, an evaluation and Play "
-                          "take them.");
+    ItemTooltip("Opens the reward weights of the run.");
 }
 
 void ProjectWindow::DrawTaskDetails()
@@ -1791,42 +1780,6 @@ void ProjectWindow::DrawActionKindConfirmation()
     ImGui::EndPopup();
 }
 
-bool ProjectWindow::ChangeRewardWeights(std::vector<double> const& weights)
-{
-    if (!task_)
-    {
-        Report("task.json cannot be read: fix it before changing a reward weight.", true);
-        return false;
-    }
-    bool saved = false;
-    if (ConfigurationLocked())
-    {
-        Report("Stop the running process before changing a reward weight: a run takes its weights when it starts.",
-            true);
-    }
-    else
-    {
-        try
-        {
-            editor::SaveRewardWeights(project_, weights);
-            // The page shows what the file now holds, read again.
-            task_->rewards = schema::LoadTaskSchema(project_.Task()).rewards;
-            saved = true;
-            Report("task.json saved: the next training, new or resumed, an evaluation and Play take these reward "
-                   "weights.",
-                false);
-        }
-        catch (std::exception const& error)
-        {
-            Report(std::string("task.json was not changed: ") + error.what(), true);
-        }
-    }
-    // Saved or refused, the fields of the Task page show the weights of task.json again. Last:
-    // `weights` may be these fields.
-    rewardWeights_ = schema::RewardWeights(*task_);
-    return saved;
-}
-
 bool ProjectWindow::ChangeActionKind(std::string const& group, editor::ActionKind const& kind)
 {
     if (Running())
@@ -1911,7 +1864,7 @@ void ProjectWindow::DrawCommandLineRun()
     {
         if (ImGui::TextLink("Connect a command-line run"))
         {
-            try { control_ = std::make_unique<ipc::Supervisor>(); }
+            try { control_ = std::make_unique<ipc::Supervisor>(); dashboard_->SetSupervisor(control_.get()); }
             catch (std::exception const& error) { Report(error.what(), true); }
         }
         ItemTooltip("Follow and steer a ppokit-run started from a terminal: it gives a private argument to add "
@@ -1922,7 +1875,7 @@ void ProjectWindow::DrawCommandLineRun()
         ImGui::SetClipboardText(("--control " + control_->Endpoint()).c_str());
     ItemTooltip("Append this private argument when starting ppokit-run from a terminal.");
     ImGui::SameLine();
-    if (ImGui::Button("Disconnect")) control_.reset();
+    if (ImGui::Button("Disconnect")) { dashboard_->SetSupervisor(nullptr); control_.reset(); }
     if (control_ && control_->Connected())
     {
         ImGui::SameLine();
