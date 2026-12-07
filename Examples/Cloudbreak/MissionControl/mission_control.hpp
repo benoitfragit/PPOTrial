@@ -10,7 +10,7 @@
  * - climb angle: a1 * maximum climb above 0, a1 * maximum dive below (the aircraft's laws);
  * - airspeed: the airspeed range, a2 = -1 at its minimum, +1 at its maximum.
  *
- * Its missile launch is held as well. During the macro step the pilot
+ * Its trigger and its patrol mode are held as well. During the macro step the pilot
  * (goal_pilot.hpp) flies the goals at every step of the game, the scripted Reds decide at
  * every step as they always did, and the rewards of the steps are summed with the discount of
  * one game step, gs = rewards.json "gamma": a potential channel then telescopes over the macro
@@ -87,7 +87,7 @@ public:
 /**
  * @brief Flies one copilot decision of the blue team: `pilotSteps` steps of the game, or
  *        fewer when the episode ends.
- * @param blue The blue commands of the decision: goals and missile launches.
+ * @param blue The blue commands of the decision: goals, triggers, patrol modes.
  * @param weights The weights of the channels.
  * @param before Scratch state of the step before (no allocation).
  */

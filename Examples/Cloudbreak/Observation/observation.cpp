@@ -6,7 +6,6 @@
 
 #include "combat_rules.hpp"
 #include "flight_laws.hpp"
-#include "missile_rules.hpp"
 
 #include "cloudbreak_layout.hpp"
 #include "obsnorm.hpp"
@@ -74,18 +73,6 @@ double DamageShare(Unit const& unit) noexcept
     return 1.0 - static_cast<double>(unit.hitPoints) / static_cast<double>(unit.maximumHitPoints);
 }
 
-/**
- * @brief The frame the copilot observes in: level, along the aircraft's heading (forward and
- *        right horizontal, up vertical), whatever its bank and pitch.
- * @details The copilot does not fly the aircraft: it observes no attitude, so the offsets it
- * reads must not turn with the bank. In the 45-degree bank of the racetrack's turns, the body
- * axes would put most of a sideways offset in "up".
- */
-Rotation HeadingFrame(shared::math3d::Attitude const& attitude) noexcept
-{
-    return Rotation(shared::math3d::Attitude{0.0, 0.0, attitude.heading});
-}
-
 /** @brief The observing unit, with what every group needs of it. */
 struct Viewer final
 {
@@ -96,8 +83,8 @@ struct Viewer final
     std::size_t slot;
     Rotation rotation;
 
-    /** @brief A world offset from the viewer, in its heading frame (HeadingFrame). */
-    Vec3 ToFrame(Vec3 worldOffset) const noexcept { return rotation.ToBody(worldOffset); }
+    /** @brief A world offset from the viewer, in its body axes. */
+    Vec3 ToBody(Vec3 worldOffset) const noexcept { return rotation.ToBody(worldOffset); }
 };
 
 void WriteFlight(Viewer const& viewer, AircraftType const& type, FeatureWriter const& writer) noexcept
@@ -106,31 +93,39 @@ void WriteFlight(Viewer const& viewer, AircraftType const& type, FeatureWriter c
     FlightDomains const& domains = type.domains;
     writer.Set<Layout::Flight>(Layout::Flight::Feature::Airspeed, shared::obsnorm::Observe(flight.airspeed, domains.airspeed));
     writer.Set<Layout::Flight>(Layout::Flight::Feature::Altitude, shared::obsnorm::Observe(flight.position.z, domains.altitude));
-    // The copilot gives goals and never flies: its flight is speed, height, climb, heading and place.
-    writer.Set<Layout::Flight>(Layout::Flight::Feature::ClimbAngle, shared::obsnorm::SoftSaturate(ClimbAngle(flight) / GoalClimbScale));
+    writer.Set<Layout::Flight>(Layout::Flight::Feature::AngleOfAttack, shared::obsnorm::Observe(flight.angleOfAttack, domains.angleOfAttack));
+    writer.Set<Layout::Flight>(Layout::Flight::Feature::Sideslip, shared::obsnorm::Observe(flight.sideslip, domains.sideslip));
+    writer.Set<Layout::Flight>(Layout::Flight::Feature::LoadFactor, shared::obsnorm::Observe(flight.loadFactor, domains.loadFactor));
+    writer.Set<Layout::Flight>(Layout::Flight::Feature::RollRate, shared::obsnorm::Observe(flight.rollRate, domains.rollRate));
+    writer.Set<Layout::Flight>(Layout::Flight::Feature::PitchRate, shared::obsnorm::Observe(flight.pitchRate, domains.pitchRate));
+    writer.Set<Layout::Flight>(Layout::Flight::Feature::YawRate, shared::obsnorm::Observe(flight.yawRate, domains.yawRate));
+    writer.Set<Layout::Flight>(Layout::Flight::Feature::Throttle, shared::obsnorm::Observe(flight.throttle, domains.throttle));
+    writer.Set<Layout::Flight>(Layout::Flight::Feature::RollSin, std::sin(flight.attitude.roll));
+    writer.Set<Layout::Flight>(Layout::Flight::Feature::RollCos, std::cos(flight.attitude.roll));
+    writer.Set<Layout::Flight>(Layout::Flight::Feature::PitchSin, std::sin(flight.attitude.pitch));
+    writer.Set<Layout::Flight>(Layout::Flight::Feature::PitchCos, std::cos(flight.attitude.pitch));
     // Heading and place in the arena are absolute: expressed in the viewer's camp layout.
     double const heading = shared::world3d::HeadingForSide(flight.attitude.heading, viewer.side);
     writer.Set<Layout::Flight>(Layout::Flight::Feature::HeadingSin, std::sin(heading));
     writer.Set<Layout::Flight>(Layout::Flight::Feature::HeadingCos, std::cos(heading));
+    writer.SetVector<Layout::Flight>(Layout::Flight::Feature::VelocityForward, ScaledVector(viewer.ToBody(flight.velocity), domains.airspeed.maximum));
     Vec3 const place = shared::world3d::PlaceForSide(flight.position, viewer.side);
     writer.Set<Layout::Flight>(Layout::Flight::Feature::North, Scaled(place.x, viewer.state.arena.halfNorth));
     writer.Set<Layout::Flight>(Layout::Flight::Feature::East, Scaled(place.y, viewer.state.arena.halfEast));
 }
 
-/** @brief Share of its missiles the unit still carries; 0 for a loadout without missiles. */
-double MissilesLeft(Unit const& unit, MissileType const& missile) noexcept
+/** @brief Share of the interval between two shots still to wait before the unit's gun can fire: 0 when ready. */
+double Cooldown(Unit const& unit, shared::ballistics::GunSettings const& gun) noexcept
 {
-    if (!missile.Carried())
-    {
-        return 0.0;
-    }
-    return static_cast<double>(unit.missiles) / static_cast<double>(missile.rounds);
+    return 1.0 - std::clamp(unit.gun.sinceShot / gun.shotInterval, 0.0, 1.0);
 }
 
-void WriteSelf(Viewer const& viewer, Loadout const& loadout, GameSettings const& settings,
-    FeatureWriter const& writer) noexcept
+void WriteSelf(Viewer const& viewer, shared::ballistics::GunSettings const& gun, FeatureWriter const& writer) noexcept
 {
     writer.Set<Layout::Self>(Layout::Self::Feature::Damage, DamageShare(viewer.unit));
+    writer.Set<Layout::Self>(Layout::Self::Feature::Ammunition,
+        static_cast<double>(viewer.unit.gun.rounds) / static_cast<double>(gun.rounds));
+    writer.Set<Layout::Self>(Layout::Self::Feature::Cooldown, Cooldown(viewer.unit, gun));
     // The goal its pilot flies (the copilot's last decision), as errors of the current flight.
     FlightGoal const& goal = viewer.unit.goal;
     shared::aircraft3d::AircraftState const& flight = viewer.unit.flight;
@@ -141,12 +136,7 @@ void WriteSelf(Viewer const& viewer, Loadout const& loadout, GameSettings const&
         shared::obsnorm::SoftSaturate((goal.climbAngle - ClimbAngle(flight)) / GoalClimbScale));
     writer.Set<Layout::Self>(Layout::Self::Feature::GoalAirspeedError,
         shared::obsnorm::SoftSaturate((goal.airspeed - flight.airspeed) / GoalAirspeedScale));
-    writer.Set<Layout::Self>(Layout::Self::Feature::Missiles, MissilesLeft(viewer.unit, loadout.missile));
-    writer.Set<Layout::Self>(Layout::Self::Feature::MissileAvailable,
-        MissileAvailable(viewer.state, viewer.side, viewer.slot, settings) ? 1.0 : 0.0);
-    // The warning tells that an enemy missile chases the unit, not where it is: it is time to turn hard.
-    writer.Set<Layout::Self>(Layout::Self::Feature::MissileWarning,
-        MissileThreat(viewer.state, viewer.side, viewer.slot) != NoMissileTarget ? 1.0 : 0.0);
+    writer.Set<Layout::Self>(Layout::Self::Feature::FireAvailable, FireAvailable(viewer.state, viewer.side, viewer.slot) ? 1.0 : 0.0);
 }
 
 /** @brief Presence of the team's other patrols, in patrol order. */
@@ -180,15 +170,25 @@ void WritePatrol(Viewer const& viewer, GameSettings const& settings, FeatureWrit
         static_cast<double>(viewer.unit.patrol) / static_cast<double>(PatrolCount(MaximumBlues) - 1));
     TrackProjection const projection = ProjectOnTrack(patrol.track, viewer.unit.flight.position);
     writer.SetVector<Layout::Patrol>(Layout::Patrol::Feature::TrackOffsetForward,
-        ScaledVector(viewer.ToFrame(projection.nearest - viewer.unit.flight.position), scales.trackOffset));
-    writer.SetVector<Layout::Patrol>(Layout::Patrol::Feature::TrackTangentForward, viewer.ToFrame(projection.tangent));
+        ScaledVector(viewer.ToBody(projection.nearest - viewer.unit.flight.position), scales.trackOffset));
+    writer.SetVector<Layout::Patrol>(Layout::Patrol::Feature::TrackTangentForward, viewer.ToBody(projection.tangent));
     writer.Set<Layout::Patrol>(Layout::Patrol::Feature::LapProgress, LapShare(patrol.lap, rules.lap));
     std::optional<Vec3> const place = WedgePlace(viewer.team, viewer.slot, rules);
     if (place)
     {
         writer.SetVector<Layout::Patrol>(Layout::Patrol::Feature::SlotOffsetForward,
-            ScaledVector(viewer.ToFrame(*place - viewer.unit.flight.position), scales.wedgeOffset));
+            ScaledVector(viewer.ToBody(*place - viewer.unit.flight.position), scales.wedgeOffset));
         writer.Set<Layout::Patrol>(Layout::Patrol::Feature::SlotValid, 1.0);
+    }
+    // The direction the patrol asks to fly, the one its reward measures. It is level and
+    // turned to the viewer's heading, not to its roll or pitch: the frame of the goals a
+    // copilot gives (a heading relative to its own, a climb angle).
+    Vec3 const course = PatrolCourse(viewer.team, viewer.slot, rules);
+    double const length = shared::math3d::Norm(course);
+    if (length > 0.0)
+    {
+        Rotation const level(shared::math3d::Attitude{0.0, 0.0, viewer.unit.flight.attitude.heading});
+        writer.SetVector<Layout::Patrol>(Layout::Patrol::Feature::CourseForward, level.ToBody(course * (1.0 / length)));
     }
     WriteOtherPatrols(viewer, writer);
 }
@@ -226,9 +226,9 @@ void WriteMates(Viewer const& viewer, ObservationScales const& scales, float* ob
             continue;
         }
         Vec3 const position =
-            ScaledVector(viewer.ToFrame(mate.flight.position - viewer.unit.flight.position), scales.relativePosition);
+            ScaledVector(viewer.ToBody(mate.flight.position - viewer.unit.flight.position), scales.relativePosition);
         Vec3 const velocity =
-            ScaledVector(viewer.ToFrame(mate.flight.velocity - viewer.unit.flight.velocity), scales.relativeVelocity);
+            ScaledVector(viewer.ToBody(mate.flight.velocity - viewer.unit.flight.velocity), scales.relativeVelocity);
         auto const set = [features](Feature feature, double value) {
             features[static_cast<std::size_t>(feature)] = static_cast<float>(value);
         };
@@ -248,19 +248,17 @@ void WriteMates(Viewer const& viewer, ObservationScales const& scales, float* ob
 /**
  * @brief The living enemies, one entity each, in slot order; lost ones are left masked.
  * @details Perfect information at any distance: place and velocity relative to the viewer,
- * damage, and its aspect: the cosine of the angle between its nose and the line from the
- * viewer to it, 1 when the viewer is in its six o'clock, -1 when it faces the viewer;
- * whether a missile launched now would lock it, and whether a missile of the viewer's team
- * chases it. Nothing about the enemy's type or missiles; missiles are never observed (a
- * missile chasing the viewer sets its warning).
+ * damage, where the enemy stands in the reach of the viewer's own gun, whether it fires,
+ * where its nose points in the viewer's axes, and its aspect: the cosine of the angle
+ * between its nose and the line from the viewer to it, 1 when the viewer is in its six
+ * o'clock, -1 when it faces the viewer. Nothing about the enemy's own gun or type; bullets
+ * are never observed.
  */
 void WriteEnemies(Viewer const& viewer, GameSettings const& settings, float* observation) noexcept
 {
     using Feature = Layout::Enemies::Feature;
     ObservationScales const& scales = settings.arena.observation;
     Team const& enemies = viewer.state.TeamOf(shared::world3d::Opponent(viewer.side));
-    bool const carriesMissiles = LoadoutOf(settings, viewer.unit).missile.Carried();
-    int const lockTarget = carriesMissiles ? LockTarget(viewer.state, viewer.side, viewer.slot, settings) : NoMissileTarget;
     for (std::size_t slot = 0; slot < std::min(enemies.count, std::size_t{Layout::Enemies::Capacity}); ++slot)
     {
         Unit const& enemy = enemies.units[slot];
@@ -270,9 +268,9 @@ void WriteEnemies(Viewer const& viewer, GameSettings const& settings, float* obs
         }
         float* const features = observation + Layout::Enemies::Offset + slot * Layout::Enemies::Features;
         Vec3 const position =
-            ScaledVector(viewer.ToFrame(enemy.flight.position - viewer.unit.flight.position), scales.relativePosition);
+            ScaledVector(viewer.ToBody(enemy.flight.position - viewer.unit.flight.position), scales.relativePosition);
         Vec3 const velocity =
-            ScaledVector(viewer.ToFrame(enemy.flight.velocity - viewer.unit.flight.velocity), scales.relativeVelocity);
+            ScaledVector(viewer.ToBody(enemy.flight.velocity - viewer.unit.flight.velocity), scales.relativeVelocity);
         auto const set = [features](Feature feature, double value) {
             features[static_cast<std::size_t>(feature)] = static_cast<float>(value);
         };
@@ -283,30 +281,30 @@ void WriteEnemies(Viewer const& viewer, GameSettings const& settings, float* obs
         set(Feature::VelocityRight, velocity.y);
         set(Feature::VelocityUp, velocity.z);
         set(Feature::Damage, DamageShare(enemy));
+        // Reach of the viewer's gun: -1 at the arming distance, +1 at the lethal range, softly beyond.
+        set(Feature::Range, shared::obsnorm::SoftSaturate(2.0 * GunReach(settings, viewer.unit, enemy.flight.position) - 1.0));
+        set(Feature::Firing, enemy.events.fired ? 1.0 : 0.0);
+        set(Feature::SinceShot, Scaled(enemy.gun.sinceShot, scales.shotMemory));
         Vec3 const worldNose = Rotation(enemy.flight.attitude).Forward();
+        Vec3 const nose = viewer.ToBody(worldNose);
+        set(Feature::NoseForward, nose.x);
+        set(Feature::NoseRight, nose.y);
+        set(Feature::NoseUp, nose.z);
         Vec3 const line = enemy.flight.position - viewer.unit.flight.position;
         double const distance = shared::math3d::Norm(line);
         // Two aircraft at the same place have no line between them: the aspect is then neutral.
         set(Feature::Aspect, distance > 0.0 ? std::clamp(shared::math3d::Dot(worldNose, line) / distance, -1.0, 1.0) : 0.0);
-        // The enemy a missile launched now would lock, and whether a missile of the team chases it.
-        set(Feature::Lockable, lockTarget == static_cast<int>(slot) ? 1.0 : 0.0);
-        set(Feature::MissileChasing, MissileChasing(viewer.state, viewer.side, slot) ? 1.0 : 0.0);
         set(Feature::Present, 1.0);
     }
 }
 
 /**
  * @brief The ground objectives: the viewer's own first, then the enemy's; an objective the
- *        stage does not have is left masked. The enemy's is lockable when a missile launched
- *        now would lock it (LockTarget).
+ *        stage does not have is left masked.
  */
-void WriteObjectives(Viewer const& viewer, GameSettings const& settings, float* observation) noexcept
+void WriteObjectives(Viewer const& viewer, ObservationScales const& scales, float* observation) noexcept
 {
     using Feature = Layout::Objectives::Feature;
-    ObservationScales const& scales = settings.arena.observation;
-    bool const carriesMissiles = LoadoutOf(settings, viewer.unit).missile.Carried();
-    bool const objectiveLocked = carriesMissiles
-        && LockTarget(viewer.state, viewer.side, viewer.slot, settings) == MissileObjectiveTarget;
     std::array<Side, 2> const order{viewer.side, shared::world3d::Opponent(viewer.side)};
     for (std::size_t entity = 0; entity < order.size(); ++entity)
     {
@@ -317,7 +315,7 @@ void WriteObjectives(Viewer const& viewer, GameSettings const& settings, float* 
         }
         float* const features = observation + Layout::Objectives::Offset + entity * Layout::Objectives::Features;
         Vec3 const position =
-            ScaledVector(viewer.ToFrame(objective.target.position - viewer.unit.flight.position), scales.relativePosition);
+            ScaledVector(viewer.ToBody(objective.target.position - viewer.unit.flight.position), scales.relativePosition);
         auto const set = [features](Feature feature, double value) {
             features[static_cast<std::size_t>(feature)] = static_cast<float>(value);
         };
@@ -326,9 +324,17 @@ void WriteObjectives(Viewer const& viewer, GameSettings const& settings, float* 
         set(Feature::Up, position.z);
         set(Feature::Damage, shared::world3d::DamageShare(objective.target));
         set(Feature::Mine, entity == 0 ? 1.0 : 0.0);
-        set(Feature::Lockable, entity == 1 && objectiveLocked ? 1.0 : 0.0);
         set(Feature::Present, 1.0);
     }
+}
+
+/** @brief How far the viewer's gun reaches along its nose now, as a share of the longest range of its weapon. */
+void WriteGun(Viewer const& viewer, Weapon const& weapon, FeatureWriter const& writer) noexcept
+{
+    Vec3 const nose = viewer.rotation.Forward();
+    double const range = weapon.range->MaximumRange(viewer.unit.flight.airspeed, shared::math3d::ElevationOf(nose),
+        viewer.unit.flight.airDensity);
+    writer.Set<Layout::Gun>(Layout::Gun::Feature::NoseRange, range / weapon.range->LongestRange());
 }
 
 } // namespace
@@ -378,7 +384,7 @@ void Observer::ScanLidar(GameState const& state, Side side, std::size_t slot, fl
     scene.zoneCount = hostileCount;
     scene.spheres = mates.data();
     scene.sphereCount = mateCount;
-    lidar_.Scan(unit.flight.position, HeadingFrame(unit.flight.attitude), scene, ranges);
+    lidar_.Scan(unit.flight.position, Rotation(unit.flight.attitude), scene, ranges);
 }
 
 void Observer::Observe(GameState const& state, Side side, std::size_t slot, float* observation) const noexcept
@@ -389,16 +395,17 @@ void Observer::Observe(GameState const& state, Side side, std::size_t slot, floa
     {
         return;
     }
-    Viewer const viewer{state, team, team.units[slot], side, slot, HeadingFrame(team.units[slot].flight.attitude)};
+    Viewer const viewer{state, team, team.units[slot], side, slot, Rotation(team.units[slot].flight.attitude)};
     FeatureWriter const writer(observation);
     Loadout const& loadout = LoadoutOf(*settings_, viewer.unit);
     WriteFlight(viewer, loadout.aircraft, writer);
-    WriteSelf(viewer, loadout, *settings_, writer);
+    WriteSelf(viewer, loadout.weapon.gun, writer);
     WritePatrol(viewer, *settings_, writer);
     WriteClockAndTeam(viewer, writer);
     WriteMates(viewer, settings_->arena.observation, observation);
     WriteEnemies(viewer, *settings_, observation);
-    WriteObjectives(viewer, *settings_, observation);
+    WriteGun(viewer, loadout.weapon, writer);
+    WriteObjectives(viewer, settings_->arena.observation, observation);
     ScanLidar(state, side, slot, observation + Layout::Lidar::Offset);
 }
 

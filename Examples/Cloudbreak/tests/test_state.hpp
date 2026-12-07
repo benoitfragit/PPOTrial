@@ -21,14 +21,6 @@ inline std::shared_ptr<GameSettings const> RepositorySettings()
     return std::make_shared<GameSettings const>(LoadGameSettings(RepositoryProject()));
 }
 
-/** @brief The repository project's settings with a gun on every aircraft (ArmProject), for the tests of the gun. */
-inline std::shared_ptr<GameSettings const> ArmedSettings()
-{
-    TemporaryProject const project;
-    ArmProject(project);
-    return std::make_shared<GameSettings const>(LoadGameSettings(project.Path()));
-}
-
 /** @brief A living unit in level flight at `position`, heading `heading`, at `speed`. */
 inline Unit FlyingUnit(Vec3 position, double heading, double speed = 100.0)
 {

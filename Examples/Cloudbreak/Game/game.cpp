@@ -6,7 +6,6 @@
 
 #include "combat_rules.hpp"
 #include "config_reader.hpp"
-#include "missile_rules.hpp"
 #include "rules.hpp"
 
 #include <algorithm>
@@ -86,14 +85,7 @@ GameSettings LoadGameSettings(std::filesystem::path const& project)
     settings.arena = LoadArenaSettings(project);
     double const physicsStep = settings.arena.timing.physicsStep;
     settings.blue.aircraft = LoadAircraftType(project, settings.arena.blueAircraft);
-    if (!settings.arena.blueWeapon.empty())
-    {
-        settings.blue.weapon = LoadWeapon(project, settings.arena.blueWeapon, physicsStep);
-    }
-    if (!settings.arena.blueMissile.empty())
-    {
-        settings.blue.missile = LoadMissileType(project, settings.arena.blueMissile);
-    }
+    settings.blue.weapon = LoadWeapon(project, settings.arena.blueWeapon, physicsStep);
     settings.redTypes = LoadRedTypes(project, physicsStep);
     // The default stage is checked with the project, not at the first episode.
     StageSettings const stage = ParseStage("default_stage", settings.arena.defaultStage);
@@ -265,7 +257,6 @@ void Game::StartTeam(std::mt19937& random, Side side, std::size_t count, bool ty
         unit.hitPoints = loadout.aircraft.hitPoints;
         unit.maximumHitPoints = loadout.aircraft.hitPoints;
         unit.gun = shared::ballistics::Loaded(loadout.weapon.gun);
-        unit.missiles = loadout.missile.rounds;
         shared::aircraft3d::Aircraft& aircraft = AircraftOf(side, slot, loadout.aircraft);
         flying_[TeamIndex(side)][slot] = &aircraft;
         // The start is the level flight of its own altitude: nothing moves until a pilot acts.
@@ -292,7 +283,6 @@ void Game::Reset(std::mt19937& random, bool frozenReds)
     state_.arena = MakeArena(settings_->arena, stage_.arenaSide);
     state_.mission = stage_.mission;
     state_.assistedGuns = stage_.gunAssist;
-    state_.assistedMissiles = stage_.missileAssist;
     state_.limitSeconds = stage_.maximumSeconds;
     state_.frozenOpponent = frozenReds;
     // Against scripted Reds only the Blues have an objective, and the zones are hostile to
@@ -357,19 +347,6 @@ void Game::TakeCommands(Side side, TeamCommands const& commands)
             unit.events.assistedShot = unit.events.fired;
             unit.gun.rounds = LoadoutOf(*settings_, unit).weapon.gun.rounds;
         }
-        TakeLaunch(side, slot, commands[slot].launch);
-    }
-}
-
-void Game::TakeLaunch(Side side, std::size_t slot, bool requested)
-{
-    Unit& unit = state_.TeamOf(side).units[slot];
-    // An assisted launcher, of the learned team's loadout, launches by the reference rule.
-    bool const assisted = state_.assistedMissiles && unit.redType < 0;
-    bool const launch = assisted ? ReadyToLaunch(state_, side, slot, *settings_) : requested;
-    if (launch && LaunchMissile(state_, side, slot, *settings_))
-    {
-        unit.events.assistedLaunch = assisted;
     }
 }
 
@@ -393,7 +370,6 @@ void Game::AdvancePhysics()
         }
     }
     AdvanceBullets(state_, *settings_, arena.timing.physicsStep);
-    AdvanceMissiles(state_, *settings_, arena.timing.physicsStep);
     ResolveCollisions(state_, arena.collisionDistance);
     ResolveArenaLimits(state_);
 }

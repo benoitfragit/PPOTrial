@@ -1,15 +1,16 @@
 name: FlightControl3D JSBSim
 on:
   pull_request:
-    # Every source this build compiles or runs: FlightControl3D, the PPOStudio release it uses
-    # (cmake/PPOStudio.cmake: environment SDK, learners, artifacts, ppokit-run), what the root
-    # CMake adds to every build (Framework, the Airspace policies) and the dependencies.
+    # Every source this build compiles or runs: FlightControl3D, the shared PPOKit engine
+    # (environment SDK, learners, artifacts, ppokit-run), what the root CMake adds to every
+    # build (Framework, the Airspace policies) and the dependencies.
     paths:
       - 'Examples/FlightControl3D/**'
-      - 'cmake/**'
+      - 'PPOKit/**'
       - 'Framework/**'
       - 'Examples/Airspace/Agents/Policy/**'
       - 'CMakeLists.txt'
+      - 'dependencies.cmake'
       - 'world_dependencies.cmake'
       - 'tools/flight/**'
       - '.github/workflows/flight-control-training.yml'
