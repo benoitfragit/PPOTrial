@@ -8,7 +8,8 @@
  * - `start`: task name, reward channels (name, label, weight) and hyper-parameters;
  * - `update`: update number, elapsed time, steps and episodes, PPO statistics and the
  *   per-channel reward summary of the window (RewardLedger);
- * - `weights`: a change of reward weights and the update from which it applies;
+ * - `weights`: the reward weights of task.json were changed between two sessions of the run:
+ *   the new weights and the update from which they apply (written when the run resumes);
  * - `probes`: what the probes measured on the blocks of a network during an update
  *   (ppokit/graph/probes.hpp), when they are on;
  * - `evaluation`: a campaign of an evaluation suite (eval/) run during training: its
@@ -149,7 +150,6 @@ public:
 
     /** @brief Appends an update; `record.elapsedSeconds` counts from the start of this session. */
     void WriteUpdate(UpdateRecord const& record);
-    void WriteWeights(WeightChange const& change);
     void WriteProbes(ProbeRecord const& record);
     void WriteEvaluation(EvaluationRecord const& record);
 
@@ -158,6 +158,8 @@ public:
 private:
     /** @brief Appends to a journal already holding a start event. */
     RunLogWriter(std::filesystem::path path, std::vector<std::string> channelNames);
+    /** @brief Appends the `weights` event of a run resumed with other weights (Resume). */
+    void WriteWeights(WeightChange const& change);
     void WriteLine(std::string const& line);
 
     std::filesystem::path path_;
@@ -184,5 +186,11 @@ void AppendRunLogLine(RunLog& log, std::string_view line);
 
 /** @brief Reads and parses a journal file. */
 RunLog LoadRunLog(std::filesystem::path const& path);
+
+/**
+ * @brief The reward weights a journal had in force after its update `update`: those of its
+ *        `start` event, then of each `weights` event that applies by then.
+ */
+std::vector<double> WeightsAfter(RunLog const& log, std::uint64_t update);
 
 } // namespace ppokit::runtime

@@ -9,9 +9,9 @@
  * - the mean learner return per completed episode, and each channel before any final reward clamp;
  * - the running total of each weighted channel since the start of the run.
  *
- * Weights may change between updates (SetWeights); a step is weighted with the weights
- * in force when it is recorded. Storage is allocated at construction: Record never
- * allocates.
+ * The weights are those of the run, for all of it (task.json: ppokit-run gives them to the
+ * environments and to the ledger when the run starts or resumes). Storage is allocated at
+ * construction: Record never allocates.
  */
 #pragma once
 
@@ -53,7 +53,7 @@ class RewardLedger final
 {
 public:
     /**
-     * @param weights Initial weight of each channel (task.json defaults).
+     * @param weights Weight of each channel for the run (task.json).
      * @param streams Number of trajectories recorded in parallel (agents, environments).
      * @throws std::invalid_argument without channels or streams.
      */
@@ -70,20 +70,6 @@ public:
 
     std::size_t Channels() const noexcept { return weights_.size(); }
     std::vector<double> const& Weights() const noexcept { return weights_; }
-
-    /**
-     * @brief Weights of the following steps (the caller applies them at an update boundary).
-     * @throws std::invalid_argument for a wrong count.
-     */
-    void SetWeights(std::vector<double> const& weights)
-    {
-        if (weights.size() != weights_.size())
-        {
-            throw std::invalid_argument("PPOKit reward ledger: " + std::to_string(weights_.size())
-                + " weights expected, " + std::to_string(weights.size()) + " given");
-        }
-        weights_ = weights;
-    }
 
     /**
      * @brief Restore the recorded channel totals when starting a new collection session.

@@ -57,19 +57,6 @@ runs:
         github-token: ${{ inputs.github-token }}
         path: build/cloudbreak-training/restored
 
-    # TRIAL ONLY, not for merge: the validation suite on 100 seeds that neither training nor
-    # the usual suite used (920001 to 920100). The prepare job tested the sources with the
-    # usual suite of 26 seeds; only this segment changes it.
-    - name: Validation on 100 other seeds (trial)
-      if: ${{ inputs.segment == '1' }}
-      shell: bash
-      run: |
-        set -euo pipefail
-        suite=Examples/Cloudbreak/projects/Cloudbreak/eval/validation.json
-        jq '.seeds = {"first": 920001, "count": 100}' "$suite" > "$suite.trial"
-        mv "$suite.trial" "$suite"
-        cat "$suite"
-
     - name: Download the checkpoints of the previous segment
       if: ${{ inputs.segment != '1' }}
       uses: actions/download-artifact@v4

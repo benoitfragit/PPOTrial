@@ -43,6 +43,23 @@ std::vector<float> ObservationOf(Observer const& observer, GameState const& stat
     return observation;
 }
 
+/** @brief A world line as a unit vector in level axes turned to `heading`: forward, right, up. */
+Vec3 LevelDirection(Vec3 line, double heading)
+{
+    double const length = ppo::shared::math3d::Norm(line);
+    return {(line.x * std::cos(heading) + line.y * std::sin(heading)) / length,
+        (line.y * std::cos(heading) - line.x * std::sin(heading)) / length, line.z / length};
+}
+
+/** @brief Whether the observation's course of the patrol is `direction`. */
+bool CourseIs(std::vector<float> const& observation, Vec3 direction)
+{
+    using Field = Layout::Patrol::Feature;
+    return Near(Feature<Layout::Patrol>(observation, Field::CourseForward), direction.x, 1e-6)
+        && Near(Feature<Layout::Patrol>(observation, Field::CourseRight), direction.y, 1e-6)
+        && Near(Feature<Layout::Patrol>(observation, Field::CourseUp), direction.z, 1e-6);
+}
+
 /** @brief Own flight quantities: normalized on their domain, softly saturated, never clamped. */
 void OwnFlight()
 {
@@ -118,6 +135,20 @@ void BodyAxesAndPatrol()
     float const tangentUp = Feature<Layout::Patrol>(leader, Layout::Patrol::Feature::TrackTangentUp);
     Check(Near(tangentForward * tangentForward + tangentRight * tangentRight + tangentUp * tangentUp, 1.0, 1e-5),
         "the track's direction of flight is a unit vector in body axes");
+    // The course of the patrol (the direction its reward measures) is observed level, turned
+    // to the heading: a leader below its racetrack, heading 0.7, then banked and nose down.
+    Unit& lead = team.units[0];
+    lead.flight.position = PointOnTrack(team.patrols[0].track, 2500.0) + Vec3{300.0, -200.0, -400.0};
+    lead.flight.attitude = {0.0, 0.0, 0.7};
+    Vec3 const leaderCourse = LevelDirection(PatrolCourse(team, 0, Settings->arena.patrol), 0.7);
+    Check(CourseIs(ObservationOf(observer, state, Side::Blue, 0), leaderCourse) && leaderCourse.z > 0.0,
+        "a leader observes the unit direction of its patrol's course, level and turned to its heading");
+    lead.flight.attitude = {0.9, -0.3, 0.7};
+    Check(CourseIs(ObservationOf(observer, state, Side::Blue, 0), leaderCourse),
+        "the roll and the pitch of the aircraft do not move the observed course");
+    team.units[2].flight.attitude = {-0.6, 0.2, 2.0};
+    Check(CourseIs(ObservationOf(observer, state, Side::Blue, 2), LevelDirection(PatrolCourse(team, 2, Settings->arena.patrol), 2.0)),
+        "a wingman observes the course to its wedge place carried ahead");
     Check(Near(Feature<Layout::Clock>(leader, Layout::Clock::Feature::TimeRemaining), 1.0),
         "a new episode has all its time left");
     Check(Near(Feature<Layout::Team>(leader, Layout::Team::Feature::MatesAlive), 2.0 / 8.0, 1e-6)
