@@ -77,12 +77,11 @@ Dans un projet :
   chaque valeur et tout le scénario avant l'écriture ; son refus s'affiche en clair. Le
   reste du fichier, en lecture seule, est derrière « Show the whole file ».
 - **Task** : trois sections qui répondent à trois questions, en lecture seule sauf le type
-  d'une action et les poids des récompenses : « The agent sees » (groupes, tailles,
-  contenu), « The agent controls » (actions, sélecteur de type, composantes, avec
-  l'avertissement sur les checkpoints) et « It is rewarded for » (canaux et leurs poids :
-  un poids modifié est enregistré dans `task.json` quand on quitte son champ, et les champs
-  sont verrouillés tant qu'un processus tourne). Le fichier, les modules, les paramètres de
-  scénario et les métriques d'épisode sont derrière « Show details ».
+  d'une action : « The agent sees » (groupes, tailles, contenu), « The agent controls »
+  (actions, sélecteur de type, composantes, avec l'avertissement sur les checkpoints) et
+  « It is rewarded for » (canaux, avec un lien vers leurs poids dans Run). Le fichier, les
+  modules, les paramètres de scénario et les métriques d'épisode sont derrière « Show
+  details ».
 - **Training** : les paramètres PPO et GAE, sur une colonne. Une ligne d'état dit si les
   valeurs vont ensemble, ou quoi changer. Puis les cinq réglages principaux (learning
   rate, horizon, données par update, exploration, environnements en parallèle), chacun
@@ -115,9 +114,9 @@ Dans un projet :
   seuil), **Open viewer** est dans l'en-tête, une ligne dit si le run va bien, et la
   dernière ligne de la console ferme la page (« Open console »). Quatre onglets :
   - **Rewards** : le retour par épisode et ce que dit sa tendance ; « Where the return
-    comes from » (une ligne par canal : part, récompense par épisode, poids du run en
-    lecture seule) ; l'historique des poids (un run repris après une modification de
-    `task.json`) et les courbes par canal derrière des liens.
+    comes from » (une ligne par canal : part, récompense par épisode, poids modifiable
+    pendant l'entraînement) ; l'historique des poids et les courbes par canal derrière
+    des liens.
   - **Learning** : trois questions, le verdict d'abord puis les courbes avec leur seuil :
     « Is the policy changing at a safe pace? » (KL approché, clip fraction), « Is it still
     exploring? » (entropie), « Does the critic predict the return? » (variance expliquée,
@@ -164,7 +163,7 @@ Les deux sockets sont non bloquantes et liées à `127.0.0.1`. Le Studio réserv
 | 8–23 | Identifiant de session |
 | 24–31, 32–39, 40–43 | Numéro de séquence, séquence acquittée, longueur exacte de la charge |
 
-Les types 1 à 7 sont HELLO, HELLO_ACK, HEARTBEAT, STATUS, PAUSE, RESUME et STOP ; les types 9 à 12 sont ACK, NACK, STOPPED et ERROR. Le type 8 n'est plus utilisé : il changeait les poids des récompenses pendant un run, et `task.json` est maintenant leur seule source. ERROR contient le diagnostic terminal. STATUS transporte un octet représentant Starting, Running, Paused, Stopping, Saving ou Stopped (0 à 5). ACK distingue la réception de l’application effective. NACK donne le motif du refus. Une commande en vol est retransmise toutes les 120 ms et dédupliquée par séquence. STOP est prioritaire. Le heartbeat est émis toutes les 250 ms. Après 3 s sans superviseur, un worker en pause reprend. Chaque tick lit au plus 16 datagrammes. L’état du processus système confirme la fin, même si le dernier datagramme se perd.
+Les types 1 à 12 sont HELLO, HELLO_ACK, HEARTBEAT, STATUS, PAUSE, RESUME, STOP, SET_REWARDS, ACK, NACK, STOPPED et ERROR. ERROR contient le diagnostic terminal. STATUS transporte un octet représentant Starting, Running, Paused, Stopping, Saving ou Stopped (0 à 5). SET_REWARDS transporte un tableau JSON de couples `[indice_du_canal, poids]`. L’indice commence à zéro et suit l’ordre des récompenses du contrat de tâche. ACK distingue la réception de l’application effective. NACK donne le motif du refus. Une commande en vol est retransmise toutes les 120 ms et dédupliquée par séquence. STOP est prioritaire. Le heartbeat est émis toutes les 250 ms. Après 3 s sans superviseur, un worker en pause reprend. Chaque tick lit au plus 16 datagrammes. L’état du processus système confirme la fin, même si le dernier datagramme se perd.
 
 Un run montre d'abord s'il va bien : son état (« training, last update 12 s
 ago » ou « stopped »), son temps d'entraînement total (reprises comprises) et
@@ -180,7 +179,9 @@ Les sondes marchent pour les trois : FlightControl3D et Blue MAPPO sondent
 leurs réseaux toutes les 10 updates (Blue : blocs du graphe acteur, attention
 comprise, et couches du critic ; Flight : couches des MLP rl_tools), les
 exemples selon `training.json`. Elles ne font que lire : une update sondée
-donne exactement les mêmes poids (testé au bit près).
+donne exactement les mêmes poids (testé au bit près). Blue accepte les poids
+changés depuis le studio, avec les règles des curseurs du jeu (0 à 10, pour
+la session).
 
 ### FlightControl3D et Blue MAPPO sont des projets
 
@@ -392,31 +393,6 @@ Une faute dans le fichier est signalée avec son chemin exact :
 ```
 ppokit-codegen: task.json: observation.tracks.set.capacty: unknown key (accepted: capacity, features, fields, mask)
 ```
-
-#### Poids des récompenses : `task.json` et rien d'autre
-
-`"weight"` d'un canal de `rewards` (1 sans la clé) est le poids de ce canal. `task.json` en
-est la seule source, pour PPO comme pour MAPPO :
-
-- `ppokit-run` donne ces poids à chaque environnement qu'il crée (entraînement, évaluation,
-  play), pour un run qui démarre comme pour un run qui reprend, et vérifie que
-  l'environnement les applique (`ppokit_environment_set_weights` puis
-  `ppokit_environment_weights`). Un environnement qui en garde d'autres est refusé, avec le
-  nom du canal.
-- Rien ne les change pendant un run, et aucune option ne les remplace. Pour changer un
-  poids : modifier `task.json` (à la main, ou dans la page Task du studio hors exécution),
-  puis lancer ou reprendre.
-- Au démarrage, l'entraînement écrit les poids canal par canal (« Reward weights
-  (task.json) »). Les poids enregistrés avec un checkpoint (`generation.json`, le journal,
-  le manifeste d'un BEST) ne sont que des traces : à la reprise ils sont comparés à ceux de
-  `task.json`, la différence est affichée (« was 0.2 in the checkpoint ») et inscrite au
-  journal (événement `weights`), jamais restaurée. `eval` et `play` affichent la même
-  différence. Les checkpoints d'avant cette règle restent lisibles.
-- L'en-tête généré transporte les poids de `task.json` au moment de la compilation
-  (`Reward::DefaultWeights`) : ce sont les valeurs de départ d'un environnement utilisé hors
-  de `ppokit-run` (tests, outils), jamais un second réglage.
-- Les poids ne font pas partie du contrat de la tâche : les modifier garde les modèles
-  chargeables et ne demande aucune recompilation.
 
 ### Réseaux décrits dans `graph.json`
 
@@ -644,9 +620,15 @@ collector.Track(&ledger);                                  // la tâche peut exp
 ppokit::runtime::RunLogWriter journal("run/metrics.jsonl", {"my_task", channels, PpoSettingsValues(settings)});
 // à chaque update :
 journal.WriteUpdate({update, elapsedSeconds, ppokit::runtime::PpoMetrics(statistics), ledger.Summarize()});
+// au changement de poids, à une frontière d'update :
+journal.WriteWeights({update + 1, previous, weights});
 ```
 
-La colonne « Weight » de l’onglet **Rewards** montre les poids du run, en lecture seule. Les poids d'un run sont ceux de `task.json` à son démarrage ou à sa reprise : l'en-tête du journal les porte, et une reprise après une modification de `task.json` ajoute un événement `weights` (`RunLogWriter::Resume`), que l'historique des poids et les traits verticaux des courbes montrent. Le manifeste de génération conserve le vecteur appliqué, comme trace.
+La colonne « Weight » de l’onglet **Rewards** envoie les changements au prochain point de publication de l’entraînement. Avec `ppokit-run`, le transport est la session UDP. Le worker valide les poids, les applique à la frontière d’update et retourne l’update d’application. Le journal conserve l’historique et le manifeste de génération conserve le vecteur effectif.
+
+Pour BluePatrol, chaque poids modifié doit rester entre 0 et 10, comme dans
+l'interface historique. Un poids configuré supérieur à 10, notamment `OwnLoss`
+à 24 par défaut, est conservé lorsqu'un autre canal est modifié.
 
 Sondes du réseau : avec `"probes": { "every": 10 }` dans `train.json` (ou la
 case « Probe the network blocks » des réglages du studio), une update sur

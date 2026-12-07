@@ -5,3 +5,4 @@ build/release/Examples/Cloudbreak/cloudbreak_pilot_environment.so
 build/release/Examples/Cloudbreak/cloudbreak_visualiser.so
 build/release/resources/Cloudbreak
 build/release/ppokit_programs_Release.txt
+build/release/Examples/Cloudbreak/cloudbreak_reward_audit

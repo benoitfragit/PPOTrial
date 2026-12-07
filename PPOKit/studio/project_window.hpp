@@ -128,16 +128,6 @@ public:
      * @return False, with the reason in Status(), when task.json was not changed.
      */
     bool ChangeActionKind(std::string const& group, editor::ActionKind const& kind);
-    /**
-     * @brief Changes the reward weights of task.json, the only place they are read from.
-     * @param weights One weight per reward channel, in the order of task.json.
-     * @details Refused while a run owns the configuration: a run takes its weights when it
-     *          starts. The saved models stay valid and nothing has to be rebuilt: the next
-     *          training, new or resumed, an evaluation and Play take the new weights
-     *          (ppokit/editor/task_rewards.hpp).
-     * @return False, with the reason in Status(), when task.json was not changed.
-     */
-    bool ChangeRewardWeights(std::vector<double> const& weights);
 
     /**
      * @brief Chooses the environment the viewer watches, for a training that steps several
@@ -288,7 +278,7 @@ private:
     void DrawTask();
     /** @brief "The agent sees": the groups of the observation, their size and what they hold. */
     void DrawTaskObservation();
-    /** @brief "It is rewarded for": the reward channels and their weights, saved in task.json when edited. */
+    /** @brief "It is rewarded for": the reward channels, and where their weights are changed. */
     void DrawTaskRewards();
     /** @brief Behind "Show details": the file, the modules, the scenario parameters, the episode metrics. */
     void DrawTaskDetails();
@@ -395,8 +385,6 @@ private:
     /** @brief The change of kind waiting for its confirmation: the action group and what it becomes. */
     std::string actionKindGroup_;
     editor::ActionKind actionKindChoice_;
-    /** @brief The weight fields of the Task view, one per reward channel: those of task.json between two edits. */
-    std::vector<double> rewardWeights_;
 };
 
 } // namespace ppokit::studio
