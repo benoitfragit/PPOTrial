@@ -7,7 +7,7 @@
  *
  * The members after Step are optional; each one turns on a feature of `train`:
  * Configure (curriculum), Succeeded (promotion), LastRewardChannels (reward curves per
- * channel), RewardWeights / SetRewardWeights (weights changed live from the studio).
+ * channel), RewardWeights / SetRewardWeights (the weights of task.json, given by ppokit-run).
  */
 #pragma once
 

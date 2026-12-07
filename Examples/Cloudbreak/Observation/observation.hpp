@@ -3,12 +3,14 @@
  * @brief What a pilot observes: the groups of task.json, from the point of view of a camp.
  * @details The observation is a function of the game state, the observing unit and the
  * settings; it reads no reward and no learner. Its layout is the one ppokit-codegen
- * generates from task.json (contract cloudbreak@3): every group exists at every stage, and
+ * generates from task.json (contract cloudbreak@4): every group exists at every stage, and
  * what a stage does not have (enemies, objectives, zones) is masked, never removed.
  *
  * - Physical quantities are normalized on their domain with a soft saturation (ObsNorm),
  *   never clamped.
  * - Relative positions and velocities are in the observer's body axes (forward, right, up).
+ * - The course of the patrol (PatrolCourse, the direction its reward measures) is a unit
+ *   vector in level axes turned to the observer's heading: the frame of a copilot's goals.
  * - Camp symmetry: absolute quantities (place in the arena, heading) are expressed in the
  *   observer's camp layout, so a Red observes exactly what a Blue observes in the game
  *   turned by half a turn about the vertical axis.

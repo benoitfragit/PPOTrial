@@ -20,6 +20,14 @@
  * PPOKIT_ENVIRONMENT(Reach, "reach", Layout::Observation::Size, Layout::Action::Size, 3, 0)
  * @endcode
  *
+ * Reward weights: the project's task.json is their only source. ppokit-run gives them with
+ * SetWeights to every environment it creates (a training, new or resumed, an evaluation,
+ * play) before its first episode, reads them back with Weights and refuses an environment
+ * that reports another value. The class weighs each channel with them, once, until the next
+ * SetWeights: a reset or a curriculum stage does not change them. What the class starts with
+ * (usually the generated layout's DefaultWeights) only serves a program that uses the class
+ * without ppokit-run.
+ *
  * Optional members, for the evaluation suites (eval/):
  *
  * @code

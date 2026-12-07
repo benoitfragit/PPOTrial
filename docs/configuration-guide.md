@@ -48,9 +48,12 @@ utiliser des configurations distinctes du projet principal.
 1. **Scenarios/Playground.json** : qui est dans le monde, quelle équipe, quelle cible et quel agent pilote chaque entité.
 2. **AgentProfiles.json** : quel agent C++ est associé à chaque profil logique et à chaque mode.
 3. **Training/RLMission.json**, **Training/RLSNA.json** ou
-   **blue_patrol_training.json** du projet BluePatrol : pondération des récompenses
-   et géométrie. Les hyperparamètres PPO et le rollout sont dans le `training.json`
-   de chaque projet PPOKit, notamment BluePatrol, RLMission et RLSNA.
+   **blue_patrol_training.json** du projet BluePatrol : géométrie, borne des
+   récompenses et poids de l'agent lancé sans `ppokit-run`. Les hyperparamètres PPO et
+   le rollout sont dans le `training.json` de chaque projet PPOKit, notamment
+   BluePatrol, RLMission et RLSNA ; les poids des récompenses d'un entraînement, d'une
+   reprise, d'une évaluation et d'une lecture sont ceux du `task.json` du projet, leur
+   seule source.
 
 L'évaluation est indépendante : sa composition se trouve dans **Scenarios/Evaluation/**, ses scénarios de référence dans **Evaluation/Cases/**.
 
@@ -129,7 +132,7 @@ Cet exemple est **abrégé** : le fichier RLMission réel contient 12 récompens
 
 Le convertisseur typé de **Serialization/training_settings.cpp** reconstruit les coefficients dans l'ordre imposé par **Model::REWARDS**, quelle que soit la présentation des clés JSON. Une récompense absente ou inconnue est une erreur, pas un coefficient implicite.
 
-**rolloutSteps** mesure les pas d'apprentissage par rollout ; sous `ppokit-run`, c'est aussi la limite de pas d'un épisode, qui tronque l'épisode (l'échec de mission du dernier pas, `IsLastStep()`, n'est pas payé). Ce n'est ni une durée en secondes, ni un nombre de cas d'évaluation. Les épisodes d'entraînement de RLMission (scénario `Playground.json`) et de RLSNA (scénario `RLSNATraining.json` : l'intercepteur en mode entraînement et sa cible) sont tirés de la graine que `ppokit-run` donne à l'environnement (`seed` de `training.json` du projet, plus 1 pour `train`) : un entraînement est reproductible. Le `TrainingAgent` ne lit de ce fichier que `rolloutSteps`, le clamp et les poids des récompenses : il n'a ni learner, ni sauvegarde de checkpoint, ni évaluateur. Les hyperparamètres PPO (section `ppo`) sont dans `Examples/Airspace/projects/RLMission/training.json` (et `RLSNA`), et la fréquence des évaluations pendant l'entraînement dans la suite du projet (`eval/campaign.json`, `during_training.every_updates` : 5 pour RLMission et RLSNA), jouée par `ppokit-run`.
+**rolloutSteps** mesure les pas d'apprentissage par rollout ; sous `ppokit-run`, c'est aussi la limite de pas d'un épisode, qui tronque l'épisode (l'échec de mission du dernier pas, `IsLastStep()`, n'est pas payé). Ce n'est ni une durée en secondes, ni un nombre de cas d'évaluation. Les épisodes d'entraînement de RLMission (scénario `Playground.json`) et de RLSNA (scénario `RLSNATraining.json` : l'intercepteur en mode entraînement et sa cible) sont tirés de la graine que `ppokit-run` donne à l'environnement (`seed` de `training.json` du projet, plus 1 pour `train`) : un entraînement est reproductible. Le `TrainingAgent` ne lit de ce fichier que `rolloutSteps`, le clamp et les poids des récompenses : il n'a ni learner, ni sauvegarde de checkpoint, ni évaluateur. Sous `ppokit-run`, les poids appliqués sont ceux du `task.json` du projet (`Examples/Airspace/projects/RLMission`, `RLSNA`), leur seule source : ceux de ce fichier ne sont que les valeurs avec lesquelles l'agent démarre, remplacées avant le premier pas. Les hyperparamètres PPO (section `ppo`) sont dans `Examples/Airspace/projects/RLMission/training.json` (et `RLSNA`), et la fréquence des évaluations pendant l'entraînement dans la suite du projet (`eval/campaign.json`, `during_training.every_updates` : 5 pour RLMission et RLSNA), jouée par `ppokit-run`.
 
 Sous `ppokit-run`, la section `ppo` de `training.json` du projet accepte aussi `environments` (1 par défaut) : le nombre de copies de l'environnement qui collectent ensemble un rollout. `rollout_steps` reste le nombre de pas d'une mise à jour et doit se partager également entre elles. Le nombre de threads qui les font avancer est un réglage de lancement (`ppokit-run train --threads auto|N`, « Collection threads » dans le Studio) qui ne change pas le résultat. Les projets du dépôt gardent `environments` à 1. Voir `PPOKit/README.md`, « Régler PPO ».
 
@@ -217,7 +220,9 @@ Le MAPPO actuel utilise des canaux séparés pour la progression sur
 l'hippodrome (leader), le maintien du wedge (équipiers), la poursuite des
 Rouges, les pertes Bleues/Rouges, la protection de l'objectif, le coût de
 commande et l'issue de mission. Les sept poids nommés du JSON sont
-convertis explicitement en quinze canaux de reward dans l'exécution.
+convertis explicitement en quinze canaux de reward dans l'exécution ;
+sous `ppokit-run`, les quinze poids appliqués sont ceux du `task.json`
+du projet BluePatrol, leur seule source.
 Une formation correctement tenue ne génère pas un bonus positif
 permanent : l'écart hors tolérance est pénalisé. Les 61 rayons LiDAR
 restent disponibles, y compris pour la prévention Bleu/Bleu.
