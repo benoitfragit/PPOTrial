@@ -20,6 +20,9 @@ namespace {
 
 using namespace ppo::examples::cloudbreak;
 using namespace ppo::examples::cloudbreak::tests;
+using ppo::shared::math3d::Distance;
+using ppo::shared::math3d::Norm;
+using ppo::shared::math3d::Pi;
 using ppo::shared::testing::Check;
 using ppo::shared::testing::Near;
 
@@ -120,6 +123,26 @@ void PatrolTrackingAndLap()
     back.TeamOf(Side::Blue).units[0].flight.velocity = {0.0, -100.0, 0.0};
     double const backwards = Value(Channel::PatrolTracking, onTrack, back, Side::Blue, 0);
     Check(Near(backwards, 0.0, 1e-9), "flying the racetrack backwards earns nothing");
+    // Wherever the leader is, flying its patrol's course (the direction it observes) is what
+    // earns the whole second: on a straight leg, in a turn, outside the corridor and above the
+    // track, before the last gate.
+    Racetrack const& track = onTrack.TeamOf(Side::Blue).patrols[0].track;
+    Vec3 const outside = PointOnTrack(track, 1500.0) + Vec3{0.0, 0.0, 300.0}
+        + (PointOnTrack(track, 1500.0) - track.center) * (900.0 / Norm(PointOnTrack(track, 1500.0) - track.center));
+    for (Vec3 const place : {PointOnTrack(track, 1500.0), PointOnTrack(track, track.straight + 0.5 * Pi * track.turnRadius),
+             outside, PointOnTrack(track, LapLength(track) - 200.0)})
+    {
+        GameState moved = onTrack;
+        Unit& unit = moved.TeamOf(Side::Blue).units[0];
+        unit.flight.position = place;
+        Vec3 const course = PatrolCourse(moved.TeamOf(Side::Blue), 0, Settings->arena.patrol);
+        unit.flight.velocity = course * (100.0 / Norm(course));
+        Check(Near(Value(Channel::PatrolTracking, onTrack, moved, Side::Blue, 0), step, 1e-9),
+            "a leader flying its patrol's course earns the whole second, wherever it is");
+        unit.flight.velocity = course * (-100.0 / Norm(course));
+        Check(Near(Value(Channel::PatrolTracking, onTrack, moved, Side::Blue, 0), 0.0, 1e-9),
+            "and nothing when it flies away from it");
+    }
     GameState flying = onTrack;
     flying.mission = Mission::Fly;
     Check(Near(Value(Channel::PatrolTracking, flying, flying, Side::Blue, 0), 0.0), "a stage without mission pays no racetrack");
@@ -167,6 +190,16 @@ void FormationKeeping()
     back.TeamOf(Side::Blue).units[1].flight.velocity = {0.0, -100.0, 0.0};
     Check(Near(Value(Channel::FormationKeeping, inPlace, back, Side::Blue, 1), 0.5 * step, 1e-9),
         "in place but flying the other way: the nearness only");
+    // Away from its place, the direction that pays is the patrol's course (the one it observes).
+    GameState behind = inPlace;
+    Unit& late = behind.TeamOf(Side::Blue).units[2];
+    late.flight.position = late.flight.position + Vec3{-400.0, -700.0, -150.0};
+    Vec3 const course = PatrolCourse(behind.TeamOf(Side::Blue), 2, Settings->arena.patrol);
+    late.flight.velocity = course * (100.0 / Norm(course));
+    double const nearness = Rewards.formationScale
+        / (Rewards.formationScale + Distance(late.flight.position, *WedgePlace(behind.TeamOf(Side::Blue), 2, Settings->arena.patrol)));
+    Check(Near(Value(Channel::FormationKeeping, inPlace, behind, Side::Blue, 2), 0.5 * (1.0 + nearness) * step, 1e-9),
+        "a wingman away from its place earns the whole direction half by flying its patrol's course");
     GameState const contested = CombatState(*Settings, 3, 1);
     Check(Near(Value(Channel::FormationKeeping, contested, contested, Side::Blue, 1), 0.0)
             && Near(Value(Channel::FormationKeeping, inPlace, contested, Side::Blue, 1), 0.0),

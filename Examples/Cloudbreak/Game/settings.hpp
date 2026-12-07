@@ -255,6 +255,12 @@ struct PatrolSettings final
     /** @brief Place of a wingman behind and beside its leader, in metres. */
     double wedgeBack{};
     double wedgeSide{};
+    /**
+     * @brief Distance ahead of the point a patrol asks an aircraft to fly towards, in metres:
+     *        along the racetrack for a leader, along the leader's heading from the wedge place
+     *        for a wingman (PatrolCourse).
+     */
+    double lookahead{};
 };
 
 /** @brief The lidar every aircraft carries, and the safety sphere it sees around a teammate. */

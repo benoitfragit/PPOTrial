@@ -57,8 +57,11 @@ Threat containment, Objective survival, Mission outcome, Timeout,
 Blue separation, Restricted zone clearance, Boundary clearance,
 Low speed risk et Own loss.
 
-Les poids des canaux restent lus de `blue_patrol_training.json` (projet BluePatrol)
-et sont convertis explicitement au runtime généralisé.
+Sous `ppokit-run` (entraînement, reprise, évaluation, lecture), les poids des 15 canaux
+sont ceux du `task.json` du projet BluePatrol, leur seule source : `ppokit-run` les donne
+à l'environnement avant le premier pas et les écrit au démarrage d'un entraînement. Les
+poids de `blue_patrol_training.json`, convertis explicitement au runtime généralisé, ne
+sont que ceux de l'agent lancé sans `ppokit-run` ; ils ne décident d'aucun entraînement.
 
 ## Visualisation
 
