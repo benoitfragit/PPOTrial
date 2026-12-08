@@ -151,6 +151,18 @@ ppokit_register_program(cloudbreak_visualiser)
 ppo_install_beside_project(PROJECT projects/Cloudbreak TARGETS cloudbreak_environment cloudbreak_visualiser)
 ppo_install_beside_project(PROJECT projects/CloudbreakPilot TARGETS cloudbreak_pilot_environment)
 
+# The versioned copilot and pilot: their BEST and LATEST load, decide and resume whole. The
+# copilot's environment flies the pilot named by config/mission_control.json.
+if (TARGET PPOKitPublishedModelsTests)
+    add_dependencies(PPOKitPublishedModelsTests cloudbreak_environment cloudbreak_pilot_environment)
+    foreach (cloudbreak_published Cloudbreak CloudbreakPilot)
+        add_test(NAME PPOKitPublishedModels_${cloudbreak_published} COMMAND PPOKitPublishedModelsTests
+            "${CMAKE_CURRENT_SOURCE_DIR}/projects/${cloudbreak_published}"
+            "${CMAKE_CURRENT_BINARY_DIR}/published_models_${cloudbreak_published}" resume)
+        ppo_requires_installed_projects(PPOKitPublishedModels_${cloudbreak_published})
+    endforeach()
+endif()
+
 # Steps per second of the environment's work, with one environment per thread.
 add_executable(cloudbreak_benchmark Tools/cloudbreak_benchmark.cpp)
 target_link_libraries(cloudbreak_benchmark PRIVATE CloudbreakObservation CloudbreakRewards CloudbreakPilots
