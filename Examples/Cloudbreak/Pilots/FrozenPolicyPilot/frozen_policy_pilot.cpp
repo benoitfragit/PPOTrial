@@ -90,7 +90,8 @@ AircraftCommand ReadCommand(float const* row, Unit const& unit, GameSettings con
         action[axis] = row[Layout::Action::Goal::Offset + axis];
     }
     command.goal = GoalOfAction(action, unit.flight, LoadoutOf(game, unit).aircraft.laws, mission);
-    command.fire = row[Layout::Action::Fire::Offset] > DecisionThreshold;
+    // No gun for the copilot: its only weapon is the missile.
+    command.launch = row[static_cast<std::size_t>(Layout::Action::Component::Missile)] > DecisionThreshold;
     return command;
 }
 

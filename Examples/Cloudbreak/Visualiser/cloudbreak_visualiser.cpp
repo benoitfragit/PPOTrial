@@ -6,7 +6,7 @@
  * game's internal state. The scene is in the first row of a frame, and each row carries the
  * lidar of its own Blue. It shows the arena, the aircraft of both camps with their hit
  * points, the patrols' racetracks coloured by mode, the objectives, the hostile zones, the
- * tracers, and, when it follows a Blue, that Blue's lidar.
+ * tracers and the missiles, and, when it follows a Blue, that Blue's lidar.
  *
  * Three cameras, changed with the right mouse button:
  * - overview: the whole arena from above its south edge;
@@ -54,6 +54,7 @@ public:
             .Input("objectives", {world::ObjectiveValues})
             .Input("zones", {world::ZoneValues})
             .Input("tracers", {world::TracerValues})
+            .Input("missiles", {world::MissileValues})
             .Input("lidar", {world::LidarValues});
         manifest.Observer();
         manifest.Integer("port", 47002, 1024, 65535).Number("rate", 30.0, 1.0, 240.0);
@@ -64,7 +65,8 @@ public:
         : sender_(config,
               {{"scene", world::SceneValues}, {"aircraft", world::AircraftValues},
                   {"patrols", world::PatrolValues}, {"objectives", world::ObjectiveValues},
-                  {"zones", world::ZoneValues}, {"tracers", world::TracerValues}, {"lidar", world::LidarValues}})
+                  {"zones", world::ZoneValues}, {"tracers", world::TracerValues}, {"missiles", world::MissileValues},
+                  {"lidar", world::LidarValues}})
     {
     }
 
@@ -188,6 +190,7 @@ constexpr PpokitColor LeaderColor = 0xFFD84DFFU;
 constexpr PpokitColor PatrolTrack = 0x5F8FBFFFU;
 constexpr PpokitColor ZoneColor = 0xC04060FFU;
 constexpr PpokitColor TracerColor = 0xFFF0A0FFU;
+constexpr PpokitColor MissileColor = 0xFF9030FFU;
 constexpr PpokitColor LidarColor = 0x60E0A0FFU;
 constexpr PpokitColor TextColor = 0xE8E8E8FFU;
 constexpr PpokitColor SelectionColor = 0xFFFFFFFFU;
@@ -216,6 +219,7 @@ public:
         CopyPort(frame, "objectives", 0, objectives_);
         CopyPort(frame, "zones", 0, zones_);
         CopyPort(frame, "tracers", 0, tracers_);
+        CopyPort(frame, "missiles", 0, missiles_);
         received_ = true;
         if (selected_ < 0)
         {
@@ -277,6 +281,7 @@ public:
         DrawZones(draw);
         DrawObjectives(draw);
         DrawTracers(draw);
+        DrawMissiles(draw);
         for (std::size_t index = 0; index < shown_.size(); ++index)
         {
             DrawAircraft(draw, shown_[index], static_cast<int>(index) == selected_);
@@ -553,6 +558,22 @@ private:
         }
     }
 
+    /** @brief Each missile in flight, as a ball larger than a bullet's. */
+    void DrawMissiles(PpokitDraw const& draw) const
+    {
+        constexpr float MissileRadius = 20.F;
+        for (std::size_t index = 0; index < world::MissileSlots; ++index)
+        {
+            float const* const entry = missiles_.data() + index * world::missile::Size;
+            if (entry[world::missile::Active] < 0.5F)
+            {
+                continue;
+            }
+            float const center[3] = {entry[world::missile::East], entry[world::missile::North], entry[world::missile::Up]};
+            draw.sphere3d(draw.context, center, MissileRadius, MissileColor);
+        }
+    }
+
     /** @brief World direction of a body axis (forward, right, up) of an aircraft, in the viewer's axes. */
     static Point BodyAxis(ShownAircraft const& aircraft, float forward, float right, float up)
     {
@@ -625,7 +646,8 @@ private:
         }
         for (std::size_t row = 0; row < elevationRays; ++row)
         {
-            // The rows of Lidar3D: from -span to +span, a single row along the carrier's horizon.
+            // The rows of Lidar3D: from -span to +span, a single row along the horizon. The lidar
+            // scans in the level frame of the carrier's heading (the copilot's frame), not its body axes.
             float const elevation = elevationRays > 1
                 ? (2.F * static_cast<float>(row) / static_cast<float>(elevationRays - 1) - 1.F) * elevationSpan
                 : 0.F;
@@ -637,7 +659,10 @@ private:
                     continue;
                 }
                 float const azimuth = -Pi + 2.F * Pi * static_cast<float>(column) / static_cast<float>(azimuthRays);
-                Point const direction = BodyAxis(carrier, std::cos(elevation) * std::cos(azimuth),
+                ShownAircraft level = carrier;
+                level.roll = 0.F;
+                level.pitch = 0.F;
+                Point const direction = BodyAxis(level, std::cos(elevation) * std::cos(azimuth),
                     std::cos(elevation) * std::sin(azimuth), std::sin(elevation));
                 Line(draw, carrier.position, carrier.position + direction * (range * reach), LidarColor);
             }
@@ -712,6 +737,7 @@ private:
     std::array<float, world::ObjectiveValues> objectives_{};
     std::array<float, world::ZoneValues> zones_{};
     std::array<float, world::TracerValues> tracers_{};
+    std::array<float, world::MissileValues> missiles_{};
     std::array<float, world::LidarValues> lidar_{};
     std::array<ShownAircraft, world::AircraftSlots> shown_{};
     bool received_ = false;

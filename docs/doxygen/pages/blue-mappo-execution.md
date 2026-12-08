@@ -29,8 +29,8 @@ Le tableau brut v10 et le compactage du réseau sont définis par les constantes
 
 Le learner emploie l'acteur partagé et un critic centralisé. Les masques distinguent participation historique de l'épisode et disponibilité physique courante ; les transitions des agents morts ne deviennent pas automatiquement des actions entraînables. `rollout_steps` est exprimé en **pas d'équipe synchronisés** ; la collecte s'achève sur une frontière d'optimisation. Une frontière PPO ne termine **pas nécessairement** un épisode ECS (important lorsque N=0 et qu'un épisode dépasse la taille du rollout).
 
-Le projet partagé utilise `PPOKit/include/ppokit/graph/team_graph_learner.hpp` et
-`PPOKit/include/ppokit/runtime/hosted_trainer.hpp`. Les implémentations Blue
+Le projet partagé utilise `ppokit/graph/team_graph_learner.hpp` et
+`ppokit/runtime/hosted_trainer.hpp` (PPOKit, release PPOStudio). Les implémentations Blue
 historiques restent utilisées par le backend de la CI et les tests de parité.
 
 ## Conditions de fin réellement codées

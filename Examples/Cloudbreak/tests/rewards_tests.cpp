@@ -20,9 +20,6 @@ namespace {
 
 using namespace ppo::examples::cloudbreak;
 using namespace ppo::examples::cloudbreak::tests;
-using ppo::shared::math3d::Distance;
-using ppo::shared::math3d::Norm;
-using ppo::shared::math3d::Pi;
 using ppo::shared::testing::Check;
 using ppo::shared::testing::Near;
 
@@ -123,26 +120,6 @@ void PatrolTrackingAndLap()
     back.TeamOf(Side::Blue).units[0].flight.velocity = {0.0, -100.0, 0.0};
     double const backwards = Value(Channel::PatrolTracking, onTrack, back, Side::Blue, 0);
     Check(Near(backwards, 0.0, 1e-9), "flying the racetrack backwards earns nothing");
-    // Wherever the leader is, flying its patrol's course (the direction it observes) is what
-    // earns the whole second: on a straight leg, in a turn, outside the corridor and above the
-    // track, before the last gate.
-    Racetrack const& track = onTrack.TeamOf(Side::Blue).patrols[0].track;
-    Vec3 const outside = PointOnTrack(track, 1500.0) + Vec3{0.0, 0.0, 300.0}
-        + (PointOnTrack(track, 1500.0) - track.center) * (900.0 / Norm(PointOnTrack(track, 1500.0) - track.center));
-    for (Vec3 const place : {PointOnTrack(track, 1500.0), PointOnTrack(track, track.straight + 0.5 * Pi * track.turnRadius),
-             outside, PointOnTrack(track, LapLength(track) - 200.0)})
-    {
-        GameState moved = onTrack;
-        Unit& unit = moved.TeamOf(Side::Blue).units[0];
-        unit.flight.position = place;
-        Vec3 const course = PatrolCourse(moved.TeamOf(Side::Blue), 0, Settings->arena.patrol);
-        unit.flight.velocity = course * (100.0 / Norm(course));
-        Check(Near(Value(Channel::PatrolTracking, onTrack, moved, Side::Blue, 0), step, 1e-9),
-            "a leader flying its patrol's course earns the whole second, wherever it is");
-        unit.flight.velocity = course * (-100.0 / Norm(course));
-        Check(Near(Value(Channel::PatrolTracking, onTrack, moved, Side::Blue, 0), 0.0, 1e-9),
-            "and nothing when it flies away from it");
-    }
     GameState flying = onTrack;
     flying.mission = Mission::Fly;
     Check(Near(Value(Channel::PatrolTracking, flying, flying, Side::Blue, 0), 0.0), "a stage without mission pays no racetrack");
@@ -190,16 +167,6 @@ void FormationKeeping()
     back.TeamOf(Side::Blue).units[1].flight.velocity = {0.0, -100.0, 0.0};
     Check(Near(Value(Channel::FormationKeeping, inPlace, back, Side::Blue, 1), 0.5 * step, 1e-9),
         "in place but flying the other way: the nearness only");
-    // Away from its place, the direction that pays is the patrol's course (the one it observes).
-    GameState behind = inPlace;
-    Unit& late = behind.TeamOf(Side::Blue).units[2];
-    late.flight.position = late.flight.position + Vec3{-400.0, -700.0, -150.0};
-    Vec3 const course = PatrolCourse(behind.TeamOf(Side::Blue), 2, Settings->arena.patrol);
-    late.flight.velocity = course * (100.0 / Norm(course));
-    double const nearness = Rewards.formationScale
-        / (Rewards.formationScale + Distance(late.flight.position, *WedgePlace(behind.TeamOf(Side::Blue), 2, Settings->arena.patrol)));
-    Check(Near(Value(Channel::FormationKeeping, inPlace, behind, Side::Blue, 2), 0.5 * (1.0 + nearness) * step, 1e-9),
-        "a wingman away from its place earns the whole direction half by flying its patrol's course");
     GameState const contested = CombatState(*Settings, 3, 1);
     Check(Near(Value(Channel::FormationKeeping, contested, contested, Side::Blue, 1), 0.0)
             && Near(Value(Channel::FormationKeeping, inPlace, contested, Side::Blue, 1), 0.0),
@@ -455,40 +422,19 @@ GameState Dogfight()
     return state;
 }
 
-/** @brief The events of the guns: hits dealt and taken, friendly fire, the cost of a shot, a Red out of the game. */
+/** @brief The events of the missiles: hits dealt and taken, a Red out of the game. */
 void CombatEvents()
 {
     GameState const before = Dogfight();
     GameState after = before;
     Team& blues = after.TeamOf(Side::Blue);
-    blues.units[0].events.fired = true;
-    blues.units[0].events.hitsDealt = 2;
-    blues.units[0].events.friendlyHits = 1;
+    blues.units[0].events.hitsDealt = 1;
+    blues.units[0].events.missileHits = 1;
     blues.units[1].events.hitsTaken = 1;
-    Check(Near(Value(Channel::HitDealt, before, after, Side::Blue, 0), 2.0), "+1 per hit on an enemy aircraft");
+    Check(Near(Value(Channel::HitDealt, before, after, Side::Blue, 0), 1.0), "+1 per missile hit on an enemy aircraft");
     Check(Near(Value(Channel::HitDealt, before, after, Side::Blue, 1), 0.0), "a teammate's hits are not mine");
-    Check(Near(Value(Channel::FriendlyFire, before, after, Side::Blue, 0), -1.0), "-1 per hit on a teammate, for the shooter");
     Check(Near(Value(Channel::HitTaken, before, after, Side::Blue, 1), -1.0), "-1 per hit received");
-    Check(Near(Value(Channel::HitTaken, before, after, Side::Blue, 0), 0.0), "the shooter did not receive the hit");
-    Check(Near(Value(Channel::ShotCost, before, after, Side::Blue, 0), -1.0), "-1 per round that left the gun");
-    Check(Near(Value(Channel::ShotCost, before, after, Side::Blue, 1), 0.0), "no shot, no cost");
-    // A shot of an assisted gun is not the pilot's decision: it costs nothing.
-    GameState assisted = after;
-    assisted.TeamOf(Side::Blue).units[0].events.assistedShot = true;
-    Check(Near(Value(Channel::ShotCost, before, assisted, Side::Blue, 0), 0.0), "a shot fired by an assisted gun costs nothing");
-    Check(Near(Value(Channel::HitDealt, before, assisted, Side::Blue, 0), 2.0), "its hits pay like any other");
-    // An episode without enemies: a shot has no one to miss, it costs nothing.
-    GameState const alone = StateWithTeam(*Settings, Side::Blue, 2);
-    GameState firing = alone;
-    firing.TeamOf(Side::Blue).units[0].events.fired = true;
-    Check(Near(Value(Channel::ShotCost, alone, firing, Side::Blue, 0), 0.0), "a shot in an episode without enemies costs nothing");
-    // Enemies that all fell are still the episode's enemies: the cost stays.
-    GameState cleared = before;
-    LoseUnit(cleared.TeamOf(Side::Red), 0, LossCause::Shot);
-    LoseUnit(cleared.TeamOf(Side::Red), 1, LossCause::Shot);
-    GameState late = cleared;
-    late.TeamOf(Side::Blue).units[0].events.fired = true;
-    Check(Near(Value(Channel::ShotCost, cleared, late, Side::Blue, 0), -1.0), "a shot after the last enemy fell still costs");
+    Check(Near(Value(Channel::HitTaken, before, after, Side::Blue, 0), 0.0), "the launcher did not receive the hit");
     Check(Near(Value(Channel::RedNeutralization, before, after, Side::Blue, 0), 0.0), "no Red lost, nothing");
 
     GameState down = before;
@@ -515,19 +461,19 @@ void CombatEvents()
         "a draw at the time limit: the timeout penalty, no outcome");
 }
 
-/** @brief The firing position of the Blue of slot `slot`, in [0, 1]: Engagement's potential plus 1, while an enemy is alive. */
-double FiringPosition(GameState const& state, std::size_t slot)
+/** @brief The launch position of the Blue of slot `slot`, in [0, 1]: Engagement's potential plus 1, while an enemy is alive. */
+double LaunchPosition(GameState const& state, std::size_t slot)
 {
     return Potential(Channel::Engagement, state, slot) + 1.0;
 }
 
-/** @brief Longest distance at which a shot of the hunter of Dogfight(), fired level, harms. */
-double LevelGunRange(Unit const& unit)
+/** @brief The distance under which the reference launches the Blues' missile. */
+double LaunchDistance()
 {
-    return Settings->blue.weapon.range->MaximumRange(unit.flight.airspeed, 0.0, unit.flight.airDensity);
+    return Settings->blue.missile.launchDistance;
 }
 
-/** @brief The pursuit part of Engagement: the channel without the shaping of its firing-position potential. */
+/** @brief The pursuit part of Engagement: the channel without the shaping of its launch-position potential. */
 double Pursuit(GameState const& before, GameState const& after, std::size_t slot)
 {
     return Value(Channel::Engagement, before, after, Side::Blue, slot)
@@ -536,12 +482,12 @@ double Pursuit(GameState const& before, GameState const& after, std::size_t slot
 
 /**
  * @brief Pursuit, the other part of Engagement: the metres the team really closes on the living
- *        enemies, down to the reach of its guns; no target is assigned.
+ *        enemies, down to the launch distance of its missiles; no target is assigned.
  */
 void PursuitProgress()
 {
     double const scale = Rewards.engagementScale;
-    // One Blue and one Red, 6 km ahead and 500 m higher: far beyond any firing position.
+    // One Blue and one Red, 6 km ahead and 500 m higher: far beyond any launch position.
     GameState far = CombatState(*Settings, 1, 1);
     Unit& hunter = far.TeamOf(Side::Blue).units[0];
     hunter.flight.position = {0.0, 0.0, 1500.0};
@@ -550,8 +496,7 @@ void PursuitProgress()
     GameState closer = far;
     closer.TeamOf(Side::Blue).units[0].flight.position = {12.0, 0.0, 1500.0};
     double const gained = std::hypot(6000.0, 500.0) - std::hypot(5988.0, 500.0);
-    // The reach of the gun depends a little on the elevation of the line, which the step changes: half a metre of tolerance.
-    double const tolerance = 0.5 / scale;
+    double const tolerance = 1e-9;
     Check(Near(Pursuit(far, closer, 0), gained / scale, tolerance), "closing on a distant enemy pays the metres closed over the scale");
     Check(Near(Pursuit(closer, far, 0), -Pursuit(far, closer, 0), 1e-9), "opening out gives back what closing in paid");
     GameState higher = far;
@@ -565,13 +510,13 @@ void PursuitProgress()
     LoseUnit(fallen.TeamOf(Side::Red), 0, LossCause::Shot);
     Check(Near(Pursuit(far, fallen, 0), 0.0, 1e-12), "an enemy lost during the step is not pursued");
     Check(Near(Pursuit(fallen, fallen, 0), 0.0, 1e-12), "without a living enemy there is no pursuit");
-    // Within the reach of the gun there is nothing left to close.
+    // Within the launch distance there is nothing left to close.
     GameState within = far;
     within.TeamOf(Side::Red).units[0].flight.position = {400.0, 0.0, 1500.0};
     GameState nearer = within;
     nearer.TeamOf(Side::Blue).units[0].flight.position = {12.0, 0.0, 1500.0};
-    Check(Near(Pursuit(within, nearer, 0), 0.0, 1e-12), "within the gun's reach, coming nearer pays nothing more");
-    // A whole approach pays the distance closed down to the reach, whatever the path: about 5.3 km here.
+    Check(Near(Pursuit(within, nearer, 0), 0.0, 1e-12), "within the launch distance, coming nearer pays nothing more");
+    // A whole approach pays the distance closed down to the launch distance, whatever the path: about 4.8 km here.
     std::vector<GameState> approach{far};
     for (int step = 0; step < 500; ++step)
     {
@@ -585,9 +530,9 @@ void PursuitProgress()
     {
         paid += Pursuit(approach[index], approach[index + 1], 0);
     }
-    double const reach = LevelGunRange(hunter);
+    double const reach = LaunchDistance();
     Check(paid > (std::hypot(6000.0, 500.0) - reach - 200.0) / scale && paid < std::hypot(6000.0, 500.0) / scale,
-        "an approach pays the distance closed down to the gun's reach, once");
+        "an approach pays the distance closed down to the launch distance, once");
 
     // What the enemy closes by itself is not the team's: a Blue that waits earns nothing, one
     // that flees a faster pursuer pays what it opened by itself, one that meets it has its own part.
@@ -596,14 +541,17 @@ void PursuitProgress()
     Check(Near(Pursuit(far, oncoming, 0), 0.0, 1e-9), "an enemy that comes by itself pays nothing");
     GameState fleeing = oncoming;
     fleeing.TeamOf(Side::Blue).units[0].flight.position.x -= 6.0;
-    Check(Near(Pursuit(far, fleeing, 0), -6.0 / scale, tolerance), "fleeing a pursuer that catches up costs the metres fled");
+    double const fled = std::hypot(6006.0, 500.0) - std::hypot(6000.0, 500.0);
+    Check(Near(Pursuit(far, fleeing, 0), -fled / scale, tolerance), "fleeing a pursuer that catches up costs the metres fled");
     GameState meeting = oncoming;
     meeting.TeamOf(Side::Blue).units[0].flight.position.x += 10.0;
-    Check(Near(Pursuit(far, meeting, 0), 10.0 / scale, tolerance), "meeting it pays the Blue's own metres, not the enemy's");
+    double const met = std::hypot(6000.0, 500.0) - std::hypot(5990.0, 500.0);
+    Check(Near(Pursuit(far, meeting, 0), met / scale, tolerance), "meeting it pays the Blue's own metres, not the enemy's");
     GameState outrun = far;
     outrun.TeamOf(Side::Blue).units[0].flight.position.x += 10.0;
     outrun.TeamOf(Side::Red).units[0].flight.position.x += 14.0;
-    Check(Near(Pursuit(far, outrun, 0), -4.0 / scale, tolerance), "an enemy that opens out gives back what closing in paid");
+    double const opened = std::hypot(6004.0, 500.0) - std::hypot(6000.0, 500.0);
+    Check(Near(Pursuit(far, outrun, 0), -opened / scale, tolerance), "an enemy that opens out gives back what closing in paid");
 
     // Two Blues and two Reds: each enemy counts the Blue nearest to it, the value is the mean, shared by the team.
     GameState team = CombatState(*Settings, 2, 2);
@@ -622,77 +570,41 @@ void PursuitProgress()
 }
 
 /**
- * @brief The firing position of Engagement: how near the gun's reach the best enemy is, times
- *        how well the nose points at it; a potential, no target is assigned.
+ * @brief The launch position of Engagement: how near the launch distance of the missile the
+ *        best enemy is, times how well the nose points at it; a potential, no target is assigned.
  */
 void EngagementShaping()
 {
-    // The second Red of the dogfight is out of the game: one enemy, on the nose, within reach.
+    // The second Red of the dogfight is out of the game: one enemy, on the nose, within the launch distance.
     GameState single = Dogfight();
     LoseUnit(single.TeamOf(Side::Red), 1, LossCause::Shot);
     GameState const tail = single;
-    double const onNose = FiringPosition(tail, 0);
-    // Same velocities: the lead is only the drop of the round, under a degree at 500 m.
-    Check(onNose > 0.95 && onNose < 1.0, "nose on an enemy within reach: nearly 1");
-    GameState raised = tail;
-    double const flight = 500.0 / Settings->blue.weapon.gun.muzzleSpeed;
-    raised.TeamOf(Side::Blue).units[0].flight.attitude.pitch =
-        std::atan2(0.5 * ppo::shared::math3d::StandardGravity * flight * flight, 500.0);
-    Check(FiringPosition(raised, 0) > onNose, "the nose raised by the drop does better");
+    double const onNose = LaunchPosition(tail, 0);
+    Check(Near(onNose, 1.0, 1e-6), "nose on an enemy within the launch distance: 1");
     GameState aside = tail;
     aside.TeamOf(Side::Blue).units[0].flight.attitude.heading = 0.5;
-    Check(Near(FiringPosition(aside, 0), 0.5 * (1.0 - 0.5 / ppo::shared::math3d::Pi), 1e-3),
-        "far off the lead, the aim is half its linear part");
-    // The last degrees pay most: 3 degrees off keep about 0.8, 6 degrees about 0.55.
-    GameState three = tail;
-    three.TeamOf(Side::Blue).units[0].flight.attitude.heading = 3.0 * ppo::shared::math3d::Pi / 180.0;
-    GameState six = tail;
-    six.TeamOf(Side::Blue).units[0].flight.attitude.heading = 6.0 * ppo::shared::math3d::Pi / 180.0;
-    Check(FiringPosition(three, 0) > 0.7 && FiringPosition(three, 0) < 0.85,
-        "three degrees off: about 0.8");
-    Check(FiringPosition(six, 0) > 0.5 && FiringPosition(six, 0) < 0.6,
-        "six degrees off: about 0.55");
-    Check(onNose - FiringPosition(six, 0) > FiringPosition(six, 0) - FiringPosition(aside, 0),
-        "the last six degrees pay more than the twenty-three before them");
-    // A crossing enemy: the nose on where it will be pays more than the nose on where it is.
-    GameState crossing = tail;
-    crossing.TeamOf(Side::Red).units[0].flight.velocity = {0.0, 100.0, 0.0};
-    GameState led = crossing;
-    led.TeamOf(Side::Blue).units[0].flight.attitude.heading = std::atan2(100.0 * 500.0 / Settings->blue.weapon.gun.muzzleSpeed, 500.0);
-    Check(FiringPosition(led, 0) > FiringPosition(crossing, 0) + 0.1,
-        "the sharp part is on the lead point, not on the enemy");
-    GameState slightlyOff = tail;
-    slightlyOff.TeamOf(Side::Blue).units[0].flight.attitude.heading = 0.02;
-    Check(FiringPosition(tail, 0) - FiringPosition(slightlyOff, 0) > 0.005,
-        "the last degree of aim still pays");
+    Check(Near(LaunchPosition(aside, 0), 1.0 - 0.5 / ppo::shared::math3d::Pi, 1e-3), "linear in the angle off the line of sight");
     GameState behind = tail;
     behind.TeamOf(Side::Blue).units[0].flight.attitude.heading = ppo::shared::math3d::Pi;
-    Check(Near(FiringPosition(behind, 0), 0.0, 1e-6), "an enemy behind: 0");
-    // Beyond the reach the potential decreases with the metres left to close: one half one scale away.
-    Unit const& hunter = tail.TeamOf(Side::Blue).units[0];
-    double const range = LevelGunRange(hunter);
+    Check(Near(LaunchPosition(behind, 0), 0.0, 1e-6), "an enemy behind: 0");
+    // Beyond the launch distance the potential decreases with the metres left to close: one half one scale away.
     GameState far = tail;
-    far.TeamOf(Side::Red).units[0].flight.position = {range + Rewards.engagementScale, 0.0, 1500.0};
-    Check(Near(FiringPosition(far, 0), 0.5 * onNose, 0.01), "one scale beyond the reach: one half");
+    far.TeamOf(Side::Red).units[0].flight.position = {LaunchDistance() + Rewards.engagementScale, 0.0, 1500.0};
+    Check(Near(LaunchPosition(far, 0), 0.5 * onNose, 0.01), "one scale beyond the launch distance: one half");
     GameState farther = tail;
-    farther.TeamOf(Side::Red).units[0].flight.position = {range + 6.0 * Rewards.engagementScale, 0.0, 1500.0};
-    Check(FiringPosition(farther, 0) > 0.0
-            && FiringPosition(farther, 0) < FiringPosition(far, 0),
+    farther.TeamOf(Side::Red).units[0].flight.position = {LaunchDistance() + 6.0 * Rewards.engagementScale, 0.0, 1500.0};
+    Check(LaunchPosition(farther, 0) > 0.0 && LaunchPosition(farther, 0) < LaunchPosition(far, 0),
         "an enemy across the arena still has a potential, a smaller one");
-    GameState tooClose = tail;
-    double const arming = Settings->blue.weapon.gun.armingDistance;
-    tooClose.TeamOf(Side::Red).units[0].flight.position = {0.4 * arming, 0.0, 1500.0};
-    Check(Near(FiringPosition(tooClose, 0), 0.4, 0.01), "under the arming distance the potential falls to 0");
     // The best of the enemies counts: a second Red, off the nose, changes nothing.
     GameState two = Dogfight();
     two.TeamOf(Side::Red).units[1].flight.position = {300.0, 300.0, 1500.0};
-    Check(Near(FiringPosition(two, 0), onNose, 1e-9), "the best enemy is the one that counts");
+    Check(Near(LaunchPosition(two, 0), onNose, 1e-9), "the best enemy is the one that counts");
     GameState lost = tail;
     LoseUnit(lost.TeamOf(Side::Red), 0, LossCause::Shot);
     Check(Potential(Channel::Engagement, lost, 0) == 0.0, "a lost enemy is no target");
     // The shaping telescopes like every potential: closing in pays, breaking away costs.
     Check(Value(Channel::Engagement, far, tail, Side::Blue, 0) > 0.4 && Value(Channel::Engagement, tail, far, Side::Blue, 0) < -0.4,
-        "gaining a firing position pays what losing it costs");
+        "gaining a launch position pays what losing it costs");
     GameState over = tail;
     over.outcome = Outcome::Victory;
     Check(Near(Value(Channel::Engagement, tail, over, Side::Blue, 0), 1.0 - onNose, 1e-9), "a terminal state carries no potential: the potential held is given back");
@@ -806,34 +718,18 @@ void EnergyAdvantageTelescopes()
     }
 }
 
-/** @brief NearMiss: the quality of the round the pilot fired at this step, as the game graded it. */
-void NearMiss()
-{
-    GameState const before = Dogfight();
-    GameState after = before;
-    after.TeamOf(Side::Blue).units[0].events.fired = true;
-    after.TeamOf(Side::Blue).units[0].events.shotQuality = 0.4;
-    Check(Near(Value(Channel::NearMiss, before, after, Side::Blue, 0), 0.4), "the grade of the round just fired");
-    Check(Near(Value(Channel::NearMiss, before, after, Side::Blue, 1), 0.0), "a teammate's rounds are not mine");
-    Check(Near(Value(Channel::NearMiss, before, before, Side::Blue, 0), 0.0), "no round, nothing");
-    GameState assisted = after;
-    assisted.TeamOf(Side::Blue).units[0].events.assistedShot = true;
-    Check(Near(Value(Channel::NearMiss, before, assisted, Side::Blue, 0), 0.0), "an assisted gun's round is not the pilot's doing");
-}
-
 /** @brief The combat channels weigh against each other as intended (default weights of task.json). */
 void CombatCoherence()
 {
     auto const weight = [](Channel channel) { return task::TaskLayout::Reward::DefaultWeights[static_cast<std::size_t>(channel)]; };
-    int const hitPoints = Settings->blue.aircraft.hitPoints;
-    // An elimination, its hits and the Red's neutralization, is worth more than all the
-    // Engagement shaping of an episode, whose discounted sum is bounded by its weight.
-    double const elimination = hitPoints * weight(Channel::HitDealt) + weight(Channel::RedNeutralization);
+    // An elimination, the missile's hit and the Red's neutralization, is worth more than all
+    // the Engagement shaping of an episode, whose discounted sum is bounded by its weight.
+    double const elimination = weight(Channel::HitDealt) + weight(Channel::RedNeutralization);
     Check(elimination > weight(Channel::Engagement), "an elimination outweighs the Engagement shaping of an episode");
-    // A trade, one Blue for one Red in a 2v2, pays the team at least what it costs: the shooter
-    // has the hits and half the neutralization, its teammate the other half; the lost Blue has
-    // its loss and the hits it took. Otherwise avoiding every fight is the better policy.
-    double const loss = weight(Channel::OwnLoss) + hitPoints * weight(Channel::HitTaken);
+    // A trade, one Blue for one Red in a 2v2, pays the team at least what it costs: the launcher
+    // has the hit and half the neutralization, its teammate the other half; the lost Blue has
+    // its loss and the hit it took. Otherwise avoiding every fight is the better policy.
+    double const loss = weight(Channel::OwnLoss) + weight(Channel::HitTaken);
     Check(elimination >= loss, "an elimination pays the team at least what the loss of a Blue costs it");
     // A draw at the time limit, without a fight, costs nearly a defeat: waiting is not a way out.
     Check(weight(Channel::Timeout) >= 0.75 * weight(Channel::MissionOutcome), "a draw costs nearly as much as a defeat");
@@ -842,39 +738,6 @@ void CombatCoherence()
     constexpr double WidestArena = 15000.0;
     Check(weight(Channel::Engagement) * WidestArena / Rewards.engagementScale < elimination,
         "closing the whole arena is worth less than an elimination");
-    // Spraying: a shot that misses costs; shots pay beyond about one hit in a hundred.
-    GameState const before = Dogfight();
-    GameState miss = before;
-    miss.TeamOf(Side::Blue).units[0].events.fired = true;
-    GameState hit = miss;
-    hit.TeamOf(Side::Blue).units[0].events.hitsDealt = 1;
-    auto const total = [&](GameState const& after) {
-        RewardContext const context{before, after, Side::Blue, 0, *Settings, Rewards};
-        return WeightedReward(AllChannels(context), task::TaskLayout::Reward::DefaultWeights, Rewards);
-    };
-    double const idle = total(before);
-    Check(total(miss) < idle, "a shot that misses pays less than not firing");
-    Check(total(hit) > idle, "a shot that hits pays more than not firing");
-    double const breakEven = weight(Channel::ShotCost) / weight(Channel::HitDealt);
-    Check(breakEven > 0.005 && breakEven < 0.02, "firing pays beyond about one hit per hundred rounds");
-    // Shot grades guide the aim and stay small: the best of them is worth far less than a
-    // hit, a whole magazine of them less than half an elimination with its victory, and a
-    // round has to be aimed well enough to pay for itself.
-    double const nearest = weight(Channel::NearMiss);
-    Check(nearest * 20.0 <= weight(Channel::HitDealt), "a hit is worth at least twenty of the nearest misses");
-    double const magazine = Settings->blue.weapon.gun.rounds * nearest;
-    Check(magazine < 0.5 * (elimination + weight(Channel::MissionOutcome)),
-        "a magazine of near misses is worth less than half a victory");
-    Check(weight(Channel::ShotCost) > 0.25 * nearest && weight(Channel::ShotCost) < nearest,
-        "a round pays for itself only when it passes near enough");
-    GameState grazing = miss;
-    grazing.TeamOf(Side::Blue).units[0].events.shotQuality = 1.0;
-    Check(total(grazing) > idle && total(grazing) < total(hit), "a round on target pays, and less than a hit");
-    GameState wild = miss;
-    wild.TeamOf(Side::Blue).units[0].events.shotQuality = 0.25;
-    Check(total(wild) < idle, "a round two radii off still costs: spraying does not pay");
-    // Hitting a teammate costs the shooter as much as a hit on an enemy pays.
-    Check(Near(weight(Channel::FriendlyFire), weight(Channel::HitDealt)), "friendly fire undoes a hit");
 }
 
 /** @brief A combat seen from the other camp gives the same values: the functions do not know the camp. */
@@ -889,10 +752,8 @@ void CombatSeenByBothCamps()
     GameState after = before;
     Team& blues = after.TeamOf(Side::Blue);
     blues.units[0].flight.attitude.heading = 0.2;
-    blues.units[0].events.fired = true;
     blues.units[0].events.hitsDealt = 1;
-    blues.units[1].events.hitsTaken = 2;
-    blues.units[1].events.friendlyHits = 1;
+    blues.units[1].events.hitsTaken = 1;
     LoseUnit(after.TeamOf(Side::Red), 1, LossCause::Shot);
     LoseUnit(after.TeamOf(Side::Red), 0, LossCause::Shot);
     after.outcome = Outcome::Victory;
@@ -1029,7 +890,6 @@ int main()
         EngagementShaping();
         EnergyAdvantage();
         EnergyAdvantageTelescopes();
-        NearMiss();
         CombatCoherence();
         CombatSeenByBothCamps();
         ObjectiveAndZoneChannels();

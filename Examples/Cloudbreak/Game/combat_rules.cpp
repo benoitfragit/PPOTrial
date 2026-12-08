@@ -69,7 +69,7 @@ void ApplyHit(GameState& state, Tracer const& tracer, Side targetSide, std::size
     Unit& shooter = state.TeamOf(tracer.side).units[tracer.slot];
     if (targetSlot == ObjectiveSlot)
     {
-        // A ground objective is destroyed by gunfire only, whoever fires.
+        // A bullet takes one hit point from a ground objective, whoever fires (a missile destroys it).
         --state.objectives[TeamIndex(targetSide)].target.hitPoints;
         if (targetSide != tracer.side)
         {
@@ -198,7 +198,13 @@ void OperateGun(GameState& state, Side side, std::size_t slot, bool fireRequeste
     double step, shared::math3d::Vec3 const* line) noexcept
 {
     Unit& unit = state.TeamOf(side).units[slot];
-    shared::ballistics::GunSettings const& gun = LoadoutOf(settings, unit).weapon.gun;
+    Weapon const& weapon = LoadoutOf(settings, unit).weapon;
+    if (!weapon.Carried())
+    {
+        // Without a gun a request for a shot does nothing.
+        return;
+    }
+    shared::ballistics::GunSettings const& gun = weapon.gun;
     shared::ballistics::Tick(unit.gun, step);
     if (!fireRequested || !shared::ballistics::Ready(unit.gun, gun))
     {
@@ -264,6 +270,10 @@ bool AssistedFiringLine(GameState const& state, Side side, std::size_t slot, Gam
     using shared::math3d::Vec3;
     Unit const& unit = state.TeamOf(side).units[slot];
     Loadout const& loadout = LoadoutOf(settings, unit);
+    if (!loadout.weapon.Carried())
+    {
+        return false;
+    }
     shared::ballistics::GunSettings const& gun = loadout.weapon.gun;
     Vec3 const nose = Rotation(unit.flight.attitude).Forward();
     Team const& enemies = state.TeamOf(shared::world3d::Opponent(side));
@@ -328,7 +338,13 @@ bool HasFiringSolution(GameState const& state, Side side, std::size_t slot, Game
 
 double GunReach(GameSettings const& settings, Unit const& unit, shared::math3d::Vec3 point) noexcept
 {
-    shared::ballistics::RangeTable const& table = *LoadoutOf(settings, unit).weapon.range;
+    Weapon const& weapon = LoadoutOf(settings, unit).weapon;
+    if (!weapon.Carried())
+    {
+        // Nothing is ever within the reach of a gun the aircraft does not carry.
+        return std::numeric_limits<double>::infinity();
+    }
+    shared::ballistics::RangeTable const& table = *weapon.range;
     shared::math3d::Vec3 const line = point - unit.flight.position;
     double const longest = table.MaximumRange(unit.flight.airspeed, shared::math3d::ElevationOf(line),
         unit.flight.airDensity);
