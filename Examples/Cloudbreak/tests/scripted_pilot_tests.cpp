@@ -26,8 +26,6 @@ using ppo::shared::testing::Check;
 using ppo::shared::testing::Near;
 
 std::shared_ptr<GameSettings const> const Settings = RepositorySettings();
-/** @brief The same with a gun on every aircraft, for the gunnery of the scripted pilots. */
-std::shared_ptr<GameSettings const> const Armed = ArmedSettings();
 double const Step = Settings->arena.timing.DecisionStep();
 
 /** @brief Decision steps of a duration. */
@@ -115,15 +113,13 @@ void FlightLawsOf(RedType const& type)
 }
 
 /** @brief A combat state whose Reds have a red type and whose pilots start an episode. */
-GameState StateOfType(ScriptedPilot& pilot, std::string const& type, std::size_t reds,
-    GameSettings const& settings = *Settings)
+GameState StateOfType(ScriptedPilot& pilot, std::string const& type, std::size_t reds)
 {
-    GameState state = CombatState(settings, 1, reds);
+    GameState state = CombatState(*Settings, 1, reds);
     Team& team = state.TeamOf(Side::Red);
     for (std::size_t slot = 0; slot < reds; ++slot)
     {
-        team.units[slot].redType = RedTypeIndex(settings, type);
-        team.units[slot].missiles = LoadoutOf(settings, team.units[slot]).missile.rounds;
+        team.units[slot].redType = RedTypeIndex(*Settings, type);
     }
     std::mt19937 random(3);
     pilot.Reset(state, Side::Red, random);
@@ -141,14 +137,14 @@ void PlaceBlueAhead(GameState& state, double ahead)
     blue.flight.attitude = red.flight.attitude;
 }
 
-/** @brief Calls of Decide until the first Red asks for a shot (or a launch), at most `most`; -1 when it never does. */
-int DecisionsBeforeFire(ScriptedPilot& pilot, GameState const& state, int most, bool launch = false)
+/** @brief Calls of Decide until the first Red asks for a shot, at most `most`; -1 when it never does. */
+int DecisionsBeforeFire(ScriptedPilot& pilot, GameState const& state, int most)
 {
     for (int call = 1; call <= most; ++call)
     {
         TeamCommands commands{};
         pilot.Decide(state, Side::Red, commands);
-        if (launch ? commands[0].launch : commands[0].fire)
+        if (commands[0].fire)
         {
             return call;
         }
@@ -159,15 +155,15 @@ int DecisionsBeforeFire(ScriptedPilot& pilot, GameState const& state, int most, 
 /** @brief Only a fighter fires, only once its aim has held for its reaction time, only within its cone and its range. */
 void WhoFiresAndWhen()
 {
-    ScriptedPilot pilot(Armed);
+    ScriptedPilot pilot(Settings);
     for (char const* peaceful : {"drone", "sentinel"})
     {
-        GameState state = StateOfType(pilot, peaceful, 1, *Armed);
+        GameState state = StateOfType(pilot, peaceful, 1);
         PlaceBlueAhead(state, 400.0);
         Check(DecisionsBeforeFire(pilot, state, 50) == -1, std::string(peaceful) + " never fires, even with a Blue in its sights");
     }
-    ScriptedBehaviour const& fighter = Armed->redTypes[static_cast<std::size_t>(RedTypeIndex(*Armed, "fighter"))].behaviour;
-    GameState state = StateOfType(pilot, "fighter", 1, *Armed);
+    ScriptedBehaviour const& fighter = Settings->redTypes[static_cast<std::size_t>(RedTypeIndex(*Settings, "fighter"))].behaviour;
+    GameState state = StateOfType(pilot, "fighter", 1);
     PlaceBlueAhead(state, 400.0);
     int const expected = static_cast<int>(std::ceil(fighter.reaction / Step - 1e-9));
     Check(DecisionsBeforeFire(pilot, state, 50) == std::max(expected, 1),
@@ -178,46 +174,18 @@ void WhoFiresAndWhen()
     TeamCommands commands{};
     pilot.Decide(aside, Side::Red, commands);
     Check(!commands[0].fire && DecisionsBeforeFire(pilot, state, 50) == std::max(expected, 1), "a lost aim starts the reaction again");
-    GameState behind = StateOfType(pilot, "fighter", 1, *Armed);
+    GameState behind = StateOfType(pilot, "fighter", 1);
     PlaceBlueAhead(behind, -400.0);
     Check(DecisionsBeforeFire(pilot, behind, 50) == -1, "no shot at a Blue outside its cone");
-    GameState far = StateOfType(pilot, "fighter", 1, *Armed);
+    GameState far = StateOfType(pilot, "fighter", 1);
     PlaceBlueAhead(far, 2500.0);
     Check(DecisionsBeforeFire(pilot, far, 50) == -1, "no shot at a Blue beyond its firing range");
-    GameState close = StateOfType(pilot, "fighter", 1, *Armed);
-    PlaceBlueAhead(close, 0.5 * Armed->blue.weapon.gun.armingDistance);
+    GameState close = StateOfType(pilot, "fighter", 1);
+    PlaceBlueAhead(close, 0.5 * Settings->blue.weapon.gun.armingDistance);
     Check(DecisionsBeforeFire(pilot, close, 50) == -1, "no shot under the arming distance");
 }
 
-/** @brief In the project's game, the missile is the only weapon: a fighter launches at a Blue it locks within its launch distance. */
-void WhoLaunchesAndWhen()
-{
-    ScriptedPilot pilot(Settings);
-    for (char const* peaceful : {"drone", "sentinel"})
-    {
-        GameState state = StateOfType(pilot, peaceful, 1);
-        PlaceBlueAhead(state, 600.0);
-        Check(DecisionsBeforeFire(pilot, state, 50, true) == -1, std::string(peaceful) + " never launches, even at a Blue on its nose");
-    }
-    double const launch = Settings->redTypes[static_cast<std::size_t>(RedTypeIndex(*Settings, "fighter"))].loadout.missile.launchDistance;
-    GameState state = StateOfType(pilot, "fighter", 1);
-    PlaceBlueAhead(state, 0.8 * launch);
-    TeamCommands commands{};
-    pilot.Decide(state, Side::Red, commands);
-    Check(commands[0].launch && !commands[0].fire, "a fighter launches at once at a Blue locked within its launch distance, and never fires a gun");
-    GameState far = StateOfType(pilot, "fighter", 1);
-    PlaceBlueAhead(far, 1.5 * launch);
-    Check(DecisionsBeforeFire(pilot, far, 50, true) == -1, "no launch at a Blue beyond its launch distance");
-    GameState behind = StateOfType(pilot, "fighter", 1);
-    PlaceBlueAhead(behind, -0.8 * launch);
-    Check(DecisionsBeforeFire(pilot, behind, 50, true) == -1, "no launch at a Blue outside its seeker cone");
-    GameState empty = StateOfType(pilot, "fighter", 1);
-    PlaceBlueAhead(empty, 0.8 * launch);
-    empty.TeamOf(Side::Red).units[0].missiles = 0;
-    Check(DecisionsBeforeFire(pilot, empty, 50, true) == -1, "no launch without a missile left");
-}
-
-/** @brief A fighter patrols until a Blue comes within its pursuit range, or until the Blues launch. */
+/** @brief A fighter patrols until a Blue comes within its pursuit range, or until the Blues fire. */
 void PursuitAndProvocation()
 {
     ScriptedPilot pilot(Settings);
@@ -240,12 +208,12 @@ void PursuitAndProvocation()
     TeamCommands attack{};
     pilot.Decide(near, Side::Red, attack);
     Check(attack[0].controls[1] > 0.5, "within its pursuit range, it rolls towards the Blue on its right");
-    // Provoked: a Blue that launches is attacked wherever it is, for the rest of the episode.
+    // Provoked: a Blue that fires is attacked wherever it is, for the rest of the episode.
     GameState firing = state;
-    firing.TeamOf(Side::Blue).units[0].events.launched = true;
+    firing.TeamOf(Side::Blue).units[0].events.fired = true;
     TeamCommands provoked{};
     pilot.Decide(firing, Side::Red, provoked);
-    Check(provoked[0].controls[1] > 0.5, "a fighter attacks a far Blue that launches");
+    Check(provoked[0].controls[1] > 0.5, "a fighter attacks a far Blue that fires");
     TeamCommands after{};
     pilot.Decide(state, Side::Red, after);
     Check(after[0].controls[1] > 0.5, "and keeps attacking once provoked");
@@ -281,10 +249,7 @@ void StaysInside()
     }
 }
 
-/**
- * @brief A team of one red type flies a whole episode with a Blue that stays around; returns
- *        the final state. `redShots` counts the Reds' shots and missile launches.
- */
+/** @brief A team of one red type flies a whole episode with a Blue that stays around; returns the final state. */
 GameState FlyEpisode(std::string const& type, int reds, std::uint32_t seed, int& redShots, bool objective = false)
 {
     Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
@@ -306,7 +271,7 @@ GameState FlyEpisode(std::string const& type, int reds, std::uint32_t seed, int&
         for (std::size_t slot = 0; slot < team.count; ++slot)
         {
             Unit const& unit = team.units[slot];
-            redShots += unit.events.fired || unit.events.launched ? 1 : 0;
+            redShots += unit.events.fired ? 1 : 0;
             // A scripted pilot keeps its aircraft inside its flight domain, whatever it does.
             Check(!unit.alive || InDomain(unit.flight, LoadoutOf(*Settings, unit).aircraft.domains),
                 type + " leaves its flight domain at " + std::to_string(game.State().seconds) + " s");
@@ -370,7 +335,7 @@ void Episodes()
         Check(!place || ppo::shared::math3d::Distance(*place, sentinels.units[slot].flight.position) < 1500.0,
             "its wingmen stay with their leader");
     }
-    // Fighters: over a few episodes they launch at a Blue that flies around without evading, and hit it.
+    // Fighters: over a few episodes they fire and hit a Blue that flies around without evading.
     int fired = 0;
     int hits = 0;
     for (std::uint32_t seed = 1; seed <= 3; ++seed)
@@ -381,7 +346,7 @@ void Episodes()
         hits += blue.maximumHitPoints - blue.hitPoints;
         Check(fight.TeamOf(Side::Red).units[0].loss != LossCause::Boundary, "a fighter never leaves the arena");
     }
-    Check(fired >= 2 && hits >= 1, "fighters launch at a Blue that flies around, and hit it");
+    Check(fired >= 5 && hits >= 1, "fighters fire at a Blue that flies around, and hit it");
     // Every other red type flies whole episodes without losing an aircraft to a wall, the
     // floor, a collision or its own team's bullets.
     for (char const* type : {"escort", "wolf", "pc7_fighter"})
@@ -395,7 +360,7 @@ void Episodes()
     }
 }
 
-/** @brief Strikers destroy the Blues' ground objective with a missile, without leaving the arena. */
+/** @brief Strikers destroy the Blues' ground objective by gunfire, pass after pass, without leaving the arena. */
 void Strikes()
 {
     int shots = 0;
@@ -403,17 +368,17 @@ void Strikes()
     Objective const& objective = struck.objectives[TeamIndex(Side::Blue)];
     Check(objective.present && objective.target.hitPoints == 0 && struck.outcome == Outcome::Defeat,
         "two strikers destroy the objective within the episode: the Blues are defeated");
-    Check(shots >= 1 && LivingCount(struck.TeamOf(Side::Red)) == 2,
-        "a missile on the objective destroys it, and both come out of their dives");
+    Check(shots >= objective.target.maximumHitPoints && LivingCount(struck.TeamOf(Side::Red)) == 2,
+        "they fire what it takes and both come out of their dives");
     // Without an objective to strike, a striker hunts like a fighter.
     ScriptedPilot pilot(Settings);
     GameState state = StateOfType(pilot, "striker", 1);
     PlaceBlueAhead(state, 400.0);
-    Check(DecisionsBeforeFire(pilot, state, 50, true) > 0, "a striker without an objective launches at a Blue on its nose");
+    Check(DecisionsBeforeFire(pilot, state, 50) > 0, "a striker without an objective fires at a Blue in its sights");
     state.objectives[TeamIndex(Side::Blue)] = {true, MakeObjective(Settings->arena.objective, state.arena, Side::Blue)};
     std::mt19937 random(3);
     pilot.Reset(state, Side::Red, random);
-    Check(DecisionsBeforeFire(pilot, state, 50, true) == -1, "with an objective to strike, it leaves the Blue alone");
+    Check(DecisionsBeforeFire(pilot, state, 50) == -1, "with an objective to strike, it leaves the Blue alone");
 }
 
 /** @brief Coordination is internal to the red team: a pincer's wingman comes from the side, a cover watches its leader. */
@@ -428,7 +393,7 @@ void PatrolCoordination()
         Unit& blue = state.TeamOf(Side::Blue).units[0];
         Vec3 const nose = ppo::shared::math3d::Rotation(reds.units[leader].flight.attitude).Forward();
         blue.flight.position = reds.units[leader].flight.position + nose * 6000.0;
-        blue.events.launched = true;
+        blue.events.fired = true;
         return state;
     };
     GameState const fighters = scene("fighter");
@@ -490,7 +455,6 @@ int main()
         }
         Check(!flown.empty(), "the project has red types");
         WhoFiresAndWhen();
-        WhoLaunchesAndWhen();
         PursuitAndProvocation();
         StaysInside();
         PatrolCoordination();
