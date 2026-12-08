@@ -2,7 +2,7 @@
 
 Ce document fixe la source de référence de chaque fichier des cinq exemples. Il a été
 établi lors de la consolidation de novembre 2026 (journal :
-`docs/audits/ppokit-consolidation-2026-11.md` ; état courant : `PPOKit/PROGRESS.md`).
+`docs/audits/ppokit-consolidation-2026-11.md`).
 
 ## Deux dossiers, deux responsabilités
 
@@ -75,6 +75,8 @@ Règles communes, appliquées par `ppokit-run` pour le Studio, la CLI et la CI :
 | RLMission | `Examples/Airspace/projects/RLMission` | `checkpoints/latest/` : update 127 (l'ancien `eval`) | `checkpoints/best/` : l'ancien `prod`, politique seule, update non enregistré (suite `campaign`) |
 | RLSNA | `Examples/Airspace/projects/RLSNA` | `checkpoints/latest/` : update 888 (l'ancien `eval`) | `checkpoints/best/` : l'ancien `prod`, politique seule, update non enregistré (suite `campaign`) |
 | BlueDefense MAPPO | `Examples/BlueDefense/projects/BluePatrol` | `checkpoints/shared/latest/` (`training.ppokit`, `policy.ppokit`) : update 5250 | `checkpoints/shared/best/` : update 5250, politique et entraînement (suite `validation`) |
+| Cloudbreak, pilote | `Examples/Cloudbreak/projects/CloudbreakPilot` | `checkpoints/latest/` : update 410, avec sa génération (dernier stage, curriculum terminé) | `checkpoints/best/` : update 410, politique et entraînement (suite `validation`) |
+| Cloudbreak, copilote | `Examples/Cloudbreak/projects/Cloudbreak` | `checkpoints/latest/` : update 1566, sans génération : celle de son run appartient au curriculum tronqué à `4v0`, et `train` reprend ce LATEST au premier stage (README de Cloudbreak, n° 147) | `checkpoints/best/` : update 1566, gate `4v0`, politique et entraînement (suite `validation`) |
 
 BlueDefense garde la racine `checkpoints/shared` : ses workflows CI restaurent et publient
 ces chemins. Ses fichiers portent les mêmes noms que ceux des autres projets.
@@ -124,9 +126,10 @@ rendu seulement), et l'entrée `confirm_only` la rejoue seule sur le LATEST d'un
 
 ## Contenus identiques conservés volontairement
 
-- Le BEST et le LATEST du T6 et de BlueDefense ont aujourd'hui les mêmes octets (update 870
-  et update 5250) : le dernier entraînement versionné est aussi le meilleur évalué. Ils
-  divergent dès qu'un entraînement écrit le LATEST.
+- Le BEST et le LATEST du T6, de BlueDefense et des deux projets de Cloudbreak ont
+  aujourd'hui les mêmes octets (updates 870, 5250, 410 pour le pilote et 1566 pour le
+  copilote) : le dernier entraînement versionné est aussi le meilleur évalué. Ils divergent
+  dès qu'un entraînement écrit le LATEST.
 - `T6` et `PC7` ont les mêmes `network.json`, `training.json` et `eval/validation.json` :
   deux projets indépendants de même forme, réglables séparément.
 - `Examples/Shared/settings/Platforms` : `restrictedzone.json` et `sam.json`, `aircraft.json`
