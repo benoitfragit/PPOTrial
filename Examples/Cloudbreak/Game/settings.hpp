@@ -116,11 +116,7 @@ struct Weapon final
 {
     std::string name;
     shared::ballistics::GunSettings gun{};
-    /** @brief Its range table; null for a loadout without a gun. */
     std::shared_ptr<shared::ballistics::RangeTable const> range;
-
-    /** @brief Whether the loadout carries a gun at all. */
-    bool Carried() const noexcept { return range != nullptr; }
 };
 
 /**
@@ -130,53 +126,11 @@ struct Weapon final
  */
 Weapon LoadWeapon(std::filesystem::path const& project, std::string const& name, double physicsStep);
 
-/**
- * @brief A missile of the game: an arcade homing round, not the model of any real weapon.
- * @details It flies at a constant speed and turns towards the target it locked at launch (an
- * enemy aircraft or the enemy ground objective), by
- * at most a fixed turn rate; it loses its target for good when the target leaves its seeker
- * cone, and it is gone at the end of its lifetime. Near and behind a target it cannot miss;
- * far, or when the target turns hard across its path, the target escapes it.
- */
-struct MissileType final
-{
-    std::string name;
-    /** @brief Constant speed, in m/s. */
-    double speed{};
-    /** @brief Largest turn rate of its flight path, in rad/s. */
-    double turnRate{};
-    /** @brief Flight time after which it is gone, in seconds. */
-    double lifetime{};
-    /** @brief Half-angle of the seeker cone around its flight path, in radians. */
-    double seekerCone{};
-    /** @brief Farthest enemy it can lock at launch, in metres. */
-    double lockRange{};
-    /**
-     * @brief Distance under which the reference launches at the enemy it locks, in metres:
-     *        the rule of the scripted pilots and of an assisted launch, and the reach that
-     *        the Engagement reward leads to.
-     */
-    double launchDistance{};
-    /** @brief Missiles an aircraft carries; 0 for an aircraft without missiles. */
-    int rounds{};
-
-    /** @brief Whether the loadout carries missiles at all. */
-    bool Carried() const noexcept { return rounds > 0; }
-};
-
-/**
- * @brief Reads weapons/<name>.json of a project, a missile (schema cloudbreak.missile/1).
- * @throws ConfigError naming the file and the field.
- */
-MissileType LoadMissileType(std::filesystem::path const& project, std::string const& name);
-
 /** @brief What an aircraft of the game flies and fires. */
 struct Loadout final
 {
     AircraftType aircraft{};
     Weapon weapon{};
-    /** @brief Its missiles; none when `missile.rounds` is 0. */
-    MissileType missile{};
 };
 
 /** @brief What a scripted Red does with its patrol and with the Blues. */
@@ -211,13 +165,13 @@ struct ScriptedBehaviour final
     double cruiseSpeed{};
     /** @brief Distance under which a fighter attacks a Blue, in metres (aggressiveness). */
     double pursuitRange{};
-    /** @brief Largest angle between its nose and its aim at which its gun fires, in radians (precision); gun only. */
+    /** @brief Largest angle between its nose and its aim at which it fires, in radians (precision). */
     double fireCone{};
-    /** @brief Share of its gun's range within which it fires, in (0, 1]; gun only. */
+    /** @brief Share of its gun's range within which it fires, in (0, 1]. */
     double fireRangeShare{};
-    /** @brief Time its aim must hold before the first shot, in seconds (reactivity); gun only. */
+    /** @brief Time its aim must hold before the first shot, in seconds (reactivity). */
     double reaction{};
-    /** @brief Largest constant error of its aim, drawn for each episode, in radians (precision); gun only. */
+    /** @brief Largest constant error of its aim, drawn for each episode, in radians (precision). */
     double aimError{};
     /**
      * @brief Largest bank it takes while it attacks, in radians (manoeuvrability): a smaller
@@ -293,9 +247,6 @@ struct PatrolSettings final
     /** @brief Length of each straight leg and radius of each turn, in metres. */
     double straight{};
     double turnRadius{};
-    /** @brief Ranges of the leg and of the turn radius drawn for a racetrack of a patrol mission, in metres. */
-    shared::obsnorm::Domain drawnStraight{};
-    shared::obsnorm::Domain drawnTurnRadius{};
     LapRules lap{};
     /** @brief Laps each living leader must validate for a patrol mission to succeed. */
     int lapsRequired{};
@@ -304,6 +255,12 @@ struct PatrolSettings final
     /** @brief Place of a wingman behind and beside its leader, in metres. */
     double wedgeBack{};
     double wedgeSide{};
+    /**
+     * @brief Distance ahead of the point a patrol asks an aircraft to fly towards, in metres:
+     *        along the racetrack for a leader, along the leader's heading from the wedge place
+     *        for a wingman (PatrolCourse).
+     */
+    double lookahead{};
 };
 
 /** @brief The lidar every aircraft carries, and the safety sphere it sees around a teammate. */
@@ -324,6 +281,8 @@ struct ObservationScales final
     double trackOffset{};
     /** @brief Offset to the wingman's place in the wedge, in metres. */
     double wedgeOffset{};
+    /** @brief Time since an enemy's last shot that brings the feature to 1, in seconds. */
+    double shotMemory{};
 };
 
 /** @brief The ground objective of a camp: where it stands (blue layout), what destroys it, what threatens it. */
@@ -407,10 +366,8 @@ struct ArenaSettings final
     HostileZoneSettings hostileZones{};
     /** @brief Aircraft type (aircraft/<name>.json) of the learned team. */
     std::string blueAircraft;
-    /** @brief Gun of the learned team (weapons/<name>.json); empty for none. */
+    /** @brief Weapon of the learned team (weapons/<name>.json). */
     std::string blueWeapon;
-    /** @brief Missile of the learned team (weapons/<name>.json); empty for none. */
-    std::string blueMissile;
     /** @brief Two aircraft closer than this are both lost, in metres. */
     double collisionDistance{};
     /** @brief Predicted miss distance at which a round's quality (UnitStepEvents::shotQuality) is one half, in metres. */
@@ -432,28 +389,12 @@ shared::world3d::Arena MakeArena(ArenaSettings const& settings, double sideMetre
 Racetrack MakeRacetrack(PatrolSettings const& settings, shared::world3d::Arena const& arena,
     shared::world3d::Side side, std::size_t patrol) noexcept;
 
-/** @brief The racetracks of camp `side` in an arena, in patrol order: patrol p flies MakeRacetrack(p). */
-std::array<Racetrack, MaximumPatrols> ConfiguredRacetracks(PatrolSettings const& settings,
-    shared::world3d::Arena const& arena, shared::world3d::Side side) noexcept;
-
-/**
- * @brief A racetrack of a patrol mission: on placement `placement` of the settings (its centre
- *        and its height), its first leg on `heading` (blue layout), legs of `straight` and turns
- *        of `turnRadius` metres. Its centre comes toward the arena's centre as far as it takes
- *        to fit as RequireLayoutFits asks; the drawn ranges fit at the centre.
- */
-Racetrack PlacedRacetrack(PatrolSettings const& settings, shared::world3d::Arena const& arena,
-    shared::world3d::Side side, std::size_t placement, double heading, double straight, double turnRadius) noexcept;
-
 /**
  * @brief Checks that the patrols' racetracks and the hostile zones of a stage fit in an arena.
- * @details A racetrack fits when its turns, its corridor and as much again stay inside the
- * limits: an aircraft at the edge of the corridor is still a corridor away from the wall. The
- * largest racetrack drawn for a patrol mission must fit at the centre, whatever its heading.
  * @param hostileZones Number of hostile zones the stage switches on.
  * @param stage Name of what asks for this arena, for the error.
- * @throws ConfigError when a racetrack does not fit, or when a zone leaves the arena or covers
- *         an objective, a racetrack or a start box of either camp.
+ * @throws ConfigError when a racetrack's corridor crosses a limit, or when a zone leaves the
+ *         arena or covers an objective, a racetrack or a start box of either camp.
  */
 void RequireLayoutFits(ArenaSettings const& settings, shared::world3d::Arena const& arena, std::size_t hostileZones,
     std::string const& stage);
@@ -477,8 +418,8 @@ struct GameSettings final
 };
 
 /**
- * @brief Reads the settings of a project: config/arena.json, the aircraft, the weapon and the
- *        missile it names, and every red type.
+ * @brief Reads the settings of a project: config/arena.json, the aircraft and the weapon it
+ *        names, and every red type.
  * @throws ConfigError naming the file and the field.
  */
 GameSettings LoadGameSettings(std::filesystem::path const& project);

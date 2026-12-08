@@ -15,7 +15,7 @@ CASE_SENSE_NAMES        = YES
 
 # Point capital : scanner l'arborescence ACTUELLE et non les anciens dossiers.
 # Script tools/generatedoc.ps1 exécute Doxygen depuis la racine du dépôt.
-INPUT                   = README.md AGENTS.md Framework Examples tools tests docs
+INPUT                   = README.md AGENTS.md PPOKit Framework Examples tools docs
 FILE_PATTERNS           = *.hpp *.cpp *.h *.c *.cc *.cxx *.hxx *.inl *.md *.dox
 RECURSIVE               = YES
 EXCLUDE_PATTERNS        = */.git/* */.vs/* */build/* */out/* */docs/generated/* */__pycache__/*
