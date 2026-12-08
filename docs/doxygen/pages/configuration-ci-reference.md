@@ -27,7 +27,8 @@ Un entraînement `ppokit-run train` n'ouvre aucune fenêtre ; la vue est un proc
 | Paramètres physiques et capacités SNA | `Platforms/Mobile/*.json` | Entités et `FlightModelSystem` / `SNASystem`. |
 | Zones | `Platforms/RestrictedZone/*.json` | Entité de zone et pseudo-LiDAR. |
 | P/N, objectifs, rouges, zones et spawn | `scenario.json` du projet BluePatrol | `LoadScenario`, `ParseSpawnSettings`, `InitializerContext`. |
-| Hippodrome, wedge, défenses, poids | `blue_patrol_training.json` du projet BluePatrol | `patrol_config.hpp` et contrôleur MAPPO. |
+| Hippodrome, wedge, défenses | `blue_patrol_training.json` du projet BluePatrol | `patrol_config.hpp` et contrôleur MAPPO. |
+| Poids des récompenses (entraînement, reprise, évaluation, lecture) | `task.json` du projet (BluePatrol, RLMission, RLSNA, T6, PC7, Cloudbreak) | `ppokit-run`, qui les donne à l'environnement avant le premier pas. |
 | PPO et rollout du projet partagé | `training.json` du projet BluePatrol | Learner `ppokit_graph_network`. |
 | Séquences d'entraînement V3 et gates CI | `Examples/BlueDefense/curricula/BluePatrolCurriculumV3.json`, `tools/ci/adaptive_curriculum/gates.json` | Lanceurs CI externes, distincts de Train dans Studio. |
 | Profils agents | `AgentProfiles.json` | Catalogue/Meta/Serializer. |
@@ -52,7 +53,7 @@ d'entraînement ni ne promeut de modèle à côté du moteur.
 - `Examples/BlueDefense/tests` : apprentissage, masques, géométrie, rewards, collision, spawn, campagne, acteur, smoke ECS.
 - `Examples/Airspace/tests` : règles du monde, sélection de pistes, types.
 - `Examples/Airspace/tests/policy_checkpoint_tests.cpp` : lecture de modèles historiques sans entraînement.
-- `tests/published_models_tests.cpp` : BEST et LATEST versionnés de chaque projet, chargés par les ABI réseau et environnement (les tests de PPOKit lui-même sont dans la CI de PPOStudio).
+- `PPOKit/tests` : projets, `ppokit-run`, artefacts, évaluation, studio.
 - `Examples/BlueDefense/tests/visualiser_tests.cpp`, `Examples/Airspace/tests/visualiser_tests.cpp` : Visualiseurs de bout en bout (ppokit-run, trames UDP, vue).
 
 ## Générer uniquement la documentation

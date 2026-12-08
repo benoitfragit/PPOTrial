@@ -8,16 +8,26 @@
  * path as a learned copilot's: a goal action in [-1, 1] (ActionOfGoal, bounded as an action
  * is), turned back into a goal (GoalOfAction), held for config/mission_control.json
  * "pilot_steps" steps of the game and flown by the project's pilot (FlyMacroStep, the
- * environment's own macro step), against the stage's scripted Reds. The weights are
- * task.json's, the discount of a decision training.json's "gamma", the episodes those of the
- * validation suite (eval/validation.json seeds, the evaluation's generator).
+ * environment's own macro step), against the stage's scripted Reds. The weights are those of
+ * the project's task.json, read when the tool runs (a copy of the project with other weights
+ * is audited without a build), the discount of a decision training.json's "gamma", the
+ * episodes those of the validation suite (eval/validation.json seeds, the evaluation's generator).
  *
  * Behaviours: ace (the reference of the combat stages: the `fighter` tactic with the Blues'
  * loadout, pursuing an enemy wherever it is), the name of any red type of the project (the
  * scripted pilot of that type flies the Blues: `sentinel` flies the patrol's racetrack, `wolf`
- * a pincer), and rules: holdfire (the ace that never launches), spray (the ace that launches
- * at the first lock, whatever the distance), flee (away from the nearest enemy), cruise (start
- * heading and altitude), idle (the zero action: hold the heading, level, mid-range airspeed).
+ * a pincer), and rules: holdfire (the ace without firing), spray (the ace that keeps the trigger
+ * pulled), flee (away from the nearest enemy), cruise (start heading and altitude), idle (the
+ * zero action: hold the heading, level, mid-range airspeed), sharp (the ace asking three times
+ * its heading and climb errors: what a copilot can do with the interface to aim finer), noisy
+ * (the ace under the exploration of a new policy: each value of its goal action plus a normal
+ * draw of standard deviation exp(training.json "initial_log_std")), orbit (the largest heading
+ * change asked at every decision: a circle flown in place), above (the ace's course flown
+ * AboveCorridor metres over its racetrack's corridor: along the patrol without a valid gate).
+ *
+ * For the patrol stages the leaders' flight on their racetracks is reported (PatrolFlight):
+ * gates validated and given back, share of the time inside the corridor, distance and height.
+ * The Blues lost at the limits of the arena are counted by limit (LimitLeft).
  *
  * With --observations, the blue observations of the first behaviour are checked: per feature
  * of task.json, the range seen and the share of values beyond 1 in magnitude (saturation).
@@ -34,8 +44,10 @@
 #include "mission_control.hpp"
 #include "observation.hpp"
 #include "rewards.hpp"
+#include "rules.hpp"
 #include "scripted_pilot.hpp"
 #include "stage.hpp"
+#include "task_weights.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -65,8 +77,21 @@ enum class Rule
     Spray,
     Flee,
     Cruise,
-    Idle
+    Idle,
+    Sharp,
+    Noisy,
+    Orbit,
+    Above
 };
+
+/** @brief Whether a rule starts from the decision of a scripted pilot (the ace's, or a red type's). */
+constexpr bool StartsFromScripted(Rule rule) noexcept
+{
+    return rule != Rule::Flee && rule != Rule::Cruise && rule != Rule::Idle && rule != Rule::Orbit;
+}
+
+/** @brief Height of the `above` behaviour over the top of its racetrack's corridor, in metres. */
+constexpr double AboveCorridor = 100.0;
 
 /** @brief The reference copilot of the combat stages (WithAce). */
 constexpr char AceName[] = "ace";
@@ -97,23 +122,41 @@ struct Behaviour final
     std::string name;
     Rule rule = Rule::Scripted;
     int redType = -1;
+    /** @brief Standard deviation of the noise added to each value of a goal action (noisy), else 0. */
+    double actionNoise = 0.0;
 };
 
-Behaviour BehaviourOf(std::string const& name, GameSettings const& settings)
+/**
+ * @param explorationNoise Standard deviation of a new policy's actions (training.json
+ *        "initial_log_std"), for the noisy behaviour.
+ */
+Behaviour BehaviourOf(std::string const& name, GameSettings const& settings, double explorationNoise)
 {
-    Behaviour behaviour{name, Rule::Scripted, -1};
+    Behaviour behaviour{name, Rule::Scripted, -1, 0.0};
     if (name == "holdfire") behaviour.rule = Rule::HoldFire;
     else if (name == "spray") behaviour.rule = Rule::Spray;
     else if (name == "flee") behaviour.rule = Rule::Flee;
     else if (name == "cruise") behaviour.rule = Rule::Cruise;
     else if (name == "idle") behaviour.rule = Rule::Idle;
+    else if (name == "sharp") behaviour.rule = Rule::Sharp;
+    else if (name == "noisy") behaviour.rule = Rule::Noisy;
+    else if (name == "orbit") behaviour.rule = Rule::Orbit;
+    else if (name == "above") behaviour.rule = Rule::Above;
     std::string const type = behaviour.rule == Rule::Scripted ? name : AceName;
     behaviour.redType = RedTypeIndex(settings, type);
-    if (behaviour.redType < 0 && behaviour.rule != Rule::Cruise && behaviour.rule != Rule::Flee && behaviour.rule != Rule::Idle)
+    if (behaviour.redType < 0 && StartsFromScripted(behaviour.rule))
     {
         throw std::runtime_error("no red type '" + type + "' in the project");
     }
+    behaviour.actionNoise = behaviour.rule == Rule::Noisy ? explorationNoise : 0.0;
     return behaviour;
+}
+
+/** @brief A draw of the standard normal law (Box-Muller on the game's uniform draws: the same on every platform). */
+double NormalDraw(std::mt19937& random)
+{
+    double const radius = std::sqrt(-2.0 * std::log(1.0 - UniformDraw(random, 0.0, 1.0)));
+    return radius * std::cos(2.0 * ppo::shared::math3d::Pi * UniformDraw(random, 0.0, 1.0));
 }
 
 /** @brief What a behaviour achieved and earned over the episodes. */
@@ -125,10 +168,13 @@ struct Tally final
     int draws = 0;
     int defeats = 0;
     int losses = 0;
+    /** @brief Blues lost at the floor, at the ceiling and at a wall of the arena (LimitLeft). */
+    int floorLosses = 0;
+    int ceilingLosses = 0;
+    int wallLosses = 0;
     int laps = 0;
     double hits = 0.0;
-    double missiles = 0.0;
-    double missileHits = 0.0;
+    double shots = 0.0;
     double seconds = 0.0;
     double inReach = 0.0;
     double onNose = 0.0;
@@ -136,6 +182,8 @@ struct Tally final
     double total = 0.0;
     double discounted = 0.0;
     Weights channels{};
+    /** @brief How the blue leaders flew their racetracks, over all the episodes. */
+    PatrolFlight patrol{};
 };
 
 /** @brief The payload of a stage of the project's curriculum.json. */
@@ -177,6 +225,8 @@ public:
             course_[slot] = unit.flight.attitude.heading;
             altitude_[slot] = unit.flight.position.z;
         }
+        // The noise of an episode follows its seed, after the draws of the scripted pilots.
+        noise_.seed(random());
     }
 
     /** @brief The blue commands of a decision, after the round trip through the action space. */
@@ -184,8 +234,7 @@ public:
     {
         TeamCommands commands{};
         Team const& blues = state.TeamOf(Side::Blue);
-        if (behaviour_.redType >= 0 && behaviour_.rule != Rule::Flee && behaviour_.rule != Rule::Cruise
-            && behaviour_.rule != Rule::Idle)
+        if (behaviour_.redType >= 0 && StartsFromScripted(behaviour_.rule))
         {
             scripted_.Decide(Typed(state), Side::Blue, commands);
         }
@@ -200,14 +249,29 @@ public:
             AircraftCommand& command = commands[slot];
             switch (behaviour_.rule)
             {
-            case Rule::HoldFire: command.launch = false; break;
-            case Rule::Spray: command.launch = true; break;
+            case Rule::HoldFire: command.fire = false; break;
+            case Rule::Spray: command.fire = true; break;
             case Rule::Flee: command.goal = Wander(state, unit, slot, AwayFromNearest(state, unit), laws); break;
             case Rule::Cruise: command.goal = Wander(state, unit, slot, course_[slot], laws); break;
             case Rule::Idle: command.goal = GoalOfAction(GoalAction{}, unit.flight, laws, mission_); break;
+            case Rule::Sharp: command.goal = Sharpened(command.goal, unit.flight); break;
+            case Rule::Orbit:
+                command.goal = GoalOfAction(GoalAction{1.0, 0.0, 0.0}, unit.flight, laws, mission_);
+                break;
+            case Rule::Above:
+                command.goal.climbAngle = ClimbTowards(blues.patrols[unit.patrol].track.center.z
+                        + settings_->arena.patrol.lap.corridorHalfWidth + AboveCorridor,
+                    unit.flight, laws);
+                break;
+            case Rule::Noisy:
             case Rule::Scripted: break;
             }
-            GoalAction const action = ActionOfGoal(command.goal, unit.flight, laws, mission_);
+            GoalAction action = ActionOfGoal(command.goal, unit.flight, laws, mission_);
+            for (double& value : action)
+            {
+                // A policy's action is its mean plus its noise, bounded as an action is.
+                value = std::clamp(value + behaviour_.actionNoise * NormalDraw(noise_), -1.0, 1.0);
+            }
             command.goal = GoalOfAction(action, unit.flight, laws, mission_);
             command.controls = {};
         }
@@ -225,6 +289,21 @@ private:
             blues.units[slot].redType = behaviour_.redType;
         }
         return typed;
+    }
+
+    /**
+     * @brief The ace's goal asked with a gain: the heading and climb errors of the goal, times
+     *        SharpGain, from the current flight. The pilot's laws are proportional: a copilot
+     *        that asks more than it wants closes the last degrees of its aim faster.
+     */
+    static FlightGoal Sharpened(FlightGoal goal, ppo::shared::aircraft3d::AircraftState const& flight)
+    {
+        constexpr double SharpGain = 3.0;
+        goal.heading = ppo::shared::math3d::WrapAngle(
+            flight.attitude.heading + SharpGain * ppo::shared::math3d::WrapAngle(goal.heading - flight.attitude.heading));
+        double const climb = ClimbAngle(flight);
+        goal.climbAngle = climb + SharpGain * (goal.climbAngle - climb);
+        return goal;
     }
 
     /** @brief A goal on a heading at the start's altitude, back towards the centre near a wall. */
@@ -268,6 +347,8 @@ private:
     ScriptedPilot scripted_;
     std::array<double, TeamCapacity> course_{};
     std::array<double, TeamCapacity> altitude_{};
+    /** @brief Generator of the noisy behaviour's draws, seeded at each episode. */
+    std::mt19937 noise_{};
 };
 
 /** @brief The stage's scripted Reds, deciding at every step of the game. */
@@ -284,37 +365,31 @@ private:
     ScriptedPilot& pilot_;
 };
 
-/** @brief Counts the blue team's launches and hits at every step of the game. */
-class FireCounter final : public StepWatcher
+/** @brief Counts the blue team's shots and hits, and records its patrol flight, at every step of the game. */
+class StepCounter final : public StepWatcher
 {
 public:
-    explicit FireCounter(Tally& tally) : tally_(tally) {}
+    StepCounter(Tally& tally, PatrolSettings const& patrol) : tally_(tally), patrol_(patrol) {}
     void Stepped(GameState const& state) override
     {
         Team const& blues = state.TeamOf(Side::Blue);
         for (std::size_t slot = 0; slot < blues.count; ++slot)
         {
             tally_.hits += blues.units[slot].events.hitsDealt;
-            tally_.missiles += blues.units[slot].events.launched ? 1.0 : 0.0;
-            tally_.missileHits += blues.units[slot].events.missileHits;
+            tally_.shots += blues.units[slot].events.fired ? 1.0 : 0.0;
         }
+        RecordPatrolFlight(blues, patrol_, tally_.patrol);
     }
 
 private:
     Tally& tally_;
+    PatrolSettings const& patrol_;
 };
 
-/**
- * @brief Whether a living Red is within the launch distance of a Blue's missile, and within
- *        its seeker cone besides (a launch would lock it).
- */
+/** @brief Whether a living Red is in a Blue's gun reach, and within 10 degrees of its nose besides. */
 void Geometry(GameState const& state, Unit const& blue, GameSettings const& settings, bool& inReach, bool& onNose)
 {
-    MissileType const& missile = LoadoutOf(settings, blue).missile;
-    if (!missile.Carried())
-    {
-        return;
-    }
+    constexpr double NoseCone = 10.0 * ppo::shared::math3d::DegreesToRadians;
     Team const& reds = state.TeamOf(Side::Red);
     Vec3 const nose = ppo::shared::math3d::Rotation(blue.flight.attitude).Forward();
     for (std::size_t slot = 0; slot < reds.count; ++slot)
@@ -326,10 +401,11 @@ void Geometry(GameState const& state, Unit const& blue, GameSettings const& sett
         }
         Vec3 const line = red.flight.position - blue.flight.position;
         double const distance = ppo::shared::math3d::Norm(line);
-        bool const near = distance <= missile.launchDistance;
+        double const reach = GunReach(settings, blue, red.flight.position);
+        bool const near = reach >= 0.0 && reach <= 1.0;
         double const cosine = ppo::shared::math3d::Dot(nose, line) / std::max(distance, 1e-9);
         inReach = inReach || near;
-        onNose = onNose || (near && std::acos(std::clamp(cosine, -1.0, 1.0)) <= missile.seekerCone);
+        onNose = onNose || (near && std::acos(std::clamp(cosine, -1.0, 1.0)) <= NoseCone);
     }
 }
 
@@ -381,7 +457,7 @@ Tally Audit(std::shared_ptr<GameSettings const> const& settings, MissionControlS
     GoalPilot pilot(settings, mission.pilot, CLOUDBREAK_PROGRAM_REGISTRY);
     ScriptedPilot redPilot(settings);
     ScriptedReds reds(redPilot);
-    FireCounter counter(tally);
+    StepCounter counter(tally, settings->arena.patrol);
     Copilots copilots(settings, mission, behaviour);
     Observer const observer(settings);
     std::vector<float> row(Layout::Observation::Size);
@@ -438,6 +514,17 @@ Tally Audit(std::shared_ptr<GameSettings const> const& settings, MissionControlS
         tally.draws += end.outcome == Outcome::TimeLimit ? 1 : 0;
         tally.defeats += end.outcome == Outcome::Defeat ? 1 : 0;
         tally.losses += static_cast<int>(count - LivingCount(end.TeamOf(Side::Blue)));
+        for (std::size_t slot = 0; slot < count; ++slot)
+        {
+            Unit const& unit = end.TeamOf(Side::Blue).units[slot];
+            if (unit.loss == LossCause::Boundary)
+            {
+                ArenaLimit const limit = LimitLeft(end.arena, unit);
+                tally.floorLosses += limit == ArenaLimit::Floor ? 1 : 0;
+                tally.ceilingLosses += limit == ArenaLimit::Ceiling ? 1 : 0;
+                tally.wallLosses += limit == ArenaLimit::Wall ? 1 : 0;
+            }
+        }
         tally.seconds += end.seconds;
         for (Patrol const& patrol : end.TeamOf(Side::Blue).patrols)
         {
@@ -539,14 +626,16 @@ int main(int argc, char** argv)
         auto const settings = WithAce(LoadGameSettings(project));
         MissionControlSettings const mission = LoadMissionControlSettings(project);
         RewardSettings const rewards = LoadRewardSettings(project);
-        double const gamma = ReadJson(project + "/training.json").at("ppo").at("gamma").get<double>();
-        Weights const& weights = Layout::Reward::DefaultWeights;
+        nlohmann::json const ppo = ReadJson(project + "/training.json").at("ppo");
+        double const gamma = ppo.at("gamma").get<double>();
+        double const explorationNoise = std::exp(ppo.at("initial_log_std").get<double>());
+        Weights const weights = TaskWeights<ChannelCount>(project);
         StageSettings const stage = StageOf(project, stageName);
         std::vector<std::uint32_t> const seeds = ValidationSeeds(project, episodes);
         std::vector<Behaviour> behaviours;
         for (std::string const& name : Split(behaviourList))
         {
-            behaviours.push_back(BehaviourOf(name, *settings));
+            behaviours.push_back(BehaviourOf(name, *settings, explorationNoise));
         }
         ObservationRanges ranges;
         std::vector<Tally> tallies;
@@ -572,13 +661,24 @@ int main(int argc, char** argv)
         row("draw %", [&](Tally const& t) { return 100.0 * t.draws / t.episodes; });
         row("defeat %", [&](Tally const& t) { return 100.0 * t.defeats / t.episodes; });
         row("blue losses", [&](Tally const& t) { return per(t, t.losses); });
+        row("  at the floor", [&](Tally const& t) { return per(t, t.floorLosses); });
+        row("  at the ceiling", [&](Tally const& t) { return per(t, t.ceilingLosses); });
+        row("  at a wall", [&](Tally const& t) { return per(t, t.wallLosses); });
         row("laps", [&](Tally const& t) { return per(t, t.laps); });
+        if (stage.mission == Mission::Patrol)
+        {
+            auto const leaderSteps = [](Tally const& t) { return std::max(t.patrol.steps, 1); };
+            row("gates validated", [&](Tally const& t) { return per(t, t.patrol.gatesValidated); });
+            row("gates given back", [&](Tally const& t) { return per(t, t.patrol.gatesForfeited); });
+            row("in corridor %", [&](Tally const& t) { return 100.0 * t.patrol.corridorSteps / leaderSteps(t); });
+            row("track distance (m)", [&](Tally const& t) { return t.patrol.distanceSum / leaderSteps(t); });
+            row("track height (m)", [&](Tally const& t) { return t.patrol.heightSum / leaderSteps(t); });
+        }
         row("hits (team)", [&](Tally const& t) { return per(t, t.hits); });
-        row("missiles (team)", [&](Tally const& t) { return per(t, t.missiles); });
-        row("missile hits (team)", [&](Tally const& t) { return per(t, t.missileHits); });
+        row("shots (team)", [&](Tally const& t) { return per(t, t.shots); });
         row("length (s)", [&](Tally const& t) { return per(t, t.seconds); });
-        row("in launch distance %", [&](Tally const& t) { return 100.0 * t.inReach / std::max(t.blueDecisions, 1.0); });
-        row("in launch distance+cone %", [&](Tally const& t) { return 100.0 * t.onNose / std::max(t.blueDecisions, 1.0); });
+        row("in reach %", [&](Tally const& t) { return 100.0 * t.inReach / std::max(t.blueDecisions, 1.0); });
+        row("in reach+nose %", [&](Tally const& t) { return 100.0 * t.onNose / std::max(t.blueDecisions, 1.0); });
         row("RETURN", [&](Tally const& t) { return per(t, t.total); });
         row("RETURN discounted", [&](Tally const& t) { return per(t, t.discounted); });
         std::printf("\n");

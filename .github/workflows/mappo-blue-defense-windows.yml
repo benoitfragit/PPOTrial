@@ -87,23 +87,25 @@ jobs:
             throw "The BEST policy of RLMission, played by the red agents, is missing: $red"
           }
 
-      - name: Restore Release runtime cache (PPOStudio and the BluePatrol DLLs)
+      - name: Restore Release runtime cache (ppokit-run and the BlueDefense DLLs)
         id: runtime_cache
         uses: actions/cache/restore@v4
         with:
           path: |
-            build/release/_deps/ppostudio-src
-            Examples/BlueDefense/projects/BluePatrol/*.dll
+            build/release/PPOKit/Release
+            build/release/Examples/BlueDefense/Release
+            build/release/ppokit_programs_Release.txt
           key: ppokit-blue-runtime-${{ runner.os }}-x64-msvc2022-Release-${{ github.sha }}
 
       - name: Validate runtime cache
         id: runtime_probe
         run: |
           $usable = "${{ steps.runtime_cache.outputs.cache-hit }}" -eq "true"
-          foreach ($file in @("build/release/_deps/ppostudio-src/bin/ppokit-run.exe",
-                              "Examples/BlueDefense/projects/BluePatrol/blue_environment.dll",
-                              "Examples/BlueDefense/projects/BluePatrol/ppokit_graph_network.dll",
-                              "Examples/BlueDefense/projects/BluePatrol/blue_visualiser.dll")) {
+          foreach ($file in @("build/release/PPOKit/Release/ppokit-run.exe",
+                              "build/release/Examples/BlueDefense/Release/blue_environment.dll",
+                              "build/release/PPOKit/Release/ppokit_graph_network.dll",
+                              "build/release/Examples/BlueDefense/Release/blue_visualiser.dll",
+                              "build/release/ppokit_programs_Release.txt")) {
             if (-not (Test-Path $file -PathType Leaf)) { $usable = $false }
           }
           "usable=$($usable.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
@@ -120,15 +122,12 @@ jobs:
             -DPPO_BUILD_CHECKPOINT_TESTS=OFF
           if ($LASTEXITCODE -ne 0) { throw "CMake configure failed" }
 
-      - name: Compile the BlueDefense DLLs (Release)
+      - name: Compile ppokit-run and the BlueDefense DLLs (Release)
         if: steps.runtime_probe.outputs.usable != 'true'
         run: |
           cmake --build build/release --config Release --parallel 2 `
-            --target blue_environment blue_visualiser
+            --target ppokit-run blue_environment ppokit_graph_network blue_visualiser
           if ($LASTEXITCODE -ne 0) { throw "Release build failed" }
-          # The project is the entry point: its DLLs go beside its project.json.
-          cmake --install build/release --config Release --component projects
-          if ($LASTEXITCODE -ne 0) { throw "Installing the project DLLs failed" }
 
       - name: Verify Blue Defense runtime and dependencies
         run: |
@@ -139,7 +138,7 @@ jobs:
           # The committed bytes (a pipe in PowerShell would rewrite the line endings).
           cmd /c "git show HEAD:Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/best/policy.ppokit > `"$actor`""
           if ($LASTEXITCODE -ne 0) { throw "Cannot extract the committed BEST actor" }
-          & build/release/_deps/ppostudio-src/bin/ppokit-run.exe play --episodes 1 `
+          & build/release/PPOKit/Release/ppokit-run.exe play --episodes 1 `
             --project Examples/BlueDefense/projects/BluePatrol/project.json --policy $actor
           if ($LASTEXITCODE -ne 0) { throw "ppokit-run runtime validation failed" }
 
@@ -148,8 +147,9 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: |
-            build/release/_deps/ppostudio-src
-            Examples/BlueDefense/projects/BluePatrol/*.dll
+            build/release/PPOKit/Release
+            build/release/Examples/BlueDefense/Release
+            build/release/ppokit_programs_Release.txt
           key: ppokit-blue-runtime-${{ runner.os }}-x64-msvc2022-Release-${{ github.sha }}
 
       - name: Validate MAPPO telemetry report logic
@@ -198,7 +198,7 @@ jobs:
           if (-not [int]::TryParse($env:MAX_SECONDS, [ref]$seconds) -or $seconds -lt 1 -or $seconds -gt 18000) {
             throw "max_seconds must be an integer in [1, 18000]"
           }
-          & build/release/_deps/ppostudio-src/bin/ppokit-run.exe train `
+          & build/release/PPOKit/Release/ppokit-run.exe train `
             --project Examples/BlueDefense/projects/BluePatrol/project.json `
             --no-curriculum --max-seconds $seconds
           if ($LASTEXITCODE -ne 0) { throw "Headless training exited with code $LASTEXITCODE" }
@@ -232,7 +232,7 @@ jobs:
           }
           $curriculumConfig = "Examples/BlueDefense/curricula/BluePatrolCurriculumV3.json"
           Write-Host "Curriculum version=$env:CURRICULUM_VERSION config=$curriculumConfig"
-          & build/release/_deps/ppostudio-src/bin/ppokit-run.exe train `
+          & build/release/PPOKit/Release/ppokit-run.exe train `
             --project Examples/BlueDefense/projects/BluePatrol/project.json `
             --curriculum $curriculumConfig --until-curriculum --max-seconds $seconds @fresh
           if ($LASTEXITCODE -ne 0) { throw "MAPPO curriculum failed with code $LASTEXITCODE" }

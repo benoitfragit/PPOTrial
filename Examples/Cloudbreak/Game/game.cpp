@@ -6,7 +6,6 @@
 
 #include "combat_rules.hpp"
 #include "config_reader.hpp"
-#include "missile_rules.hpp"
 #include "rules.hpp"
 
 #include <algorithm>
@@ -78,38 +77,6 @@ void FilterControls(shared::aircraft3d::FlightControls& controls, shared::aircra
     controls.throttle += gain * (target.throttle - controls.throttle);
 }
 
-/**
- * @brief The racetracks of a patrol mission, drawn so that the copilot learns to fly a
- *        racetrack and not one place of the arena: each patrol gets its own placement of
- *        config/arena.json (centre and height), a heading drawn over the whole turn, and a leg
- *        and a turn radius drawn in their ranges (PlacedRacetrack fits it in the arena).
- */
-std::array<Racetrack, MaximumPatrols> DrawRacetracks(std::mt19937& random, PatrolSettings const& settings,
-    shared::world3d::Arena const& arena, Side side) noexcept
-{
-    std::array<std::size_t, MaximumPatrols> placements{};
-    for (std::size_t patrol = 0; patrol < MaximumPatrols; ++patrol)
-    {
-        placements[patrol] = patrol;
-    }
-    // Fisher-Yates with UniformDraw: std::shuffle may differ between standard libraries.
-    for (std::size_t last = MaximumPatrols - 1; last > 0; --last)
-    {
-        auto const drawn = static_cast<std::size_t>(UniformDraw(random, 0.0, static_cast<double>(last + 1)));
-        std::swap(placements[last], placements[std::min(drawn, last)]);
-    }
-    std::array<Racetrack, MaximumPatrols> racetracks{};
-    for (std::size_t patrol = 0; patrol < MaximumPatrols; ++patrol)
-    {
-        // One draw per statement: the order of a call's arguments is the compiler's.
-        double const heading = UniformDraw(random, -Pi, Pi);
-        double const straight = UniformDraw(random, settings.drawnStraight.minimum, settings.drawnStraight.maximum);
-        double const turnRadius = UniformDraw(random, settings.drawnTurnRadius.minimum, settings.drawnTurnRadius.maximum);
-        racetracks[patrol] = PlacedRacetrack(settings, arena, side, placements[patrol], heading, straight, turnRadius);
-    }
-    return racetracks;
-}
-
 } // namespace
 
 GameSettings LoadGameSettings(std::filesystem::path const& project)
@@ -118,14 +85,7 @@ GameSettings LoadGameSettings(std::filesystem::path const& project)
     settings.arena = LoadArenaSettings(project);
     double const physicsStep = settings.arena.timing.physicsStep;
     settings.blue.aircraft = LoadAircraftType(project, settings.arena.blueAircraft);
-    if (!settings.arena.blueWeapon.empty())
-    {
-        settings.blue.weapon = LoadWeapon(project, settings.arena.blueWeapon, physicsStep);
-    }
-    if (!settings.arena.blueMissile.empty())
-    {
-        settings.blue.missile = LoadMissileType(project, settings.arena.blueMissile);
-    }
+    settings.blue.weapon = LoadWeapon(project, settings.arena.blueWeapon, physicsStep);
     settings.redTypes = LoadRedTypes(project, physicsStep);
     // The default stage is checked with the project, not at the first episode.
     StageSettings const stage = ParseStage("default_stage", settings.arena.defaultStage);
@@ -297,7 +257,6 @@ void Game::StartTeam(std::mt19937& random, Side side, std::size_t count, bool ty
         unit.hitPoints = loadout.aircraft.hitPoints;
         unit.maximumHitPoints = loadout.aircraft.hitPoints;
         unit.gun = shared::ballistics::Loaded(loadout.weapon.gun);
-        unit.missiles = loadout.missile.rounds;
         shared::aircraft3d::Aircraft& aircraft = AircraftOf(side, slot, loadout.aircraft);
         flying_[TeamIndex(side)][slot] = &aircraft;
         // The start is the level flight of its own altitude: nothing moves until a pilot acts.
@@ -315,12 +274,7 @@ void Game::StartTeam(std::mt19937& random, Side side, std::size_t count, bool ty
     {
         draw = UniformDraw(random, 0.0, 1.0);
     }
-    // A patrol mission draws its racetracks after the team's other draws, and only it: every
-    // other mission keeps the configured racetracks and the episodes of its seeds.
-    std::array<Racetrack, MaximumPatrols> const racetracks = state_.mission == Mission::Patrol
-        ? DrawRacetracks(random, settings_->arena.patrol, state_.arena, side)
-        : ConfiguredRacetracks(settings_->arena.patrol, state_.arena, side);
-    FormPatrols(team, racetracks, leaderDraws);
+    FormPatrols(team, side, state_.arena, settings_->arena.patrol, leaderDraws);
 }
 
 void Game::Reset(std::mt19937& random, bool frozenReds)
@@ -329,7 +283,6 @@ void Game::Reset(std::mt19937& random, bool frozenReds)
     state_.arena = MakeArena(settings_->arena, stage_.arenaSide);
     state_.mission = stage_.mission;
     state_.assistedGuns = stage_.gunAssist;
-    state_.assistedMissiles = stage_.missileAssist;
     state_.limitSeconds = stage_.maximumSeconds;
     state_.frozenOpponent = frozenReds;
     // Against scripted Reds only the Blues have an objective, and the zones are hostile to
@@ -394,19 +347,6 @@ void Game::TakeCommands(Side side, TeamCommands const& commands)
             unit.events.assistedShot = unit.events.fired;
             unit.gun.rounds = LoadoutOf(*settings_, unit).weapon.gun.rounds;
         }
-        TakeLaunch(side, slot, commands[slot].launch);
-    }
-}
-
-void Game::TakeLaunch(Side side, std::size_t slot, bool requested)
-{
-    Unit& unit = state_.TeamOf(side).units[slot];
-    // An assisted launcher, of the learned team's loadout, launches by the reference rule.
-    bool const assisted = state_.assistedMissiles && unit.redType < 0;
-    bool const launch = assisted ? ReadyToLaunch(state_, side, slot, *settings_) : requested;
-    if (launch && LaunchMissile(state_, side, slot, *settings_))
-    {
-        unit.events.assistedLaunch = assisted;
     }
 }
 
@@ -430,7 +370,6 @@ void Game::AdvancePhysics()
         }
     }
     AdvanceBullets(state_, *settings_, arena.timing.physicsStep);
-    AdvanceMissiles(state_, *settings_, arena.timing.physicsStep);
     ResolveCollisions(state_, arena.collisionDistance);
     ResolveArenaLimits(state_);
 }

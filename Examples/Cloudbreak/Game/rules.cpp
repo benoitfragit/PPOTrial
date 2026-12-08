@@ -77,7 +77,7 @@ std::size_t LivingCount(Team const& team) noexcept
     return living;
 }
 
-void FormPatrols(Team& team, std::array<Racetrack, MaximumPatrols> const& racetracks,
+void FormPatrols(Team& team, Side side, shared::world3d::Arena const& arena, PatrolSettings const& settings,
     std::array<double, MaximumPatrols> const& leaderDraws) noexcept
 {
     std::size_t const patrols = PatrolCount(team.count);
@@ -94,7 +94,7 @@ void FormPatrols(Team& team, std::array<Racetrack, MaximumPatrols> const& racetr
             team.units[slot].patrol = static_cast<std::uint8_t>(patrol);
         }
         team.patrols[patrol].present = true;
-        team.patrols[patrol].track = racetracks[patrol];
+        team.patrols[patrol].track = MakeRacetrack(settings, arena, side, patrol);
         std::size_t const members = slots.last - slots.first;
         auto const drawn = static_cast<std::size_t>(leaderDraws[patrol] * static_cast<double>(members));
         SetLeader(team, patrol, static_cast<int>(slots.first + std::min(drawn, members - 1)));
@@ -161,6 +161,29 @@ std::optional<Vec3> WedgePlace(Team const& team, std::size_t slot, PatrolSetting
     double const sine = std::sin(lead.attitude.heading);
     return Vec3{lead.position.x - settings.wedgeBack * cosine - side * sine,
         lead.position.y - settings.wedgeBack * sine + side * cosine, lead.position.z};
+}
+
+Vec3 PatrolCourse(Team const& team, std::size_t slot, PatrolSettings const& settings) noexcept
+{
+    if (slot >= team.count || !team.units[slot].alive)
+    {
+        return Vec3{};
+    }
+    Unit const& unit = team.units[slot];
+    Patrol const& patrol = team.patrols[unit.patrol];
+    if (unit.role == Role::Leader)
+    {
+        TrackProjection const projection = ProjectOnTrack(patrol.track, unit.flight.position);
+        return PointOnTrack(patrol.track, projection.arc + settings.lookahead) - unit.flight.position;
+    }
+    std::optional<Vec3> const place = WedgePlace(team, slot, settings);
+    if (!place)
+    {
+        return Vec3{};
+    }
+    double const heading = team.units[static_cast<std::size_t>(patrol.leader)].flight.attitude.heading;
+    Vec3 const ahead{std::cos(heading), std::sin(heading), 0.0};
+    return *place + ahead * settings.lookahead - unit.flight.position;
 }
 
 void LoseUnit(Team& team, std::size_t slot, LossCause cause) noexcept
@@ -233,6 +256,16 @@ void ResolveArenaLimits(GameState& state) noexcept
     }
 }
 
+ArenaLimit LimitLeft(shared::world3d::Arena const& arena, Unit const& unit) noexcept
+{
+    double const height = unit.flight.position.z;
+    if (height <= arena.floor)
+    {
+        return ArenaLimit::Floor;
+    }
+    return height >= arena.ceiling ? ArenaLimit::Ceiling : ArenaLimit::Wall;
+}
+
 void TrackLaps(Team& team, PatrolSettings const& settings) noexcept
 {
     for (std::size_t index = 0; index < MaximumPatrols; ++index)
@@ -279,6 +312,26 @@ bool PatrolMissionAccomplished(Team const& team, PatrolSettings const& settings)
         }
     }
     return anyLeader;
+}
+
+void RecordPatrolFlight(Team const& team, PatrolSettings const& settings, PatrolFlight& flight) noexcept
+{
+    for (Patrol const& patrol : team.patrols)
+    {
+        if (!patrol.present || patrol.leader < 0)
+        {
+            continue;
+        }
+        Unit const& leader = team.units[static_cast<std::size_t>(patrol.leader)];
+        TrackProjection const sample = ProjectOnTrack(patrol.track, leader.flight.position);
+        ++flight.steps;
+        flight.corridorSteps += sample.distance <= settings.lap.corridorHalfWidth ? 1 : 0;
+        flight.gatesValidated += leader.events.gatesValidated;
+        flight.gatesForfeited += leader.events.gatesForfeited;
+        flight.distanceSum += sample.distance;
+        flight.distanceMaximum = std::max(flight.distanceMaximum, sample.distance);
+        flight.heightSum += leader.flight.position.z - patrol.track.center.z;
+    }
 }
 
 void DecideOutcome(GameState& state, PatrolSettings const& settings) noexcept
