@@ -8,7 +8,6 @@ on:
     # headers, CMake helpers, and the projects' JSON (task, graph, network, scenario and
     # settings files generate layouts and pin behaviour, e.g. the evaluation scores).
     paths:
-      - 'PPOKit/**'
       - 'Framework/**'
       - 'Examples/**'
       - '**/CMakeLists.txt'
@@ -19,7 +18,9 @@ on:
 jobs:
   desktop:
     runs-on: windows-2022
-    timeout-minutes: 60
+    # Debug builds and tests in about 30 minutes (the smokes run the ppokit-run of the PPOStudio
+    # release; 55 minutes when it was built in Debug): the limit keeps room for a slower runner.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:

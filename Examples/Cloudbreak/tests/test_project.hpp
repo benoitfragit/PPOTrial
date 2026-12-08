@@ -20,6 +20,30 @@ inline std::filesystem::path RepositoryProject()
     return std::filesystem::path(CLOUDBREAK_PROJECT);
 }
 
+/**
+ * @brief In a copy of the project, names the neural pilot of config/mission_control.json by its
+ *        path in the repository: the project's relative path ("../CloudbreakPilot") does not
+ *        lead to it from the copy.
+ */
+inline void PointPilotAtRepository(std::filesystem::path const& copy)
+{
+    std::filesystem::path const file = copy / "config" / "mission_control.json";
+    nlohmann::ordered_json document;
+    {
+        std::ifstream input(file);
+        document = nlohmann::ordered_json::parse(input);
+    }
+    nlohmann::ordered_json& pilot = document.at("pilot");
+    if (pilot.value("kind", std::string()) != "neural")
+    {
+        return;
+    }
+    std::filesystem::path const project = std::filesystem::absolute(RepositoryProject() / pilot.at("project").get<std::string>());
+    pilot["project"] = project.lexically_normal().generic_string();
+    std::ofstream output(file);
+    output << document.dump(2) << '\n';
+}
+
 /** @brief A private copy of the project's configuration folders, removed with the object. */
 class TemporaryProject final
 {
@@ -37,6 +61,7 @@ public:
                     std::filesystem::copy_options::recursive);
             }
         }
+        PointPilotAtRepository(path_);
     }
 
     ~TemporaryProject()
@@ -74,5 +99,32 @@ public:
 private:
     std::filesystem::path path_;
 };
+
+/**
+ * @brief Gives every aircraft of a project copy the gun of the engine's tests: no project
+ *        carries one (the missile is the only weapon), but the engine still flies bullets.
+ * @details Copies tests/data/weapons/m3.json into the copy, names it as the Blues' weapon
+ *          and every red type's, with the gunnery of tests/data/red_type_guns.json.
+ */
+inline void ArmProject(TemporaryProject const& project)
+{
+    std::filesystem::path const data(CLOUDBREAK_TEST_DATA);
+    std::filesystem::copy_file(data / "weapons" / "m3.json", project.Path() / "weapons" / "m3.json",
+        std::filesystem::copy_options::overwrite_existing);
+    nlohmann::json guns;
+    {
+        std::ifstream input(data / "red_type_guns.json");
+        guns = nlohmann::json::parse(input);
+    }
+    project.Edit("config/arena.json", [](nlohmann::json& arena) { arena["blue_weapon"] = "m3"; });
+    for (auto const& entry : std::filesystem::directory_iterator(project.Path() / "red_types"))
+    {
+        std::string const name = entry.path().stem().string();
+        project.Edit("red_types/" + entry.path().filename().string(), [&](nlohmann::json& type) {
+            type["weapon"] = "m3";
+            type["behaviour"].update(guns.at(name));
+        });
+    }
+}
 
 } // namespace ppo::examples::cloudbreak::tests
