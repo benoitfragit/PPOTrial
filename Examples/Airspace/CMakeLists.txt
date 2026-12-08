@@ -71,17 +71,15 @@ target_link_libraries(airspace_visualiser PRIVATE PPOKit::ComponentSdk PPOKit::L
 set_target_properties(airspace_visualiser PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
     PREFIX "")
 ppokit_register_program(airspace_visualiser)
-if (TARGET PPOKitRepositoryProjectsTests)
-    # RLMission's and RLSNA's network.json name the Visualiseur: the repository check opens them.
-    add_dependencies(PPOKitRepositoryProjectsTests airspace_visualiser)
-    target_compile_definitions(PPOKitRepositoryProjectsTests PRIVATE PPOKIT_AIRSPACE_LIBRARIES=1)
-endif()
+ppo_install_beside_project(PROJECT projects/RLMission TARGETS rlmission_environment airspace_visualiser)
+ppo_install_beside_project(PROJECT projects/RLSNA TARGETS rlsna_environment airspace_visualiser)
 
 if (TARGET PPOKitPublishedModelsTests)
     add_dependencies(PPOKitPublishedModelsTests rlmission_environment rlsna_environment airspace_visualiser)
     foreach(agent IN ITEMS RLMission RLSNA)
         add_test(NAME PPOKitPublishedModels_${agent} COMMAND PPOKitPublishedModelsTests
             "${CMAKE_CURRENT_SOURCE_DIR}/projects/${agent}" "${CMAKE_CURRENT_BINARY_DIR}/published_models_${agent}" resume)
+        ppo_requires_installed_projects(PPOKitPublishedModels_${agent})
     endforeach()
 endif()
 
@@ -102,6 +100,7 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
         RLSNA_NETWORK_LIBRARY="$<TARGET_FILE:ppokit_graph_network>"
         AIRSPACE_VISUALISER_LIBRARY="$<TARGET_FILE:airspace_visualiser>")
     add_test(NAME AirspaceVisualiserTests COMMAND AirspaceVisualiserTests)
+    ppo_requires_installed_projects(AirspaceVisualiserTests)
 
     # The reward RLMission and RLSNA train on under ppokit-run (no last-step mission failure).
     add_executable(AirspaceTrainingRewardTests tests/training_reward_tests.cpp)
@@ -121,6 +120,7 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ppokit_run_smoke
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ppokit_run_smoke.cmake)
     set_tests_properties(Airspace_ppokit_run_smoke PROPERTIES TIMEOUT 900)
+    ppo_requires_installed_projects(Airspace_ppokit_run_smoke)
 endif()
 
 # The production policies load and answer without training.

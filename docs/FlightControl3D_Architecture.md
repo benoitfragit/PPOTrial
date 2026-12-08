@@ -131,10 +131,10 @@ Deux chemins de reset :
 PPO appartient à PPOKit : `ppokit-run` collecte `rollout_steps` transitions avec la
 DLL d'environnement, puis le réseau du projet (`network.json`) fait l'update avec les
 réglages de `training.json` (GAE, clipping, garde KL, entropie, bornes des log-std).
-Voir `PPOKit/README.md`. L'exemple ne contient ni réseau ni optimiseur.
+Voir la documentation de PPOStudio (`share/doc/PPOStudio/html` de sa release). L'exemple ne contient ni réseau ni optimiseur.
 
 Après chaque update, `ppokit-run` écrit le journal du run (`checkpoints/metrics.jsonl`),
-publie le checkpoint (`latest/`,
+applique un réglage de poids demandé par le Studio, publie le checkpoint (`latest/`,
 avec l'état de la DLL et la progression du curriculum) et lance la validation si elle
 est due.
 
@@ -262,17 +262,12 @@ Les échelles d'observation sont listées dans la table des observations ci-dess
 
 ## Table des récompenses
 
-Les poids appliqués par `ppokit-run` (entraînement, reprise, évaluation, lecture) sont ceux
-du `task.json` du projet, leur seule source (valeurs entre parenthèses) : `ppokit-run` les
-donne à l'environnement avant le premier pas et les écrit au démarrage d'un entraînement.
-La section `reward.weights` du scénario, qui fait partie du schéma figé par le contrat, ne
-donne que les poids du simulateur utilisé sans `ppokit-run` (tests du Core et du
-simulateur) ; elle ne décide d'aucun entraînement.
+Les poids viennent de `reward.weights` (valeurs du scénario de référence entre parenthèses).
 
 | Canal | Type | Phase | Formule (non pondérée) | Saturation |
 |---|---|---|---|---|
 | Path (4) | potentiel | vol + sol | vol : `tol / (tol + d)`, `tol = pathTolerance` (1500 m), `d` = distance au point d'aboutissement puis écart latéral et hauteur au-delà ; avec des gates restantes, distance à la gate suivante + branches restantes + même distance depuis la dernière gate ; sol : 1 | ∈ (0, 1] |
-| Direction (2,012) | coût continu | vol | `−dt × (1 − cos(angle vitesse/commande)) / 2` par sous-pas | ∈ [−dt, 0] |
+| Direction (0,5) | coût continu | vol | `−dt × (1 − cos(angle vitesse/commande)) / 2` par sous-pas | ∈ [−dt, 0] |
 | VerticalSpeed (2) | potentiel | vol | `−min(|vz − vz_cible| / 2 m/s, 1)` ; sol : 0 | ∈ [−1, 0] |
 | Speed (2) | potentiel | vol + sol | vol : `−min(|CAS − cible| / 10 m/s, 1)` ; sol : `1 − min(v / flareSpeed, 1)` | vol [−1, 0], sol [0, 1] |
 | Touchdown (5) | événement | premier contact sûr | zone × aire × (1 − (chute/max)²) × (1 − 0,5 × excès de vitesse) | ∈ [0, 1] |
@@ -314,7 +309,7 @@ Toutes les valeurs sont dans [−1, 1]. `SignedLog(x, r, M) = sign(x)·log(1 + |
 
 | Je veux… | Où | Invariants et tests qui protègent la zone |
 |---|---|---|
-| Changer un poids de récompense | `task.json` du projet (page Task du Studio, hors entraînement) | `ValidateReward` (un poids refusé arrête le run avant le premier pas), `reward_tests` ; les modèles restent chargeables, l'entraînement suivant écrit le changement |
+| Changer un poids de récompense | JSON `reward.weights` | `ValidateReward`, `reward_tests`, signature de contrat (warm start autorisé, BEST revalidé) |
 | Changer une formule de récompense | `Core/flight_reward.cpp` | **Change le modèle** : nouvelle `ContractVersion`, `reward_tests`, `simulator_tests` (ActionLevelPotential) |
 | Ajouter/retirer une observation | `Core/flight_observation.*` | **Change le contrat** : `ObservationSize`, checkpoint, `ContractVersion`, `core_tests` |
 | Modifier le guidage | `Core/flight_guidance.cpp` | `core_tests` (AimPointOnRunway, ApproachDirection, FlareTrajectory), signature (mission) |
