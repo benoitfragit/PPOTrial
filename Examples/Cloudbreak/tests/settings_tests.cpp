@@ -37,6 +37,9 @@ void RepositoryConfigurationLoads()
     Check(arena.blueAircraft == "t6", "the learned team flies the T-6");
     Check(arena.patrol.lap.gates == 26 && Near(arena.patrol.straight, 3000.0) && Near(arena.patrol.turnRadius, 1000.0),
         "racetracks have 3 km legs, 1 km turns and 26 gates");
+    Check(Near(arena.patrol.drawnStraight.minimum, 2000.0) && Near(arena.patrol.drawnStraight.maximum, 4000.0)
+            && Near(arena.patrol.drawnTurnRadius.minimum, 800.0) && Near(arena.patrol.drawnTurnRadius.maximum, 1200.0),
+        "a patrol mission draws legs of 2 to 4 km and turns of 800 to 1200 m");
     Check(arena.lidar.lidar.azimuthRays == 16 && arena.lidar.lidar.elevationRays == 8,
         "the lidar has 16 by 8 rays");
     // The red camp's racetrack is the half turn of the blue one.
@@ -151,6 +154,14 @@ void FaultyWeaponsAndRedTypesAreRefused()
     };
     zoneRejected(0.95, 0.0, "stage 'zones': hostile zone 1 (arena.json: hostile_zones.places) crosses a limit",
         "a zone that leaves the arena is refused");
+    {
+        TemporaryProject const project;
+        project.Edit("config/arena.json", [](Json& arena) { arena["patrol"]["racetrack"]["drawn_straight_m"] = {2000, 12000}; });
+        ArenaSettings const arena = LoadArenaSettings(project.Path());
+        RejectsNaming([&] { RequireLayoutFits(arena, MakeArena(arena, 15000.0), 0, "stage 'long'"); },
+            "stage 'long': the largest racetrack of a patrol mission",
+            "drawn racetracks that cannot fit in the arena are refused");
+    }
     zoneRejected(-0.7, 0.05, "covers an objective", "a zone on the blue objective is refused");
     zoneRejected(0.7, 0.0, "covers an objective", "a zone on the red objective's place is refused");
     zoneRejected(-0.38, -0.42, "covers", "a zone on a racetrack or a start box is refused");

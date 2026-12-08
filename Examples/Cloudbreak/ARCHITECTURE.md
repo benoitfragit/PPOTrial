@@ -221,7 +221,8 @@ validation ne donne que le retour total).
 
 - Que le copilote atteigne les seuils des stages de combat par apprentissage : seuls les
   contrôleurs de référence le montrent. Démontré : le pilote appris passe tout son curriculum
-  (décision 144 du README) et, avec lui, la patrouille s'apprend (`2v0` et `3v0` passés par
-  deux graines, décision 143).
+  (décision 144 du README) et, avec lui, la patrouille s'apprend sur l'hippodrome 0 (`2v0` et
+  `3v0` passés par deux graines, décision 143). Pas encore sur des circuits tirés à chaque
+  épisode (décision 146), ni à `4v0`.
 - Que l'horizon de γ = 0,998 par 0,2 s (~100 s) suffise : un `Timeout` à 300 s ne pèse que
   γ^1500 ≈ 0,05 dans le retour actualisé.

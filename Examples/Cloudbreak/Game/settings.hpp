@@ -293,6 +293,9 @@ struct PatrolSettings final
     /** @brief Length of each straight leg and radius of each turn, in metres. */
     double straight{};
     double turnRadius{};
+    /** @brief Ranges of the leg and of the turn radius drawn for a racetrack of a patrol mission, in metres. */
+    shared::obsnorm::Domain drawnStraight{};
+    shared::obsnorm::Domain drawnTurnRadius{};
     LapRules lap{};
     /** @brief Laps each living leader must validate for a patrol mission to succeed. */
     int lapsRequired{};
@@ -429,12 +432,28 @@ shared::world3d::Arena MakeArena(ArenaSettings const& settings, double sideMetre
 Racetrack MakeRacetrack(PatrolSettings const& settings, shared::world3d::Arena const& arena,
     shared::world3d::Side side, std::size_t patrol) noexcept;
 
+/** @brief The racetracks of camp `side` in an arena, in patrol order: patrol p flies MakeRacetrack(p). */
+std::array<Racetrack, MaximumPatrols> ConfiguredRacetracks(PatrolSettings const& settings,
+    shared::world3d::Arena const& arena, shared::world3d::Side side) noexcept;
+
+/**
+ * @brief A racetrack of a patrol mission: on placement `placement` of the settings (its centre
+ *        and its height), its first leg on `heading` (blue layout), legs of `straight` and turns
+ *        of `turnRadius` metres. Its centre comes toward the arena's centre as far as it takes
+ *        to fit as RequireLayoutFits asks; the drawn ranges fit at the centre.
+ */
+Racetrack PlacedRacetrack(PatrolSettings const& settings, shared::world3d::Arena const& arena,
+    shared::world3d::Side side, std::size_t placement, double heading, double straight, double turnRadius) noexcept;
+
 /**
  * @brief Checks that the patrols' racetracks and the hostile zones of a stage fit in an arena.
+ * @details A racetrack fits when its turns, its corridor and as much again stay inside the
+ * limits: an aircraft at the edge of the corridor is still a corridor away from the wall. The
+ * largest racetrack drawn for a patrol mission must fit at the centre, whatever its heading.
  * @param hostileZones Number of hostile zones the stage switches on.
  * @param stage Name of what asks for this arena, for the error.
- * @throws ConfigError when a racetrack's corridor crosses a limit, or when a zone leaves the
- *         arena or covers an objective, a racetrack or a start box of either camp.
+ * @throws ConfigError when a racetrack does not fit, or when a zone leaves the arena or covers
+ *         an objective, a racetrack or a start box of either camp.
  */
 void RequireLayoutFits(ArenaSettings const& settings, shared::world3d::Arena const& arena, std::size_t hostileZones,
     std::string const& stage);

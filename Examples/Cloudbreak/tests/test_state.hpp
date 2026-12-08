@@ -64,7 +64,7 @@ inline void PlaceTeam(GameState& state, GameSettings const& settings, Side side,
             shared::world3d::HeadingForSide(0.0, side));
         team.units[slot].gun = shared::ballistics::Loaded(settings.blue.weapon.gun);
     }
-    FormPatrols(team, side, state.arena, settings.arena.patrol, std::array<double, MaximumPatrols>{});
+    FormPatrols(team, ConfiguredRacetracks(settings.arena.patrol, state.arena, side), std::array<double, MaximumPatrols>{});
 }
 
 /** @brief A running patrol game of a 15 km arena whose `side` team holds `count` units (PlaceTeam). */

@@ -159,6 +159,8 @@ PatrolSettings ReadPatrol(ConfigNode patrol, double floor, double ceiling)
     ConfigNode racetrack = patrol.Object("racetrack");
     result.straight = racetrack.Number("straight_m", 500.0, 20000.0);
     result.turnRadius = racetrack.Number("turn_radius_m", 200.0, 5000.0);
+    result.drawnStraight = racetrack.Range("drawn_straight_m", 500.0, 20000.0);
+    result.drawnTurnRadius = racetrack.Range("drawn_turn_radius_m", 200.0, 5000.0);
     result.lap.gates = racetrack.Integer("gates", 4, 64);
     result.lap.corridorHalfWidth = racetrack.Number("corridor_half_width_m", 50.0, 5000.0);
     racetrack.Finish();
@@ -466,6 +468,42 @@ Racetrack MakeRacetrack(PatrolSettings const& settings, shared::world3d::Arena c
     return track;
 }
 
+std::array<Racetrack, MaximumPatrols> ConfiguredRacetracks(PatrolSettings const& settings,
+    shared::world3d::Arena const& arena, shared::world3d::Side side) noexcept
+{
+    std::array<Racetrack, MaximumPatrols> racetracks{};
+    for (std::size_t patrol = 0; patrol < MaximumPatrols; ++patrol)
+    {
+        racetracks[patrol] = MakeRacetrack(settings, arena, side, patrol);
+    }
+    return racetracks;
+}
+
+namespace {
+
+/** @brief What a racetrack's turns keep from the arena's limits: its corridor, and as much again. */
+double WallMargin(PatrolSettings const& settings) noexcept
+{
+    return 2.0 * settings.lap.corridorHalfWidth;
+}
+
+} // namespace
+
+Racetrack PlacedRacetrack(PatrolSettings const& settings, shared::world3d::Arena const& arena,
+    shared::world3d::Side side, std::size_t placement, double heading, double straight, double turnRadius) noexcept
+{
+    Racetrack track = MakeRacetrack(settings, arena, side, placement);
+    track.heading = shared::world3d::HeadingForSide(heading, side);
+    track.straight = straight;
+    track.turnRadius = turnRadius;
+    TrackReach const reach = ReachOf(track);
+    double const roomNorth = std::max(0.0, arena.halfNorth - reach.north - WallMargin(settings));
+    double const roomEast = std::max(0.0, arena.halfEast - reach.east - WallMargin(settings));
+    track.center.x = std::clamp(track.center.x, -roomNorth, roomNorth);
+    track.center.y = std::clamp(track.center.y, -roomEast, roomEast);
+    return track;
+}
+
 shared::world3d::GroundObjective MakeObjective(ObjectiveSettings const& settings, shared::world3d::Arena const& arena,
     shared::world3d::Side side) noexcept
 {
@@ -546,23 +584,27 @@ void RequireLayoutFits(ArenaSettings const& settings, shared::world3d::Arena con
         }
         RequireZoneFits(settings, arena, place, stage);
     }
-    // A racetrack is a stadium: along a world axis it reaches half a leg, projected on that
-    // axis, plus the turn radius. Its corridor must stay in the arena too.
-    double const margin = settings.patrol.turnRadius + settings.patrol.lap.corridorHalfWidth;
+    double const margin = WallMargin(settings.patrol);
+    std::string const arenaText = std::to_string(static_cast<int>(2.0 * arena.halfNorth)) + " m";
     for (std::size_t patrol = 0; patrol < MaximumPatrols; ++patrol)
     {
         Racetrack const track = MakeRacetrack(settings.patrol, arena, shared::world3d::Side::Blue, patrol);
-        double const halfLeg = 0.5 * track.straight;
-        double const reachNorth = halfLeg * std::abs(std::cos(track.heading)) + margin;
-        double const reachEast = halfLeg * std::abs(std::sin(track.heading)) + margin;
-        bool const fits = std::abs(track.center.x) + reachNorth <= arena.halfNorth
-            && std::abs(track.center.y) + reachEast <= arena.halfEast;
+        TrackReach const reach = ReachOf(track);
+        bool const fits = std::abs(track.center.x) + reach.north + margin <= arena.halfNorth
+            && std::abs(track.center.y) + reach.east + margin <= arena.halfEast;
         if (!fits)
         {
             throw ConfigError(stage + ": the racetrack of patrol " + std::to_string(patrol + 1)
-                + " (arena.json: patrol.tracks) does not fit in an arena of "
-                + std::to_string(static_cast<int>(2.0 * arena.halfNorth)) + " m with its corridor");
+                + " (arena.json: patrol.tracks) does not fit in an arena of " + arenaText + " with its corridor");
         }
+    }
+    // Along a world axis, a racetrack turned any way reaches at most half its leg plus its turn radius.
+    double const drawnReach = 0.5 * settings.patrol.drawnStraight.maximum + settings.patrol.drawnTurnRadius.maximum;
+    if (drawnReach + margin > std::min(arena.halfNorth, arena.halfEast))
+    {
+        throw ConfigError(stage + ": the largest racetrack of a patrol mission (arena.json: "
+            "patrol.racetrack.drawn_straight_m, drawn_turn_radius_m) does not fit in an arena of " + arenaText
+            + " with its corridor");
     }
 }
 

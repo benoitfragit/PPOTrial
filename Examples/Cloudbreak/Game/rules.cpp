@@ -77,7 +77,7 @@ std::size_t LivingCount(Team const& team) noexcept
     return living;
 }
 
-void FormPatrols(Team& team, Side side, shared::world3d::Arena const& arena, PatrolSettings const& settings,
+void FormPatrols(Team& team, std::array<Racetrack, MaximumPatrols> const& racetracks,
     std::array<double, MaximumPatrols> const& leaderDraws) noexcept
 {
     std::size_t const patrols = PatrolCount(team.count);
@@ -94,7 +94,7 @@ void FormPatrols(Team& team, Side side, shared::world3d::Arena const& arena, Pat
             team.units[slot].patrol = static_cast<std::uint8_t>(patrol);
         }
         team.patrols[patrol].present = true;
-        team.patrols[patrol].track = MakeRacetrack(settings, arena, side, patrol);
+        team.patrols[patrol].track = racetracks[patrol];
         std::size_t const members = slots.last - slots.first;
         auto const drawn = static_cast<std::size_t>(leaderDraws[patrol] * static_cast<double>(members));
         SetLeader(team, patrol, static_cast<int>(slots.first + std::min(drawn, members - 1)));

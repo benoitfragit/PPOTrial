@@ -3,7 +3,8 @@
  * @brief Regressions of the game on the real JSBSim model: a stage's payload and its
  *        errors, the start of an episode, the zero action holding level flight, the same
  *        generator giving the same episode bit for bit, losses at the arena's limits, the
- *        time limit, and a patrol mission accomplished by flying the racetrack.
+ *        time limit, the racetracks drawn for a patrol mission, and a patrol mission
+ *        accomplished by flying the racetrack.
  */
 #include "game.hpp"
 
@@ -13,6 +14,8 @@
 #include "rules.hpp"
 #include "test_state.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace {
@@ -424,6 +427,93 @@ void EpisodeStart()
     Check(state.TeamOf(Side::Red).count == 0, "there is no Red");
 }
 
+/**
+ * @brief A patrol mission draws its racetracks: each patrol on its own placement of the
+ *        settings, turned any way, with a leg and a turn radius in their ranges, inside the
+ *        arena with its corridor and as much again. Another mission keeps the configured ones.
+ */
+void RacetracksDrawn()
+{
+    PatrolSettings const& patrol = Settings->arena.patrol;
+    // The placements of the settings are at different heights: the height tells which one a patrol flies.
+    auto const placementOf = [&](Racetrack const& track) {
+        for (std::size_t index = 0; index < MaximumPatrols; ++index)
+        {
+            if (Near(track.center.z, patrol.tracks[index].altitude))
+            {
+                return static_cast<int>(index);
+            }
+        }
+        return -1;
+    };
+    Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
+    game.Configure(Stage(4, "patrol", 300.0));
+    std::mt19937 random(11);
+    constexpr int Episodes = 200;
+    constexpr double QuarterTurn = 0.5 * ppo::shared::math3d::Pi;
+    std::array<int, MaximumPatrols> onPlacement{};
+    std::array<int, 4> inQuarter{};
+    double shortestLeg = patrol.drawnStraight.maximum;
+    double longestLeg = patrol.drawnStraight.minimum;
+    double tightestTurn = patrol.drawnTurnRadius.maximum;
+    double widestTurn = patrol.drawnTurnRadius.minimum;
+    for (int episode = 0; episode < Episodes; ++episode)
+    {
+        game.Reset(random);
+        GameState const& state = game.State();
+        Team const& blue = state.TeamOf(Side::Blue);
+        int const first = placementOf(blue.patrols[0].track);
+        int const second = placementOf(blue.patrols[1].track);
+        Check(first >= 0 && second >= 0 && first != second, "two patrols fly two different placements of the settings");
+        ++onPlacement[static_cast<std::size_t>(first)];
+        for (std::size_t index = 0; index < 2; ++index)
+        {
+            Racetrack const& track = blue.patrols[index].track;
+            Check(track.straight >= patrol.drawnStraight.minimum && track.straight <= patrol.drawnStraight.maximum
+                    && track.turnRadius >= patrol.drawnTurnRadius.minimum
+                    && track.turnRadius <= patrol.drawnTurnRadius.maximum,
+                "legs and turns are drawn in their ranges");
+            TrackReach const reach = ReachOf(track);
+            double const margin = 2.0 * patrol.lap.corridorHalfWidth;
+            Check(std::abs(track.center.x) + reach.north + margin <= state.arena.halfNorth + 1e-6
+                    && std::abs(track.center.y) + reach.east + margin <= state.arena.halfEast + 1e-6,
+                "a drawn racetrack stays in the arena with its corridor and as much again");
+            shortestLeg = std::min(shortestLeg, track.straight);
+            longestLeg = std::max(longestLeg, track.straight);
+            tightestTurn = std::min(tightestTurn, track.turnRadius);
+            widestTurn = std::max(widestTurn, track.turnRadius);
+        }
+        double const heading = blue.patrols[0].track.heading + ppo::shared::math3d::Pi;
+        ++inQuarter[std::min<std::size_t>(static_cast<std::size_t>(heading / QuarterTurn), 3)];
+    }
+    for (int const count : onPlacement)
+    {
+        Check(count > Episodes / 10, "over the episodes, the first patrol flies on every placement");
+    }
+    for (int const count : inQuarter)
+    {
+        Check(count > Episodes / 10, "headings are drawn over the whole turn");
+    }
+    double const legSpan = patrol.drawnStraight.maximum - patrol.drawnStraight.minimum;
+    double const turnSpan = patrol.drawnTurnRadius.maximum - patrol.drawnTurnRadius.minimum;
+    Check(shortestLeg < patrol.drawnStraight.minimum + 0.1 * legSpan && longestLeg > patrol.drawnStraight.maximum - 0.1 * legSpan
+            && tightestTurn < patrol.drawnTurnRadius.minimum + 0.1 * turnSpan
+            && widestTurn > patrol.drawnTurnRadius.maximum - 0.1 * turnSpan,
+        "legs and turns cover their ranges");
+    game.Configure(Stage(4, "fly", 60.0));
+    game.Reset(random);
+    GameState const& flying = game.State();
+    for (std::size_t index = 0; index < 2; ++index)
+    {
+        Racetrack const& track = flying.TeamOf(Side::Blue).patrols[index].track;
+        Racetrack const configured = MakeRacetrack(patrol, flying.arena, Side::Blue, index);
+        Check(Near(track.center.x, configured.center.x) && Near(track.center.y, configured.center.y)
+                && Near(track.center.z, configured.center.z) && Near(track.heading, configured.heading)
+                && Near(track.straight, patrol.straight) && Near(track.turnRadius, patrol.turnRadius),
+            "outside a patrol mission, patrol p flies racetrack p as configured");
+    }
+}
+
 /** @brief The zero action holds the trimmed level flight; a full action is a full deflection. */
 void ZeroActionHoldsFlight()
 {
@@ -564,6 +654,7 @@ int main()
         ObjectiveAndZones();
         SelfplayEpisode();
         EpisodeStart();
+        RacetracksDrawn();
         ZeroActionHoldsFlight();
         SameSeedSameEpisode();
         FloorEndsTheFlight();

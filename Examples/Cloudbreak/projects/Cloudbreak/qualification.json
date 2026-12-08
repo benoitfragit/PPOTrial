@@ -1,6 +1,6 @@
 {
   "schema": "cloudbreak.qualification/1",
-  "measure": "cloudbreak_reward_audit --project projects/Cloudbreak --stage <stage>: success rate of the reference copilot (flown by the reference pilot) over the seeds of eval/validation.json",
+  "measure": "cloudbreak_reward_audit --project projects/Cloudbreak --stage <stage>: success rate of the reference copilot (flown by the pilot of config/mission_control.json) over the seeds of eval/validation.json",
   "stages": {
     "2v0": {"reference": "sentinel", "success": 1.0, "qualified": true},
     "3v0": {"reference": "sentinel", "success": 1.0, "qualified": true},

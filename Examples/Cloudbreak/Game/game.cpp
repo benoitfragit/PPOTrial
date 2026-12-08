@@ -78,6 +78,38 @@ void FilterControls(shared::aircraft3d::FlightControls& controls, shared::aircra
     controls.throttle += gain * (target.throttle - controls.throttle);
 }
 
+/**
+ * @brief The racetracks of a patrol mission, drawn so that the copilot learns to fly a
+ *        racetrack and not one place of the arena: each patrol gets its own placement of
+ *        config/arena.json (centre and height), a heading drawn over the whole turn, and a leg
+ *        and a turn radius drawn in their ranges (PlacedRacetrack fits it in the arena).
+ */
+std::array<Racetrack, MaximumPatrols> DrawRacetracks(std::mt19937& random, PatrolSettings const& settings,
+    shared::world3d::Arena const& arena, Side side) noexcept
+{
+    std::array<std::size_t, MaximumPatrols> placements{};
+    for (std::size_t patrol = 0; patrol < MaximumPatrols; ++patrol)
+    {
+        placements[patrol] = patrol;
+    }
+    // Fisher-Yates with UniformDraw: std::shuffle may differ between standard libraries.
+    for (std::size_t last = MaximumPatrols - 1; last > 0; --last)
+    {
+        auto const drawn = static_cast<std::size_t>(UniformDraw(random, 0.0, static_cast<double>(last + 1)));
+        std::swap(placements[last], placements[std::min(drawn, last)]);
+    }
+    std::array<Racetrack, MaximumPatrols> racetracks{};
+    for (std::size_t patrol = 0; patrol < MaximumPatrols; ++patrol)
+    {
+        // One draw per statement: the order of a call's arguments is the compiler's.
+        double const heading = UniformDraw(random, -Pi, Pi);
+        double const straight = UniformDraw(random, settings.drawnStraight.minimum, settings.drawnStraight.maximum);
+        double const turnRadius = UniformDraw(random, settings.drawnTurnRadius.minimum, settings.drawnTurnRadius.maximum);
+        racetracks[patrol] = PlacedRacetrack(settings, arena, side, placements[patrol], heading, straight, turnRadius);
+    }
+    return racetracks;
+}
+
 } // namespace
 
 GameSettings LoadGameSettings(std::filesystem::path const& project)
@@ -283,7 +315,12 @@ void Game::StartTeam(std::mt19937& random, Side side, std::size_t count, bool ty
     {
         draw = UniformDraw(random, 0.0, 1.0);
     }
-    FormPatrols(team, side, state_.arena, settings_->arena.patrol, leaderDraws);
+    // A patrol mission draws its racetracks after the team's other draws, and only it: every
+    // other mission keeps the configured racetracks and the episodes of its seeds.
+    std::array<Racetrack, MaximumPatrols> const racetracks = state_.mission == Mission::Patrol
+        ? DrawRacetracks(random, settings_->arena.patrol, state_.arena, side)
+        : ConfiguredRacetracks(settings_->arena.patrol, state_.arena, side);
+    FormPatrols(team, racetracks, leaderDraws);
 }
 
 void Game::Reset(std::mt19937& random, bool frozenReds)

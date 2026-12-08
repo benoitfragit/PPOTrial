@@ -32,6 +32,14 @@
     "racetrack": {
       "straight_m": 3000,
       "turn_radius_m": 1000,
+      "drawn_straight_m": [
+        2000,
+        4000
+      ],
+      "drawn_turn_radius_m": [
+        800,
+        1200
+      ],
       "gates": 26,
       "corridor_half_width_m": 600
     },
