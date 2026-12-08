@@ -1,7 +1,7 @@
 {
   "schema": "ppokit.task/1",
   "name": "cloudbreak",
-  "contract": "cloudbreak@5",
+  "contract": "cloudbreak@4",
   "namespace": "ppo::examples::cloudbreak::task",
   "agents": {
     "min": 1,
@@ -12,9 +12,22 @@
       "fields": [
         "airspeed",
         "altitude",
-        "climb_angle",
+        "angle_of_attack",
+        "sideslip",
+        "load_factor",
+        "roll_rate",
+        "pitch_rate",
+        "yaw_rate",
+        "throttle",
+        "roll_sin",
+        "roll_cos",
+        "pitch_sin",
+        "pitch_cos",
         "heading_sin",
         "heading_cos",
+        "velocity_forward",
+        "velocity_right",
+        "velocity_up",
         "north",
         "east"
       ]
@@ -22,13 +35,13 @@
     "self": {
       "fields": [
         "damage",
+        "ammunition",
+        "cooldown",
         "goal_heading_sin",
         "goal_heading_cos",
         "goal_climb_error",
         "goal_airspeed_error",
-        "missiles",
-        "missile_available",
-        "missile_warning"
+        "fire_available"
       ]
     },
     "patrol": {
@@ -47,8 +60,16 @@
         "slot_offset_right",
         "slot_offset_up",
         "slot_valid",
+        "course_forward",
+        "course_right",
+        "course_up",
         "other_patrol_1_present",
         "other_patrol_2_present"
+      ]
+    },
+    "gun": {
+      "fields": [
+        "nose_range"
       ]
     },
     "clock": {
@@ -91,9 +112,13 @@
           "velocity_right",
           "velocity_up",
           "damage",
+          "range",
+          "firing",
+          "since_shot",
+          "nose_forward",
+          "nose_right",
+          "nose_up",
           "aspect",
-          "lockable",
-          "missile_chasing",
           "present"
         ],
         "mask": "last"
@@ -108,7 +133,6 @@
           "up",
           "damage",
           "mine",
-          "lockable",
           "present"
         ],
         "mask": "last"
@@ -120,13 +144,13 @@
   },
   "critic": {
     "own": {
-      "size": 178
+      "size": 195
     },
     "team_mean": {
-      "size": 178
+      "size": 195
     },
     "team_max": {
-      "size": 178
+      "size": 195
     },
     "living_fraction": {
       "size": 1
@@ -149,14 +173,14 @@
       ],
       "map": "clip"
     },
-    "missile": {
+    "fire": {
       "head": "bernoulli",
       "names": [
-        "missile"
+        "fire"
       ],
       "active": {
-        "missile": {
-          "when": "missile_available",
+        "fire": {
+          "when": "fire_available",
           "above": 0.5
         }
       }
@@ -196,9 +220,6 @@
     },
     "tracers": {
       "size": 320
-    },
-    "missiles": {
-      "size": 95
     },
     "lidar": {
       "size": 128
@@ -252,6 +273,18 @@
     "HitTaken": {
       "label": "Hit taken",
       "weight": 1
+    },
+    "FriendlyFire": {
+      "label": "Friendly fire",
+      "weight": 2
+    },
+    "ShotCost": {
+      "label": "Shot cost",
+      "weight": 0.02
+    },
+    "NearMiss": {
+      "label": "Near miss",
+      "weight": 0.05
     },
     "ObjectiveStrike": {
       "label": "Objective strike",
@@ -331,6 +364,10 @@
       "kind": "number",
       "label": "Hits taken"
     },
+    "ammunition_efficiency": {
+      "kind": "number",
+      "label": "Hits per round fired"
+    },
     "objective_survived": {
       "kind": "number",
       "label": "Own objective survived"
@@ -371,13 +408,52 @@
       "kind": "number",
       "label": "Red type index"
     },
-    "missiles": {
+    "shots": {
       "kind": "number",
-      "label": "Missiles launched by the learned team"
+      "label": "Rounds fired by the learned team"
     },
-    "missile_hits": {
+    "trigger_share": {
       "kind": "number",
-      "label": "Enemies destroyed by its missiles"
+      "label": "Share of the decisions with the trigger pulled, where it was the pilot's"
+    },
+    "gates_validated": {
+      "kind": "number",
+      "label": "Gates validated by the leaders"
+    },
+    "gates_forfeited": {
+      "kind": "number",
+      "label": "Gates given back by broken laps"
+    },
+    "in_corridor": {
+      "kind": "number",
+      "label": "Share of the time a leader is inside its racetrack's corridor"
+    },
+    "track_distance_m": {
+      "kind": "number",
+      "label": "Mean distance from a leader to its racetrack",
+      "unit": "m"
+    },
+    "track_distance_max_m": {
+      "kind": "number",
+      "label": "Largest distance from a leader to its racetrack",
+      "unit": "m"
+    },
+    "track_height_m": {
+      "kind": "number",
+      "label": "Mean height of a leader above its racetrack",
+      "unit": "m"
+    },
+    "losses_floor": {
+      "kind": "number",
+      "label": "Blues lost at the floor"
+    },
+    "losses_ceiling": {
+      "kind": "number",
+      "label": "Blues lost at the ceiling"
+    },
+    "losses_wall": {
+      "kind": "number",
+      "label": "Blues lost at a wall"
     }
   }
 }

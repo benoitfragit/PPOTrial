@@ -3,8 +3,8 @@
 `Framework/RL/Core` (CMake target `GenericRLCore`) is a header-only C++17 library
 with no dependency. It holds the few contracts the ECS simulation world and its
 agents share. It has no learner, no runner and no checkpoint format: training,
-evaluation and inference belong to PPOKit (`ppokit-run`), shipped by the PPOStudio
-release `cmake/PPOStudio.cmake` names (its documentation is in `share/doc/PPOStudio/html`).
+evaluation and inference belong to PPOKit (`ppokit-run`, see
+[`PPOKit/README.md`](../PPOKit/README.md)).
 
 ## What it contains
 

@@ -161,7 +161,6 @@ void CopyProject(fs::path const& folder, int port)
     using Json = nlohmann::ordered_json;
     fs::copy(RepositoryProject(), folder, fs::copy_options::recursive);
     fs::remove_all(folder / "checkpoints");
-    ppo::examples::cloudbreak::tests::PointPilotAtRepository(folder);
     auto const edit = [&](char const* file, auto const& change) {
         Json document;
         {
@@ -235,7 +234,7 @@ void TrainingAndReplay()
     Check(RunWhileReceiving("train --fresh --updates 1" + at, session) == 0, "the copy trains for one update");
     Recording const live = Render(session);
     Check(session.Received() > 0, "training sends world frames to the view");
-    Check(live.balanced && live.lines > 0 && live.Find("Cloudbreak  patrol") != nullptr && live.Find("B1") != nullptr,
+    Check(live.balanced && live.lines > 0 && live.Find("Cloudbreak  fly") != nullptr && live.Find("B1") != nullptr,
         "the view draws the arena, the Blue of the first stage and the episode's state");
     Check(live.Find("camera: overview") != nullptr, "the view starts on the overview camera");
 

@@ -130,13 +130,13 @@
                                 "reward_mean_Touchdown", "reward_mean_Stop", "reward_mean_Crash"] }
   },
   "rewards": {
-    "Path": {},
-    "Direction": {},
-    "VerticalSpeed": { "label": "Vertical speed" },
-    "Speed": {},
-    "Touchdown": {},
-    "Stop": {},
-    "Crash": {}
+    "Path": { "weight": 4.0 },
+    "Direction": { "weight": 2.012 },
+    "VerticalSpeed": { "label": "Vertical speed", "weight": 2.0 },
+    "Speed": { "weight": 2.0 },
+    "Touchdown": { "weight": 5.0 },
+    "Stop": { "weight": 10.0 },
+    "Crash": { "weight": -5.0 }
   },
   "metrics": {
     "stopped": { "kind": "flag", "label": "Stopped on the runway" },
