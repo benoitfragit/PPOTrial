@@ -1,13 +1,15 @@
 /**
  * @file Examples/Cloudbreak/tests/racetrack_tests.cpp
  * @brief Regressions of the racetrack: projection on legs and turns, direction of flight,
- *        arc length; a flown lap is validated gate by gate, a shortcut, a reversed lap, a lap
- *        outside the corridor and an orbit away from the track are not.
+ *        arc length, reach along the world axes; a flown lap is validated gate by gate, a
+ *        shortcut, a reversed lap, a lap outside the corridor and an orbit away from the
+ *        track are not.
  */
 #include "racetrack.hpp"
 
 #include "check.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -69,6 +71,30 @@ void Projection()
     Vec3 const start = PointOnTrack(Track, 0.0);
     Vec3 const wrapped = PointOnTrack(Track, lap);
     Check(Near(start.x, wrapped.x, 1e-6) && Near(start.y, wrapped.y, 1e-6), "the end of a lap is its start");
+}
+
+/** @brief Along a world axis a racetrack reaches half its leg, projected on the axis, plus its turn radius. */
+void Reach()
+{
+    TrackReach const along = ReachOf(Track);
+    Check(Near(along.east, 1500.0 + 1000.0, 1e-9) && Near(along.north, 1000.0, 1e-9),
+        "legs along east reach 2.5 km east and 1 km north of the centre");
+    Racetrack turned = Track;
+    turned.heading = Pi / 4.0;
+    TrackReach const diagonal = ReachOf(turned);
+    double const projected = 1500.0 * std::sqrt(0.5) + 1000.0;
+    Check(Near(diagonal.north, projected, 1e-9) && Near(diagonal.east, projected, 1e-9),
+        "a diagonal racetrack reaches as far along both axes");
+    double farthestNorth = 0.0;
+    for (double arc = 0.0; arc < LapLength(turned); arc += 10.0)
+    {
+        Vec3 const point = PointOnTrack(turned, arc);
+        Check(std::abs(point.x - turned.center.x) <= diagonal.north + 1e-6
+                && std::abs(point.y - turned.center.y) <= diagonal.east + 1e-6,
+            "no point of the track is beyond its reach");
+        farthestNorth = std::max(farthestNorth, std::abs(point.x - turned.center.x));
+    }
+    Check(farthestNorth > diagonal.north - 1.0, "the reach is reached");
 }
 
 /** @brief A full lap flown in the corridor is validated once, wherever it starts. */
@@ -138,6 +164,7 @@ int main()
 {
     return ppo::shared::testing::Run("CloudbreakRacetrackTests", [] {
         Projection();
+        Reach();
         FlownLap();
         InvalidLaps();
     });
