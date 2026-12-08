@@ -187,6 +187,9 @@ fs::path CopyProject(fs::path const& folder, int port)
     Json project = ReadJson(original / "project.json");
     project["libraries"] = {{"environment", FLIGHT_ENVIRONMENT_LIBRARY}, {"network", FLIGHT_NETWORK_LIBRARY}};
     WriteJson(folder / "project.json", project);
+    // network.json names its Visualiseur: the component library sits beside the project.
+    fs::path const visualiser(FLIGHT_VISUALISER_LIBRARY);
+    fs::copy_file(visualiser, folder / visualiser.filename(), fs::copy_options::overwrite_existing);
     return folder;
 }
 

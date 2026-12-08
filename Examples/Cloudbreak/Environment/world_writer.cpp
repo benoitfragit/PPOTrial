@@ -14,6 +14,7 @@ namespace {
 static_assert(world::BlueSlots == MaximumBlues && world::RedSlots == MaximumReds,
     "the world ports hold every slot of both teams");
 static_assert(world::ZoneSlots == MaximumZones, "the world ports hold every hostile zone");
+static_assert(world::MissileSlots == MaximumMissiles, "the world ports hold every missile in flight");
 static_assert(world::BluePatrols == PatrolCount(MaximumBlues) && world::RedPatrols == PatrolCount(MaximumReds),
     "the world ports hold every patrol of both teams");
 
@@ -90,7 +91,26 @@ void WriteTracers(GameState const& state, float* row) noexcept
     }
 }
 
-/** @brief The scene, in the first row: arena, clock, lidar grid, aircraft and patrols of both teams. */
+/** @brief The missiles in flight, in the order of the game's storage. */
+void WriteMissiles(GameState const& state, float* row) noexcept
+{
+    for (std::size_t index = 0; index < state.missiles.size(); ++index)
+    {
+        Missile const& missile = state.missiles[index];
+        if (!missile.active)
+        {
+            continue;
+        }
+        float* const entry = row + world::MissilesAt + index * world::missile::Size;
+        entry[world::missile::Active] = 1.0F;
+        entry[world::missile::North] = static_cast<float>(missile.position.x);
+        entry[world::missile::East] = static_cast<float>(missile.position.y);
+        entry[world::missile::Up] = static_cast<float>(missile.position.z);
+        entry[world::missile::Side] = static_cast<float>(TeamIndex(missile.side));
+    }
+}
+
+/** @brief The scene, in the first row: arena, clock, lidar grid, aircraft and patrols of both teams, bullets and missiles. */
 void WriteScene(GameState const& state, shared::sensors3d::LidarSettings const& lidar, float* row) noexcept
 {
     float* const scene = row + world::SceneAt;
@@ -114,6 +134,7 @@ void WriteScene(GameState const& state, shared::sensors3d::LidarSettings const& 
     WritePatrols(state.TeamOf(Side::Blue), 0, world::BluePatrols, row);
     WritePatrols(state.TeamOf(Side::Red), world::BluePatrols, world::RedPatrols, row);
     WriteTracers(state, row);
+    WriteMissiles(state, row);
     for (std::size_t side = 0; side < state.objectives.size(); ++side)
     {
         Objective const& objective = state.objectives[side];
