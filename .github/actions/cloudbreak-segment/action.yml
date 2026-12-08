@@ -71,6 +71,60 @@ runs:
         SEGMENT: ${{ inputs.segment }}
       run: tools/cloudbreak/train_segment.sh
 
+    # TRIAL K, not for merge: the mission times of the restored LATEST under longer time
+    # limits, episode by episode (no training: dispatch with confirm_only).
+    - name: Mission times under longer limits (trial)
+      if: ${{ always() }}
+      shell: bash
+      run: |
+        # The shell of a step runs with -e: a measurement that fails must not stop the next ones.
+        set +e -uo pipefail
+        run=build/release/_deps/ppostudio-src/bin/ppokit-run
+        copy=build/cloudbreak-training/Cloudbreak
+        original="$copy/curriculum.original.json"
+        cp "$copy/curriculum.json" "$original"
+        find "$copy/checkpoints" -maxdepth 5 -name "*.ppokit" | sort
+        # measure LABEL BLUE SECONDS MODEL...: the validation suite at a patrol stage of BLUE aircraft
+        # and SECONDS of time limit, with the model options given.
+        measure() {
+          local label="$1" blue="$2" seconds="$3"
+          shift 3
+          jq --argjson blue "$blue" --argjson seconds "$seconds" '.stages += [{
+              "name": "trial",
+              "payload": {"blue": $blue, "mission": "patrol", "arena_km": 15, "max_seconds": $seconds},
+              "promotion": {"source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.92},
+              "rehearsal_weights": {"trial": 1}}]' "$original" > "$copy/curriculum.json"
+          local log="$copy/trial-eval.log"
+          local report="$copy/checkpoints/evaluation_validation.json"
+          rm -f "$report"
+          "$run" eval --project "$copy" --suite validation --curriculum-stage trial "$@" > "$log" 2>&1
+          local status=$?
+          echo
+          echo "## $label: ${blue}v0, limit ${seconds} s (eval exit $status)"
+          grep -E "^SHA-256|^evaluation 'validation'" "$log" || tail -5 "$log"
+          [ -f "$report" ] || return 0
+          jq -r --slurpfile task "$copy/task.json" '
+              ($task[0].metrics | keys_unsorted) as $names
+              | ($names | index("laps")) as $laps | ($names | index("success")) as $success
+              | ($names | index("blue_survival")) as $survival
+              | "update \(.update), policy \(.policy_sha256[0:12]), stage \((.effective_environment_state | fromjson? | .payload) // "?")",
+                "success \([.episodes[] | .metrics[$success]] | add)/\(.episodes | length), laps mean \(([.episodes[] | .metrics[$laps]] | add) / (.episodes | length) * 100 | round / 100), survival mean \(([.episodes[] | .metrics[$survival]] | add) / (.episodes | length) * 1000 | round / 1000)",
+                "seconds of the successes, sorted: \([.episodes[] | select(.metrics[$success] == 1) | .length * 0.2 | round] | sort | map(tostring) | join(" "))",
+                "seed:seconds:laps of every episode: \([.episodes[] | "\(.seed % 100):\(.length * 0.2 | round):\(.metrics[$laps])"] | join(" "))"' "$report" || true
+        }
+        measure LATEST 4 300 --model LATEST
+        measure LATEST 4 450 --model LATEST
+        measure LATEST 4 900 --model LATEST
+        measure LATEST 3 300 --model LATEST
+        measure LATEST 3 900 --model LATEST
+        measure LATEST 2 900 --model LATEST
+        measure LATEST 1 900 --model LATEST
+        measure BEST 4 900 --best
+        measure BEST 3 900 --best
+        cp "$original" "$copy/curriculum.json"
+        rm -f "$original" "$copy/trial-eval.log"
+        exit 0
+
     # LATEST, BEST and best/stages, reports, journal, stage reached and evaluation replay.
     - name: Publish the resumable checkpoints
       if: ${{ always() }}

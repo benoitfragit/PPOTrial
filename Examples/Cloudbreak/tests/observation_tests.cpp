@@ -9,6 +9,7 @@
 
 #include "check.hpp"
 #include "cloudbreak_layout.hpp"
+#include "missile_rules.hpp"
 #include "test_state.hpp"
 
 #include <cmath>
@@ -43,23 +44,6 @@ std::vector<float> ObservationOf(Observer const& observer, GameState const& stat
     return observation;
 }
 
-/** @brief A world line as a unit vector in level axes turned to `heading`: forward, right, up. */
-Vec3 LevelDirection(Vec3 line, double heading)
-{
-    double const length = ppo::shared::math3d::Norm(line);
-    return {(line.x * std::cos(heading) + line.y * std::sin(heading)) / length,
-        (line.y * std::cos(heading) - line.x * std::sin(heading)) / length, line.z / length};
-}
-
-/** @brief Whether the observation's course of the patrol is `direction`. */
-bool CourseIs(std::vector<float> const& observation, Vec3 direction)
-{
-    using Field = Layout::Patrol::Feature;
-    return Near(Feature<Layout::Patrol>(observation, Field::CourseForward), direction.x, 1e-6)
-        && Near(Feature<Layout::Patrol>(observation, Field::CourseRight), direction.y, 1e-6)
-        && Near(Feature<Layout::Patrol>(observation, Field::CourseUp), direction.z, 1e-6);
-}
-
 /** @brief Own flight quantities: normalized on their domain, softly saturated, never clamped. */
 void OwnFlight()
 {
@@ -75,9 +59,10 @@ void OwnFlight()
         "the middle of the airspeed domain observes 0");
     Check(Near(Feature<Layout::Flight>(observation, Layout::Flight::Feature::Altitude), 1.0, 1e-6),
         "the top of the altitude domain observes 1");
-    Check(Near(Feature<Layout::Flight>(observation, Layout::Flight::Feature::RollSin), std::sin(0.5), 1e-6)
-            && Near(Feature<Layout::Flight>(observation, Layout::Flight::Feature::PitchCos), std::cos(0.2), 1e-6),
-        "angles are observed as sine and cosine");
+    unit.flight.velocity = {0.0, 100.0 * std::cos(0.1), 100.0 * std::sin(0.1)};
+    Check(Near(Feature<Layout::Flight>(ObservationOf(observer, state, Side::Blue, 0), Layout::Flight::Feature::ClimbAngle),
+              ppo::shared::obsnorm::SoftSaturate(0.1 / 0.35), 1e-6),
+        "the climb angle of the flight path, over the scale of a goal's climb error");
     Check(Near(Feature<Layout::Flight>(observation, Layout::Flight::Feature::HeadingSin), 1.0, 1e-6),
         "a Blue heading east observes heading sine 1");
     Check(Near(Feature<Layout::Flight>(observation, Layout::Flight::Feature::North), 0.5, 1e-6)
@@ -91,8 +76,11 @@ void OwnFlight()
     Check(above > 1.0F && farAbove > above && farAbove <= 2.0F, "outside the domain the value is bent, not clamped");
 }
 
-/** @brief Relative quantities are in body axes; role, wedge place and patrol fields follow the rules. */
-void BodyAxesAndPatrol()
+/**
+ * @brief Relative quantities are in the level frame of the heading, whatever the bank and the
+ *        pitch; role, wedge place and patrol fields follow the rules.
+ */
+void HeadingFrameAndPatrol()
 {
     Observer const observer(Settings);
     GameState state = StateWithTeam(*Settings, Side::Blue, 3);
@@ -111,6 +99,14 @@ void BodyAxesAndPatrol()
     Check(MateFeature(east, 0, Layout::Mates::Feature::Right) < 0.0F
             && Near(MateFeature(east, 0, Layout::Mates::Feature::Forward), 500.0 / scales.relativePosition, 1e-6),
         "heading east, a teammate to the north is on the left");
+    // Banked 45 degrees and nose 10 degrees up, as in the racetrack's turn: nothing moves.
+    team.units[0].flight.attitude = {Pi / 4.0, 10.0 * Pi / 180.0, 0.0};
+    std::vector<float> const banked = ObservationOf(observer, state, Side::Blue, 0);
+    for (auto const feature : {Layout::Mates::Feature::Forward, Layout::Mates::Feature::Right, Layout::Mates::Feature::Up})
+    {
+        Check(Near(MateFeature(banked, 0, feature), MateFeature(leader, 0, feature), 1e-6),
+            "bank and pitch do not turn what the copilot observes: the frame is level, along the heading");
+    }
     team.units[0].flight.attitude = {0.0, 0.0, 0.0};
     Check(Near(Feature<Layout::Patrol>(leader, Layout::Patrol::Feature::Leader), 1.0)
             && Near(Feature<Layout::Patrol>(leader, Layout::Patrol::Feature::Wingman), 0.0)
@@ -135,20 +131,6 @@ void BodyAxesAndPatrol()
     float const tangentUp = Feature<Layout::Patrol>(leader, Layout::Patrol::Feature::TrackTangentUp);
     Check(Near(tangentForward * tangentForward + tangentRight * tangentRight + tangentUp * tangentUp, 1.0, 1e-5),
         "the track's direction of flight is a unit vector in body axes");
-    // The course of the patrol (the direction its reward measures) is observed level, turned
-    // to the heading: a leader below its racetrack, heading 0.7, then banked and nose down.
-    Unit& lead = team.units[0];
-    lead.flight.position = PointOnTrack(team.patrols[0].track, 2500.0) + Vec3{300.0, -200.0, -400.0};
-    lead.flight.attitude = {0.0, 0.0, 0.7};
-    Vec3 const leaderCourse = LevelDirection(PatrolCourse(team, 0, Settings->arena.patrol), 0.7);
-    Check(CourseIs(ObservationOf(observer, state, Side::Blue, 0), leaderCourse) && leaderCourse.z > 0.0,
-        "a leader observes the unit direction of its patrol's course, level and turned to its heading");
-    lead.flight.attitude = {0.9, -0.3, 0.7};
-    Check(CourseIs(ObservationOf(observer, state, Side::Blue, 0), leaderCourse),
-        "the roll and the pitch of the aircraft do not move the observed course");
-    team.units[2].flight.attitude = {-0.6, 0.2, 2.0};
-    Check(CourseIs(ObservationOf(observer, state, Side::Blue, 2), LevelDirection(PatrolCourse(team, 2, Settings->arena.patrol), 2.0)),
-        "a wingman observes the course to its wedge place carried ahead");
     Check(Near(Feature<Layout::Clock>(leader, Layout::Clock::Feature::TimeRemaining), 1.0),
         "a new episode has all its time left");
     Check(Near(Feature<Layout::Team>(leader, Layout::Team::Feature::MatesAlive), 2.0 / 8.0, 1e-6)
@@ -268,7 +250,7 @@ void EnemiesAndGun()
     blue.flight.attitude = {0.0, 0.0, 0.0};
     blue.flight.velocity = {100.0, 0.0, 0.0};
     Team& reds = state.TeamOf(Side::Red);
-    // One Red ahead within reach, flying away faster; one lost; one far on the right, firing.
+    // One Red ahead within reach, flying away faster; one lost; one far on the right.
     reds.units[0].flight.position = {600.0, 0.0, 1500.0};
     reds.units[0].flight.velocity = {130.0, 0.0, 0.0};
     reds.units[0].flight.attitude = {0.0, 0.0, 0.0};
@@ -276,9 +258,6 @@ void EnemiesAndGun()
     reds.units[0].hitPoints = 2;
     LoseUnit(reds, 1, LossCause::Shot);
     reds.units[2].flight.position = {0.0, 6000.0, 1500.0};
-    reds.units[2].events.fired = true;
-    reds.units[2].gun.sinceShot = 0.0;
-    reds.units[0].gun.sinceShot = 2.5;
     std::vector<float> const seen = ObservationOf(observer, state, Side::Blue, 0);
     ObservationScales const& scales = Settings->arena.observation;
     Check(EnemyFeature(seen, 0, Enemy::Present) == 1.0F && Near(EnemyFeature(seen, 0, Enemy::Forward), 600.0 / scales.relativePosition, 1e-6)
@@ -286,31 +265,19 @@ void EnemiesAndGun()
         "an enemy ahead, in the viewer's body axes");
     Check(Near(EnemyFeature(seen, 0, Enemy::VelocityForward), 30.0 / scales.relativeVelocity, 1e-6), "its relative velocity");
     Check(Near(EnemyFeature(seen, 0, Enemy::Damage), 1.0 / 3.0, 1e-6), "its damage");
-    float const range = EnemyFeature(seen, 0, Enemy::Range);
-    Check(range > -1.0F && range < 1.0F, "an enemy within the reach of my gun is between -1 and 1");
-    Check(EnemyFeature(seen, 0, Enemy::Firing) == 0.0F && Near(EnemyFeature(seen, 0, Enemy::SinceShot), 2.5 / scales.shotMemory, 1e-6),
-        "it is not firing, and when it last fired");
-    // Its nose and its aspect: the first Red flies my heading and I am in its six o'clock; the
-    // third, on my right, heads north like me: I am abeam of it.
-    Check(Near(EnemyFeature(seen, 0, Enemy::NoseForward), 1.0, 1e-6) && Near(EnemyFeature(seen, 0, Enemy::NoseRight), 0.0, 1e-6)
-            && Near(EnemyFeature(seen, 0, Enemy::Aspect), 1.0, 1e-6),
-        "an enemy ahead on my heading: its nose along mine, and I am in its six o'clock");
+    // Its aspect: the first Red flies my heading and I am in its six o'clock; the third, on my
+    // right, heads north like me: I am abeam of it.
+    Check(Near(EnemyFeature(seen, 0, Enemy::Aspect), 1.0, 1e-6), "an enemy ahead on my heading: I am in its six o'clock");
     Check(Near(EnemyFeature(seen, 2, Enemy::Aspect), 0.0, 1e-6), "abeam of an enemy: aspect 0");
     {
         GameState facing = state;
         facing.TeamOf(Side::Red).units[0].flight.attitude.heading = ppo::shared::math3d::Pi;
         std::vector<float> const faced = ObservationOf(observer, facing, Side::Blue, 0);
-        Check(Near(EnemyFeature(faced, 0, Enemy::NoseForward), -1.0, 1e-6) && Near(EnemyFeature(faced, 0, Enemy::Aspect), -1.0, 1e-6),
-            "an enemy that faces me: its nose against mine, aspect -1");
+        Check(Near(EnemyFeature(faced, 0, Enemy::Aspect), -1.0, 1e-6), "an enemy that faces me: aspect -1");
         GameState turned = state;
         turned.TeamOf(Side::Blue).units[0].flight.attitude.heading = 0.5 * ppo::shared::math3d::Pi;
         std::vector<float> const sideways = ObservationOf(observer, turned, Side::Blue, 0);
-        Check(Near(EnemyFeature(sideways, 0, Enemy::NoseRight), -1.0, 1e-6) && Near(EnemyFeature(sideways, 0, Enemy::Aspect), 1.0, 1e-6),
-            "the nose is in my axes, the aspect does not depend on where I look");
-        GameState climbing = state;
-        climbing.TeamOf(Side::Red).units[0].flight.attitude.pitch = 0.3;
-        std::vector<float> const climbed = ObservationOf(observer, climbing, Side::Blue, 0);
-        Check(Near(EnemyFeature(climbed, 0, Enemy::NoseUp), std::sin(0.3), 1e-6), "a climbing enemy's nose points up");
+        Check(Near(EnemyFeature(sideways, 0, Enemy::Aspect), 1.0, 1e-6), "the aspect does not depend on where I look");
     }
     for (std::size_t feature = 0; feature < Layout::Enemies::Features; ++feature)
     {
@@ -319,38 +286,45 @@ void EnemiesAndGun()
     Check(EnemyFeature(seen, 2, Enemy::Present) == 1.0F && EnemyFeature(seen, 2, Enemy::Right) > 1.0F
             && EnemyFeature(seen, 2, Enemy::Right) < 2.0F,
         "an enemy far away is seen, softly saturated");
-    Check(EnemyFeature(seen, 2, Enemy::Range) > 1.0F && EnemyFeature(seen, 2, Enemy::Range) <= 2.0F,
-        "out of reach: above 1, softly saturated");
-    Check(EnemyFeature(seen, 2, Enemy::Firing) == 1.0F && EnemyFeature(seen, 2, Enemy::SinceShot) == 0.0F, "it fires now");
     Check(EnemyFeature(seen, 3, Enemy::Present) == 0.0F, "no fourth enemy");
     Check(Near(Feature<Layout::Team>(seen, Layout::Team::Feature::EnemiesAlive), 2.0 / Layout::Enemies::Capacity, 1e-6),
         "the living enemies are counted");
-    // My gun: its reach along my nose, larger nose down than nose up; rounds and cooldown.
-    float const level = Feature<Layout::Gun>(seen, Layout::Gun::Feature::NoseRange);
-    Check(level > 0.3F && level <= 1.0F, "the reach along the nose is a share of the weapon's longest range");
-    blue.flight.attitude.pitch = -0.6;
-    float const down = Feature<Layout::Gun>(ObservationOf(observer, state, Side::Blue, 0), Layout::Gun::Feature::NoseRange);
-    blue.flight.attitude.pitch = 0.6;
-    float const up = Feature<Layout::Gun>(ObservationOf(observer, state, Side::Blue, 0), Layout::Gun::Feature::NoseRange);
-    Check(down > level && level > up, "nose down reaches farther than nose up");
-    Check(Feature<Layout::Self>(seen, Layout::Self::Feature::Ammunition) == 1.0F
-            && Feature<Layout::Self>(seen, Layout::Self::Feature::Cooldown) == 0.0F,
-        "a full gun, ready");
-    blue.gun.rounds = Settings->blue.weapon.gun.rounds / 2;
-    blue.gun.sinceShot = 0.5 * Settings->blue.weapon.gun.shotInterval;
-    std::vector<float> const fired = ObservationOf(observer, state, Side::Blue, 0);
-    Check(Near(Feature<Layout::Self>(fired, Layout::Self::Feature::Ammunition), 0.5, 1e-6)
-            && Near(Feature<Layout::Self>(fired, Layout::Self::Feature::Cooldown), 0.5, 1e-6),
-        "half the rounds left, half the interval to wait");
-    // Whether my request for a shot is read: yes with enemies, not when my gun is assisted.
-    Check(Feature<Layout::Self>(fired, Layout::Self::Feature::FireAvailable) == 1.0F, "with enemies, firing is mine to decide");
-    state.assistedGuns = true;
-    Check(Feature<Layout::Self>(ObservationOf(observer, state, Side::Blue, 0), Layout::Self::Feature::FireAvailable) == 0.0F,
-        "with an assisted gun, firing is not mine to decide");
-    state.assistedGuns = false;
-    GameState const alone = StateWithTeam(*Settings, Side::Blue, 1);
-    Check(Feature<Layout::Self>(ObservationOf(observer, alone, Side::Blue, 0), Layout::Self::Feature::FireAvailable) == 0.0F,
-        "without enemies in the episode there is nothing to fire at");
+}
+
+/** @brief Missiles: those left, whether a launch is mine, the enemy a launch would lock, the chase and the warning. */
+void Missiles()
+{
+    using Enemy = Layout::Enemies::Feature;
+    Observer const observer(Settings);
+    GameState state = CombatState(*Settings, 1, 1);
+    Unit& blue = state.TeamOf(Side::Blue).units[0];
+    blue = FlyingUnit({0.0, 0.0, 1500.0}, 0.0);
+    blue.missiles = Settings->blue.missile.rounds;
+    state.TeamOf(Side::Red).units[0] = FlyingUnit({2000.0, 0.0, 1500.0}, 0.0);
+    auto const enemy = [](std::vector<float> const& observation, Enemy feature) {
+        return observation[Layout::Enemies::Offset + static_cast<std::size_t>(feature)];
+    };
+    std::vector<float> const ready = ObservationOf(observer, state, Side::Blue, 0);
+    Check(Feature<Layout::Self>(ready, Layout::Self::Feature::Missiles) == 1.0F
+            && Feature<Layout::Self>(ready, Layout::Self::Feature::MissileAvailable) == 1.0F,
+        "both missiles left, the launch is mine");
+    Check(enemy(ready, Enemy::Lockable) == 1.0F && enemy(ready, Enemy::MissileChasing) == 0.0F,
+        "the enemy on my nose would be locked; nothing chases it yet");
+    Check(LaunchMissile(state, Side::Blue, 0, *Settings), "launched");
+    std::vector<float> const launched = ObservationOf(observer, state, Side::Blue, 0);
+    Check(Near(Feature<Layout::Self>(launched, Layout::Self::Feature::Missiles), 0.5, 1e-6)
+            && Feature<Layout::Self>(launched, Layout::Self::Feature::MissileAvailable) == 0.0F,
+        "one missile left, none to launch while mine flies");
+    Check(enemy(launched, Enemy::MissileChasing) == 1.0F, "my team's missile chases the enemy");
+    Check(Feature<Layout::Self>(launched, Layout::Self::Feature::MissileWarning) == 0.0F, "no warning for the launcher");
+    Check(Feature<Layout::Self>(ObservationOf(observer, state, Side::Red, 0), Layout::Self::Feature::MissileWarning) == 1.0F,
+        "the target is warned");
+    state.missiles = {};
+    state.TeamOf(Side::Red).units[0].flight.position = {-2000.0, 0.0, 1500.0};
+    std::vector<float> const behind = ObservationOf(observer, state, Side::Blue, 0);
+    Check(enemy(behind, Enemy::Lockable) == 0.0F, "an enemy behind me is not lockable");
+    Check(Feature<Layout::Self>(behind, Layout::Self::Feature::MissileAvailable) == 0.0F,
+        "nothing to lock, no launch to decide");
 }
 
 /** @brief Objectives: mine first, the enemy's when the game has one; a hostile zone is seen by the lidar of the camp it threatens. */
@@ -456,6 +430,12 @@ void Lidar()
         Check(ranges[ray] == 1.0F, "in the middle of the arena, away from everyone, the horizon rows see nothing");
     }
     Check(ranges[0] < 1.0F && ranges[7 * 16] < 1.0F, "the steep rows see the floor and the ceiling");
+    // Banked and pitched, the scan is the same: the lidar sweeps the level frame of the heading.
+    team.units[0].flight.attitude = {Pi / 4.0, 10.0 * Pi / 180.0, 0.0};
+    std::vector<float> banked(observer.LidarRays());
+    observer.ScanLidar(state, Side::Blue, 0, banked.data());
+    Check(banked == ranges, "bank and pitch do not turn the lidar");
+    team.units[0].flight.attitude = {0.0, 0.0, 0.0};
     // A teammate 800 m ahead: the rays ahead stop on its 150 m sphere.
     team.units[1].flight.position = {800.0, 0.0, 2000.0};
     observer.ScanLidar(state, Side::Blue, 0, ranges.data());
@@ -474,10 +454,11 @@ int main()
 {
     return ppo::shared::testing::Run("CloudbreakObservationTests", [] {
         OwnFlight();
-        BodyAxesAndPatrol();
+        HeadingFrameAndPatrol();
         Masks();
         CampSymmetry();
         EnemiesAndGun();
+        Missiles();
         ObjectivesAndZones();
         CombatSymmetry();
         Lidar();

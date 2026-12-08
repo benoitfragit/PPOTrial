@@ -301,22 +301,12 @@ clamp(somme(canal[i] * poids[i]), -rewardClamp, +rewardClamp)
 Les canaux publiés par `blue_environment` (`rewardChannels`) sont pondérés,
 avant le clamp ; le tableau ci-dessus donne leurs valeurs non pondérées.
 
-### Les 15 poids
-
-Sous `ppokit-run` (entraînement, reprise, évaluation, lecture), les 15 poids sont ceux du
-[`task.json`](../Examples/BlueDefense/projects/BluePatrol/task.json) du projet, leur seule
-source : `ppokit-run` les donne à l'environnement avant le premier épisode, vérifie que
-l'agent les applique et les écrit au démarrage d'un entraînement. L'agent refuse un poids
-non fini, négatif ou supérieur à 10 ; un poids supérieur à 10 n'est accepté que s'il est
-déjà celui de l'agent (Own loss, 24). Un poids refusé arrête le run avant le premier pas.
-
 ### Mapping du JSON vers les 15 poids
 
-L'agent lancé sans `ppokit-run` démarre avec les poids de
-[`Examples/BlueDefense/projects/BluePatrol/blue_patrol_training.json`](../Examples/BlueDefense/projects/BluePatrol/blue_patrol_training.json),
-qui conserve sept clés historiques. Le runtime les projette explicitement avec
-`MapGeneralizedRewardWeights`. Ces valeurs sont aujourd'hui celles de `task.json` ; sous
-`ppokit-run`, elles ne décident de rien.
+Le fichier
+[`Examples/BlueDefense/projects/BluePatrol/blue_patrol_training.json`](../Examples/BlueDefense/projects/BluePatrol/blue_patrol_training.json)
+conserve sept clés historiques. Le runtime les projette explicitement avec
+`MapGeneralizedRewardWeights`.
 
 | Canal interne | Source du poids | Valeur actuelle |
 | --- | --- | ---: |
@@ -394,8 +384,7 @@ sépare explicitement terminaison et troncature.
 | --- | --- |
 | Changer P/N, les spawns ou les zones | [`BlueDefense.json`](../Examples/BlueDefense/projects/BluePatrol/scenario.json), [`spawn_config.cpp`](../Examples/BlueDefense/Scenario/spawn_config.cpp), [`initializer.cpp`](../Examples/BlueDefense/Scenario/initializer.cpp) |
 | Changer la dynamique du véhicule | [`defender_car.json`](../Examples/Shared/settings/Platforms/Mobile/defender_car.json), [`flightmodelsystem.cpp`](../Examples/Shared/World2D/src/flightmodelsystem.cpp), [`patrol_config.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/patrol_config.hpp) |
-| Changer la géométrie | [`BluePatrol.json`](../Examples/BlueDefense/projects/BluePatrol/blue_patrol_training.json), [`patrol_config.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/patrol_config.hpp) |
-| Changer un poids existant | [`task.json`](../Examples/BlueDefense/projects/BluePatrol/task.json) du projet (page Task du Studio, hors entraînement) |
+| Changer la géométrie ou les poids existants | [`BluePatrol.json`](../Examples/BlueDefense/projects/BluePatrol/blue_patrol_training.json), [`patrol_config.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/patrol_config.hpp) |
 | Changer une feature d'observation | [`generalized_observation.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/generalized_observation.hpp), [`generalized_runtime_state.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_runtime_state.hpp), [`generalized_attention_actor.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Training/generalized_attention_actor.hpp) |
 | Changer le rôle ou les slots wedge | [`blue_team_roles.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/blue_team_roles.hpp), [`patrol_geometry.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/patrol_geometry.hpp), [`generalized_runtime_state.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_runtime_state.hpp) |
 | Changer les actions | [`patrol_core.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/patrol_core.hpp), [`generalized_patrol_team_agent.cpp`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_patrol_team_agent.cpp), [`flightmodelsystem.cpp`](../Examples/Shared/World2D/src/flightmodelsystem.cpp) |

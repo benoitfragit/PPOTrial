@@ -6,12 +6,14 @@
 # Each stage of the curriculum has its own smoke: stage_smoke.cmake.
 # Arguments: RUN (ppokit-run), PROJECT (projects/Cloudbreak), WORK (scratch folder).
 cmake_minimum_required(VERSION 3.19)
+include("${CMAKE_CURRENT_LIST_DIR}/pilot_path.cmake")
 set(updates 2)
 
 # Copies the project without its checkpoints and shrinks the rollout of training.json.
 function(prepare_copy name)
     file(REMOVE_RECURSE "${WORK}/${name}")
     file(COPY "${PROJECT}/" DESTINATION "${WORK}/${name}" PATTERN "checkpoints" EXCLUDE)
+    point_pilot_at_repository("${WORK}/${name}")
     file(READ "${WORK}/${name}/training.json" training)
     string(JSON training SET "${training}" ppo rollout_steps 256)
     string(JSON training SET "${training}" ppo environments 2)
@@ -39,14 +41,18 @@ function(read_checkpoint file variable)
     set(${variable} "${content}" PARENT_SCOPE)
 endfunction()
 
+# The first stage of the curriculum.
+file(READ "${PROJECT}/curriculum.json" curriculum)
+string(JSON first_stage GET "${curriculum}" stages 0 name)
+
 prepare_copy(one_thread)
 prepare_copy(two_threads)
-run_step("training on one thread" "0" train --project "${WORK}/one_thread" --fresh --curriculum-stage 1v0-fly
+run_step("training on one thread" "0" train --project "${WORK}/one_thread" --fresh --curriculum-stage ${first_stage}
     --one-curriculum-stage --updates ${updates} --save-every 1 --threads 1)
-if (NOT "${last_output}" MATCHES "Curriculum stage 1/[0-9]+ '1v0-fly'")
-    message(FATAL_ERROR "the training did not start at stage 1v0-fly:\n${last_output}")
+if (NOT "${last_output}" MATCHES "Curriculum stage 1/[0-9]+ '${first_stage}'")
+    message(FATAL_ERROR "the training did not start at stage ${first_stage}:\n${last_output}")
 endif()
-run_step("training on two threads" "0" train --project "${WORK}/two_threads" --fresh --curriculum-stage 1v0-fly
+run_step("training on two threads" "0" train --project "${WORK}/two_threads" --fresh --curriculum-stage ${first_stage}
     --one-curriculum-stage --updates ${updates} --save-every 1 --threads 2)
 foreach(file IN ITEMS training.ppokit policy.ppokit)
     read_checkpoint("${WORK}/one_thread/checkpoints/latest/${file}" one)
