@@ -4,9 +4,7 @@
  *        laws turn it into the commands of the game.
  * @details A pilot reads the game state and never changes it. Its tactic comes from its
  * unit's red type (red_types/<name>.json): passive, patrol, fighter or striker, with or
- * without a coordination of its patrol (pincer, cover). A hunter launches its missiles, when
- * it carries some, by the reference rule (ReadyToLaunch), and every pilot but a passive one
- * breaks away from a missile that chases it. No target is ever assigned to a
+ * without a coordination of its patrol (pincer, cover). No target is ever assigned to a
  * learned aircraft: these rules are internal to the scripted team. Whatever the tactic,
  * a pilot first stays inside the arena. One object flies one team of one game: it keeps
  * what a pilot remembers during an episode (its aim error, how long its aim has held).
@@ -76,11 +74,6 @@ private:
     /** @brief Strikes a ground objective: approach at height, dive and fire, break away, come back. */
     Intent Strike(Unit const& unit, shared::world3d::GroundObjective const& objective, Memory& memory,
         RedType const& type) const noexcept;
-    /**
-     * @brief Breaks away from a missile that chases the unit: level, at cruise speed, square to
-     *        the missile's line of sight, with the full bank of its aircraft.
-     */
-    Intent Evade(Unit const& unit, Missile const& missile, ScriptedBehaviour const& behaviour) const noexcept;
     /**
      * @brief Slot of the living enemy the unit attacks, or -1: the nearest within its pursuit
      *        range, or anywhere once provoked; a coordinated patrol measures from its leader.

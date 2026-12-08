@@ -24,13 +24,13 @@
     "gear": { "head": "bernoulli", "on_zero": true, "names": ["gear"], "active": { "gear": { "when": "gear_commanded", "at_most": 0.5 } } }
   },
   "rewards": {
-    "Path": {},
-    "Direction": {},
-    "VerticalSpeed": { "label": "Vertical speed" },
-    "Speed": {},
-    "Touchdown": {},
-    "Stop": {},
-    "Crash": {}
+    "Path": { "weight": 4.0 },
+    "Direction": { "weight": 2.012 },
+    "VerticalSpeed": { "label": "Vertical speed", "weight": 2.0 },
+    "Speed": { "weight": 2.0 },
+    "Touchdown": { "weight": 5.0 },
+    "Stop": { "weight": 10.0 },
+    "Crash": { "weight": -5.0 }
   },
   "metrics": {
     "stopped": { "kind": "flag", "label": "Stopped on the runway" },

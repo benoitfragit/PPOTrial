@@ -62,12 +62,6 @@ struct StageSettings final
      */
     bool gunAssist = false;
     /**
-     * @brief Assisted launcher, for the first combat stages: the missiles of the learned team's
-     *        loadout leave by themselves when an enemy is locked within the scripted pilots'
-     *        launch distance (ReadyToLaunch). The copilot's own launch request is not read.
-     */
-    bool missileAssist = false;
-    /**
      * @brief Aim assist of the learned team's guns: half-angle around the nose, in radians,
      *        within which the gun leads an enemy in reach by itself (AssistedFiringLine). With
      *        the assisted gun it also fires; without, it leads the shots the pilot asks for.

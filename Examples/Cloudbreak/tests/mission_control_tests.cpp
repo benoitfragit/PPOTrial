@@ -150,10 +150,7 @@ void MacroStepDiscountsTheSteps()
 /** @brief config/mission_control.json is checked field by field. */
 void SettingsAreChecked()
 {
-    Check(Mission.pilotSteps >= 1 && Mission.pilot.neural && Mission.pilot.replaces.empty(),
-        "the repository's copilots decide every few steps, flown by the trained pilot and by it only");
-    GoalPilot const trained(Settings, Mission.pilot, CLOUDBREAK_PROGRAM_REGISTRY);
-    Check(trained.Neural() && !trained.Digest().empty(), "the trained pilot versioned beside the copilot loads");
+    Check(Mission.pilotSteps >= 1 && !Mission.pilot.neural, "the repository's copilots decide every few steps, on the reference pilot");
     TemporaryProject const project;
     project.Edit("config/mission_control.json", [](nlohmann::json& document) { document["pilot"]["kind"] = "autopilot"; });
     RejectsNaming([&] { LoadMissionControlSettings(project.Path()); }, "is neither 'reference' nor 'neural'",
