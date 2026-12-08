@@ -1,0 +1,29 @@
+{
+  "schema": "ppokit.curriculum-status/1",
+  "plan": "cloudbreak-pilot",
+  "stage": "cadence",
+  "active_stage": "cadence",
+  "index": 7,
+  "count": 8,
+  "completed": true,
+  "window": {
+    "episodes": 0,
+    "successes": 0
+  },
+  "updates": {
+    "stage_start": 310,
+    "last": 410
+  },
+  "criterion": {
+    "source": "evaluation",
+    "threshold": 1.0,
+    "window": 1,
+    "updates": 0,
+    "suite": "validation",
+    "metric": "",
+    "auto_advance": true,
+    "max_seconds": 0.0
+  },
+  "last_evaluation": "validation: passed=1, required=1",
+  "reason": "Promoted by independent evaluation: validation: passed=1, required=1."
+}

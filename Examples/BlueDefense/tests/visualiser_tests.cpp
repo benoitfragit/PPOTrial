@@ -117,6 +117,9 @@ fs::path CopyProject(fs::path const& folder, int port)
     fs::copy_file(curriculum, folder / "curriculum.json", fs::copy_options::overwrite_existing);
     project["externalCurriculum"] = "curriculum.json";
     WriteJson(folder / "project.json", project);
+    // network.json names its Visualiseur: the component library sits beside the project.
+    fs::path const visualiser(BLUE_VISUALISER_LIBRARY);
+    fs::copy_file(visualiser, folder / visualiser.filename(), fs::copy_options::overwrite_existing);
     return folder;
 }
 

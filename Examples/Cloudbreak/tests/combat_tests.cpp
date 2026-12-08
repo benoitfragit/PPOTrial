@@ -19,7 +19,7 @@ using namespace ppo::examples::cloudbreak::tests;
 using ppo::shared::testing::Check;
 using ppo::shared::testing::Near;
 
-std::shared_ptr<GameSettings const> const Settings = RepositorySettings();
+std::shared_ptr<GameSettings const> const Settings = ArmedSettings();
 double const DecisionStep = Settings->arena.timing.DecisionStep();
 double const PhysicsStep = Settings->arena.timing.physicsStep;
 
