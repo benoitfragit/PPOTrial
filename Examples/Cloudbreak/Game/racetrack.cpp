@@ -78,13 +78,6 @@ double LapLength(Racetrack const& track) noexcept
     return 2.0 * track.straight + 2.0 * Pi * track.turnRadius;
 }
 
-TrackReach ReachOf(Racetrack const& track) noexcept
-{
-    double const halfLeg = 0.5 * track.straight;
-    return {halfLeg * std::abs(std::cos(track.heading)) + track.turnRadius,
-        halfLeg * std::abs(std::sin(track.heading)) + track.turnRadius};
-}
-
 TrackProjection ProjectOnTrack(Racetrack const& track, Vec3 point) noexcept
 {
     TrackAxes const axes = AxesOf(track);
