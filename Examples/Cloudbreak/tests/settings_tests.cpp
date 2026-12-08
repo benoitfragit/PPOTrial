@@ -83,46 +83,27 @@ void ProjectRejected(char const* file, std::function<void(Json&)> const& edit, s
     RejectsNaming([&] { LoadGameSettings(project.Path()); }, fragment, message);
 }
 
-/** @brief Like ProjectRejected, in a copy armed with the gun of the engine's tests (ArmProject). */
-void ArmedProjectRejected(char const* file, std::function<void(Json&)> const& edit, std::string const& fragment,
-    std::string const& message)
-{
-    TemporaryProject const project;
-    ArmProject(project);
-    project.Edit(file, edit);
-    RejectsNaming([&] { LoadGameSettings(project.Path()); }, fragment, message);
-}
-
 /** @brief Weapons and red types are validated like the rest: the file and the field are named. */
 void FaultyWeaponsAndRedTypesAreRefused()
 {
     GameSettings const settings = LoadGameSettings(RepositoryProject());
-    Check(!settings.blue.weapon.Carried() && settings.blue.missile.Carried(), "the learned team carries missiles and no gun");
-    for (RedType const& type : settings.redTypes)
-    {
-        Check(!type.loadout.weapon.Carried() && type.loadout.missile.Carried(), "every red type carries missiles and no gun");
-    }
-    {
-        TemporaryProject const armed;
-        ArmProject(armed);
-        GameSettings const gun = LoadGameSettings(armed.Path());
-        Check(gun.blue.weapon.name == "m3" && gun.blue.weapon.range && gun.blue.weapon.range->LongestRange() > 500.0,
-            "the engine still loads a gun with its range table");
-    }
+    Check(settings.blue.weapon.name == "m3" && settings.blue.weapon.range
+            && settings.blue.weapon.range->LongestRange() > 500.0,
+        "the learned team's weapon is loaded with its range table");
     Check(settings.redTypes.size() >= 3 && RedTypeIndex(settings, "drone") == 0 && RedTypeIndex(settings, "ghost") == -1,
         "the red types are loaded in name order");
     Check(settings.redTypes[static_cast<std::size_t>(RedTypeIndex(settings, "fighter"))].behaviour.tactic == Tactic::Fighter
             && settings.redTypes[static_cast<std::size_t>(RedTypeIndex(settings, "drone"))].behaviour.tactic == Tactic::Passive,
         "each red type has its tactic");
-    ArmedProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["lethal_speed_mps"] = 400; },
+    ProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["lethal_speed_mps"] = 400; },
         "m3.json: lethal_speed_mps: the lethal speed must be under the muzzle speed", "a bullet that is never lethal");
-    ArmedProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["lifetime_s"] = 6; }, "m3.json: lifetime_s: more than",
+    ProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["lifetime_s"] = 6; }, "m3.json: lifetime_s: more than",
         "more bullets in flight than the game keeps");
-    ArmedProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["range_table"]["speed_samples"] = 1; },
+    ProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["range_table"]["speed_samples"] = 1; },
         "m3.json: range_table.speed_samples", "a range table with a single sample");
-    ArmedProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["range_table"]["elevation_rad"] = {1.0, -1.0}; },
+    ProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["range_table"]["elevation_rad"] = {1.0, -1.0}; },
         "m3.json: range_table.elevation_rad", "a range table whose bounds are reversed");
-    ArmedProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["calibre"] = 12.7; }, "m3.json: calibre: unknown field",
+    ProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["calibre"] = 12.7; }, "m3.json: calibre: unknown field",
         "an unknown field of a weapon");
     ProjectRejected("red_types/fighter.json", [](Json& type) { type["behaviour"]["tactic"] = "kamikaze"; },
         "fighter.json: behaviour.tactic: 'kamikaze' is not one of passive, patrol, fighter, striker", "an unknown tactic");
@@ -132,14 +113,8 @@ void FaultyWeaponsAndRedTypesAreRefused()
         "a red type that names a weapon the project does not have");
     ProjectRejected("aircraft/t6.json", [](Json& aircraft) { aircraft.erase("flight_laws"); },
         "t6.json: flight_laws: missing field", "an aircraft without flight laws");
-    ProjectRejected("config/arena.json", [](Json& arena) { arena["blue_weapon"] = "laser"; }, "laser.json",
-        "an arena that names a gun the project does not have");
-    ProjectRejected("red_types/fighter.json", [](Json& type) { type["missile"] = "laser"; }, "laser.json",
-        "a red type that names a missile the project does not have");
-    ProjectRejected("red_types/fighter.json", [](Json& type) { type["behaviour"]["fire_cone_rad"] = 0.03; },
-        "fighter.json: behaviour.fire_cone_rad: unknown field", "gunnery for a red type without a gun");
-    ArmedProjectRejected("red_types/fighter.json", [](Json& type) { type["behaviour"].erase("reaction_s"); },
-        "fighter.json: behaviour.reaction_s: missing field", "a red type with a gun and no reaction time");
+    ProjectRejected("config/arena.json", [](Json& arena) { arena.erase("blue_weapon"); },
+        "arena.json: blue_weapon: missing field", "an arena without the learned team's weapon");
     // A hostile zone must leave every camp what it needs: the stage that switches it on is refused otherwise.
     auto const zoneRejected = [](double north, double east, std::string const& fragment, std::string const& message) {
         TemporaryProject const project;
@@ -165,6 +140,8 @@ void FaultyWeaponsAndRedTypesAreRefused()
         "rookie.json: behaviour.attack_bank_rad", "an attack bank beyond the laws' range is refused");
     ProjectRejected("config/arena.json", [](Json& arena) { arena["scripted_pilot"]["lookahead_s"] = 0; },
         "arena.json: scripted_pilot.lookahead_s", "a scripted pilot that does not look ahead");
+    ProjectRejected("config/arena.json", [](Json& arena) { arena["patrol"]["lookahead_m"] = 0; },
+        "arena.json: patrol.lookahead_m", "a patrol that asks to fly towards the aircraft's own place");
 }
 
 /** @brief Every kind of fault names its file and its field. */

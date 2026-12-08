@@ -1,8 +1,7 @@
 # PPOTrial
 
 PPOTrial est un ensemble de démonstrateurs de reinforcement learning en C++17,
-entraînés et exécutés avec PPOKit (`ppokit-run`, `ppokit-viewer`, `ppokit-studio`),
-livré par les releases PPOStudio de ce dépôt (tags `ppostudio-v<version>`) :
+entraînés et exécutés avec PPOKit (`ppokit-run`, `ppokit-viewer`, `ppokit-studio`) :
 
 - **RLMission** : démonstrateur PPO 2D pour un agent individuel.
 - **Blue MAPPO** : démonstrateur MA-PPO 2D pour une équipe de 1 à 9 Bleus face à
@@ -14,21 +13,10 @@ livré par les releases PPOStudio de ce dépôt (tags `ppostudio-v<version>`) :
 ```powershell
 cmake -S . -B build/debug -G "Visual Studio 17 2022" -A x64 -DCMAKE_CONFIGURATION_TYPES=Debug -DPPO_BUILD_DESKTOP=ON
 cmake --build build/debug --config Debug
-cmake --install build/debug --config Debug --component projects
-$env:Path = "$PWD\build\debug\_deps\ppostudio-src\bin;$env:Path"
 ppokit-run train --project Examples/BlueDefense/projects/BluePatrol
 ppokit-run play  --project Examples/BlueDefense/projects/BluePatrol --realtime
 ppokit-run eval  --project Examples/Airspace/projects/RLMission
 ```
-
-La configuration télécharge la release PPOStudio fixée dans `cmake/PPOStudio.cmake`
-(empreinte SHA-256 vérifiée) dans `build/<config>/_deps/ppostudio-src` : programmes dans
-`bin/`, SDK (`find_package(PPOStudio)`, cibles `PPOKit::*`), licences dans
-`share/doc/PPOStudio/`. `-DPPO_PPOSTUDIO_DIR=<dossier>` utilise à la place un PPOStudio
-installé. Le projet est le point d'entrée : `project.json` nomme ses DLL, et
-`cmake --install <build> --component projects` les installe à côté de lui (DLL
-d'environnement, Visualiseur et `ppokit_graph_network` de PPOStudio, ignorées par git).
-CTest, les lanceurs `.bat` et les workflows font cette installation avant d'ouvrir un projet.
 
 Les builds x64 utilisent toujours `build/debug` et `build/release`, conformément
 à `AGENTS.md`. Chaque exemple est un projet PPOKit (`project.json` : DLL
@@ -51,7 +39,7 @@ Chaque exemple garde dans `Examples/<Nom>` son code, ses réglages, ses modèles
 et ses projets PPOKit ; les couches qu'ils partagent sont dans `Examples/Shared`.
 
 ~~~text
-cmake/PPOStudio.cmake       version de PPOStudio utilisée (PPOKit : schémas, learners, ppokit-run, studio)
+PPOKit/                     framework commun (schémas, learners, studio)
 Framework/                  ECS, environnement piloté par l'appelant, chargement des réglages, contrat des agents
 Examples/
 ├── Shared/
@@ -191,9 +179,11 @@ Red neutralization, Threat containment, Objective survival,
 Mission outcome, Timeout, Blue separation, Restricted zone clearance
 Boundary clearance, Low speed risk et Own loss.
 
-La géométrie et les poids de récompense de l'environnement sont définis dans
-`Examples/BlueDefense/projects/BluePatrol/blue_patrol_training.json`. Le learner
-partagé lit ses paramètres PPO et son rollout dans le `training.json` du projet.
+La géométrie de l'environnement est définie dans
+`Examples/BlueDefense/projects/BluePatrol/blue_patrol_training.json`. Les poids des
+récompenses sont ceux du `task.json` du projet, seule source pour l'entraînement, la
+reprise, l'évaluation et la lecture (voir `PPOKit/README.md`). Le learner partagé lit ses
+paramètres PPO et son rollout dans le `training.json` du projet.
 La comparaison des réglages et des modèles avec master est détaillée dans
 [l'audit PPOKit](docs/audits/ppokit-integration/customization-master-2026-11-27.md).
 

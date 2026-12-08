@@ -2,7 +2,7 @@
 
 Ce document fixe la source de référence de chaque fichier des cinq exemples. Il a été
 établi lors de la consolidation de novembre 2026 (journal :
-`docs/audits/ppokit-consolidation-2026-11.md`).
+`docs/audits/ppokit-consolidation-2026-11.md` ; état courant : `PPOKit/PROGRESS.md`).
 
 ## Deux dossiers, deux responsabilités
 

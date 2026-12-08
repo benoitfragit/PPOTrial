@@ -17,7 +17,7 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-ffp-contract=off)
 endif()
 
-option(PPO_BUILD_DESKTOP "Build every example (ECS world, FlightControl3D) for the desktop programs of PPOStudio" ON)
+option(PPO_BUILD_DESKTOP "Build the desktop programs (raylib: ppokit-studio, ppokit-viewer) and the examples" ON)
 # Tests are opt-in for local development; CI workflows enable them explicitly.
 option(PPO_BUILD_CORE_TESTS "Build dependency-free RL core tests" OFF)
 option(PPO_BUILD_CHECKPOINT_TESTS "Verify existing policy checkpoints without training" OFF)
@@ -41,18 +41,8 @@ target_compile_definitions(PPOLayout INTERFACE
     PPO_FLIGHT_T6_PROJECT="${CMAKE_SOURCE_DIR}/Examples/FlightControl3D/projects/T6"
     PPO_FLIGHT_PC7_PROJECT="${CMAKE_SOURCE_DIR}/Examples/FlightControl3D/projects/PC7")
 
-# PPOStudio (PPOKit programs and SDK, nlohmann_json, rl_tools), from its release, is shared by
-# every build flavour.
-include(${CMAKE_SOURCE_DIR}/cmake/PPOStudio.cmake)
-
-if (PPO_BUILD_CORE_TESTS)
-    # The repository's checkpoints through the network and environment ABIs; each example
-    # adds its projects (Examples/*/CMakeLists.txt) and the DLLs they need.
-    add_executable(PPOKitPublishedModelsTests tests/published_models_tests.cpp)
-    target_link_libraries(PPOKitPublishedModelsTests PRIVATE PPOKit::Network PPOKit::Evaluation PPOKit::Schema PPOKit::Artifacts)
-    target_compile_definitions(PPOKitPublishedModelsTests PRIVATE
-        PPOKIT_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
-endif()
+# PPOKit (only third-party dependency: nlohmann_json) is shared by every build flavour.
+add_subdirectory(PPOKit PPOKit)
 add_subdirectory(Framework/RL/Core Core)
 add_subdirectory(Framework/RL/Runtime Runtime)
 
@@ -84,9 +74,6 @@ if (NOT PPO_BUILD_DESKTOP)
         # The world's examples already define the shared regressions; this adds the others.
         add_subdirectory(Examples/BlueDefense/tests BlueDefenseCoreTests)
     endif()
-    if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
-        ppo_add_install_test()
-    endif()
     ppokit_write_program_registry()
     return()
 endif()
@@ -94,8 +81,7 @@ endif()
 # The desktop build targets x64 (Visual Studio 2022).
 set(CMAKE_GENERATOR_PLATFORM x64)
 
-# The ECS world of the 2D examples (EnTT); the programs and their GUI come from PPOStudio.
-include(${CMAKE_SOURCE_DIR}/world_dependencies.cmake)
+include(${CMAKE_SOURCE_DIR}/dependencies.cmake)
 
 ppo_add_world()
 add_subdirectory(Examples)
@@ -111,11 +97,11 @@ if (PPO_BUILD_CLOUDBREAK)
     # Runs under ppokit-run only, like FlightControl3D.
     add_subdirectory(Examples/Cloudbreak)
 endif()
+add_subdirectory(PPOKit/studio PPOKitStudio)
+add_subdirectory(PPOKit/viewer PPOKitViewer)
 if (PPO_BUILD_CHECKPOINT_TESTS)
     enable_testing()
 endif()
 
-if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
-    ppo_add_install_test()
-endif()
+# Where ppokit-studio finds the programs of the projects it opens.
 ppokit_write_program_registry()

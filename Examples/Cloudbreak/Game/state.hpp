@@ -46,7 +46,7 @@ enum class Outcome : std::uint8_t
     Victory,
     /** @brief Every aircraft of the learned team was lost, or its objective was destroyed. */
     Defeat,
-    /** @brief The time limit was reached: a draw, an end of the mission like the others for the learner. */
+    /** @brief The time limit was reached: a draw, a truncation for the learner. */
     TimeLimit,
 };
 
@@ -94,21 +94,12 @@ struct UnitStepEvents final
      *        (StageSettings::gunAssist), not at the pilot's request.
      */
     bool assistedShot = false;
-    /** @brief A missile left the unit at this step. */
-    bool launched = false;
-    /**
-     * @brief The missile that left at this step was launched by an assisted launcher
-     *        (StageSettings::missileAssist), not at the copilot's request.
-     */
-    bool assistedLaunch = false;
-    /** @brief Hits of the unit's bullets and missiles on enemy aircraft, and on its teammates, during this step. */
+    /** @brief Hits of the unit's bullets on enemy aircraft, and on its teammates, during this step. */
     int hitsDealt = 0;
     int friendlyHits = 0;
-    /** @brief Hits of the unit's missiles during this step; each also counts in hitsDealt. */
-    int missileHits = 0;
     /** @brief Hits the unit received during this step, whoever fired. */
     int hitsTaken = 0;
-    /** @brief Hits of the unit's missiles (or bullets) on the enemy's ground objective during this step. */
+    /** @brief Hits of the unit's bullets on the enemy's ground objective during this step. */
     int objectiveHits = 0;
     /**
      * @brief Quality of the round that left the unit's gun at this step, in [0, 1], 0 without
@@ -159,8 +150,6 @@ struct Unit final
     /** @brief Scripted red type of the unit (index in GameSettings::redTypes), or -1: the learned team's loadout. */
     int redType = -1;
     shared::ballistics::TracerGun gun{};
-    /** @brief Missiles the unit still carries. */
-    int missiles = 0;
     /** @brief Time spent in a hostile zone since it last cost a hit point, in seconds; 0 outside. */
     double zoneSeconds = 0.0;
 };
@@ -179,26 +168,6 @@ struct Tracer final
     shared::ballistics::Bullet bullet{};
     Side side = Side::Blue;
     std::uint8_t slot = 0;
-};
-
-/**
- * @brief A missile in flight (MissileType): who launched it, the enemy it locked at launch,
- *        and whether it still sees that enemy.
- */
-struct Missile final
-{
-    bool active = false;
-    Side side = Side::Blue;
-    /** @brief Slot of the aircraft that launched it, in its camp. */
-    std::uint8_t slot = 0;
-    /** @brief Slot of the enemy it locked at launch, in the other camp, or MissileObjectiveTarget for that camp's ground objective. */
-    std::uint8_t target = 0;
-    /** @brief It still sees its target; once lost, it flies straight on until its lifetime ends. */
-    bool locked = false;
-    shared::math3d::Vec3 position{};
-    shared::math3d::Vec3 velocity{};
-    /** @brief Time since its launch, in seconds. */
-    double age = 0.0;
 };
 
 /** @brief One patrol of a team. */
@@ -241,11 +210,6 @@ struct GameState final
      *        (StageSettings::gunAssist): they fire by themselves, their pilots' requests are not read.
      */
     bool assistedGuns = false;
-    /**
-     * @brief The missiles of the learned team's loadout are launched by an assisted launcher in
-     *        this episode (StageSettings::missileAssist): the copilots' requests are not read.
-     */
-    bool assistedMissiles = false;
     /** @brief Decision steps played since the start of the episode. */
     std::uint32_t steps = 0;
     /** @brief Time since the start of the episode (steps times the decision step) and its limit, in seconds. */
@@ -256,7 +220,6 @@ struct GameState final
     bool frozenOpponent = false;
     std::array<Team, 2> teams{};
     std::array<Tracer, MaximumBullets> tracers{};
-    std::array<Missile, MaximumMissiles> missiles{};
     /** @brief Ground objectives, by camp. */
     std::array<Objective, 2> objectives{};
     /** @brief Hostile zones of the episode: the first zoneCount. */

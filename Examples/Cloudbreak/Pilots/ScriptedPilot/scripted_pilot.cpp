@@ -1,12 +1,11 @@
 /**
  * @file Examples/Cloudbreak/Pilots/ScriptedPilot/scripted_pilot.cpp
- * @brief Tactics of the scripted pilots: hold a course, fly the patrol, attack, break away from a missile.
+ * @brief Tactics of the scripted pilots: hold a course, fly the patrol, attack.
  */
 #include "scripted_pilot.hpp"
 
 #include "combat_rules.hpp"
 #include "math3d.hpp"
-#include "missile_rules.hpp"
 #include "rules.hpp"
 
 #include <algorithm>
@@ -115,16 +114,9 @@ ScriptedPilot::Intent ScriptedPilot::FlyPatrol(GameState const& state, Side side
 ScriptedPilot::Intent ScriptedPilot::AimAt(Unit const& unit, Vec3 targetPosition, Vec3 targetVelocity,
     double targetRadius, Memory const& memory, RedType const& type) const noexcept
 {
-    Intent intent{};
-    if (!type.loadout.weapon.Carried())
-    {
-        // Without a gun it points its nose at the target, where its missile locks.
-        Vec3 const line = targetPosition - unit.flight.position;
-        intent.goal = {HeadingOf(line), ElevationOf(line), type.behaviour.cruiseSpeed};
-        return intent;
-    }
     shared::ballistics::GunSettings const& gun = type.loadout.weapon.gun;
     Vec3 const aim = AimOffset(unit, targetPosition, targetVelocity, gun.muzzleSpeed);
+    Intent intent{};
     intent.goal.heading = HeadingOf(aim) + memory.aimErrorRight;
     // The gun fires along the nose, which sits above the flight path by the angle of attack.
     double const noseAbovePath = unit.flight.angleOfAttack * std::cos(unit.flight.attitude.roll);
@@ -187,20 +179,6 @@ ScriptedPilot::Intent ScriptedPilot::Strike(Unit const& unit, shared::world3d::G
         return {{HeadingOf(offset), ClimbTowards(pilot.strikeAltitude, unit.flight, laws), type.behaviour.cruiseSpeed}, false};
     }
     return AimAt(unit, objective.position, Vec3{}, objective.hitRadius, memory, type);
-}
-
-ScriptedPilot::Intent ScriptedPilot::Evade(Unit const& unit, Missile const& missile,
-    ScriptedBehaviour const& behaviour) const noexcept
-{
-    // Square to the missile's line of sight, on the side nearer the current heading: the turn
-    // that sweeps the target fastest across the missile's view and out of its cone.
-    double const line = HeadingOf(unit.flight.position - missile.position);
-    double const heading = unit.flight.attitude.heading;
-    double const left = shared::math3d::WrapAngle(line - 0.5 * shared::math3d::Pi);
-    double const right = shared::math3d::WrapAngle(line + 0.5 * shared::math3d::Pi);
-    bool const nearerLeft = std::abs(shared::math3d::WrapAngle(left - heading))
-        < std::abs(shared::math3d::WrapAngle(right - heading));
-    return {{nearerLeft ? left : right, 0.0, behaviour.cruiseSpeed}, false};
 }
 
 int ScriptedPilot::ChooseTarget(GameState const& state, Side side, std::size_t slot,
@@ -289,7 +267,7 @@ void ScriptedPilot::Decide(GameState const& state, Side side, TeamCommands& comm
     Team const& enemies = state.TeamOf(shared::world3d::Opponent(side));
     for (std::size_t slot = 0; slot < enemies.count; ++slot)
     {
-        provoked_ = provoked_ || enemies.units[slot].events.fired || enemies.units[slot].events.launched;
+        provoked_ = provoked_ || enemies.units[slot].events.fired;
     }
     // Time since the previous decision: a pilot asked less often (a reference copilot) holds
     // its aim for as long in seconds. A first decision, or one asked again on the same state,
@@ -329,13 +307,6 @@ void ScriptedPilot::Decide(GameState const& state, Side side, TeamCommands& comm
         {
             intent = FlyPatrol(state, side, slot, type.behaviour);
         }
-        // Any pilot but a passive one breaks away from a missile that chases it, whatever it was doing.
-        int const threat = tactic == Tactic::Passive ? NoMissileTarget : MissileThreat(state, side, slot);
-        bool const evading = threat != NoMissileTarget;
-        if (evading)
-        {
-            intent = Evade(unit, state.missiles[static_cast<std::size_t>(threat)], type.behaviour);
-        }
         AvoidMates(team, slot, intent.goal);
         Correction const correction = KeepInside(state, unit, intent.goal);
         if (correction.turnedBack)
@@ -355,17 +326,13 @@ void ScriptedPilot::Decide(GameState const& state, Side side, TeamCommands& comm
         command = AircraftCommand{};
         // In a fight a red type may bank less than its aircraft allows; never to turn back from a wall.
         FlightLaws laws = type.loadout.aircraft.laws;
-        if (target >= 0 && !evading && !correction.turnedBack && type.behaviour.attackBank > 0.0)
+        if (target >= 0 && !correction.turnedBack && type.behaviour.attackBank > 0.0)
         {
             laws.maximumBank = std::min(laws.maximumBank, type.behaviour.attackBank);
         }
         command.goal = intent.goal;
         command.controls = FlyTowards(intent.goal, unit.flight, laws);
         command.fire = intent.aimed && memory.aimHeld >= type.behaviour.reaction;
-        // A hunter launches at what it locks within the reference launch distance; a striker
-        // only once it locks the objective.
-        bool const locked = strikes ? LockTarget(state, side, slot, *settings_) == MissileObjectiveTarget : target >= 0;
-        command.launch = locked && ReadyToLaunch(state, side, slot, *settings_);
     }
 }
 

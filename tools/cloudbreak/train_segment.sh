@@ -7,7 +7,7 @@
 # of curriculum.json; this script only prepares the copy, bounds the time and reads the verdict.
 #
 # Environment variables (all optional but RUN):
-#   RUN               ppokit-run (default: build/release/_deps/ppostudio-src/bin/ppokit-run)
+#   RUN               ppokit-run (default: build/release/PPOKit/ppokit-run)
 #   PROJECT           project to copy (default: Examples/Cloudbreak/projects/Cloudbreak, the
 #                     copilot; Examples/Cloudbreak/projects/CloudbreakPilot is the pilot)
 #   WORK              working folder (default: build/cloudbreak-training); the copy is
@@ -35,7 +35,7 @@
 # (smoke mode only reports them); anything else is a failure, a non-finite value included.
 set -euo pipefail
 
-RUN="${RUN:-build/release/_deps/ppostudio-src/bin/ppokit-run}"
+RUN="${RUN:-build/release/PPOKit/ppokit-run}"
 PROJECT="${PROJECT:-Examples/Cloudbreak/projects/Cloudbreak}"
 WORK="${WORK:-build/cloudbreak-training}"
 MODE="${MODE:-train}"
@@ -253,12 +253,29 @@ describe_run() {
       "$status_file"
   fi
   describe_qualification
+  describe_weights
   grep -E "^Resuming|^Time budget|^The selected curriculum stage|^curriculum: Promoted" "$training_log" | tail -8 || true
   grep -E "^SHA-256|^evaluation 'validation'|^Replay of" "$evaluation_log" || true
   describe_report
   describe_channels
   describe_trend
   describe_evaluations
+}
+
+# The reward weights this segment trained with, as ppokit-run printed them when the training
+# started: those of task.json, and what changed since the checkpoint was saved.
+describe_weights() {
+  local block
+  block="$(awk '/^Reward weights/ { block = $0; inside = 1; next }
+    inside && /^  / { block = block "\n" $0; next }
+    { inside = 0 }
+    END { if (block != "") print block }' "$training_log")"
+  [ -n "$block" ] || return 0
+  echo
+  echo '```'
+  echo "$block"
+  echo '```'
+  echo
 }
 
 # The last stage a reference controller reaches (qualification.json): beyond it, a gate proves
@@ -304,23 +321,29 @@ describe_channels() {
 }
 
 # The training of this segment, one line every 20 updates: what PPO did (return, critic,
-# step size, exploration) and what each channel paid per episode. A stalled or unstable
-# training shows here, without the journal (journal checkpoints/metrics.jsonl).
+# step size, exploration, advantages) and what each channel paid per episode of the training
+# rollouts (the stochastic policy). A stalled or unstable training shows here, without the
+# journal (journal checkpoints/metrics.jsonl). Then one line per validation evaluation (the
+# deterministic policy): the laps and how the leaders flew their racetracks (gates validated
+# and given back by broken laps, share of the time inside the corridor, distance and height
+# to the racetrack), the aircraft lost at each limit of the arena, the flights held.
 describe_trend() {
   local journal="$copy/checkpoints/metrics.jsonl"
   [ -f "$journal" ] || return 0
   echo
-  echo "| update | episodes | return | explained variance | KL | clip | action std | channels per episode |"
-  echo "|---:|---:|---:|---:|---:|---:|---:|---|"
-  jq -r --argjson from "$segment_start_update" 'select(.event == "update" and .update > $from and .update % 20 == 0)
-    | "| \(.update) | \(.episodes) | \(.episode_return_mean * 100 | round / 100) | \(.ppo.explained_variance * 100 | round / 100) | \(.ppo.approx_kl * 1e4 | round / 1e4) | \(.ppo.clip_fraction * 100 | round / 100) | \(.ppo.action_std_mean // 0 | . * 1000 | round / 1000) | \([.rewards | to_entries[] | select((.value.episode_mean | fabs) > 0.005) | "\(.key) \(.value.episode_mean * 100 | round / 100)"] | join(", ")) |"' \
+  echo "| update | episodes | return | explained variance | value loss | KL | clip | entropy | action std | advantage (abs) | channels per episode |"
+  echo "|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|"
+  jq -r --argjson from "$segment_start_update" 'def shown(precision): if . == null then "n/a" else . * precision | round / precision end;
+    select(.event == "update" and .update > $from and .update % 20 == 0)
+    | "| \(.update) | \(.episodes) | \(.episode_return_mean | shown(100)) | \(.ppo.explained_variance | shown(100)) | \(.ppo.value_loss | shown(1e4)) | \(.ppo.approx_kl | shown(1e4)) | \(.ppo.clip_fraction | shown(100)) | \(.ppo.entropy | shown(1000)) | \(.ppo.action_std_mean | shown(1000)) | \(.ppo.advantage_abs_mean | shown(1000)) | \([.rewards | to_entries[] | select((.value.episode_mean | fabs) > 0.005) | "\(.key) \(.value.episode_mean * 100 | round / 100)"] | join(", ")) |"' \
     "$journal" || true
   echo
-  echo "| update | laps | lost at the arena limits | flight held | length |"
-  echo "|---:|---:|---:|---:|---:|"
-  jq -r --argjson from "$segment_start_update" 'select(.event == "evaluation" and .suite == "validation" and .update > $from)
+  echo "| update | laps | gates validated | gates given back | in corridor | track distance (m) | track height (m) | lost at floor / ceiling / wall | flight held | length |"
+  echo "|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|"
+  jq -r --argjson from "$segment_start_update" 'def shown(precision): if . == null then "n/a" else . * precision | round / precision end;
+    select(.event == "evaluation" and .suite == "validation" and .update > $from)
     | .metrics as $m
-    | "| \(.update) | \($m["laps.mean"] // "n/a") | \($m["losses_boundary.mean"] // $m["lost_floor.rate"] // "n/a") | \($m["flight_held.rate"] // "n/a") | \($m.mean_length // 0 | round) |"' \
+    | "| \(.update) | \($m["laps.mean"] | shown(100)) | \($m["gates_validated.mean"] | shown(10)) | \($m["gates_forfeited.mean"] | shown(10)) | \($m["in_corridor.mean"] | shown(100)) | \($m["track_distance_m.mean"] | shown(1)) | \($m["track_height_m.mean"] | shown(1)) | \($m["losses_floor.mean"] // $m["lost_floor.rate"] | shown(100)) / \($m["losses_ceiling.mean"] // $m["lost_ceiling.rate"] | shown(100)) / \($m["losses_wall.mean"] // $m["lost_wall.rate"] | shown(100)) | \($m["flight_held.rate"] | shown(100)) | \($m.mean_length // 0 | round) |"' \
     "$journal" || true
 }
 
@@ -332,16 +355,16 @@ describe_evaluations() {
   # Combat columns: the copilot only.
   jq -e -s 'any(.[]; .event == "evaluation" and (.metrics | has("victory.rate")))' "$journal" > /dev/null || return 0
   echo
-  echo "| update | success | victory | draw | defeat | hits | missiles | missile hits | length |"
-  echo "|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+  echo "| update | success | victory | draw | defeat | hits | shots | trigger | hits/shot | length |"
+  echo "|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
   jq -r --argjson from "$segment_start_update" 'select(.event == "evaluation" and .suite == "validation" and .update > $from)
     | .metrics as $m
-    | "| \(.update) | \($m["success.rate"] // 0 | . * 100 | round)% | \($m["victory.rate"] // 0 | . * 100 | round)% | \($m["draw.rate"] // 0 | . * 100 | round)% | \($m["defeat.rate"] // 0 | . * 100 | round)% | \($m["hits_dealt.mean"] // 0 | . * 100 | round / 100) | \($m["missiles.mean"] // 0 | . * 100 | round / 100) | \($m["missile_hits.mean"] // 0 | . * 100 | round / 100) | \($m.mean_length // 0 | round) |"' \
+    | "| \(.update) | \($m["success.rate"] // 0 | . * 100 | round)% | \($m["victory.rate"] // 0 | . * 100 | round)% | \($m["draw.rate"] // 0 | . * 100 | round)% | \($m["defeat.rate"] // 0 | . * 100 | round)% | \($m["hits_dealt.mean"] // 0 | . * 100 | round / 100) | \($m["shots.mean"] // 0 | round) | \($m["trigger_share.mean"] // 0 | . * 100 | round)% | \($m["ammunition_efficiency.mean"] // 0 | . * 1000 | round / 1000) | \($m.mean_length // 0 | round) |"' \
     "$journal" || true
   local report="$copy/checkpoints/evaluation_validation.json"
   [ -f "$report" ] || return 0
   jq -r '.aggregates as $m
-    | "| end \(.update) | \($m["success.rate"] // 0 | . * 100 | round)% | \($m["victory.rate"] // 0 | . * 100 | round)% | \($m["draw.rate"] // 0 | . * 100 | round)% | \($m["defeat.rate"] // 0 | . * 100 | round)% | \($m["hits_dealt.mean"] // 0 | . * 100 | round / 100) | \($m["missiles.mean"] // 0 | . * 100 | round / 100) | \($m["missile_hits.mean"] // 0 | . * 100 | round / 100) | \(([.episodes[].length] | add / length) | round) |"' \
+    | "| end \(.update) | \($m["success.rate"] // 0 | . * 100 | round)% | \($m["victory.rate"] // 0 | . * 100 | round)% | \($m["draw.rate"] // 0 | . * 100 | round)% | \($m["defeat.rate"] // 0 | . * 100 | round)% | \($m["hits_dealt.mean"] // 0 | . * 100 | round / 100) | \($m["shots.mean"] // 0 | round) | \($m["trigger_share.mean"] // 0 | . * 100 | round)% | \($m["ammunition_efficiency.mean"] // 0 | . * 1000 | round / 1000) | \(([.episodes[].length] | add / length) | round) |"' \
     "$report" || true
 }
 
