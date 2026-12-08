@@ -27,5 +27,7 @@ inline constexpr std::size_t MaximumZones = 2 * MaximumZonePlaces;
 inline constexpr std::size_t BulletsPerAircraft = 16;
 /** @brief Bullets in flight in a game, both camps together. */
 inline constexpr std::size_t MaximumBullets = (MaximumBlues + MaximumReds) * BulletsPerAircraft;
+/** @brief Missiles in flight in a game: an aircraft has at most one of its own in flight. */
+inline constexpr std::size_t MaximumMissiles = MaximumBlues + MaximumReds;
 
 } // namespace ppo::examples::cloudbreak

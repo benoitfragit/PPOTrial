@@ -34,6 +34,8 @@ struct AircraftCommand final
     std::array<double, ControlActions> controls{};
     /** @brief Asks for a shot; the gun fires only when its rate and its rounds allow. */
     bool fire = false;
+    /** @brief Asks for a missile launch; one leaves only when a missile is left, none is in flight and an enemy is locked. */
+    bool launch = false;
     /** @brief The flight goal the controls fly, recorded on the unit (Unit::goal); the game never steers by it. */
     FlightGoal goal{};
 };
@@ -82,8 +84,8 @@ public:
 
     /**
      * @brief Advances one decision step with the commands of both teams.
-     * @details Order: the leaders' mode choices and the shots, then for each physics step the
-     * controls, the flight models, the bullets and their hits, the collisions and the arena
+     * @details Order: the shots and the launches, then for each physics step the
+     * controls, the flight models, the bullets and the missiles and their hits, the collisions and the arena
      * limits, then the leader succession, the laps and the outcome. Commands of lost or
      * absent slots are ignored. Both camps go through the same rules.
      */
@@ -111,6 +113,8 @@ private:
     shared::aircraft3d::Aircraft& AircraftOf(Side side, std::size_t slot, AircraftType const& type);
     /** @brief Takes the commands of a team: actions, mode choices and shots. */
     void TakeCommands(Side side, TeamCommands const& commands);
+    /** @brief Takes a unit's launch request, or the assisted launcher's decision. */
+    void TakeLaunch(Side side, std::size_t slot, bool requested);
     /** @brief One physics step of every living aircraft, then the rules that hold at every instant. */
     void AdvancePhysics();
     /** @brief What a decision step adds to a team once the physics has run: clocks, succession, laps. */

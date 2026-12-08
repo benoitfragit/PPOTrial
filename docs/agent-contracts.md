@@ -13,9 +13,7 @@ evaluation, EnTT world, renderer, or the Play/Pause/Stop flow.
   (`rlmission_environment` under `ppokit-run train`), and the network DLL
   (`rlmission_network`, built from the agent's `task.json`) learns. The agent
   reads only `rolloutSteps`, the reward clamp and the reward weights from
-  `settings/Training/<agent>.json`; under `ppokit-run` the reward weights applied
-  are those of the project's `task.json`, their only source, which replace the
-  agent's before the first step.
+  `settings/Training/<agent>.json`.
 - Production and evaluation load `policy.ppokit`, the PPOKit policy artifact of
   the agent's project: `checkpoints/best/` for the production agents,
   `checkpoints/latest/` for the entity under evaluation. Without that file the
