@@ -245,7 +245,7 @@ def run(args: argparse.Namespace) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--ppokit-run", default="build/release/_deps/ppostudio-src/bin/ppokit-run.exe")
+    parser.add_argument("--ppokit-run", default="build/release/PPOKit/Release/ppokit-run.exe")
     parser.add_argument("--output", default="build/inference-validation")
     parser.add_argument("--source-run-id", type=int, required=True)
     parser.add_argument("--gate", choices=("all", "patrol", "combat") + tuple(g[0] for g in GATES),

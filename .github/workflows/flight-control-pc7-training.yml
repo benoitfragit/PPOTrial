@@ -90,15 +90,11 @@ jobs:
           -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON
           -DPPO_BUILD_CHECKPOINT_TESTS=OFF -DPPO_BUILD_FLIGHT_CONTROL=ON
 
-      - name: Build the FlightControl3D libraries and simulator tests
+      - name: Build ppokit-run, the FlightControl3D libraries and simulator tests
         run: >-
           cmake --build build/release --config Release
-          --target flight_environment flight_visualiser
+          --target ppokit-run flight_environment ppokit_graph_network flight_visualiser
           FlightControl_simulator_tests --parallel 2
-
-      # The project is the entry point: its DLLs go beside its project.json (copied with it).
-      - name: Install the project DLLs
-        run: cmake --install build/release --config Release --component projects
 
       - name: Validate simulator before training
         run: >-
@@ -142,7 +138,7 @@ jobs:
         run: |
           set -o pipefail
           status=0
-          build/release/_deps/ppostudio-src/bin/ppokit-run train --project build/flight-pc7-training/PC7 \
+          build/release/PPOKit/ppokit-run train --project build/flight-pc7-training/PC7 \
             --updates "$MAX_ADDITIONAL_UPDATES" --until-passed validation \
             --evaluate-every "$ADDITIONAL_UPDATES" --max-seconds 16800 \
             | tee build/flight-pc7-training/training.log || status=$?

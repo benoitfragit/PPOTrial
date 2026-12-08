@@ -25,8 +25,6 @@ inline constexpr std::size_t PatrolSlots = BluePatrols + RedPatrols;
 inline constexpr std::size_t ObjectiveSlots = 2;
 inline constexpr std::size_t ZoneSlots = 8;
 inline constexpr std::size_t TracerSlots = 64;
-/** @brief Missiles in flight: one per aircraft at most. */
-inline constexpr std::size_t MissileSlots = AircraftSlots;
 inline constexpr std::size_t LidarRays = 128;
 
 /** @brief Port "scene": the arena, the clock and what the episode is. */
@@ -136,26 +134,12 @@ enum Field : std::size_t
 } // namespace tracer
 
 /** @brief Values of each port, as task.json "world" declares them, in its order. */
-namespace missile {
-enum Field : std::size_t
-{
-    Active,
-    North,
-    East,
-    Up,
-    /** @brief Camp of the launcher: 0 blue, 1 red. */
-    Side,
-    Size
-};
-} // namespace missile
-
 inline constexpr std::size_t SceneValues = scene::Size;
 inline constexpr std::size_t AircraftValues = AircraftSlots * aircraft::Size;
 inline constexpr std::size_t PatrolValues = PatrolSlots * patrol::Size;
 inline constexpr std::size_t ObjectiveValues = ObjectiveSlots * objective::Size;
 inline constexpr std::size_t ZoneValues = ZoneSlots * zone::Size + 1;
 inline constexpr std::size_t TracerValues = TracerSlots * tracer::Size;
-inline constexpr std::size_t MissileValues = MissileSlots * missile::Size;
 inline constexpr std::size_t LidarValues = LidarRays;
 
 /** @brief Offsets of the ports in a row, and the size of a row. */
@@ -165,8 +149,7 @@ inline constexpr std::size_t PatrolsAt = AircraftAt + AircraftValues;
 inline constexpr std::size_t ObjectivesAt = PatrolsAt + PatrolValues;
 inline constexpr std::size_t ZonesAt = ObjectivesAt + ObjectiveValues;
 inline constexpr std::size_t TracersAt = ZonesAt + ZoneValues;
-inline constexpr std::size_t MissilesAt = TracersAt + TracerValues;
-inline constexpr std::size_t LidarAt = MissilesAt + MissileValues;
+inline constexpr std::size_t LidarAt = TracersAt + TracerValues;
 inline constexpr std::size_t RowValues = LidarAt + LidarValues;
 
 } // namespace ppo::examples::cloudbreak::world

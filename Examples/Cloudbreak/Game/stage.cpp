@@ -117,14 +117,6 @@ StageSettings ParseStage(std::string const& name, std::string const& payload)
             root.Fail("gun_assist", "an assisted gun needs at least one Red to fire at (red)");
         }
     }
-    if (root.Has("missile_assist"))
-    {
-        stage.missileAssist = root.Flag("missile_assist");
-        if (stage.missileAssist && stage.red == 0)
-        {
-            root.Fail("missile_assist", "an assisted launcher needs at least one Red to launch at (red)");
-        }
-    }
     if (root.Has("aim_assist_deg"))
     {
         stage.aimAssist = root.Number("aim_assist_deg", 0.0, 45.0) * shared::math3d::DegreesToRadians;
@@ -178,10 +170,6 @@ std::string StagePayload(StageSettings const& stage)
     if (stage.gunAssist)
     {
         payload["gun_assist"] = true;
-    }
-    if (stage.missileAssist)
-    {
-        payload["missile_assist"] = true;
     }
     if (stage.aimAssist > 0.0)
     {
