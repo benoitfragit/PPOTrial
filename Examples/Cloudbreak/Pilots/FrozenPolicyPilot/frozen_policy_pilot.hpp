@@ -32,7 +32,7 @@ namespace ppo::examples::cloudbreak {
 
 /**
  * @brief The command of an aircraft, read from its action row of a policy (task.json
- *        "actions"): its goal (taken from its current flight) and its missile launch.
+ *        "actions"): its goal (taken from its current flight), its trigger, its patrol mode.
  *        The controls are left at 0: the camp's pilot flies the goal.
  */
 AircraftCommand ReadCommand(float const* row, Unit const& unit, GameSettings const& game,
@@ -103,7 +103,7 @@ public:
     /** @brief An episode starts. */
     void StartEpisode();
     /**
-     * @brief The commands (goals, missile launches) of the living aircraft of the team
+     * @brief The commands (goals, triggers, patrol modes) of the living aircraft of the team
      *        `side`, decided deterministically from its observation; the slots of the others
      *        are left as they are.
      * @throws std::runtime_error when the policy fails or answers a value that is not finite.

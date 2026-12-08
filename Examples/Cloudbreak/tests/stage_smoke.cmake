@@ -7,11 +7,9 @@
 # (scratch folder), STAGE, EPISODES (evaluation episodes), and for the pilot's project GAME (the
 # game project its copy flies, an absolute path).
 cmake_minimum_required(VERSION 3.19)
-include("${CMAKE_CURRENT_LIST_DIR}/pilot_path.cmake")
 
 file(REMOVE_RECURSE "${WORK}")
 file(COPY "${PROJECT}/" DESTINATION "${WORK}" PATTERN "checkpoints" EXCLUDE)
-point_pilot_at_repository("${WORK}")
 # A small rollout and a single optimisation epoch: the smoke checks that a stage trains,
 # saves and resumes, not what it learns, and in a Debug build the optimisation is the slow part.
 file(READ "${WORK}/training.json" training)

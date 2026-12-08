@@ -53,7 +53,6 @@ public:
         fs::remove_all(path_);
         fs::copy(RepositoryProject(), path_, fs::copy_options::recursive);
         fs::remove_all(path_ / "checkpoints");
-        ppo::examples::cloudbreak::tests::PointPilotAtRepository(path_);
     }
     ~ProjectCopy()
     {
@@ -172,17 +171,17 @@ void Commands()
     float* const second = actions.data() + Layout::Action::Size;
     second[Layout::Action::Goal::Offset] = 0.5F;
     second[Layout::Action::Goal::Offset + 2] = 1.0F;
-    second[Layout::Action::Missile::Offset] = 1.0F;
+    second[Layout::Action::Fire::Offset] = 1.0F;
     TeamCommands commands{};
-    commands[2].launch = true;
+    commands[2].fire = true;
     ReadCommands(actions.data(), state, Side::Blue, *settings, mission, commands);
     Unit const& unit = state.TeamOf(Side::Blue).units[1];
     double const turn = ppo::shared::math3d::WrapAngle(commands[1].goal.heading - unit.flight.attitude.heading);
     Check(Near(turn, 0.5 * mission.headingOffset, 1e-9) && Near(commands[1].goal.airspeed, mission.airspeed.maximum, 1e-9)
-            && commands[1].launch,
-        "a row gives its aircraft's goal, relative to its heading, and its launch");
-    Check(!commands[0].launch && commands[0].goal.climbAngle == 0.0, "each row commands its own slot");
-    Check(commands[2].launch, "the slot of a lost aircraft is left as it was");
+            && commands[1].fire,
+        "a row gives its aircraft's goal, relative to its heading, and its decisions");
+    Check(!commands[0].fire && commands[0].goal.climbAngle == 0.0, "each row commands its own slot");
+    Check(commands[2].fire, "the slot of a lost aircraft is left as it was");
 }
 
 /** @brief Runs ppokit-run with `arguments` (its output discarded); returns its exit code. */

@@ -58,9 +58,9 @@ class WorkflowTriggerTests(unittest.TestCase):
                 self.assertIn(f"run: {command} build/release ", workflow)
 
     def test_flight_runs_when_the_shared_engine_changes(self) -> None:
-        self.assert_triggered_by("flight-control.yml", "cmake/**", "Framework/**",
+        self.assert_triggered_by("flight-control.yml", "PPOKit/**", "Framework/**",
                                  "Examples/FlightControl3D/**", "CMakeLists.txt",
-                                 "world_dependencies.cmake", "tools/flight/**")
+                                 "dependencies.cmake", "tools/flight/**")
 
     def test_linux_flight_jobs_use_pinned_compiler(self) -> None:
         workflow = (WORKFLOWS / "flight-control.yml").read_text(encoding="utf-8")
@@ -71,7 +71,7 @@ class WorkflowTriggerTests(unittest.TestCase):
         self.assertIn("${{ matrix.compiler_flags }}", steps)
 
     def test_desktop_runs_on_every_source_it_builds(self) -> None:
-        self.assert_triggered_by("desktop-windows.yml", "Framework/**", "Examples/**",
+        self.assert_triggered_by("desktop-windows.yml", "PPOKit/**", "Framework/**", "Examples/**",
                                  "**/CMakeLists.txt", "**/*.cmake")
 
     def test_restart_lint_runs_when_its_scripts_change(self) -> None:

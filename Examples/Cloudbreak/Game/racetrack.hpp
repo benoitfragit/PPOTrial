@@ -34,16 +34,6 @@ struct Racetrack final
 /** @brief Length of one lap, in metres. */
 double LapLength(Racetrack const& track) noexcept;
 
-/** @brief How far a racetrack reaches from its centre along north and along east, in metres. */
-struct TrackReach final
-{
-    double north{};
-    double east{};
-};
-
-/** @brief Half a leg projected on each world axis, plus the turn radius: a racetrack is a stadium. */
-TrackReach ReachOf(Racetrack const& track) noexcept;
-
 /** @brief Where a point is relative to a racetrack. */
 struct TrackProjection final
 {
