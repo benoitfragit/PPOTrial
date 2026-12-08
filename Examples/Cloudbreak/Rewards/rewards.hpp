@@ -9,7 +9,8 @@
  * - event: +1 or -1 at the step where it happens;
  * - running cost: a value in [-1, 0] times the decision step, so a weight is a cost per second;
  * - potential: the channel is F = gamma Phi(s') - Phi(s) (Ng et al.). A terminal state
- *   carries no potential (Phi = 0, for a unit that is lost too); a truncation keeps it.
+ *   carries no potential (Phi = 0, for a unit that is lost too): a defeat, a success and the
+ *   time limit alike.
  *
  * A unit receives rewards for a step when it acted in it, that is when it was alive before
  * the step. Team channels go to every such unit. The functions are the same for both camps:
@@ -49,11 +50,16 @@ struct RewardSettings final
     /** @brief Distance outside the band that counts for a full deviation. */
     double airspeedScale{};
     double altitudeScale{};
+    /**
+     * @brief Distance ahead of the point a patrol is paid to fly towards, in metres: along the
+     *        racetrack for a leader, along the leader's heading from the wedge place for a wingman.
+     */
+    double patrolLookahead{};
     /** @brief Distance to the wedge place at which a wingman's nearness is one half, in metres. */
     double formationScale{};
     /**
      * @brief Metres closed on the enemies that count for 1 of pursuit progress; also the distance
-     *        beyond the gun's reach at which the firing-position potential's proximity is one half.
+     *        beyond the launch distance at which the launch-position potential's proximity is one half.
      */
     double engagementScale{};
     /** @brief Difference of heights of energy with the nearest enemy that counts for a full advantage, in metres. */

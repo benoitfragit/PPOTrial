@@ -14,7 +14,7 @@
 > l'orchestration ne réside ni dans l'environnement ni dans les workflows. RLMission,
 > RLSNA, BluePatrol, T6 et PC7 suivent ce chemin. Les politiques des agents rouges sont
 > les `policy.ppokit` du BEST de leur projet. Voir
-> [`PPOKit/PROGRESS.md`](../../PPOKit/PROGRESS.md) pour l'état courant,
+> la documentation de PPOStudio (`share/doc/PPOStudio/html` de sa release) pour l'état courant,
 > [`docs/models-and-projects.md`](../models-and-projects.md) pour le rangement des modèles
 > et [`ppokit-mutualization-final-2026-11-27.md`](../audits/ppokit-mutualization-final-2026-11-27.md)
 > pour l'inventaire des appelants et des suppressions.

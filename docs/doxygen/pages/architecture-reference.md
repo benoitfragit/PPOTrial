@@ -39,10 +39,10 @@ Ce diagramme exprime les responsabilités architecturales, pas les appels de cha
 
 | Répertoire | Responsabilité et frontières |
 | --- | --- |
-| `PPOKit/` | Framework commun : `ppokit-run` (train / eval / play d'un projet), `ppokit-viewer` (vues des DLL Visualiseur reçues en UDP), `ppokit-studio` (ouvre les projets et lance leurs commandes). |
+| `cmake/PPOStudio.cmake` | Release PPOStudio utilisée (PPOKit, framework commun) : `ppokit-run` (train / eval / play d'un projet), `ppokit-viewer` (vues des DLL Visualiseur reçues en UDP), `ppokit-studio` (ouvre les projets et lance leurs commandes). |
 | `Framework/RL/Core` | Contrats agnostiques du domaine (`Observation`, `Action`, `IPolicy`, descripteurs d'agents, buffers) et parcours multi-agent (`ResetAgents` / `StepAgents`). |
 | `Framework/RL/Runtime` | Interface `IAgent` des agents du monde ECS (`Init`, `ChooseAction`, `SetNewState`). |
-| `PPOKit/include/ppokit/graph`, `PPOKit/include/ppokit/runtime` | Learners PPO et MA-PPO et collecte des trajectoires. |
+| `ppokit/graph`, `ppokit/runtime` (en-têtes du SDK PPOStudio) | Learners PPO et MA-PPO et collecte des trajectoires. |
 | `Examples/Airspace/Agents/Bindings` | Adaptateurs agent apprenant / production des agents rouges (learners PPOKit). |
 | `Framework/Simulation/Entities` | Entités, données ECS, composants, utilitaires et progression des éléments vivants. |
 | `Framework/Simulation/Env` | Monde ECS avancé par son appelant (`BeginStep` / `EndStep`), entités, agents, règles de monde et réglages `Environment.json`. |
@@ -79,6 +79,6 @@ L'`Environment` n'a ni thread propre, ni snapshots, ni pause : les DLL d'environ
 
 ## Points de lecture critiques
 
-`PPOKit/tools/ppokit_run.cpp` -> `Examples/BlueDefense/Environment/blue_environment.cpp` -> `Examples/BlueDefense/Scenario/bluedefenseexample.cpp` -> `Framework/Simulation/Env/src/environment.cpp` -> `Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_patrol_team_agent.cpp` -> `Core/generalized_cooperative_reward.hpp` -> `Evaluation/generalized_evaluation_case.hpp`.
+`ppokit-run` (PPOStudio) -> `Examples/BlueDefense/Environment/blue_environment.cpp` -> `Examples/BlueDefense/Scenario/bluedefenseexample.cpp` -> `Framework/Simulation/Env/src/environment.cpp` -> `Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_patrol_team_agent.cpp` -> `Core/generalized_cooperative_reward.hpp` -> `Evaluation/generalized_evaluation_case.hpp`.
 
 Pour un diagnostic de frontière, LiDAR ou vitesse, consulter `bluedefenserules.cpp`, `generalized_reward_shaping.hpp`, `generalized_runtime_state.hpp`, `restrictedzonelidar.cpp`, `flightmodelsystem.cpp`.
