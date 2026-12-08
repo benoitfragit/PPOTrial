@@ -1,11 +1,15 @@
 {
   "schema": "cloudbreak.red_type/1",
   "aircraft": "t6",
-  "missile": "dart_red",
+  "weapon": "m3",
   "behaviour": {
     "tactic": "striker",
     "coordination": "none",
     "cruise_speed_mps": 100,
-    "pursuit_range_m": 3000
+    "pursuit_range_m": 3000,
+    "fire_cone_rad": 0.08,
+    "fire_range_share": 1.0,
+    "reaction_s": 0.1,
+    "aim_error_rad": 0.01
   }
 }

@@ -27,7 +27,7 @@
     "yaw_authority": 0.5
   },
   "blue_aircraft": "t6",
-  "blue_missile": "dart",
+  "blue_weapon": "m3",
   "patrol": {
     "racetrack": {
       "straight_m": 3000,
@@ -65,7 +65,8 @@
     "wedge": {
       "back_m": 200,
       "side_m": 150
-    }
+    },
+    "lookahead_m": 1000
   },
   "lidar": {
     "azimuth_rays": 16,
@@ -86,7 +87,8 @@
     "relative_position_m": 5000,
     "relative_velocity_mps": 100,
     "track_offset_m": 2000,
-    "wedge_offset_m": 500
+    "wedge_offset_m": 500,
+    "shot_memory_s": 5
   },
   "objective": {
     "north_fraction": -0.7,
