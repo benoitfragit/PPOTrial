@@ -6,6 +6,8 @@
     "airspeed_mps": [70, 140]
   },
   "pilot": {
-    "kind": "reference"
+    "kind": "neural",
+    "project": "../CloudbreakPilot",
+    "policy": "checkpoints/latest/policy.ppokit"
   }
 }

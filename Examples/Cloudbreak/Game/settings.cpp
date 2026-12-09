@@ -19,6 +19,7 @@ using shared::math3d::DegreesToRadians;
 constexpr char AircraftSchema[] = "cloudbreak.aircraft/1";
 constexpr char ArenaSchema[] = "cloudbreak.arena/1";
 constexpr char WeaponSchema[] = "cloudbreak.weapon/1";
+constexpr char MissileSchema[] = "cloudbreak.missile/1";
 constexpr char RedTypeSchema[] = "cloudbreak.red_type/1";
 
 /** @brief Checks the "schema" field of a file's root object. */
@@ -94,17 +95,21 @@ Coordination ReadCoordination(ConfigNode& behaviour)
     behaviour.Fail("coordination", "'" + text + "' is not one of none, pincer, cover");
 }
 
-ScriptedBehaviour ReadBehaviour(ConfigNode behaviour, shared::obsnorm::Domain airspeedDomain)
+/** @brief The behaviour of a red type; its gunnery (fire cone, range, reaction, aim error) only with a gun. */
+ScriptedBehaviour ReadBehaviour(ConfigNode behaviour, shared::obsnorm::Domain airspeedDomain, bool gun)
 {
     ScriptedBehaviour result{};
     result.tactic = ReadTactic(behaviour);
     result.coordination = ReadCoordination(behaviour);
     result.cruiseSpeed = behaviour.Number("cruise_speed_mps", airspeedDomain.minimum, airspeedDomain.maximum);
     result.pursuitRange = behaviour.Number("pursuit_range_m", 0.0, 100000.0);
-    result.fireCone = behaviour.Number("fire_cone_rad", 0.001, 1.0);
-    result.fireRangeShare = behaviour.Number("fire_range_share", 0.05, 1.0);
-    result.reaction = behaviour.Number("reaction_s", 0.0, 30.0);
-    result.aimError = behaviour.Number("aim_error_rad", 0.0, 0.5);
+    if (gun)
+    {
+        result.fireCone = behaviour.Number("fire_cone_rad", 0.001, 1.0);
+        result.fireRangeShare = behaviour.Number("fire_range_share", 0.05, 1.0);
+        result.reaction = behaviour.Number("reaction_s", 0.0, 30.0);
+        result.aimError = behaviour.Number("aim_error_rad", 0.0, 0.5);
+    }
     if (behaviour.Has("attack_bank_rad"))
     {
         result.attackBank = behaviour.Number("attack_bank_rad", 0.05, 1.5);
@@ -154,6 +159,8 @@ PatrolSettings ReadPatrol(ConfigNode patrol, double floor, double ceiling)
     ConfigNode racetrack = patrol.Object("racetrack");
     result.straight = racetrack.Number("straight_m", 500.0, 20000.0);
     result.turnRadius = racetrack.Number("turn_radius_m", 200.0, 5000.0);
+    result.drawnStraight = racetrack.Range("drawn_straight_m", 500.0, 20000.0);
+    result.drawnTurnRadius = racetrack.Range("drawn_turn_radius_m", 200.0, 5000.0);
     result.lap.gates = racetrack.Integer("gates", 4, 64);
     result.lap.corridorHalfWidth = racetrack.Number("corridor_half_width_m", 50.0, 5000.0);
     racetrack.Finish();
@@ -286,6 +293,25 @@ Weapon LoadWeapon(std::filesystem::path const& project, std::string const& name,
     return weapon;
 }
 
+MissileType LoadMissileType(std::filesystem::path const& project, std::string const& name)
+{
+    std::filesystem::path const file = project / "weapons" / (name + ".json");
+    nlohmann::json const document = ReadJsonFile(file);
+    ConfigNode root(document, file.filename().string(), "");
+    RequireSchema(root, MissileSchema);
+    MissileType missile{};
+    missile.name = name;
+    missile.speed = root.Number("speed_mps", 10.0, 2000.0);
+    missile.turnRate = root.Number("turn_rate_deg_s", 1.0, 360.0) * DegreesToRadians;
+    missile.lifetime = root.Number("lifetime_s", 0.5, 120.0);
+    missile.seekerCone = root.Number("seeker_cone_deg", 1.0, 90.0) * DegreesToRadians;
+    missile.lockRange = root.Number("lock_range_m", 10.0, 100000.0);
+    missile.launchDistance = root.Number("launch_distance_m", 10.0, missile.lockRange);
+    missile.rounds = root.Integer("rounds", 1, 100);
+    root.Finish();
+    return missile;
+}
+
 std::vector<RedType> LoadRedTypes(std::filesystem::path const& project, double physicsStep)
 {
     std::vector<std::filesystem::path> files;
@@ -311,8 +337,18 @@ std::vector<RedType> LoadRedTypes(std::filesystem::path const& project, double p
         RedType type{};
         type.name = file.stem().string();
         type.loadout.aircraft = LoadAircraftType(project, root.Text("aircraft"));
-        type.loadout.weapon = LoadWeapon(project, root.Text("weapon"), physicsStep);
-        type.behaviour = ReadBehaviour(root.Object("behaviour"), type.loadout.aircraft.domains.airspeed);
+        // A red type carries a gun only when its file names one.
+        if (root.Has("weapon"))
+        {
+            type.loadout.weapon = LoadWeapon(project, root.Text("weapon"), physicsStep);
+        }
+        // A red type carries missiles only when its file names them.
+        if (root.Has("missile"))
+        {
+            type.loadout.missile = LoadMissileType(project, root.Text("missile"));
+        }
+        type.behaviour = ReadBehaviour(root.Object("behaviour"), type.loadout.aircraft.domains.airspeed,
+            type.loadout.weapon.Carried());
         root.Finish();
         types.push_back(std::move(type));
     }
@@ -353,7 +389,6 @@ ArenaSettings LoadArenaSettings(std::filesystem::path const& project)
     settings.observation.relativeVelocity = observation.Number("relative_velocity_mps", 1.0, 1000.0);
     settings.observation.trackOffset = observation.Number("track_offset_m", 100.0, 100000.0);
     settings.observation.wedgeOffset = observation.Number("wedge_offset_m", 10.0, 10000.0);
-    settings.observation.shotMemory = observation.Number("shot_memory_s", 0.1, 600.0);
     observation.Finish();
     ConfigNode objective = root.Object("objective");
     settings.objective.northFraction = objective.Number("north_fraction", -1.0, 0.0);
@@ -395,7 +430,15 @@ ArenaSettings LoadArenaSettings(std::filesystem::path const& project)
     settings.scriptedPilot.mateSeparation = pilot.Number("mate_separation_m", 0.0, 5000.0);
     pilot.Finish();
     settings.blueAircraft = root.Text("blue_aircraft");
-    settings.blueWeapon = root.Text("blue_weapon");
+    // The learned team carries a gun, and missiles, only when the arena names them.
+    if (root.Has("blue_weapon"))
+    {
+        settings.blueWeapon = root.Text("blue_weapon");
+    }
+    if (root.Has("blue_missile"))
+    {
+        settings.blueMissile = root.Text("blue_missile");
+    }
     settings.collisionDistance = root.Number("collision_distance_m", 1.0, 500.0);
     settings.nearMissRadius = root.Number("near_miss_radius_m", 1.0, 5000.0);
     // Kept as text: stage.hpp validates it like any stage of curriculum.json.
@@ -422,6 +465,42 @@ Racetrack MakeRacetrack(PatrolSettings const& settings, shared::world3d::Arena c
     track.heading = shared::world3d::HeadingForSide(placement.heading, side);
     track.straight = settings.straight;
     track.turnRadius = settings.turnRadius;
+    return track;
+}
+
+std::array<Racetrack, MaximumPatrols> ConfiguredRacetracks(PatrolSettings const& settings,
+    shared::world3d::Arena const& arena, shared::world3d::Side side) noexcept
+{
+    std::array<Racetrack, MaximumPatrols> racetracks{};
+    for (std::size_t patrol = 0; patrol < MaximumPatrols; ++patrol)
+    {
+        racetracks[patrol] = MakeRacetrack(settings, arena, side, patrol);
+    }
+    return racetracks;
+}
+
+namespace {
+
+/** @brief What a racetrack's turns keep from the arena's limits: its corridor, and as much again. */
+double WallMargin(PatrolSettings const& settings) noexcept
+{
+    return 2.0 * settings.lap.corridorHalfWidth;
+}
+
+} // namespace
+
+Racetrack PlacedRacetrack(PatrolSettings const& settings, shared::world3d::Arena const& arena,
+    shared::world3d::Side side, std::size_t placement, double heading, double straight, double turnRadius) noexcept
+{
+    Racetrack track = MakeRacetrack(settings, arena, side, placement);
+    track.heading = shared::world3d::HeadingForSide(heading, side);
+    track.straight = straight;
+    track.turnRadius = turnRadius;
+    TrackReach const reach = ReachOf(track);
+    double const roomNorth = std::max(0.0, arena.halfNorth - reach.north - WallMargin(settings));
+    double const roomEast = std::max(0.0, arena.halfEast - reach.east - WallMargin(settings));
+    track.center.x = std::clamp(track.center.x, -roomNorth, roomNorth);
+    track.center.y = std::clamp(track.center.y, -roomEast, roomEast);
     return track;
 }
 
@@ -505,23 +584,27 @@ void RequireLayoutFits(ArenaSettings const& settings, shared::world3d::Arena con
         }
         RequireZoneFits(settings, arena, place, stage);
     }
-    // A racetrack is a stadium: along a world axis it reaches half a leg, projected on that
-    // axis, plus the turn radius. Its corridor must stay in the arena too.
-    double const margin = settings.patrol.turnRadius + settings.patrol.lap.corridorHalfWidth;
+    double const margin = WallMargin(settings.patrol);
+    std::string const arenaText = std::to_string(static_cast<int>(2.0 * arena.halfNorth)) + " m";
     for (std::size_t patrol = 0; patrol < MaximumPatrols; ++patrol)
     {
         Racetrack const track = MakeRacetrack(settings.patrol, arena, shared::world3d::Side::Blue, patrol);
-        double const halfLeg = 0.5 * track.straight;
-        double const reachNorth = halfLeg * std::abs(std::cos(track.heading)) + margin;
-        double const reachEast = halfLeg * std::abs(std::sin(track.heading)) + margin;
-        bool const fits = std::abs(track.center.x) + reachNorth <= arena.halfNorth
-            && std::abs(track.center.y) + reachEast <= arena.halfEast;
+        TrackReach const reach = ReachOf(track);
+        bool const fits = std::abs(track.center.x) + reach.north + margin <= arena.halfNorth
+            && std::abs(track.center.y) + reach.east + margin <= arena.halfEast;
         if (!fits)
         {
             throw ConfigError(stage + ": the racetrack of patrol " + std::to_string(patrol + 1)
-                + " (arena.json: patrol.tracks) does not fit in an arena of "
-                + std::to_string(static_cast<int>(2.0 * arena.halfNorth)) + " m with its corridor");
+                + " (arena.json: patrol.tracks) does not fit in an arena of " + arenaText + " with its corridor");
         }
+    }
+    // Along a world axis, a racetrack turned any way reaches at most half its leg plus its turn radius.
+    double const drawnReach = 0.5 * settings.patrol.drawnStraight.maximum + settings.patrol.drawnTurnRadius.maximum;
+    if (drawnReach + margin > std::min(arena.halfNorth, arena.halfEast))
+    {
+        throw ConfigError(stage + ": the largest racetrack of a patrol mission (arena.json: "
+            "patrol.racetrack.drawn_straight_m, drawn_turn_radius_m) does not fit in an arena of " + arenaText
+            + " with its corridor");
     }
 }
 

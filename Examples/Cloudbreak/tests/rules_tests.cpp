@@ -61,11 +61,18 @@ void PatrolComposition()
     // The draw picks the leader among the members of the patrol.
     GameState state = StateWithTeam(*Settings, Side::Blue, 5);
     Team& team = state.TeamOf(Side::Blue);
-    FormPatrols(team, Side::Blue, state.arena, Patrols(), {0.99, 0.6, 0.0, 0.0});
+    std::array<Racetrack, MaximumPatrols> racetracks = ConfiguredRacetracks(Patrols(), state.arena, Side::Blue);
+    FormPatrols(team, racetracks, {0.99, 0.6, 0.0, 0.0});
     Check(team.patrols[0].leader == 2, "a draw near 1 picks the last member of a full patrol");
     Check(team.patrols[1].leader == 4, "a draw of 0.6 picks the second member of a patrol of two");
     Check(team.units[2].role == Role::Leader && team.units[0].role == Role::Wingman, "roles follow the leader");
     Check(Near(team.patrols[0].track.center.z, Patrols().tracks[0].altitude), "each patrol has its racetrack");
+    // A patrol flies the racetrack it is given.
+    std::swap(racetracks[0], racetracks[2]);
+    FormPatrols(team, racetracks, {0.0, 0.0, 0.0, 0.0});
+    Check(Near(team.patrols[0].track.center.z, Patrols().tracks[2].altitude)
+            && Near(team.patrols[1].track.center.z, Patrols().tracks[1].altitude),
+        "patrol p flies racetracks[p]");
 }
 
 /** @brief A lost leader is replaced by the living wingman of smallest slot, with a new lap. */
@@ -73,7 +80,7 @@ void LeaderSuccession()
 {
     GameState state = StateWithTeam(*Settings, Side::Blue, 3);
     Team& team = state.TeamOf(Side::Blue);
-    FormPatrols(team, Side::Blue, state.arena, Patrols(), {0.5, 0.0, 0.0, 0.0});
+    FormPatrols(team, ConfiguredRacetracks(Patrols(), state.arena, Side::Blue), {0.5, 0.0, 0.0, 0.0});
     Check(team.patrols[0].leader == 1, "slot 1 leads");
     team.patrols[0].laps = 1;
     team.patrols[0].lap.gatesCrossed = 5;

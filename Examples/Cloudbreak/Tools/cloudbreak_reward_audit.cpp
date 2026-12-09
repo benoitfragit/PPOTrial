@@ -15,10 +15,9 @@
  * Behaviours: ace (the reference of the combat stages: the `fighter` tactic with the Blues'
  * loadout, pursuing an enemy wherever it is), the name of any red type of the project (the
  * scripted pilot of that type flies the Blues: `sentinel` flies the patrol's racetrack, `wolf`
- * a pincer), and rules: holdfire (the ace without firing), spray (the ace that keeps the trigger
- * pulled), flee (away from the nearest enemy), cruise (start heading and altitude), idle (the
- * zero action: hold the heading, level, mid-range airspeed), sharp (the ace asking three times
- * its heading and climb errors: what a copilot can do with the interface to aim finer).
+ * a pincer), and rules: holdfire (the ace that never launches), spray (the ace that launches
+ * at the first lock, whatever the distance), flee (away from the nearest enemy), cruise (start
+ * heading and altitude), idle (the zero action: hold the heading, level, mid-range airspeed).
  *
  * With --observations, the blue observations of the first behaviour are checked: per feature
  * of task.json, the range seen and the share of values beyond 1 in magnitude (saturation).
@@ -66,8 +65,7 @@ enum class Rule
     Spray,
     Flee,
     Cruise,
-    Idle,
-    Sharp
+    Idle
 };
 
 /** @brief The reference copilot of the combat stages (WithAce). */
@@ -109,7 +107,6 @@ Behaviour BehaviourOf(std::string const& name, GameSettings const& settings)
     else if (name == "flee") behaviour.rule = Rule::Flee;
     else if (name == "cruise") behaviour.rule = Rule::Cruise;
     else if (name == "idle") behaviour.rule = Rule::Idle;
-    else if (name == "sharp") behaviour.rule = Rule::Sharp;
     std::string const type = behaviour.rule == Rule::Scripted ? name : AceName;
     behaviour.redType = RedTypeIndex(settings, type);
     if (behaviour.redType < 0 && behaviour.rule != Rule::Cruise && behaviour.rule != Rule::Flee && behaviour.rule != Rule::Idle)
@@ -130,7 +127,8 @@ struct Tally final
     int losses = 0;
     int laps = 0;
     double hits = 0.0;
-    double shots = 0.0;
+    double missiles = 0.0;
+    double missileHits = 0.0;
     double seconds = 0.0;
     double inReach = 0.0;
     double onNose = 0.0;
@@ -202,12 +200,11 @@ public:
             AircraftCommand& command = commands[slot];
             switch (behaviour_.rule)
             {
-            case Rule::HoldFire: command.fire = false; break;
-            case Rule::Spray: command.fire = true; break;
+            case Rule::HoldFire: command.launch = false; break;
+            case Rule::Spray: command.launch = true; break;
             case Rule::Flee: command.goal = Wander(state, unit, slot, AwayFromNearest(state, unit), laws); break;
             case Rule::Cruise: command.goal = Wander(state, unit, slot, course_[slot], laws); break;
             case Rule::Idle: command.goal = GoalOfAction(GoalAction{}, unit.flight, laws, mission_); break;
-            case Rule::Sharp: command.goal = Sharpened(command.goal, unit.flight); break;
             case Rule::Scripted: break;
             }
             GoalAction const action = ActionOfGoal(command.goal, unit.flight, laws, mission_);
@@ -228,21 +225,6 @@ private:
             blues.units[slot].redType = behaviour_.redType;
         }
         return typed;
-    }
-
-    /**
-     * @brief The ace's goal asked with a gain: the heading and climb errors of the goal, times
-     *        SharpGain, from the current flight. The pilot's laws are proportional: a copilot
-     *        that asks more than it wants closes the last degrees of its aim faster.
-     */
-    static FlightGoal Sharpened(FlightGoal goal, ppo::shared::aircraft3d::AircraftState const& flight)
-    {
-        constexpr double SharpGain = 3.0;
-        goal.heading = ppo::shared::math3d::WrapAngle(
-            flight.attitude.heading + SharpGain * ppo::shared::math3d::WrapAngle(goal.heading - flight.attitude.heading));
-        double const climb = ClimbAngle(flight);
-        goal.climbAngle = climb + SharpGain * (goal.climbAngle - climb);
-        return goal;
     }
 
     /** @brief A goal on a heading at the start's altitude, back towards the centre near a wall. */
@@ -302,7 +284,7 @@ private:
     ScriptedPilot& pilot_;
 };
 
-/** @brief Counts the blue team's shots and hits at every step of the game. */
+/** @brief Counts the blue team's launches and hits at every step of the game. */
 class FireCounter final : public StepWatcher
 {
 public:
@@ -313,7 +295,8 @@ public:
         for (std::size_t slot = 0; slot < blues.count; ++slot)
         {
             tally_.hits += blues.units[slot].events.hitsDealt;
-            tally_.shots += blues.units[slot].events.fired ? 1.0 : 0.0;
+            tally_.missiles += blues.units[slot].events.launched ? 1.0 : 0.0;
+            tally_.missileHits += blues.units[slot].events.missileHits;
         }
     }
 
@@ -321,10 +304,17 @@ private:
     Tally& tally_;
 };
 
-/** @brief Whether a living Red is in a Blue's gun reach, and within 10 degrees of its nose besides. */
+/**
+ * @brief Whether a living Red is within the launch distance of a Blue's missile, and within
+ *        its seeker cone besides (a launch would lock it).
+ */
 void Geometry(GameState const& state, Unit const& blue, GameSettings const& settings, bool& inReach, bool& onNose)
 {
-    constexpr double NoseCone = 10.0 * ppo::shared::math3d::DegreesToRadians;
+    MissileType const& missile = LoadoutOf(settings, blue).missile;
+    if (!missile.Carried())
+    {
+        return;
+    }
     Team const& reds = state.TeamOf(Side::Red);
     Vec3 const nose = ppo::shared::math3d::Rotation(blue.flight.attitude).Forward();
     for (std::size_t slot = 0; slot < reds.count; ++slot)
@@ -336,11 +326,10 @@ void Geometry(GameState const& state, Unit const& blue, GameSettings const& sett
         }
         Vec3 const line = red.flight.position - blue.flight.position;
         double const distance = ppo::shared::math3d::Norm(line);
-        double const reach = GunReach(settings, blue, red.flight.position);
-        bool const near = reach >= 0.0 && reach <= 1.0;
+        bool const near = distance <= missile.launchDistance;
         double const cosine = ppo::shared::math3d::Dot(nose, line) / std::max(distance, 1e-9);
         inReach = inReach || near;
-        onNose = onNose || (near && std::acos(std::clamp(cosine, -1.0, 1.0)) <= NoseCone);
+        onNose = onNose || (near && std::acos(std::clamp(cosine, -1.0, 1.0)) <= missile.seekerCone);
     }
 }
 
@@ -585,10 +574,11 @@ int main(int argc, char** argv)
         row("blue losses", [&](Tally const& t) { return per(t, t.losses); });
         row("laps", [&](Tally const& t) { return per(t, t.laps); });
         row("hits (team)", [&](Tally const& t) { return per(t, t.hits); });
-        row("shots (team)", [&](Tally const& t) { return per(t, t.shots); });
+        row("missiles (team)", [&](Tally const& t) { return per(t, t.missiles); });
+        row("missile hits (team)", [&](Tally const& t) { return per(t, t.missileHits); });
         row("length (s)", [&](Tally const& t) { return per(t, t.seconds); });
-        row("in reach %", [&](Tally const& t) { return 100.0 * t.inReach / std::max(t.blueDecisions, 1.0); });
-        row("in reach+nose %", [&](Tally const& t) { return 100.0 * t.onNose / std::max(t.blueDecisions, 1.0); });
+        row("in launch distance %", [&](Tally const& t) { return 100.0 * t.inReach / std::max(t.blueDecisions, 1.0); });
+        row("in launch distance+cone %", [&](Tally const& t) { return 100.0 * t.onNose / std::max(t.blueDecisions, 1.0); });
         row("RETURN", [&](Tally const& t) { return per(t, t.total); });
         row("RETURN discounted", [&](Tally const& t) { return per(t, t.discounted); });
         std::printf("\n");

@@ -19,10 +19,10 @@ namespace ppo::examples::cloudbreak {
 /**
  * @brief Forms the patrols of a team at the start of an episode.
  * @details Patrol p holds slots 3p, 3p+1 and 3p+2 that are present; `leaderDraws[p]` in
- * [0, 1) draws its leader among them. Every patrol starts in patrol mode on its racetrack.
- * @param side Camp of the team, for the placement of its racetracks.
+ * [0, 1) draws its leader among them, and it flies `racetracks[p]`. Every patrol starts in
+ * patrol mode on its racetrack.
  */
-void FormPatrols(Team& team, Side side, shared::world3d::Arena const& arena, PatrolSettings const& settings,
+void FormPatrols(Team& team, std::array<Racetrack, MaximumPatrols> const& racetracks,
     std::array<double, MaximumPatrols> const& leaderDraws) noexcept;
 
 /**
@@ -37,8 +37,8 @@ bool HasAssistedGun(GameState const& state, Unit const& unit) noexcept;
 /**
  * @brief Whether the unit's request for a shot is read and can matter now: its gun is not
  *        assisted, and the episode has enemies (the opposing team is not empty).
- * @details What the policy is told (observation fire_available) and what switches its fire
- * action on: an action the game does not read, or that has no one to aim at, is not learned.
+ * @details The copilot has no gun to fire (cloudbreak@5): this rule of the engine's gun is
+ * kept for a contract that would give it one.
  */
 bool FireAvailable(GameState const& state, Side side, std::size_t slot) noexcept;
 

@@ -59,7 +59,7 @@ struct RewardSettings final
     double formationScale{};
     /**
      * @brief Metres closed on the enemies that count for 1 of pursuit progress; also the distance
-     *        beyond the gun's reach at which the firing-position potential's proximity is one half.
+     *        beyond the launch distance at which the launch-position potential's proximity is one half.
      */
     double engagementScale{};
     /** @brief Difference of heights of energy with the nearest enemy that counts for a full advantage, in metres. */

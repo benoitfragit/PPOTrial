@@ -11,7 +11,7 @@ Ce document décrit l'architecture depuis la refonte du 6 décembre 2026 (README
 | Algorithme | PPO mono-agent | MAPPO (critique centralisé de PPOKit) |
 | Projet | `projects/CloudbreakPilot` | `projects/Cloudbreak` |
 | DLL | `cloudbreak_pilot_environment` | `cloudbreak_environment` |
-| Contrat | `cloudbreak-pilot@2` | `cloudbreak@3` |
+| Contrat | `cloudbreak-pilot@2` | `cloudbreak@5` |
 | Fréquence | 10 Hz (pas de décision du jeu) | 5 Hz (`pilot_steps` = 2 pas du pilote) |
 | γ (`training.json`) | 0,997 (λ 0,97) | 0,998001 = 0,999² |
 | Code | `FlightControl/` | `MissionControl/`, `Environment/`, `Rewards/`, `Observation/` |
@@ -34,8 +34,10 @@ struct FlightGoal { double heading; double climbAngle; double airspeed; };   // 
 - Le pilote reçoit la consigne dans son observation (erreur de cap en sin/cos, erreur de pente,
   erreur de vitesse) et sort tangage, roulis, lacet, puissance.
 - Pilote de référence : `FlyTowards` (`FlightControl/flight_laws`), les lois des Rouges
-  scriptés. **Amendement 1** : le copilote s'entraîne aujourd'hui sur ce pilote ; le pilote
-  appris le remplace plus tard sans toucher au copilote (`config/mission_control.json`).
+  scriptés. **Amendement 1** : le copilote s'est d'abord entraîné sur ce pilote. Depuis la
+  décision 144 du README, le pilote appris, versionné dans `projects/CloudbreakPilot/checkpoints`,
+  vole par défaut (`config/mission_control.json`) : un copilote appris sur la référence ne
+  vole pas avec lui (0 sur 26), copilote et pilote s'apprennent ensemble.
 
 ```
 "pilot": { "kind": "reference" }
@@ -77,8 +79,9 @@ comme son `airborneRudderAuthority`. La mesure d'une
 consigne commence après le temps qu'il faut pour l'atteindre (taux de virage 6°/s,
 accélération 0,6 m/s², 3 s de stabilisation) : rien n'est exigé d'infaisable.
 
-**Copilote** (21 canaux, 23 avant) : `FlightEnvelope` et `ControlEffort` sortent, ils
-appartiennent au pilote. Le potentiel `Engagement`
+**Copilote** (18 canaux, 23 au départ) : `FlightEnvelope` et `ControlEffort` sortent, ils
+appartiennent au pilote ; `ShotCost`, `NearMiss` et `FriendlyFire` sortent avec le canon, le
+missile étant la seule arme (décision 145 du README). Le potentiel `Engagement`
 vaut au plus 0 : la fin d'un épisode réussi ne coûte rien et la mise en forme reste
 invariante (Σ γ^t F = γ^T Φ_T − Φ_0). `LapCompleted` ne paie pas en mission de vol libre.
 `PatrolTracking` n'est plus un potentiel (décision 137) : c'est le terme de direction de
@@ -146,7 +149,7 @@ référence, consignes passées par `ActionOfGoal`/`GoalOfAction`) :
 
 | Stage | Référence | Succès | Seuil |
 |---|---|---:|---:|
-| 1v0-fly … 3v0 | sentinelle (patrouille) | 100 % | 0,8 / 0,92 |
+| 2v0, 3v0, 4v0 | sentinelle (patrouille) | 100 % | 0,92 |
 | 1v1, 2v1 | as | 100 % | 0,92 |
 | 1v1-trigger | as | 85 % | 0,8 |
 | 1v1-free | as | 73 % | 0,7 |
@@ -209,20 +212,17 @@ validation ne donne que le retour total).
 - Un run CI d'avant la refonte ne se reprend pas (`resume_run_id`) : `from_scratch`.
 - Contrat `cloudbreak-pilot@2` (marges dans l'observation) : les pilotes `@1` ne se chargent
   plus ; les artefacts `cloudbreak-training` d'avant la décision 135 ne se reprennent pas.
+- Curriculum depuis `2v0` (décision 143) : un état sauvé sous l'ancien plan ne se reprend pas
+  (`train` refuse un autre plan) ; ses poids passent par l'entrée `start_stage` du workflow.
+- Pilote entraîné par défaut (décision 144) : un copilote appris sur la référence est refusé
+  (`RequireTrainedPilot`), sauf `"replaces": "reference"`.
 
 ## Non démontré
 
-- Que le copilote atteigne les seuils au-delà de `1v0-patrol` par apprentissage : seuls les
-  contrôleurs de référence le montrent. À `1v0-patrol`, un entraînement CI depuis zéro passe la
-  porte (26 tours sur 26 en évaluation déterministe à la mise à jour 500, décision 142) ; la
-  confirmation sur des graines indépendantes et la tenue de ce résultat quand l'entraînement
-  continue ne sont pas faites.
-- Que le pilote appris atteigne ses seuils : seul le pilote de référence le montre. Mesuré
-  en local (10 minutes, 230 mises à jour) : les cinq premiers stages passent sans perte ; à
-  `varied`, 19 à 27 % d'avions perdus au plancher (virage à basse vitesse, gaz trop faibles,
-  palonnier à fond : départ en vrille), contre 35 % avant la décision 129. La porte le
-  retient désormais à ce stage.
-- Qu'un copilote appris sur le pilote de référence garde ses résultats avec le pilote
-  neuronal.
+- Que le copilote atteigne les seuils des stages de combat par apprentissage : seuls les
+  contrôleurs de référence le montrent. Démontré : le pilote appris passe tout son curriculum
+  (décision 144 du README) et, avec lui, la patrouille s'apprend sur l'hippodrome 0 (`2v0` et
+  `3v0` passés par deux graines, décision 143). Pas encore sur des circuits tirés à chaque
+  épisode (décision 146), ni à `4v0`.
 - Que l'horizon de γ = 0,998 par 0,2 s (~100 s) suffise : un `Timeout` à 300 s ne pèse que
   γ^1500 ≈ 0,05 dans le retour actualisé.
