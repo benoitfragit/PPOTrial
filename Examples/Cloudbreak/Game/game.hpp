@@ -16,6 +16,7 @@
 #include "state.hpp"
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <random>
@@ -54,6 +55,13 @@ shared::aircraft3d::FlightControls ControlsOfAction(std::array<double, ControlAc
 /** @brief A uniform draw in [low, high), the same on every platform for a given generator state. */
 double UniformDraw(std::mt19937& random, double low, double high) noexcept;
 
+/** @brief How many starts a game drew and how many draws they took: a draw beyond one per start was redrawn. */
+struct StartDrawCounts final
+{
+    std::uint64_t starts = 0;
+    std::uint64_t draws = 0;
+};
+
 class Game final
 {
 public:
@@ -86,13 +94,16 @@ public:
      * @brief Advances one decision step with the commands of both teams.
      * @details Order: the shots and the launches, then for each physics step the
      * controls, the flight models, the bullets and the missiles and their hits, the collisions and the arena
-     * limits, then the leader succession, the laps and the outcome. Commands of lost or
+     * limits, then the leader succession, the laps, the arrival of the pending Reds whose
+     * instant has come and the outcome. Commands of lost or
      * absent slots are ignored. Both camps go through the same rules.
      */
     void Step(TeamCommands const& blue, TeamCommands const& red);
     GameState const& State() const noexcept { return state_; }
     GameSettings const& Settings() const noexcept { return *settings_; }
     StageSettings const& Stage() const noexcept { return stage_; }
+    /** @brief The starts drawn since the game was built, and their draws (cloudbreak_start_audit). */
+    StartDrawCounts const& DrawCounts() const noexcept { return drawCounts_; }
 
 private:
     /** @brief A JSBSim aircraft of one model, kept for the slot that flew it. */
@@ -102,10 +113,41 @@ private:
         std::unique_ptr<shared::aircraft3d::Aircraft> aircraft;
     };
 
-    /** @brief Draws a start that keeps the minimum separation from the starts already drawn. */
-    shared::aircraft3d::StartCondition DrawStart(std::mt19937& random, Side side, std::size_t placed) const;
+    /**
+     * @brief Whether the stage draws the spread starts (red start mix, turned layout or
+     *        delayed arrival): separation from every aircraft and an error when none fits.
+     */
+    bool DrawsSpreadStarts() const noexcept;
+    /**
+     * @brief Whether a start of slot `slot` of camp `side` keeps the minimum separation from the
+     *        living aircraft of its camp, and of both camps with the spread starts.
+     */
+    bool Separated(Side side, std::size_t slot, Vec3 position) const noexcept;
+    /**
+     * @brief Draws a start in the camp's half of the (turned) layout that keeps its separation.
+     * @throws std::runtime_error with the spread starts when no draw keeps it (StartAttempts);
+     *         otherwise the last draw is kept.
+     */
+    shared::aircraft3d::StartCondition DrawStart(std::mt19937& random, Side side, std::size_t slot) const;
     /** @brief Draws the start of a Red near a Blue, in one of the engagement cases (StageSettings::startAround). */
     shared::aircraft3d::StartCondition DrawStartAround(std::mt19937& random, Unit const& blue) const;
+    /**
+     * @brief Draws the around start of a spread Red (RedStartMix): a living Blue drawn among
+     *        them, a horizontal engagement case, a vertical family; drawn again until the start
+     *        keeps its margins and its separation.
+     * @throws std::runtime_error when no draw fits (StartAttempts), or without a living Blue.
+     */
+    shared::aircraft3d::StartCondition DrawSpreadAround(std::mt19937& random, std::size_t slot) const;
+    /** @brief Draws the start of the Red of a slot by the stage's start rule. */
+    shared::aircraft3d::StartCondition DrawRedStart(std::mt19937& random, std::size_t slot) const;
+    /** @brief The objective turned with the episode's layout (GameState::layoutTurns). */
+    shared::world3d::GroundObjective TurnedObjective(shared::world3d::GroundObjective objective) const noexcept;
+    /** @brief A hostile zone turned with the episode's layout. */
+    shared::world3d::CylinderZone TurnedZone(shared::world3d::CylinderZone zone) const noexcept;
+    /** @brief Gives a unit its loadout and its aircraft, flying level at `start`. */
+    void Equip(Side side, std::size_t slot, shared::aircraft3d::StartCondition const& start);
+    /** @brief The pending Reds whose instant has come arrive (AdmitArrival), placed by their own seed. */
+    void AdmitArrivals();
     /** @brief Draws the red type of one Red of the stage, by the stage's weights. */
     int DrawRedType(std::mt19937& random) const;
     void StartTeam(std::mt19937& random, Side side, std::size_t count, bool typed);
@@ -128,6 +170,8 @@ private:
     std::array<std::array<std::vector<ModelAircraft>, TeamCapacity>, 2> aircraft_;
     /** @brief The aircraft each present unit flies in this episode (points into aircraft_). */
     std::array<std::array<shared::aircraft3d::Aircraft*, TeamCapacity>, 2> flying_{};
+    /** @brief Counted by the draws of a start, which are otherwise const. */
+    mutable StartDrawCounts drawCounts_{};
 };
 
 } // namespace ppo::examples::cloudbreak

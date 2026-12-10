@@ -31,6 +31,11 @@ string(JSON stage_count LENGTH "${curriculum}" stages)
 math(EXPR last_stage "${stage_count} - 1")
 foreach(index RANGE ${last_stage})
     string(JSON curriculum SET "${curriculum}" stages ${index} payload max_seconds 30)
+    # Delayed Reds arrive within the 30 s, so that the smoke plays their arrival too.
+    string(JSON arrival ERROR_VARIABLE no_arrival GET "${curriculum}" stages ${index} payload red_arrival)
+    if (NOT no_arrival)
+        string(JSON curriculum SET "${curriculum}" stages ${index} payload red_arrival window_s "[1, 20]")
+    endif()
     if (DEFINED GAME)
         # The pilot's last stages ask only for an aircraft kept: a fresh policy can hold one for 30 s
         # and complete the curriculum, and a completed curriculum has nothing left to resume.

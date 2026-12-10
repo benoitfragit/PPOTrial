@@ -59,6 +59,17 @@ on:
         required: false
         type: number
         default: 0
+      curriculum:
+        description: "complet: curriculum.json (up to stage); strategique: the copilot's strategic curriculum 1v0 to 4v4-consolidation, from the trained copilot (train or confirm_only, no from_scratch)"
+        required: false
+        type: choice
+        options: [complet, strategique]
+        default: complet
+      threshold:
+        description: "Copilot: promotion threshold of every success.rate stage, in percent (1 to 100); a resumed run keeps the same"
+        required: false
+        type: number
+        default: 75
 
 permissions:
   contents: read
@@ -79,9 +90,14 @@ env:
   SEGMENT_MINUTES: ${{ inputs.segment_minutes || '300' }}
   FROM_SCRATCH: ${{ inputs.from_scratch || false }}
   CONFIRM_ONLY: ${{ inputs.confirm_only || false }}
-  STAGE: ${{ inputs.stage }}
+  # The strategic curriculum ends at 4v4-consolidation; another stage is refused below.
+  STAGE: ${{ inputs.curriculum == 'strategique' && '4v4-consolidation' || inputs.stage }}
+  STAGE_REQUESTED: ${{ inputs.stage }}
   START_STAGE: ${{ inputs.start_stage }}
   ENVIRONMENTS: ${{ inputs.environments || '0' }}
+  CURRICULUM: ${{ inputs.curriculum || 'complet' }}
+  # The copilot's threshold; the pilot keeps the gates of its curriculum.json.
+  THRESHOLD: ${{ (inputs.project || 'Cloudbreak') == 'Cloudbreak' && (inputs.threshold || '75') || '' }}
 
 jobs:
   # Builds and tests the exact sources once; the segments reuse the runtime from the cache,
@@ -100,6 +116,8 @@ jobs:
       - name: Check the request
         env:
           RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+          PROJECT_NAME: ${{ inputs.project || 'Cloudbreak' }}
+          THRESHOLD_REQUESTED: ${{ inputs.threshold || '75' }}
         run: |
           if [ "$SEGMENT_MINUTES" -lt 30 ] || [ "$SEGMENT_MINUTES" -gt 300 ]; then
             echo "::error::segment_minutes is between 30 and 300"
@@ -119,6 +137,24 @@ jobs:
           fi
           if [ "$CONFIRM_ONLY" = "true" ] && { [ "$FROM_SCRATCH" = "true" ] || [ "$MODE" = "smoke" ]; }; then
             echo "::error::confirm_only plays the validation suite on an existing LATEST: no from_scratch, no smoke"
+            exit 1
+          fi
+          if [ "$CURRICULUM" = "strategique" ]; then
+            if [ "$PROJECT_NAME" != "Cloudbreak" ] || [ "$MODE" != "train" ] || [ "$FROM_SCRATCH" = "true" ]; then
+              echo "::error::the strategic curriculum is the copilot's (project Cloudbreak), in mode train or confirm_only, without from_scratch"
+              exit 1
+            fi
+            if [ -n "$STAGE_REQUESTED" ] && [ "$STAGE_REQUESTED" != "4v4-consolidation" ]; then
+              echo "::error::the strategic curriculum ends at 4v4-consolidation: stage '$STAGE_REQUESTED' is refused"
+              exit 1
+            fi
+          fi
+          if [ "$PROJECT_NAME" = "Cloudbreak" ] && { [ "$THRESHOLD_REQUESTED" -lt 1 ] || [ "$THRESHOLD_REQUESTED" -gt 100 ]; }; then
+            echo "::error::threshold is a percentage from 1 to 100"
+            exit 1
+          fi
+          if [ "$PROJECT_NAME" != "Cloudbreak" ] && [ "$THRESHOLD_REQUESTED" != "75" ]; then
+            echo "::error::threshold is the copilot's (project Cloudbreak): the pilot keeps the gates of its curriculum.json"
             exit 1
           fi
 

@@ -29,6 +29,11 @@ void WriteAircraft(Team const& team, Side side, std::size_t firstEntry, std::siz
     for (std::size_t slot = 0; slot < std::min(team.count, slots); ++slot)
     {
         Unit const& unit = team.units[slot];
+        // A pending Red is not in the picture yet: its entry stays empty, like an unused slot's.
+        if (unit.pending)
+        {
+            continue;
+        }
         float* const entry = row + world::AircraftAt + (firstEntry + slot) * world::aircraft::Size;
         entry[world::aircraft::Present] = Flag(unit.present);
         entry[world::aircraft::Alive] = Flag(unit.alive);
@@ -123,7 +128,9 @@ void WriteScene(GameState const& state, shared::sensors3d::LidarSettings const& 
     scene[world::scene::Mission] = static_cast<float>(state.mission);
     scene[world::scene::Outcome] = static_cast<float>(state.outcome);
     scene[world::scene::BlueCount] = static_cast<float>(state.TeamOf(Side::Blue).count);
-    scene[world::scene::RedCount] = static_cast<float>(state.TeamOf(Side::Red).count);
+    // The Reds that have arrived: the picture says nothing of those still pending.
+    Team const& reds = state.TeamOf(Side::Red);
+    scene[world::scene::RedCount] = static_cast<float>(reds.count - PendingCount(reds));
     scene[world::scene::FrozenOpponent] = Flag(state.frozenOpponent);
     scene[world::scene::LidarAzimuthRays] = static_cast<float>(lidar.azimuthRays);
     scene[world::scene::LidarElevationRays] = static_cast<float>(lidar.elevationRays);

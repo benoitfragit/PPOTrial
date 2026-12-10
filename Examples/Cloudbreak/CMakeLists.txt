@@ -178,6 +178,10 @@ add_executable(cloudbreak_reward_audit Tools/cloudbreak_reward_audit.cpp)
 target_link_libraries(cloudbreak_reward_audit PRIVATE CloudbreakMissionControl CloudbreakPilots CloudbreakObservation)
 target_compile_definitions(cloudbreak_reward_audit PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}"
     CLOUDBREAK_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
+# Where the start generator of a stage places the Reds, over many draws (qualification.json).
+add_executable(cloudbreak_start_audit Tools/cloudbreak_start_audit.cpp)
+target_link_libraries(cloudbreak_start_audit PRIVATE CloudbreakGame)
+target_compile_definitions(cloudbreak_start_audit PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}")
 add_executable(cloudbreak_pilot_audit Tools/cloudbreak_pilot_audit.cpp)
 target_link_libraries(cloudbreak_pilot_audit PRIVATE CloudbreakPilotCourse)
 target_compile_definitions(cloudbreak_pilot_audit PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}")
@@ -214,6 +218,7 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     cloudbreak_add_test(CloudbreakMissileTests missile_tests.cpp CloudbreakPilots)
     cloudbreak_add_test(CloudbreakScriptedPilotTests scripted_pilot_tests.cpp CloudbreakPilots)
     cloudbreak_add_test(CloudbreakObservationTests observation_tests.cpp CloudbreakObservation)
+    cloudbreak_add_test(CloudbreakArrivalTests arrival_tests.cpp CloudbreakObservation)
     cloudbreak_add_test(CloudbreakRewardsTests rewards_tests.cpp CloudbreakRewards CloudbreakMissionControl)
     cloudbreak_add_test(CloudbreakMissionControlTests mission_control_tests.cpp CloudbreakMissionControl CloudbreakPilots)
     target_compile_definitions(CloudbreakMissionControlTests PRIVATE

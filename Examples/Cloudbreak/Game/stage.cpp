@@ -81,6 +81,47 @@ void ReadReds(ConfigNode& root, StageSettings& stage)
     }
 }
 
+/** @brief Refuses an option that only places scripted Reds when the stage has none. */
+void RequireScriptedReds(ConfigNode const& root, StageSettings const& stage, char const* key)
+{
+    if (stage.red == 0 || stage.frozenOpponent || stage.mission != Mission::Combat)
+    {
+        root.Fail(key, "places scripted Reds: it needs a combat stage with red > 0 and a scripted opponent");
+    }
+}
+
+/** @brief "red_start": {"merge": weight, "around": weight}, at least one weight positive. */
+void ReadRedStart(ConfigNode& root, StageSettings& stage)
+{
+    RequireScriptedReds(root, stage, "red_start");
+    if (root.Has("start"))
+    {
+        root.Fail("red_start", "draws the start of each Red: it replaces \"start\", give one of them");
+    }
+    constexpr double LargestWeight = 1000.0;
+    ConfigNode weights = root.Object("red_start");
+    stage.redStart.merge = weights.Has("merge") ? weights.Number("merge", 0.0, LargestWeight) : 0.0;
+    stage.redStart.around = weights.Has("around") ? weights.Number("around", 0.0, LargestWeight) : 0.0;
+    weights.Finish();
+    if (stage.redStart.merge + stage.redStart.around <= 0.0)
+    {
+        root.Fail("red_start", "at least one of merge, around needs a positive weight");
+    }
+    stage.redStartMixed = true;
+}
+
+/** @brief "red_arrival": {"delayed_share": share, "window_s": [earliest, latest]}. */
+void ReadRedArrival(ConfigNode& root, StageSettings& stage)
+{
+    RequireScriptedReds(root, stage, "red_arrival");
+    ConfigNode arrival = root.Object("red_arrival");
+    stage.redArrival.delayedShare = arrival.Number("delayed_share", 0.0, 1.0);
+    shared::obsnorm::Domain const window = arrival.Range("window_s", 0.0, 3600.0);
+    arrival.Finish();
+    stage.redArrival.earliestSeconds = window.minimum;
+    stage.redArrival.latestSeconds = window.maximum;
+}
+
 } // namespace
 
 StageSettings ParseStage(std::string const& name, std::string const& payload)
@@ -146,8 +187,25 @@ StageSettings ParseStage(std::string const& name, std::string const& payload)
             root.Fail("start", "\"around\" places scripted Reds: it needs red > 0 and a scripted opponent");
         }
     }
+    if (root.Has("red_start"))
+    {
+        ReadRedStart(root, stage);
+    }
+    if (root.Has("rotate_layout"))
+    {
+        stage.rotateLayout = root.Flag("rotate_layout");
+    }
+    if (root.Has("red_arrival"))
+    {
+        ReadRedArrival(root, stage);
+    }
     stage.arenaSide = root.Number("arena_km", 5.0, 100.0) * MetresPerKilometre;
     stage.maximumSeconds = root.Number("max_seconds", 5.0, 3600.0);
+    // A Red that arrives after the time limit would never be met: the episode could not be won.
+    if (stage.redArrival.delayedShare > 0.0 && stage.redArrival.latestSeconds >= stage.maximumSeconds)
+    {
+        root.Fail("red_arrival", "the window must close before max_seconds");
+    }
     root.Finish();
     return stage;
 }
@@ -190,6 +248,19 @@ std::string StagePayload(StageSettings const& stage)
     if (stage.startAround)
     {
         payload["start"] = "around";
+    }
+    if (stage.redStartMixed)
+    {
+        payload["red_start"] = {{"merge", stage.redStart.merge}, {"around", stage.redStart.around}};
+    }
+    if (stage.rotateLayout)
+    {
+        payload["rotate_layout"] = true;
+    }
+    if (stage.redArrival.delayedShare > 0.0)
+    {
+        payload["red_arrival"] = {{"delayed_share", stage.redArrival.delayedShare},
+            {"window_s", {stage.redArrival.earliestSeconds, stage.redArrival.latestSeconds}}};
     }
     return payload.dump();
 }

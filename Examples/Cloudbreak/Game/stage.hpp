@@ -16,6 +16,11 @@
  * it, the pilot pulls the trigger and the gun leads the shot.
  * "start": "around" places each Red near a Blue in one of the engagement cases (StartAround)
  * instead of the two camps facing each other from their halves ("merge", the default).
+ * "red_start": {"merge": 1, "around": 1} draws the start of each Red by these weights instead
+ * (RedStartMix), with the around starts of StartAroundFamilies. "rotate_layout": true turns the
+ * whole layout of an episode by a drawn quarter turn. "red_arrival": {"delayed_share": 0.5,
+ * "window_s": [10, 60]} delays the arrival of the Reds in a share of the episodes (RedArrival).
+ * Without these keys the episodes and their draws are those of a payload that never had them.
  *
  * A faulty payload is refused with an error naming the stage and the field.
  */
@@ -34,6 +39,32 @@ struct RedTypeShare final
 {
     std::string type;
     double weight = 0.0;
+};
+
+/**
+ * @brief Delayed arrival of the scripted Reds: in a drawn share of the episodes, each Red
+ *        arrives at its own drawn instant of a window; in the others, every Red is there
+ *        from the start. A Red waiting for its arrival is pending (Unit::pending).
+ */
+struct RedArrival final
+{
+    /** @brief Share of the episodes whose Reds arrive late, in [0, 1]; 0: none (the option is off). */
+    double delayedShare = 0.0;
+    /** @brief Window of the arrival instants of a delayed episode, in seconds after its start. */
+    double earliestSeconds = 0.0;
+    double latestSeconds = 0.0;
+};
+
+/**
+ * @brief Weights of the two starts drawn for each scripted Red (StageSettings::redStart):
+ *        "merge" in the Reds' half, facing the Blues; "around" near a Blue drawn among the
+ *        living ones, in a horizontal engagement case and one of three vertical families
+ *        (above, level, below), drawn again until it fits the arena.
+ */
+struct RedStartMix final
+{
+    double merge = 0.0;
+    double around = 0.0;
 };
 
 /** @brief Validated payload of a stage. */
@@ -82,6 +113,16 @@ struct StageSettings final
      *        Otherwise the camps start in their halves, facing each other.
      */
     bool startAround = false;
+    /** @brief Starts of the Reds drawn one by one (RedStartMix); startAround is then false. */
+    bool redStartMixed = false;
+    RedStartMix redStart{};
+    /**
+     * @brief The layout of each episode (starts, racetracks, objectives, hostile zones) is
+     *        turned about the arena's centre by a quarter turn drawn among four: the Reds come
+     *        from the north, the east, the south or the west. The arena is square.
+     */
+    bool rotateLayout = false;
+    RedArrival redArrival{};
     /** @brief Side of the square arena, in metres. */
     double arenaSide = 0.0;
     /** @brief Time limit of an episode, in seconds. */

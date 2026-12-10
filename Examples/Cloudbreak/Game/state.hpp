@@ -133,11 +133,26 @@ struct FlightGoal final
     double airspeed{};
 };
 
-/** @brief One aircraft of a team. */
+/**
+ * @brief One aircraft of a team. A slot below Team::count is in one of three states: pending
+ *        (a scripted Red waiting for its arrival: neither present nor alive, never lost),
+ *        active (present and alive) or out of the game (present, not alive, with a loss).
+ *        Slots from Team::count on are unused.
+ */
 struct Unit final
 {
-    /** @brief The slot holds an aircraft of this episode. */
+    /** @brief The slot holds an aircraft of this episode that has arrived. */
     bool present = false;
+    /**
+     * @brief A Red that arrives later in the episode (StageSettings::redArrival). It is in no
+     *        rule, observation, mask, metric or picture until it arrives: only its red type,
+     *        its arrival instant and its placement seed are known, to the game alone.
+     */
+    bool pending = false;
+    /** @brief Instant of a pending Red's arrival, in seconds after the episode's start. */
+    double arrivalSeconds = 0.0;
+    /** @brief Seed of the draws that place a pending Red at its arrival, drawn at the episode's start. */
+    std::uint32_t arrivalSeed = 0;
     /** @brief Still in the game; a lost aircraft never comes back during the episode. */
     bool alive = false;
     LossCause loss = LossCause::None;
@@ -254,6 +269,8 @@ struct GameState final
     Outcome outcome = Outcome::Running;
     /** @brief The Reds of this episode are flown by a frozen policy of the learned team (self-play). */
     bool frozenOpponent = false;
+    /** @brief Quarter turns (0 to 3) of this episode's layout about the arena's centre (StageSettings::rotateLayout). */
+    std::uint8_t layoutTurns = 0;
     std::array<Team, 2> teams{};
     std::array<Tracer, MaximumBullets> tracers{};
     std::array<Missile, MaximumMissiles> missiles{};
@@ -269,6 +286,12 @@ struct GameState final
 
 /** @brief Number of aircraft of a team still in the game. */
 std::size_t LivingCount(Team const& team) noexcept;
+
+/** @brief Number of a team's Reds still waiting for their arrival (Unit::pending). */
+std::size_t PendingCount(Team const& team) noexcept;
+
+/** @brief Number of aircraft of a team lost in this episode (those with a LossCause). */
+std::size_t LostCount(Team const& team) noexcept;
 
 /** @brief Number of patrols a team of `count` aircraft forms: ceil(count / PatrolSize). */
 constexpr std::size_t PatrolCount(std::size_t count) noexcept

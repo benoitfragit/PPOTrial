@@ -13,7 +13,7 @@
     "target_kl": 0.02,
     "entropy_coefficient": 0.002,
     "initial_log_std": -2.0,
-    "minimum_log_std": -3.5,
+    "minimum_log_std": -2.0,
     "maximum_log_std": -1.0,
     "seed": 1
   },

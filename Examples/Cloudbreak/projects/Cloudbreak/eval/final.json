@@ -1,0 +1,10 @@
+{
+  "schema": "ppokit.eval/1",
+  "suite": "final",
+  "seeds": {
+    "first": 950001,
+    "count": 100
+  },
+  "episodes": 1,
+  "policy": "deterministic"
+}

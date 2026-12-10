@@ -77,6 +77,32 @@ std::size_t LivingCount(Team const& team) noexcept
     return living;
 }
 
+std::size_t PendingCount(Team const& team) noexcept
+{
+    std::size_t pending = 0;
+    for (std::size_t slot = 0; slot < team.count; ++slot)
+    {
+        if (team.units[slot].pending)
+        {
+            ++pending;
+        }
+    }
+    return pending;
+}
+
+std::size_t LostCount(Team const& team) noexcept
+{
+    std::size_t lost = 0;
+    for (std::size_t slot = 0; slot < team.count; ++slot)
+    {
+        if (team.units[slot].loss != LossCause::None)
+        {
+            ++lost;
+        }
+    }
+    return lost;
+}
+
 void FormPatrols(Team& team, std::array<Racetrack, MaximumPatrols> const& racetracks,
     std::array<double, MaximumPatrols> const& leaderDraws) noexcept
 {
@@ -114,6 +140,20 @@ void PromoteLeaders(Team& team) noexcept
         {
             SetLeader(team, patrol, FirstLiving(team, patrol));
         }
+    }
+}
+
+void AdmitArrival(Team& team, std::size_t slot) noexcept
+{
+    Unit& unit = team.units[slot];
+    unit.pending = false;
+    unit.present = true;
+    unit.alive = true;
+    // A patrol whose aircraft were all pending or lost has no leader: the newcomer leads it.
+    Patrol const& patrol = team.patrols[unit.patrol];
+    if (patrol.present && patrol.leader < 0)
+    {
+        SetLeader(team, unit.patrol, static_cast<int>(slot));
     }
 }
 
@@ -294,7 +334,7 @@ void DecideOutcome(GameState& state, PatrolSettings const& settings) noexcept
         // Both teams out at the same step is a defeat: nobody is left to hold the sky.
         state.outcome = Outcome::Defeat;
     }
-    else if (state.mission == Mission::Combat && (LivingCount(red) == 0 || redObjectiveLost))
+    else if (state.mission == Mission::Combat && ((LivingCount(red) == 0 && PendingCount(red) == 0) || redObjectiveLost))
     {
         state.outcome = Outcome::Victory;
     }
