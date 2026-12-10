@@ -266,8 +266,8 @@ public:
         if (red.count > 0)
         {
             // What only exists against Reds: the fight's counts, and who the Reds were.
-            set(Metric::RedNeutralization,
-                static_cast<double>(red.count - LivingCount(red)) / static_cast<double>(red.count));
+            // The Reds lost, not those missing: a Red still pending was not neutralized.
+            set(Metric::RedNeutralization, static_cast<double>(LostCount(red)) / static_cast<double>(red.count));
             set(Metric::HitsDealt, static_cast<double>(episode_.hitsDealt));
             set(Metric::HitsTaken, static_cast<double>(episode_.hitsTaken));
             set(Metric::LossesShot, shot);

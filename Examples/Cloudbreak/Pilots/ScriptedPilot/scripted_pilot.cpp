@@ -66,8 +66,11 @@ void ScriptedPilot::Reset(GameState const& state, Side side, std::mt19937& rando
         Unit const& unit = team.units[slot];
         Memory& memory = memory_[slot];
         memory = Memory{};
-        memory.course = unit.flight.attitude.heading;
-        memory.cruiseAltitude = unit.flight.position.z;
+        // A pending Red has no start yet: it takes its course and its altitude when it arrives.
+        if (unit.alive)
+        {
+            RememberStart(unit, memory);
+        }
         if (unit.redType < 0)
         {
             continue;
@@ -76,6 +79,13 @@ void ScriptedPilot::Reset(GameState const& state, Side side, std::mt19937& rando
         memory.aimErrorRight = UniformDraw(random, -error, error);
         memory.aimErrorUp = UniformDraw(random, -error, error);
     }
+}
+
+void ScriptedPilot::RememberStart(Unit const& unit, Memory& memory) noexcept
+{
+    memory.course = unit.flight.attitude.heading;
+    memory.cruiseAltitude = unit.flight.position.z;
+    memory.started = true;
 }
 
 ScriptedPilot::Intent ScriptedPilot::HoldCourse(Unit const& unit, Memory const& memory,
@@ -306,6 +316,10 @@ void ScriptedPilot::Decide(GameState const& state, Side side, TeamCommands& comm
         }
         RedType const& type = settings_->redTypes[static_cast<std::size_t>(unit.redType)];
         Memory& memory = memory_[slot];
+        if (!memory.started)
+        {
+            RememberStart(unit, memory);
+        }
         Intent intent{};
         Tactic const tactic = type.behaviour.tactic;
         Objective const& objective = state.objectives[TeamIndex(shared::world3d::Opponent(side))];

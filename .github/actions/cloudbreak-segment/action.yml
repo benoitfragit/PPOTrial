@@ -3,8 +3,8 @@ description: >-
   One resumable segment of a Cloudbreak training run: restores the runtime built by the
   prepare job and the checkpoints of the previous segment (or of an earlier run), runs
   tools/cloudbreak/train_segment.sh and publishes the checkpoints. The run's settings (PROJECT,
-  ARTIFACT, MODE, MAX_MINUTES, FROM_SCRATCH, CONFIRM_ONLY, STAGE, ENVIRONMENTS) come from the
-  workflow's env.
+  ARTIFACT, MODE, MAX_MINUTES, FROM_SCRATCH, CONFIRM_ONLY, STAGE, ENVIRONMENTS, CURRICULUM,
+  THRESHOLD) come from the workflow's env: every segment of a run has the same, hence the same plan.
 
 inputs:
   segment:
@@ -71,7 +71,7 @@ runs:
         SEGMENT: ${{ inputs.segment }}
       run: tools/cloudbreak/train_segment.sh
 
-    # LATEST, BEST and best/stages, reports, journal, stage reached and evaluation replay.
+    # LATEST, BEST and best/stages, reports (recalls in rappel/), journal, stage reached and evaluation replay.
     - name: Publish the resumable checkpoints
       if: ${{ always() }}
       uses: actions/upload-artifact@v4

@@ -31,6 +31,12 @@ void FormPatrols(Team& team, std::array<Racetrack, MaximumPatrols> const& racetr
  */
 void PromoteLeaders(Team& team) noexcept;
 
+/**
+ * @brief A pending Red arrives (Unit::pending): it becomes present and alive, and leads its
+ *        patrol when the patrol has no leader. Its flight state is the caller's to set.
+ */
+void AdmitArrival(Team& team, std::size_t slot) noexcept;
+
 /** @brief Whether the unit's gun is assisted: the episode's guns are, and it has the learned team's loadout. */
 bool HasAssistedGun(GameState const& state, Unit const& unit) noexcept;
 
@@ -69,7 +75,8 @@ bool PatrolMissionAccomplished(Team const& team, PatrolSettings const& settings)
 
 /**
  * @brief Sets the outcome of the episode after a step: defeat when the learned team is
- *        entirely lost, mission success for a patrol mission, time limit, else running.
+ *        entirely lost, victory in combat when no Red is left alive or pending (or the Reds'
+ *        objective is destroyed), mission success for a patrol mission, time limit, else running.
  */
 void DecideOutcome(GameState& state, PatrolSettings const& settings) noexcept;
 

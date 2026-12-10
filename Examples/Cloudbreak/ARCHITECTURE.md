@@ -144,26 +144,28 @@ Les deux tables sont écrites dans `projects/*/qualification.json` ; le test
 `CloudbreakQualificationTests` échoue si un stage n'y figure pas, si un seuil dépasse le taux
 de sa référence, ou si un stage qualifié suit un stage qui ne l'est pas.
 
-`cloudbreak_reward_audit --project projects/Cloudbreak --stage S` (copilote sur pilote de
-référence, consignes passées par `ActionOfGoal`/`GoalOfAction`) :
+`cloudbreak_reward_audit --project projects/Cloudbreak --stage S` (copilote sur le pilote de
+`config/mission_control.json`, consignes passées par `ActionOfGoal`/`GoalOfAction`), seuil
+unique 0,75 (décision 149), Rouges différés et répartis dès `1v1-free` (décision 150) :
 
-| Stage | Référence | Succès | Seuil |
-|---|---|---:|---:|
-| 2v0, 3v0, 4v0 | sentinelle (patrouille) | 100 % | 0,92 |
-| 1v1, 2v1 | as | 100 % | 0,92 |
-| 1v1-trigger | as | 85 % | 0,8 |
-| 1v1-free | as | 73 % | 0,7 |
-| 2v1-free | as | 69 % | 0,65 |
-| 1v1-fighter | as | 12 % | 0,92 (non qualifiée) |
-| 2v1-fighter | as | 23 % | 0,92 (non qualifiée) |
-| 2v2-rookie | as | 8 % | 0,92 (non qualifiée) |
-| 2v2 | as | 27 % | 0,92 (non qualifiée) |
-| 2v2-objective | as | 8 % | 0,92 (non qualifiée) |
+| Stage | Référence | Succès | Qualifié à 0,75 |
+|---|---|---:|---|
+| 1v0, 2v0, 3v0, 4v0 | sentinelle (patrouille) | 100 % | oui |
+| 1v1, 2v1, 1v1-free, 2v1-free | as | 100 % | oui |
+| 1v1-fighter, 2v1-fighter | as | 81 % | oui |
+| 2v2-rookie, 2v2, 2v2-objective, 3v2 | as | 42, 54, 38, 58 % | non |
+| 3v3, 3v3-zones, 4v3, 4v4, 4v4-consolidation | as | 8, 8, 35, 8, 8 % | non |
 
-À chaque stage, le retour actualisé de la référence est au-dessus de « sans tir », « vol
-droit » et « ralenti » : le classement des récompenses est le bon. Les portes à partir de
-`1v1-fighter` restent dans `curriculum.json` mais **aucun contrôleur de référence ne les
-qualifie** : un run qualifié s'arrête à `2v1-free` (entrée `stage`).
+À chaque stage, le retour actualisé de la référence est au-dessus de « sans tir » : le
+classement des récompenses est le bon. Au-delà de `2v1-fighter`, **aucun contrôleur de
+référence n'atteint le seuil** : l'as scripté n'est pas un plafond, mais rien ne montre encore
+que ces stades se franchissent.
+
+`cloudbreak_start_audit --project projects/Cloudbreak --stage S` qualifie le générateur de
+départs d'un stage : sur 10 000 Rouges au départ de leur épisode, gisement et cap relatifs au
+Bleu le plus proche (8 secteurs), famille verticale, distance, côté de l'arène, Bleu du slot
+ou autre, part des tirages refaits, instants d'arrivée ; `--flown N` vole N épisodes différés
+et mesure les Rouges à leur arrivée.
 
 **Amendement 3, les consignes suffisent-elles à viser ?** Pas pour l'as de référence contre
 un chasseur : contre le `rookie`, il garde la cible à moins de 10° du nez ~40 % du temps

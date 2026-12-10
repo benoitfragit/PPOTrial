@@ -12,6 +12,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <stdexcept>
+#include <string>
 
 namespace ppo::examples::cloudbreak {
 namespace {
@@ -57,6 +59,46 @@ constexpr double EngagementFarthest = 4000.0;
 constexpr double EngagementHeight = 500.0;
 /** @brief Least distance kept between a start and the walls, the floor or the ceiling, in metres. */
 constexpr double EngagementMargin = 300.0;
+/**
+ * @brief The horizontal engagement cases: the first 11 of EngagementCases. The drawn starts
+ *        (StageSettings::redStart) add the height by a vertical family instead.
+ */
+constexpr std::size_t HorizontalCases = 11;
+/** @brief Heights of the three vertical families of a drawn around start (above, level, below), in metres. */
+constexpr std::array<double, 3> VerticalFamilies{{EngagementStep, 0.0, -EngagementStep}};
+/** @brief Arrival instants are reached within this tolerance, in seconds (rounding of the step). */
+constexpr double ArrivalTolerance = 1e-6;
+
+/** @brief A point of the layout turned about the arena's centre by `turns` quarter turns (north to east). */
+Vec3 TurnedPoint(Vec3 point, std::uint8_t turns) noexcept
+{
+    for (std::uint8_t turn = 0; turn < turns; ++turn)
+    {
+        point = Vec3{-point.y, point.x, point.z};
+    }
+    return point;
+}
+
+/** @brief A heading of the layout turned by `turns` quarter turns, the same way as TurnedPoint. */
+double TurnedHeading(double heading, std::uint8_t turns) noexcept
+{
+    return shared::math3d::WrapAngle(heading + static_cast<double>(turns) * HalfPi);
+}
+
+/** @brief Whether a start keeps EngagementMargin from the walls, the floor and the ceiling. */
+bool InsideMargins(shared::world3d::Arena const& arena, Vec3 position) noexcept
+{
+    return std::abs(position.x) <= arena.halfNorth - EngagementMargin
+        && std::abs(position.y) <= arena.halfEast - EngagementMargin
+        && position.z >= arena.floor + EngagementMargin && position.z <= arena.ceiling - EngagementMargin;
+}
+
+/** @brief Draws the height of a vertical family (VerticalFamilies), the three alike. */
+double DrawVerticalFamily(std::mt19937& random) noexcept
+{
+    auto const picked = static_cast<std::size_t>(UniformDraw(random, 0.0, static_cast<double>(VerticalFamilies.size())));
+    return VerticalFamilies[std::min(picked, VerticalFamilies.size() - 1)];
+}
 
 /** @brief Share of the gap to its target a first-order filter closes in one step. */
 double FilterGain(double step, double timeConstant) noexcept
@@ -209,31 +251,66 @@ shared::aircraft3d::Aircraft& Game::AircraftOf(Side side, std::size_t slot, Airc
     return *known.back().aircraft;
 }
 
-shared::aircraft3d::StartCondition Game::DrawStart(std::mt19937& random, Side side, std::size_t placed) const
+bool Game::DrawsSpreadStarts() const noexcept
+{
+    return stage_.redStartMixed || stage_.rotateLayout || stage_.redArrival.delayedShare > 0.0;
+}
+
+bool Game::Separated(Side side, std::size_t slot, Vec3 position) const noexcept
+{
+    double const separation = settings_->arena.start.minimumSeparation;
+    // The historical rule keeps apart the aircraft of one camp; the drawn starts keep apart
+    // every aircraft in the game, since a Red may arrive while the Blues fly anywhere.
+    bool const everyone = DrawsSpreadStarts();
+    for (Side const camp : {Side::Blue, Side::Red})
+    {
+        if (camp != side && !everyone)
+        {
+            continue;
+        }
+        Team const& team = state_.TeamOf(camp);
+        for (std::size_t other = 0; other < team.count; ++other)
+        {
+            bool const self = camp == side && other == slot;
+            if (self || !team.units[other].alive)
+            {
+                continue;
+            }
+            if (shared::math3d::Distance(team.units[other].flight.position, position) < separation)
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+shared::aircraft3d::StartCondition Game::DrawStart(std::mt19937& random, Side side, std::size_t slot) const
 {
     StartSettings const& start = settings_->arena.start;
-    Team const& team = state_.TeamOf(side);
     shared::aircraft3d::StartCondition condition{};
+    ++drawCounts_.starts;
     for (int attempt = 0; attempt < StartAttempts; ++attempt)
     {
+        ++drawCounts_.draws;
         Vec3 const blueLayout{
             UniformDraw(random, start.northFraction.minimum, start.northFraction.maximum) * state_.arena.halfNorth,
             UniformDraw(random, start.eastFraction.minimum, start.eastFraction.maximum) * state_.arena.halfEast,
             UniformDraw(random, start.altitude.minimum, start.altitude.maximum)};
-        condition.position = shared::world3d::PlaceForSide(blueLayout, side);
-        condition.heading = shared::world3d::HeadingForSide(
-            UniformDraw(random, -start.headingSpread, start.headingSpread), side);
-        bool separated = true;
-        for (std::size_t other = 0; other < placed; ++other)
+        condition.position = TurnedPoint(shared::world3d::PlaceForSide(blueLayout, side), state_.layoutTurns);
+        condition.heading = TurnedHeading(shared::world3d::HeadingForSide(
+            UniformDraw(random, -start.headingSpread, start.headingSpread), side), state_.layoutTurns);
+        if (Separated(side, slot, condition.position))
         {
-            double const distance = shared::math3d::Distance(team.units[other].flight.position, condition.position);
-            separated = separated && distance >= start.minimumSeparation;
-        }
-        if (separated)
-        {
-            break;
+            return condition;
         }
     }
+    if (DrawsSpreadStarts())
+    {
+        throw std::runtime_error("Cloudbreak: no start of the " + std::string(side == Side::Red ? "Red" : "Blue")
+            + " of slot " + std::to_string(slot) + " keeps its separation after " + std::to_string(StartAttempts) + " draws");
+    }
+    // The historical rule keeps the last draw of a crowded arena.
     return condition;
 }
 
@@ -253,6 +330,73 @@ shared::aircraft3d::StartCondition Game::DrawStartAround(std::mt19937& random, U
         std::clamp(position.z, state_.arena.floor + EngagementMargin, state_.arena.ceiling - EngagementMargin)};
     condition.heading = blue.flight.attitude.heading + drawn.heading + UniformDraw(random, -EngagementSpread, EngagementSpread);
     return condition;
+}
+
+shared::aircraft3d::StartCondition Game::DrawSpreadAround(std::mt19937& random, std::size_t slot) const
+{
+    Team const& blues = state_.TeamOf(Side::Blue);
+    std::array<std::size_t, TeamCapacity> living{};
+    std::size_t livingCount = 0;
+    for (std::size_t blue = 0; blue < blues.count; ++blue)
+    {
+        if (blues.units[blue].alive)
+        {
+            living[livingCount++] = blue;
+        }
+    }
+    if (livingCount == 0)
+    {
+        throw std::runtime_error("Cloudbreak: an around start needs a living Blue");
+    }
+    // The family is kept while the other draws are made again, so that the floor and the
+    // ceiling do not thin out the starts below and above a low or a high Blue; past half the
+    // attempts (no Blue leaves room for it), it is drawn again too.
+    double family = DrawVerticalFamily(random);
+    ++drawCounts_.starts;
+    for (int attempt = 0; attempt < StartAttempts; ++attempt)
+    {
+        ++drawCounts_.draws;
+        if (attempt >= StartAttempts / 2)
+        {
+            family = DrawVerticalFamily(random);
+        }
+        // One draw per statement: the order of a call's arguments is the compiler's.
+        auto const pickedBlue = static_cast<std::size_t>(UniformDraw(random, 0.0, static_cast<double>(livingCount)));
+        Unit const& blue = blues.units[living[std::min(pickedBlue, livingCount - 1)]];
+        auto const pickedCase = static_cast<std::size_t>(UniformDraw(random, 0.0, static_cast<double>(HorizontalCases)));
+        EngagementCase const& drawn = EngagementCases[std::min(pickedCase, HorizontalCases - 1)];
+        double const bearing = blue.flight.attitude.heading + drawn.bearing + UniformDraw(random, -EngagementSpread, EngagementSpread);
+        double const distance = UniformDraw(random, EngagementNearest, EngagementFarthest);
+        double const height = family + UniformDraw(random, -EngagementHeight, EngagementHeight);
+        double const heading = blue.flight.attitude.heading + drawn.heading + UniformDraw(random, -EngagementSpread, EngagementSpread);
+        Vec3 const position = blue.flight.position + Vec3{std::cos(bearing) * distance, std::sin(bearing) * distance, height};
+        // Drawn again rather than moved in: a clamp would pile the starts up along the walls.
+        if (InsideMargins(state_.arena, position) && Separated(Side::Red, slot, position))
+        {
+            shared::aircraft3d::StartCondition condition{};
+            condition.position = position;
+            condition.heading = shared::math3d::WrapAngle(heading);
+            return condition;
+        }
+    }
+    throw std::runtime_error("Cloudbreak: no around start of the Red of slot " + std::to_string(slot)
+        + " fits the arena after " + std::to_string(StartAttempts) + " draws");
+}
+
+shared::aircraft3d::StartCondition Game::DrawRedStart(std::mt19937& random, std::size_t slot) const
+{
+    Team const& blues = state_.TeamOf(Side::Blue);
+    if (stage_.redStartMixed)
+    {
+        double const total = stage_.redStart.merge + stage_.redStart.around;
+        bool const merge = UniformDraw(random, 0.0, total) < stage_.redStart.merge;
+        return merge ? DrawStart(random, Side::Red, slot) : DrawSpreadAround(random, slot);
+    }
+    if (stage_.startAround && blues.count > 0)
+    {
+        return DrawStartAround(random, blues.units[slot % blues.count]);
+    }
+    return DrawStart(random, Side::Red, slot);
 }
 
 int Game::DrawRedType(std::mt19937& random) const
@@ -281,34 +425,51 @@ int Game::DrawRedType(std::mt19937& random) const
     return drawn;
 }
 
+void Game::Equip(Side side, std::size_t slot, shared::aircraft3d::StartCondition const& start)
+{
+    Unit& unit = state_.TeamOf(side).units[slot];
+    Loadout const& loadout = LoadoutOf(*settings_, unit);
+    unit.hitPoints = loadout.aircraft.hitPoints;
+    unit.maximumHitPoints = loadout.aircraft.hitPoints;
+    unit.gun = shared::ballistics::Loaded(loadout.weapon.gun);
+    unit.missiles = loadout.missile.rounds;
+    shared::aircraft3d::Aircraft& aircraft = AircraftOf(side, slot, loadout.aircraft);
+    flying_[TeamIndex(side)][slot] = &aircraft;
+    // The start is the level flight of its own altitude: nothing moves until a pilot acts.
+    unit.controls = ControlsOfAction({}, loadout.aircraft, settings_->arena.control, start.position.z);
+    unit.flight = aircraft.Reset(start, loadout.aircraft.trim.At(start.position.z));
+    // Until a pilot is asked otherwise, the goal is the start's level flight.
+    unit.goal = FlightGoal{unit.flight.attitude.heading, 0.0, unit.flight.airspeed};
+}
+
 void Game::StartTeam(std::mt19937& random, Side side, std::size_t count, bool typed)
 {
     Team& team = state_.TeamOf(side);
     team = Team{};
     team.count = count;
+    // A delayed episode is drawn once, before the Reds, and only by a stage that has one.
+    bool delayed = false;
+    if (side == Side::Red && typed && stage_.redArrival.delayedShare > 0.0)
+    {
+        delayed = UniformDraw(random, 0.0, 1.0) < stage_.redArrival.delayedShare;
+    }
     for (std::size_t slot = 0; slot < count; ++slot)
     {
         Unit& unit = team.units[slot];
-        unit.present = true;
-        unit.alive = true;
         // Scripted Reds are drawn among the stage's red types; the learned team has its loadout.
         unit.redType = typed ? DrawRedType(random) : -1;
-        Loadout const& loadout = LoadoutOf(*settings_, unit);
-        unit.hitPoints = loadout.aircraft.hitPoints;
-        unit.maximumHitPoints = loadout.aircraft.hitPoints;
-        unit.gun = shared::ballistics::Loaded(loadout.weapon.gun);
-        unit.missiles = loadout.missile.rounds;
-        shared::aircraft3d::Aircraft& aircraft = AircraftOf(side, slot, loadout.aircraft);
-        flying_[TeamIndex(side)][slot] = &aircraft;
-        // The start is the level flight of its own altitude: nothing moves until a pilot acts.
-        Team const& blues = state_.TeamOf(Side::Blue);
-        shared::aircraft3d::StartCondition const start = side == Side::Red && stage_.startAround && blues.count > 0
-            ? DrawStartAround(random, blues.units[slot % blues.count])
-            : DrawStart(random, side, slot);
-        unit.controls = ControlsOfAction({}, loadout.aircraft, settings_->arena.control, start.position.z);
-        unit.flight = aircraft.Reset(start, loadout.aircraft.trim.At(start.position.z));
-        // Until a pilot is asked otherwise, the goal is the start's level flight.
-        unit.goal = FlightGoal{unit.flight.attitude.heading, 0.0, unit.flight.airspeed};
+        if (delayed)
+        {
+            // Only its type, its instant and the seed of its placement are known before it arrives.
+            unit.pending = true;
+            unit.arrivalSeconds = UniformDraw(random, stage_.redArrival.earliestSeconds, stage_.redArrival.latestSeconds);
+            unit.arrivalSeed = static_cast<std::uint32_t>(random());
+            continue;
+        }
+        unit.present = true;
+        unit.alive = true;
+        shared::aircraft3d::StartCondition const start = side == Side::Red ? DrawRedStart(random, slot) : DrawStart(random, side, slot);
+        Equip(side, slot, start);
     }
     std::array<double, MaximumPatrols> leaderDraws{};
     for (double& draw : leaderDraws)
@@ -317,10 +478,44 @@ void Game::StartTeam(std::mt19937& random, Side side, std::size_t count, bool ty
     }
     // A patrol mission draws its racetracks after the team's other draws, and only it: every
     // other mission keeps the configured racetracks and the episodes of its seeds.
-    std::array<Racetrack, MaximumPatrols> const racetracks = state_.mission == Mission::Patrol
+    std::array<Racetrack, MaximumPatrols> racetracks = state_.mission == Mission::Patrol
         ? DrawRacetracks(random, settings_->arena.patrol, state_.arena, side)
         : ConfiguredRacetracks(settings_->arena.patrol, state_.arena, side);
+    for (Racetrack& racetrack : racetracks)
+    {
+        racetrack.center = TurnedPoint(racetrack.center, state_.layoutTurns);
+        racetrack.heading = TurnedHeading(racetrack.heading, state_.layoutTurns);
+    }
     FormPatrols(team, racetracks, leaderDraws);
+    if (delayed)
+    {
+        // No pending Red leads: its patrol waits for the first one to arrive (AdmitArrival).
+        PromoteLeaders(team);
+    }
+}
+
+void Game::AdmitArrivals()
+{
+    // Without a living Blue the episode ends at this step (defeat): nobody is left to meet.
+    if (LivingCount(state_.TeamOf(Side::Blue)) == 0)
+    {
+        return;
+    }
+    Team& reds = state_.TeamOf(Side::Red);
+    for (std::size_t slot = 0; slot < reds.count; ++slot)
+    {
+        Unit const& unit = reds.units[slot];
+        if (!unit.pending || state_.seconds < unit.arrivalSeconds - ArrivalTolerance)
+        {
+            continue;
+        }
+        // Its own generator, seeded at the episode's start: the episode's generator is not
+        // touched during the episode, and the same seed places it the same way.
+        std::mt19937 random(unit.arrivalSeed);
+        // Placed among the aircraft of this instant, with the stage's starts, then in the game.
+        AdmitArrival(reds, slot);
+        Equip(Side::Red, slot, DrawRedStart(random, slot));
+    }
 }
 
 void Game::Reset(std::mt19937& random, bool frozenReds)
@@ -332,19 +527,24 @@ void Game::Reset(std::mt19937& random, bool frozenReds)
     state_.assistedMissiles = stage_.missileAssist;
     state_.limitSeconds = stage_.maximumSeconds;
     state_.frozenOpponent = frozenReds;
+    // The quarter turn is the episode's first draw, and only a stage that asks for it draws it.
+    if (stage_.rotateLayout)
+    {
+        state_.layoutTurns = static_cast<std::uint8_t>(std::min(UniformDraw(random, 0.0, 4.0), 3.0));
+    }
     // Against scripted Reds only the Blues have an objective, and the zones are hostile to
     // them. In self-play the game is the same for both camps, by the half turn.
     if (stage_.objective)
     {
-        state_.objectives[TeamIndex(Side::Blue)] = {true, MakeObjective(settings_->arena.objective, state_.arena, Side::Blue)};
+        state_.objectives[TeamIndex(Side::Blue)] = {true, TurnedObjective(MakeObjective(settings_->arena.objective, state_.arena, Side::Blue))};
         if (frozenReds)
         {
-            state_.objectives[TeamIndex(Side::Red)] = {true, MakeObjective(settings_->arena.objective, state_.arena, Side::Red)};
+            state_.objectives[TeamIndex(Side::Red)] = {true, TurnedObjective(MakeObjective(settings_->arena.objective, state_.arena, Side::Red))};
         }
     }
     for (std::size_t place = 0; place < stage_.hostileZones; ++place)
     {
-        shared::world3d::CylinderZone const zone = MakeHostileZone(settings_->arena.hostileZones, state_.arena, place);
+        shared::world3d::CylinderZone const zone = TurnedZone(MakeHostileZone(settings_->arena.hostileZones, state_.arena, place));
         state_.zones[state_.zoneCount++] = zone;
         if (frozenReds)
         {
@@ -353,6 +553,20 @@ void Game::Reset(std::mt19937& random, bool frozenReds)
     }
     StartTeam(random, Side::Blue, stage_.blue, false);
     StartTeam(random, Side::Red, stage_.red, !frozenReds);
+}
+
+shared::world3d::GroundObjective Game::TurnedObjective(shared::world3d::GroundObjective objective) const noexcept
+{
+    objective.position = TurnedPoint(objective.position, state_.layoutTurns);
+    return objective;
+}
+
+shared::world3d::CylinderZone Game::TurnedZone(shared::world3d::CylinderZone zone) const noexcept
+{
+    Vec3 const centre = TurnedPoint(Vec3{zone.north, zone.east, 0.0}, state_.layoutTurns);
+    zone.north = centre.x;
+    zone.east = centre.y;
+    return zone;
 }
 
 void Game::TakeCommands(Side side, TeamCommands const& commands)
@@ -467,6 +681,8 @@ void Game::Step(TeamCommands const& blue, TeamCommands const& red)
     state_.seconds = static_cast<double>(state_.steps) * arena.timing.DecisionStep();
     CloseStep(Side::Blue);
     CloseStep(Side::Red);
+    // A Red arrives once the step is closed: the next observation shows it, the outcome counts it.
+    AdmitArrivals();
     DecideOutcome(state_, arena.patrol);
 }
 

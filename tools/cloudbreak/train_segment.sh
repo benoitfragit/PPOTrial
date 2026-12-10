@@ -24,15 +24,30 @@
 #   START_STAGE       train, first segment: start at this stage of curriculum.json from the
 #                     starting checkpoint's weights (restored, else the repository's), even when
 #                     curriculum.json changed since it was saved (ppokit-run transfer)
+#   CURRICULUM        complet (default): the whole curriculum.json, up to STAGE when set;
+#                     strategique: the copilot's strategic curriculum, 1v0 to 4v4-consolidation
+#                     (train or confirm_only, never from_scratch). Its first segment without
+#                     restored checkpoints starts at 1v0 from the repository's weights.
+#   THRESHOLD         promotion threshold of every success.rate stage, in percent (1 to 100;
+#                     empty: those of curriculum.json). Part of the plan: a resumed run keeps it.
 #
 # Checkpoints of an earlier segment or run are taken from WORK/restored/<name>/checkpoints
 # when that folder exists (an unpacked artifact); they replace the copy's.
+#
+# The copilot (a project with eval/rappel.json) ends each train or confirm_only segment with
+# its recalls: the rappel suite (independent seeds) played by the LATEST and the BEST at 1v0
+# to 4v0 and at every combat stage passed, reports in checkpoints/rappel/. Retention rule on
+# the LATEST's patrol recalls (26 episodes): 24 or more, nothing to report; 23, a warning and
+# a confirmation on the 100 seeds of the confirmation suite; 22 or fewer, the run stops (exit 4).
+# Once the strategic curriculum is completed, the final suite (100 seeds never used to promote)
+# is played by the BEST at 1v0 to 4v0, 4v4 and, as an indication, 5v0.
 #
 # Output: WORK/<name>/checkpoints (LATEST, BEST, reports, journal, stage reached, replay),
 # WORK/training.log and WORK/evaluation.log; `finished=true|false` in $GITHUB_OUTPUT when set
 # (false: budget and stages remain, a next segment should resume).
 # Exit code: 0; 3 when the run ends without passing the gates of the validation suite
-# (smoke mode only reports them); anything else is a failure, a non-finite value included.
+# (smoke mode only reports them); 4 when the retention rule stops the run; anything else is a
+# failure, a non-finite value included.
 set -euo pipefail
 
 RUN="${RUN:-build/release/_deps/ppostudio-src/bin/ppokit-run}"
@@ -47,6 +62,8 @@ CONFIRM_ONLY="${CONFIRM_ONLY:-false}"
 STAGE="${STAGE:-}"
 ENVIRONMENTS="${ENVIRONMENTS:-0}"
 START_STAGE="${START_STAGE:-}"
+CURRICULUM="${CURRICULUM:-complet}"
+THRESHOLD="${THRESHOLD:-}"
 
 # Updates of the smoke mode (a fresh training, then a resumed one) and its small rollout.
 readonly SMOKE_UPDATES=3
@@ -55,6 +72,16 @@ readonly SMOKE_ROLLOUT_STEPS=512
 readonly SMOKE_MINIBATCH=256
 # Exit code of ppokit-run when a suite ran and did not pass its gates.
 readonly NOT_PASSED=3
+# Exit code of a run stopped by the retention rule of the recalls.
+readonly RETENTION_STOP=4
+# The strategic curriculum: its last stage, and the patrol stages recalled at every segment.
+readonly STRATEGIC_LAST_STAGE=4v4-consolidation
+readonly PATROL_STAGES=(1v0 2v0 3v0 4v0)
+# Retention rule over the 26 episodes of the rappel suite (watch thresholds, not a statistical proof).
+readonly RETENTION_KEEP=24
+readonly RETENTION_WARN=23
+# Set by run_recalls when the retention rule stops the run.
+retention_stopped=false
 # Last update of the journal before this segment trained (describe_evaluations).
 segment_start_update=0
 
@@ -66,7 +93,7 @@ training_log="$WORK/training.log"
 evaluation_log="$WORK/evaluation.log"
 
 fail() {
-  echo "::error::$1"
+  echo "::error::$1" >&2
   exit 1
 }
 
@@ -102,6 +129,23 @@ check_request() {
   if [ "$CONFIRM_ONLY" = "true" ] && [ "$MODE" = "smoke" ]; then
     fail "confirm_only replays the validation suite: it is not a smoke"
   fi
+  case "$CURRICULUM" in complet|strategique) ;; *) fail "CURRICULUM is complet or strategique, not '$CURRICULUM'" ;; esac
+  if [ -n "$THRESHOLD" ] && { ! [[ "$THRESHOLD" =~ ^[0-9]+$ ]] || [ "$THRESHOLD" -lt 1 ] || [ "$THRESHOLD" -gt 100 ]; }; then
+    fail "THRESHOLD is a whole percentage from 1 to 100, not '$THRESHOLD'"
+  fi
+  if [ "$CURRICULUM" = "strategique" ]; then
+    [ -f "$PROJECT/eval/rappel.json" ] || fail "the strategic curriculum is the copilot's (Cloudbreak), not $name's"
+    [ "$MODE" = "train" ] || fail "the strategic curriculum trains (mode train, or confirm_only): not a smoke"
+    [ "$FROM_SCRATCH" != "true" ] || fail "the strategic curriculum starts from the trained copilot: not from_scratch"
+    if [ -n "$STAGE" ] && [ "$STAGE" != "$STRATEGIC_LAST_STAGE" ]; then
+      fail "the strategic curriculum ends at $STRATEGIC_LAST_STAGE: stage '$STAGE' is refused"
+    fi
+    STAGE="$STRATEGIC_LAST_STAGE"
+    # The repository's checkpoint was saved with an earlier plan: its weights start at 1v0.
+    if [ "$SEGMENT" = "1" ] && [ ! -d "$restored" ] && [ -z "$START_STAGE" ] && [ "$CONFIRM_ONLY" != "true" ]; then
+      START_STAGE="${PATROL_STAGES[0]}"
+    fi
+  fi
 }
 
 # Whether this segment starts at START_STAGE from a checkpoint's weights.
@@ -135,6 +179,12 @@ prepare_copy() {
     edits="$edits | .ppo.rollout_steps = $SMOKE_ROLLOUT_STEPS | .ppo.minibatch = $SMOKE_MINIBATCH"
   fi
   jq "$edits" "$PROJECT/training.json" > "$copy/training.json"
+  # One threshold for every success.rate promotion, as BlueDefense's threshold_percent; the
+  # other promotions (a self-play generation, an update budget) keep theirs.
+  if [ -n "$THRESHOLD" ]; then
+    jq --argjson threshold "$THRESHOLD" '.stages |= map(if .promotion.source == "evaluation" and .promotion.metric == "success.rate"
+      then .promotion.threshold = ($threshold / 100) else . end)' "$PROJECT/curriculum.json" > "$copy/curriculum.json"
+  fi
   # A project that names a sibling project by a relative path: the copy names it by its path
   # in the repository (the pilot's game; the copilot's neural pilot).
   if [ -f "$PROJECT/config/pilot.json" ]; then
@@ -247,10 +297,15 @@ evaluate() {
 
 describe_run() {
   local status_file="$copy/checkpoints/curriculum-status.json"
-  echo "### $name $MODE, segment $SEGMENT"
+  echo "### $name $MODE, segment $SEGMENT (curriculum $CURRICULUM${THRESHOLD:+, threshold $THRESHOLD %})"
   if [ -f "$status_file" ]; then
     jq -r '"Stage reached: \(.stage) (\(.index + 1)/\(.count)), update \(.updates.last), curriculum completed: \(.completed)"' \
       "$status_file"
+    if [ "$finished" = "true" ] && [ "$MODE" = "train" ] && [ "$CONFIRM_ONLY" != "true" ] \
+      && [ "$(jq -r '.completed' "$status_file")" != "true" ]; then
+      echo
+      echo "**Budget spent before the curriculum was completed: this is not a convergence.** To train further: resume_run_id."
+    fi
   fi
   describe_qualification
   grep -E "^Resuming|^Time budget|^The selected curriculum stage|^curriculum: Promoted" "$training_log" | tail -8 || true
@@ -345,6 +400,132 @@ describe_evaluations() {
     "$report" || true
 }
 
+# SHA-256 of a model's policy, empty without one.
+policy_sha() {
+  local file="$copy/checkpoints/$1/policy.ppokit"
+  [ -f "$file" ] && sha256sum "$file" | cut -d' ' -f1
+}
+
+# Plays a suite with a model at a stage; keeps its report as checkpoints/rappel/<model>-<suite>-<stage>.json.
+recall() {
+  local suite="$1" model="$2" stage="$3"
+  local kept="$copy/checkpoints/rappel/$model-$suite-$stage.json"
+  mkdir -p "$copy/checkpoints/rappel"
+  # --model BEST names the BEST of the suite played, and these suites keep none: the BEST of
+  # the validation suite is played as a policy file, the one its manifest names.
+  local policy=(--model "$model")
+  if [ "$model" = "BEST" ]; then
+    policy=(--policy "checkpoints/best/$(jq -r '.policy' "$copy/checkpoints/best/validation.json")")
+  fi
+  "$RUN" eval --project "$copy" --suite "$suite" "${policy[@]}" --curriculum-stage "$stage" >> "$evaluation_log" 2>&1 \
+    || fail "the $suite suite could not be played by the $model at $stage (evaluation.log)"
+  mv "$copy/checkpoints/evaluation_$suite.json" "$kept"
+  echo "$kept"
+}
+
+# One line of the recall table from a kept report.
+recall_row() {
+  local report="$1" model="$2" stage="$3" suite="$4"
+  jq -r --arg model "$model" --arg stage "$stage" --arg suite "$suite" '.aggregates as $m
+    | "| \($stage) | \($model) | \($suite) | \($m["success.rate"] * (.episodes | length) | round)/\(.episodes | length) | \($m["success.rate"] * 100 | round)% | \($m["laps.mean"] // "n/a" | if type == "number" then . * 100 | round / 100 else . end) | \($m["losses_boundary.mean"] // 0 | . * 100 | round / 100) | \($m["losses_collision.mean"] // 0 | . * 100 | round / 100) | \(.policy_sha256[0:12]) |"' "$report"
+}
+
+# Successes of a kept report.
+recall_successes() {
+  jq -r '.aggregates["success.rate"] * (.episodes | length) | round' "$1"
+}
+
+# The combat stages passed: those before the stage reached, patrols excluded.
+passed_combat_stages() {
+  local status_file="$copy/checkpoints/curriculum-status.json"
+  [ -f "$status_file" ] || return 0
+  jq -r --slurpfile status "$status_file" '.stages as $stages
+    | ([$stages[].name] | index($status[0].stage)) as $reached
+    | $stages[0:$reached][] | select(.payload.mission == "combat") | .name' "$copy/curriculum.json"
+}
+
+# Recalls at the end of a copilot's segment, the retention rule, and the final suite once the
+# strategic curriculum is completed. Sets retention_stopped.
+run_recalls() {
+  [ -f "$copy/eval/rappel.json" ] && [ "$MODE" = "train" ] || return 0
+  [ -f "$copy/checkpoints/latest/policy.ppokit" ] || return 0
+  local models=(LATEST)
+  local latest_sha best_sha
+  latest_sha="$(policy_sha latest)"
+  best_sha="$(policy_sha best)"
+  if [ -n "$best_sha" ] && [ "$best_sha" != "$latest_sha" ]; then
+    models+=(BEST)
+  fi
+  local stages=("${PATROL_STAGES[@]}")
+  mapfile -t -O "${#stages[@]}" stages < <(passed_combat_stages)
+  echo
+  echo "#### Recalls (suite rappel, seeds 940001.., independent of the promotions)"
+  echo
+  echo "| stage | model | suite | successes | success | laps | lost at the limits | collisions | policy SHA-256 |"
+  echo "|---|---|---|---:|---:|---:|---:|---:|---|"
+  local model stage report successes best_holds=true
+  local warned=() stopped=()
+  for model in "${models[@]}"; do
+    for stage in "${stages[@]}"; do
+      report="$(recall rappel "$model" "$stage")"
+      recall_row "$report" "$model" "$stage" rappel
+      [[ " ${PATROL_STAGES[*]} " == *" $stage "* ]] || continue
+      successes="$(recall_successes "$report")"
+      if [ "$model" = "BEST" ] && [ "$successes" -lt "$RETENTION_KEEP" ]; then
+        best_holds=false
+      fi
+      [ "$model" = "LATEST" ] || continue
+      if [ "$successes" -le $((RETENTION_WARN - 1)) ]; then
+        stopped+=("$stage ($successes/26)")
+      elif [ "$successes" -eq "$RETENTION_WARN" ]; then
+        warned+=("$stage")
+      fi
+    done
+  done
+  for stage in "${warned[@]}"; do
+    report="$(recall confirmation LATEST "$stage")"
+    recall_row "$report" LATEST "$stage" confirmation
+  done
+  echo
+  if [ "${#models[@]}" -eq 1 ] && [ -n "$best_sha" ]; then
+    echo "The BEST is the LATEST (same policy)."
+  elif [ -n "$best_sha" ]; then
+    echo "BEST kept for versioning: $([ "$best_holds" = "true" ] && echo "it holds its patrol recalls (24/26 or more)" || echo "**it does not hold its patrol recalls**")."
+  fi
+  if [ "${#warned[@]}" -gt 0 ]; then
+    echo "::warning::recall at 23/26 for the LATEST at ${warned[*]}: confirmed on 100 seeds above"
+  fi
+  if [ "${#stopped[@]}" -gt 0 ]; then
+    retention_stopped=true
+    echo "**Retention rule: the LATEST forgot ${stopped[*]}. The run stops here, to be analysed (nothing is corrected automatically).**"
+  fi
+  run_final
+}
+
+# The final suite, once the strategic curriculum is completed: the BEST (else the LATEST) at
+# 1v0 to 4v0, 4v4 and 5v0 (an indication: a stage appended to the copy's curriculum only).
+run_final() {
+  [ "$CURRICULUM" = "strategique" ] || return 0
+  local status_file="$copy/checkpoints/curriculum-status.json"
+  [ -f "$status_file" ] && [ "$(jq -r '.completed' "$status_file")" = "true" ] || return 0
+  local model=LATEST
+  [ -n "$(policy_sha best)" ] && model=BEST
+  local curriculum
+  curriculum="$(jq '.stages += [{"name": "5v0", "payload": {"blue": 5, "mission": "patrol", "arena_km": 15, "max_seconds": 300},
+    "promotion": {"source": "updates", "updates": 1}}]' "$copy/curriculum.json")"
+  echo "$curriculum" > "$copy/curriculum.json"
+  echo
+  echo "#### Final qualification (suite final, 100 seeds 950001.. never used to promote), $model"
+  echo
+  echo "| stage | model | suite | successes | success | laps | lost at the limits | collisions | policy SHA-256 |"
+  echo "|---|---|---|---:|---:|---:|---:|---:|---|"
+  local stage report
+  for stage in "${PATROL_STAGES[@]}" 4v4 5v0; do
+    report="$(recall final "$model" "$stage")"
+    recall_row "$report" "$model" "$stage" final
+  done
+}
+
 check_request
 prepare_copy
 
@@ -368,7 +549,18 @@ if run_is_finished; then
 fi
 evaluation="$(evaluate)"
 describe_run | summarize
+# Recalls write to the summary; the retention rule may end the chain of segments.
+recalls="$WORK/recalls.md"
+run_recalls > "$recalls"
+summarize < "$recalls"
+if [ "$retention_stopped" = "true" ]; then
+  finished=true
+fi
 report_finished "$finished"
+if [ "$retention_stopped" = "true" ]; then
+  echo "::error::the retention rule stopped the run: a patrol recall of the LATEST fell to 22/26 or below (see the recalls)"
+  exit "$RETENTION_STOP"
+fi
 
 if [ "$evaluation" -ne 0 ] && [ "$evaluation" -ne "$NOT_PASSED" ]; then
   cat "$evaluation_log"

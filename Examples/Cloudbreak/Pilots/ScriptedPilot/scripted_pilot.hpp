@@ -56,6 +56,8 @@ private:
         double aimHeld = 0.0;
         /** @brief A striker flies away from the objective after a pass, until it can dive again. */
         bool breakingAway = false;
+        /** @brief course and cruiseAltitude are those of its start: false for a Red until it arrives (Unit::pending). */
+        bool started = false;
     };
 
     /** @brief What a pilot decided: where to fly, and whether its aim is good enough to fire. */
@@ -65,6 +67,8 @@ private:
         bool aimed = false;
     };
 
+    /** @brief Remembers the course and the altitude of a unit's start (Memory::started). */
+    static void RememberStart(Unit const& unit, Memory& memory) noexcept;
     Intent HoldCourse(Unit const& unit, Memory const& memory, ScriptedBehaviour const& behaviour) const noexcept;
     Intent FlyPatrol(GameState const& state, Side side, std::size_t slot, ScriptedBehaviour const& behaviour) const noexcept;
     /** @brief Flies the nose onto a target, with the lead its motion asks for; aimed when a shot would be worth it. */
