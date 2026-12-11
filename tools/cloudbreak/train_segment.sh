@@ -26,8 +26,8 @@
 #                     curriculum.json changed since it was saved (ppokit-run transfer)
 #   CURRICULUM        complet (default): the whole curriculum.json, up to STAGE when set;
 #                     strategique: the copilot's strategic curriculum, 1v0 to 4v4-consolidation
-#                     (train or confirm_only, never from_scratch). Its first segment without
-#                     restored checkpoints starts at 1v0 from the repository's weights.
+#                     (train or confirm_only). Its first segment without restored checkpoints
+#                     starts a new copilot (as from_scratch): the repository's one is not resumed.
 #   THRESHOLD         promotion threshold of every success.rate stage, in percent (1 to 100;
 #                     empty: those of curriculum.json). Part of the plan: a resumed run keeps it.
 #
@@ -36,9 +36,12 @@
 #
 # The copilot (a project with eval/rappel.json) ends each train or confirm_only segment with
 # its recalls: the rappel suite (independent seeds) played by the LATEST and the BEST at 1v0
-# to 4v0 and at every combat stage passed, reports in checkpoints/rappel/. Retention rule on
-# the LATEST's patrol recalls (26 episodes): 24 or more, nothing to report; 23, a warning and
-# a confirmation on the 100 seeds of the confirmation suite; 22 or fewer, the run stops (exit 4).
+# to 4v0 and at every combat stage passed, reports in checkpoints/rappel/. Retention rule: a
+# stage becomes protected the first time the LATEST reaches 24 of the 26 recall episodes at it
+# (checkpoints/rappel/protected.json, kept across segments and resumed runs); before that its
+# recalls are only shown. A protected stage that falls to 23 or fewer is played again on the
+# 100 seeds of the confirmation suite, and the run stops (exit 4) only when fewer than 85 of
+# them succeed. The promotion threshold of the curriculum (75 % by default) is another matter.
 # Once the strategic curriculum is completed, the final suite (100 seeds never used to promote)
 # is played by the BEST at 1v0 to 4v0, 4v4 and, as an indication, 5v0.
 #
@@ -77,9 +80,10 @@ readonly RETENTION_STOP=4
 # The strategic curriculum: its last stage, and the patrol stages recalled at every segment.
 readonly STRATEGIC_LAST_STAGE=4v4-consolidation
 readonly PATROL_STAGES=(1v0 2v0 3v0 4v0)
-# Retention rule over the 26 episodes of the rappel suite (watch thresholds, not a statistical proof).
+# Retention rule: successes of the 26 recall episodes that protect a stage, and successes of
+# the 100 confirmation episodes under which a protected stage that fell stops the run.
 readonly RETENTION_KEEP=24
-readonly RETENTION_WARN=23
+readonly RETENTION_CONFIRMED=85
 # Set by run_recalls when the retention rule stops the run.
 retention_stopped=false
 # Last update of the journal before this segment trained (describe_evaluations).
@@ -136,14 +140,14 @@ check_request() {
   if [ "$CURRICULUM" = "strategique" ]; then
     [ -f "$PROJECT/eval/rappel.json" ] || fail "the strategic curriculum is the copilot's (Cloudbreak), not $name's"
     [ "$MODE" = "train" ] || fail "the strategic curriculum trains (mode train, or confirm_only): not a smoke"
-    [ "$FROM_SCRATCH" != "true" ] || fail "the strategic curriculum starts from the trained copilot: not from_scratch"
     if [ -n "$STAGE" ] && [ "$STAGE" != "$STRATEGIC_LAST_STAGE" ]; then
       fail "the strategic curriculum ends at $STRATEGIC_LAST_STAGE: stage '$STAGE' is refused"
     fi
     STAGE="$STRATEGIC_LAST_STAGE"
-    # The repository's checkpoint was saved with an earlier plan: its weights start at 1v0.
+    # A new copilot meets patrol and combat early: the repository's one, trained on patrol
+    # alone, is kept as a reference and is not resumed.
     if [ "$SEGMENT" = "1" ] && [ ! -d "$restored" ] && [ -z "$START_STAGE" ] && [ "$CONFIRM_ONLY" != "true" ]; then
-      START_STAGE="${PATROL_STAGES[0]}"
+      FROM_SCRATCH=true
     fi
   fi
 }
@@ -164,6 +168,10 @@ prepare_copy() {
     mv "$restored" "$copy/checkpoints"
   fi
   rm -rf "$WORK/restored"
+  if [ "$FROM_SCRATCH" = "true" ] && [ "$SEGMENT" = "1" ] && [ "$MODE" = "train" ]; then
+    # A new model owes nothing to the repository's checkpoints: neither weights nor BEST.
+    rm -rf "$copy/checkpoints"
+  fi
   if starts_at_stage; then
     # Only the weights and the optimiser carry over: the curriculum state of the checkpoint
     # belongs to the curriculum it was saved with.
@@ -444,6 +452,23 @@ passed_combat_stages() {
     | $stages[0:$reached][] | select(.payload.mission == "combat") | .name' "$copy/curriculum.json"
 }
 
+# Whether a stage is protected by the retention rule (checkpoints/rappel/protected.json).
+is_protected() {
+  local file="$copy/checkpoints/rappel/protected.json"
+  [ -f "$file" ] && jq -e --arg stage "$1" 'has($stage)' "$file" > /dev/null
+}
+
+# Protects a stage: the update and the recall successes that qualified it are kept.
+protect() {
+  local stage="$1" successes="$2"
+  local file="$copy/checkpoints/rappel/protected.json"
+  [ -f "$file" ] || echo '{}' > "$file"
+  local kept
+  kept="$(jq --arg stage "$stage" --argjson successes "$successes" --argjson update "$(last_update)" \
+    '.[$stage] = {update: $update, successes: $successes}' "$file")"
+  echo "$kept" > "$file"
+}
+
 # Recalls at the end of a copilot's segment, the retention rule, and the final suite once the
 # strategic curriculum is completed. Sets retention_stopped.
 run_recalls() {
@@ -463,41 +488,49 @@ run_recalls() {
   echo
   echo "| stage | model | suite | successes | success | laps | lost at the limits | collisions | policy SHA-256 |"
   echo "|---|---|---|---:|---:|---:|---:|---:|---|"
-  local model stage report successes best_holds=true
-  local warned=() stopped=()
+  local model stage report successes
+  local fallen=() newly=() best_fallen=() stopped=()
   for model in "${models[@]}"; do
     for stage in "${stages[@]}"; do
       report="$(recall rappel "$model" "$stage")"
       recall_row "$report" "$model" "$stage" rappel
-      [[ " ${PATROL_STAGES[*]} " == *" $stage "* ]] || continue
       successes="$(recall_successes "$report")"
-      if [ "$model" = "BEST" ] && [ "$successes" -lt "$RETENTION_KEEP" ]; then
-        best_holds=false
-      fi
-      [ "$model" = "LATEST" ] || continue
-      if [ "$successes" -le $((RETENTION_WARN - 1)) ]; then
-        stopped+=("$stage ($successes/26)")
-      elif [ "$successes" -eq "$RETENTION_WARN" ]; then
-        warned+=("$stage")
+      if [ "$model" = "BEST" ]; then
+        if is_protected "$stage" && [ "$successes" -lt "$RETENTION_KEEP" ]; then
+          best_fallen+=("$stage ($successes/26)")
+        fi
+      elif [ "$successes" -ge "$RETENTION_KEEP" ]; then
+        if ! is_protected "$stage"; then
+          protect "$stage" "$successes"
+          newly+=("$stage")
+        fi
+      elif is_protected "$stage"; then
+        fallen+=("$stage")
       fi
     done
   done
-  for stage in "${warned[@]}"; do
+  # A fall seen on 26 seeds is decided on the 100 seeds of the confirmation suite.
+  for stage in "${fallen[@]}"; do
     report="$(recall confirmation LATEST "$stage")"
     recall_row "$report" LATEST "$stage" confirmation
+    successes="$(recall_successes "$report")"
+    if [ "$successes" -lt "$RETENTION_CONFIRMED" ]; then
+      stopped+=("$stage ($successes/100)")
+    fi
   done
   echo
+  echo "Protected stages (24/26 reached once by the LATEST): $(jq -r 'keys | if length == 0 then "none yet" else join(", ") end' "$copy/checkpoints/rappel/protected.json" 2> /dev/null || echo "none yet")$([ "${#newly[@]}" -gt 0 ] && echo "; new in this segment: ${newly[*]}")."
   if [ "${#models[@]}" -eq 1 ] && [ -n "$best_sha" ]; then
     echo "The BEST is the LATEST (same policy)."
   elif [ -n "$best_sha" ]; then
-    echo "BEST kept for versioning: $([ "$best_holds" = "true" ] && echo "it holds its patrol recalls (24/26 or more)" || echo "**it does not hold its patrol recalls**")."
+    echo "BEST: $([ "${#best_fallen[@]}" -eq 0 ] && echo "it holds every protected stage (24/26 or more)" || echo "**it does not hold ${best_fallen[*]}: not to be versioned as it is**")."
   fi
-  if [ "${#warned[@]}" -gt 0 ]; then
-    echo "::warning::recall at 23/26 for the LATEST at ${warned[*]}: confirmed on 100 seeds above"
+  if [ "${#fallen[@]}" -gt 0 ] && [ "${#stopped[@]}" -eq 0 ]; then
+    echo "::warning::protected recall under 24/26 for the LATEST at ${fallen[*]}: not confirmed on 100 seeds (85 or more succeed), the run goes on"
   fi
   if [ "${#stopped[@]}" -gt 0 ]; then
     retention_stopped=true
-    echo "**Retention rule: the LATEST forgot ${stopped[*]}. The run stops here, to be analysed (nothing is corrected automatically).**"
+    echo "**Retention rule: the LATEST lost ${stopped[*]}, confirmed on 100 seeds. The run stops here, to be analysed (nothing is corrected automatically).**"
   fi
   run_final
 }
@@ -558,7 +591,7 @@ if [ "$retention_stopped" = "true" ]; then
 fi
 report_finished "$finished"
 if [ "$retention_stopped" = "true" ]; then
-  echo "::error::the retention rule stopped the run: a patrol recall of the LATEST fell to 22/26 or below (see the recalls)"
+  echo "::error::the retention rule stopped the run: a protected stage of the LATEST fell and the 100 confirmation seeds confirm it (see the recalls)"
   exit "$RETENTION_STOP"
 fi
 

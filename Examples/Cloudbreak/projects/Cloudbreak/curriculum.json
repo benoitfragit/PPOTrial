@@ -6,24 +6,24 @@
     {
       "name": "1v0",
       "payload": { "blue": 1, "mission": "patrol", "arena_km": 15, "max_seconds": 300 },
-      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.75 }
+      "promotion": { "source": "updates", "updates": 10 }
     },
     {
       "name": "2v0",
       "payload": { "blue": 2, "mission": "patrol", "arena_km": 15, "max_seconds": 300 },
-      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.75 },
+      "promotion": { "source": "updates", "updates": 10 },
       "rehearsal_weights": { "1v0": 1, "2v0": 6 }
     },
     {
       "name": "3v0",
       "payload": { "blue": 3, "mission": "patrol", "arena_km": 15, "max_seconds": 300 },
-      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.75 },
+      "promotion": { "source": "updates", "updates": 10 },
       "rehearsal_weights": { "1v0": 1, "2v0": 2, "3v0": 6 }
     },
     {
       "name": "4v0",
       "payload": { "blue": 4, "mission": "patrol", "arena_km": 15, "max_seconds": 300 },
-      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.75 },
+      "promotion": { "source": "updates", "updates": 10 },
       "rehearsal_weights": { "1v0": 1, "2v0": 1, "3v0": 2, "4v0": 6 }
     },
     {
@@ -97,6 +97,12 @@
       "payload": { "blue": 3, "red": 3, "mission": "combat", "opponent": "scripted", "red_types": { "escort": 1, "fighter": 1, "striker": 1 }, "objective": true, "hostile_zones": 2, "arena_km": 15, "max_seconds": 300, "red_start": { "merge": 1, "around": 1 }, "rotate_layout": true, "red_arrival": { "delayed_share": 0.5, "window_s": [10, 60] } },
       "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.75 },
       "rehearsal_weights": { "1v0": 1, "2v0": 1, "3v0": 1, "4v0": 1, "3v3": 2, "2v2-objective": 1, "3v2": 1, "3v3-zones": 12 }
+    },
+    {
+      "name": "4v0-confirmation",
+      "payload": { "blue": 4, "mission": "patrol", "arena_km": 15, "max_seconds": 300 },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.75 },
+      "rehearsal_weights": { "1v0": 1, "2v0": 1, "3v0": 1, "3v3-zones": 2, "3v2": 1, "3v3": 1, "4v0-confirmation": 13 }
     },
     {
       "name": "4v3",

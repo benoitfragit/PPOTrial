@@ -18,6 +18,7 @@
     "3v2": {"reference": "ace", "success": 0.577, "qualified": false},
     "3v3": {"reference": "ace", "success": 0.077, "qualified": false},
     "3v3-zones": {"reference": "ace", "success": 0.077, "qualified": false},
+    "4v0-confirmation": {"reference": "sentinel", "success": 1.0, "qualified": false},
     "4v3": {"reference": "ace", "success": 0.346, "qualified": false},
     "4v4": {"reference": "ace", "success": 0.077, "qualified": false},
     "4v4-consolidation": {"reference": "ace", "success": 0.077, "qualified": false},

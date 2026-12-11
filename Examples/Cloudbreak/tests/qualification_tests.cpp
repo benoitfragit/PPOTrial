@@ -70,11 +70,18 @@ int CheckQualification(std::filesystem::path const& project, Reachable&& reachab
     return qualified;
 }
 
-/** @brief Copilot: the promotion threshold of a qualified stage is at most its reference's success rate. */
+/**
+ * @brief Copilot: the promotion threshold of a qualified stage is at most its reference's
+ *        success rate; a stage promoted on an update budget asks nothing of the reference.
+ */
 void CopilotGatesAreReachable()
 {
     int const qualified = CheckQualification(Copilot, [](nlohmann::json const& stage, nlohmann::json const& entry) {
         nlohmann::json const& promotion = stage.at("promotion");
+        if (promotion.at("source").get<std::string>() == "updates")
+        {
+            return true;
+        }
         std::string const metric = promotion.value("metric", std::string());
         bool const measured = metric == "success.rate" || metric == "flight_held";
         return measured && promotion.at("threshold").get<double>() <= entry.at("success").get<double>();
