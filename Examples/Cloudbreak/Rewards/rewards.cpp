@@ -259,34 +259,47 @@ double Shaping(Channel channel, RewardContext const& context) noexcept
 }
 
 /**
- * @brief Per second, 1 - angle / pi between the velocity of a patrol leader and the
- *        direction of the point of its racetrack a look-ahead further along the lap: 1 when it
- *        flies there, 0 when it flies away from it.
- * @details The direction term of FlightControl3D, linear in the angle so that its slope is the
- * same far from the direction and close to it. It is a reward of the flight itself, not a
- * potential: flying the racetrack is the mission. A leader off the racetrack is paid for
- * flying back to it, one on it for flying along it.
+ * @brief Signed progress of an aircraft towards a point during a step: the metres by which it
+ *        came nearer, over the longest stride of a step, within [-1, 1].
+ * @details The point is held where it was before the step, so only the aircraft's own flight
+ * counts: 1 flying straight at the point at full speed, 0 across the line to it, negative
+ * flying away. Coming back gives back what going away cost: a come and go earns nothing.
+ * @param before Position of the aircraft before the step.
+ * @param after Position of the aircraft after the step.
+ * @param point The point flown to, as it was before the step.
+ * @param stride Longest distance an aircraft is asked to fly in a step, in metres.
  */
-double PatrolDirection(RewardContext const& context) noexcept
+double SignedProgress(Vec3 const& before, Vec3 const& after, Vec3 const& point, double stride) noexcept
 {
-    GameState const& state = context.after;
-    Team const& team = state.TeamOf(context.side);
+    double const closed = shared::math3d::Distance(point, before) - shared::math3d::Distance(point, after);
+    return std::clamp(closed / stride, -1.0, 1.0);
+}
+
+/**
+ * @brief Per second, the signed progress of a patrol leader towards the point of its
+ *        racetrack a look-ahead further along the lap than where it was before the step.
+ * @details The progress term of BlueDefense's patrol, in three dimensions: the stride is the
+ * top of the airspeed band flown for a step. It is a reward of the flight itself, not a
+ * potential: flying the racetrack is the mission. A leader off the racetrack is paid for
+ * flying back to it, one on it for flying along it; turning in place, across the line to the
+ * point as often as along it, earns nothing.
+ */
+double PatrolProgress(RewardContext const& context) noexcept
+{
+    Team const& team = context.after.TeamOf(context.side);
     Unit const& unit = team.units[context.slot];
+    Unit const& unitBefore = context.before.TeamOf(context.side).units[context.slot];
+    if (!unit.alive || !unitBefore.alive || Terminal(context.after) || unit.role != Role::Leader)
+    {
+        return 0.0;
+    }
+    // The racetrack of a patrol does not change during an episode: the point is the one aimed at before the step.
     Patrol const& patrol = team.patrols[unit.patrol];
-    if (!unit.alive || Terminal(state) || unit.role != Role::Leader)
-    {
-        return 0.0;
-    }
-    TrackProjection const projection = ProjectOnTrack(patrol.track, unit.flight.position);
+    TrackProjection const projection = ProjectOnTrack(patrol.track, unitBefore.flight.position);
     double const ahead = std::fmod(projection.arc + context.rewards.patrolLookahead, LapLength(patrol.track));
-    Vec3 const line = PointOnTrack(patrol.track, ahead) - unit.flight.position;
-    double const length = shared::math3d::Norm(line) * shared::math3d::Norm(unit.flight.velocity);
-    if (length <= 0.0)
-    {
-        return 0.0;
-    }
-    double const angle = std::acos(std::clamp(shared::math3d::Dot(line, unit.flight.velocity) / length, -1.0, 1.0));
-    return (1.0 - angle / shared::math3d::Pi) * context.game.arena.timing.DecisionStep();
+    double const step = context.game.arena.timing.DecisionStep();
+    double const stride = context.rewards.airspeedBand.maximum * step;
+    return SignedProgress(unitBefore.flight.position, unit.flight.position, PointOnTrack(patrol.track, ahead), stride) * step;
 }
 
 /**
@@ -568,7 +581,7 @@ double ChannelValue(Channel channel, RewardContext const& context) noexcept
     {
     case Channel::OwnLoss: return OwnLoss(context);
     case Channel::OutOfArena: return OutOfArena(context);
-    case Channel::PatrolTracking: return PatrolRewarded(context) ? PatrolDirection(context) : 0.0;
+    case Channel::PatrolTracking: return PatrolRewarded(context) ? PatrolProgress(context) : 0.0;
     case Channel::FormationKeeping: return PatrolRewarded(context) ? FormationPlace(context) : 0.0;
     case Channel::SpeedAltitudeBand:
     case Channel::EnergyAdvantage: return Shaping(channel, context);

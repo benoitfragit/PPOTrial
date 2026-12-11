@@ -84,10 +84,11 @@ appartiennent au pilote ; `ShotCost`, `NearMiss` et `FriendlyFire` sortent avec 
 missile étant la seule arme (décision 145 du README). Le potentiel `Engagement`
 vaut au plus 0 : la fin d'un épisode réussi ne coûte rien et la mise en forme reste
 invariante (Σ γ^t F = γ^T Φ_T − Φ_0). `LapCompleted` ne paie pas en mission de vol libre.
-`PatrolTracking` n'est plus un potentiel (décision 137) : c'est le terme de direction de
-FlightControl3D, payé chaque seconde au leader en patrouille, 1 − angle / π entre sa vitesse et
-la direction du point de l'hippodrome situé `patrol_lookahead_m` (1 km) plus loin sur le tour
-(poids 0,1). `FormationKeeping` suit le même principe pour un ailier : chaque seconde, la
+`PatrolTracking` n'est pas un potentiel : c'est le progrès signé de BlueDefense (décision 152),
+payé chaque seconde au leader en patrouille, les mètres dont il s'est rapproché du point de
+l'hippodrome situé `patrol_lookahead_m` (1 km) plus loin sur le tour que sa position d'avant
+le pas, sur la foulée d'un pas au sommet de la bande de vitesse, entre −1 et 1
+(poids 0,5). `FormationKeeping` garde le terme de direction pour un ailier : chaque seconde, la
 moitié pour voler vers sa place de wedge (portée 1 km en avant le long du cap du leader), la
 moitié pour en être proche (`formation_scale_m` / (échelle + distance)), poids 0,1. Un
 potentiel seul ne donnait aucun objectif par seconde.

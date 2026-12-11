@@ -219,7 +219,7 @@
     },
     "PatrolTracking": {
       "label": "Patrol tracking",
-      "weight": 0.1
+      "weight": 0.5
     },
     "LapCompleted": {
       "label": "Lap completed",
