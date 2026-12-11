@@ -277,8 +277,14 @@ double SignedProgress(Vec3 const& before, Vec3 const& after, Vec3 const& point, 
 
 // ---- Patrol convergence: BlueDefense's unified shaping, in three dimensions ------------
 
-/** @brief Gain of the closing before it saturates: half the longest stride already earns a full progress. */
-constexpr double ProgressGain = 2.0;
+/**
+ * @brief Progress of an aircraft that flies straight at its point at the reference speed.
+ * @details BlueDefense's: its gain of 2 on a closing counted over the top speed (750 m/s) gives
+ * 0.8 at its cruise speed (300 m/s). The same gain here, where the patrol speed is three
+ * quarters of the top of the band, would saturate below the slowest flight asked and pay a
+ * loose flight like an exact one: the gain is taken so that the patrol speed earns that 0.8.
+ */
+constexpr double ReferenceSpeedProgress = 0.8;
 /** @brief Largest cost of a speed away from the reference, reached far from it. */
 constexpr double SpeedPenaltyWeight = 0.4;
 /** @brief Share of the bounded tracking cost taken from the qualified advance. */
@@ -305,9 +311,17 @@ struct PatrolReference final
 /** @brief What the convergence of one aircraft reads for one step. */
 struct PatrolTarget final
 {
-    /** @brief The place and the point aimed at beyond it, both as they were before the step. */
-    Vec3 placeBefore{};
+    /** @brief The point aimed at beyond the place, as it was before the step: what an aircraft in place flies to. */
     Vec3 waypointBefore{};
+    /**
+     * @brief What an aircraft out of place rejoins, before the step and after it. A wingman
+     *        rejoins its place, which flies with its leader: the two differ, and only the gap
+     *        really closed counts. A leader rejoins its racetrack by the point aimed at, held
+     *        (the same twice): the nearest point of a racetrack would pay nothing for flying
+     *        along it, and a leader starts kilometres from it.
+     */
+    Vec3 rejoinedBefore{};
+    Vec3 rejoinedAfter{};
     /** @brief The place after the step: the errors of the aircraft are measured against it. */
     PatrolReference after{};
     /** @brief Qualified forward arc of the step along the racetrack, in [0, 1]; 0 for a wingman. */
@@ -321,6 +335,18 @@ struct PatrolError final
     double speed{};
     double direction{};
 };
+
+/** @brief Speed a patrol is asked to hold: the middle of the airspeed band. */
+double PatrolSpeed(RewardSettings const& rewards) noexcept
+{
+    return 0.5 * (rewards.airspeedBand.minimum + rewards.airspeedBand.maximum);
+}
+
+/** @brief Gain of a closing counted over the stride of the top speed: ReferenceSpeedProgress at the patrol speed. */
+double ProgressGain(RewardSettings const& rewards) noexcept
+{
+    return ReferenceSpeedProgress * rewards.airspeedBand.maximum / PatrolSpeed(rewards);
+}
 
 /** @brief e / (1 + e): a cost that grows with the error and never exceeds 1. */
 double Saturated(double error) noexcept
@@ -356,11 +382,11 @@ PatrolError TrackingError(shared::aircraft3d::AircraftState const& flight, Patro
  * @brief Signed convergence of an aircraft to its patrol target during a step, in [-1, 1]:
  *        BlueDefense's GeneralizedUnifiedPatrolConvergenceShaping with distances, errors and
  *        directions taken in space.
- * @details Far from its place the aircraft is paid for the distance it really closes on the
- * place (the nearest point of a racetrack, or a wedge place that flies with its leader: a
- * wingman trailing its place at the leader's speed closes nothing and earns nothing); within
- * the tolerance, more and more for closing on the point aimed at beyond it, held where it was
- * before the step, so only the aircraft's own flight counts. A come and go earns nothing. A progress flown faster than the reference is worth less, a speed away from
+ * @details Out of place the aircraft is paid for the distance it closes on what it rejoins
+ * (PatrolTarget: a wingman trailing its place at the leader's speed closes nothing and earns
+ * nothing); within the tolerance, more and more for closing on the point aimed at beyond the
+ * place, held where it was before the step, so only the aircraft's own flight counts. A come
+ * and go earns nothing. A progress flown faster than the reference is worth less, a speed away from
  * the reference costs, and a small share pays the arc really flown along the racetrack by an
  * aircraft that is in place, aligned and at the right speed, less a bounded tracking cost.
  * @param stride Longest distance an aircraft is asked to fly in a step, in metres.
@@ -370,15 +396,14 @@ double PatrolConvergence(shared::aircraft3d::AircraftState const& before, shared
 {
     PatrolError const error = TrackingError(after, target.after, rewards);
     double const placeGate = std::clamp(1.0 - error.position, 0.0, 1.0);
-    // The place of a wingman flies with its leader: what counts is the distance really closed on it.
-    double const closedOnPlace = shared::math3d::Distance(before.position, target.placeBefore)
-        - shared::math3d::Distance(after.position, target.after.position);
+    double const rejoined = shared::math3d::Distance(before.position, target.rejoinedBefore)
+        - shared::math3d::Distance(after.position, target.rejoinedAfter);
     double const closing = placeGate * SignedProgress(before.position, after.position, target.waypointBefore, stride)
-        + (1.0 - placeGate) * std::clamp(closedOnPlace / stride, -1.0, 1.0);
+        + (1.0 - placeGate) * std::clamp(rejoined / stride, -1.0, 1.0);
     double const speed = shared::math3d::Norm(after.velocity);
     double const speedRatio = target.after.speed > 0.0 ? std::min(1.0, target.after.speed / std::max(speed, target.after.speed)) : 0.0;
     double const speedGate = speedRatio * speedRatio;
-    double progress = std::clamp(ProgressGain * closing, -1.0, 1.0);
+    double progress = std::clamp(ProgressGain(rewards) * closing, -1.0, 1.0);
     if (progress > 0.0)
     {
         // The speed of the place is asked of an aircraft as far as it is in place: one that rejoins
@@ -393,11 +418,6 @@ double PatrolConvergence(shared::aircraft3d::AircraftState const& before, shared
     return std::clamp(progress - speedPenalty + rewards.patrolAdvanceScale * qualified, -1.0, 1.0);
 }
 
-/** @brief Speed a patrol is asked to hold: the middle of the airspeed band. */
-double PatrolSpeed(RewardSettings const& rewards) noexcept
-{
-    return 0.5 * (rewards.airspeedBand.minimum + rewards.airspeedBand.maximum);
-}
 
 /**
  * @brief Arc flown forwards along the racetrack during a step over the arc of a step at the
@@ -428,8 +448,9 @@ PatrolTarget LeaderTarget(RewardContext const& context, Racetrack const& track, 
     TrackProjection const to = ProjectOnTrack(track, after.flight.position);
     double const speed = PatrolSpeed(context.rewards);
     PatrolTarget target{};
-    target.placeBefore = from.nearest;
     target.waypointBefore = PointOnTrack(track, from.arc + context.rewards.patrolLookahead);
+    target.rejoinedBefore = target.waypointBefore;
+    target.rejoinedAfter = target.waypointBefore;
     target.after = {to.nearest, to.tangent, speed, context.game.arena.patrol.lap.corridorHalfWidth};
     target.advance = PatrolAdvance(track, from.arc, to.arc, stride, speed * context.game.arena.timing.DecisionStep());
     return target;
@@ -461,8 +482,9 @@ std::optional<PatrolTarget> WingmanTarget(RewardContext const& context) noexcept
     Vec3 const velocity{leadAfter.velocity.x - turnRate * arm.y, leadAfter.velocity.y + turnRate * arm.x, leadAfter.velocity.z};
     Vec3 const ahead{std::cos(leadBefore.attitude.heading), std::sin(leadBefore.attitude.heading), 0.0};
     PatrolTarget target{};
-    target.placeBefore = *placeBefore;
     target.waypointBefore = *placeBefore + ahead * context.rewards.patrolLookahead;
+    target.rejoinedBefore = *placeBefore;
+    target.rejoinedAfter = *placeAfter;
     target.after = {*placeAfter, shared::math3d::Normalized(velocity, ahead), shared::math3d::Norm(velocity),
         context.rewards.formationScale};
     return target;
