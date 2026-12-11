@@ -1,7 +1,7 @@
 {
   "schema": "ppokit.curriculum/1",
   "id": "cloudbreak",
-  "block_updates": 10,
+  "block_updates": 3,
   "stages": [
     {
       "name": "1v0",
