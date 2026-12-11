@@ -12,8 +12,10 @@
         "max_seconds": 300
       },
       "promotion": {
-        "source": "updates",
-        "updates": 10
+        "source": "evaluation",
+        "suite": "validation",
+        "metric": "success.rate",
+        "threshold": 0.75
       }
     },
     {
