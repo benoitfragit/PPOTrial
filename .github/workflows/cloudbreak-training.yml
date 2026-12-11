@@ -60,7 +60,7 @@ on:
         type: number
         default: 0
       curriculum:
-        description: "complet: curriculum.json (up to stage); strategique: the copilot's strategic curriculum 1v0 to 4v4-consolidation, a new copilot unless resume_run_id (train or confirm_only)"
+        description: "complet: curriculum.json (up to stage); strategique: the copilot's strategic curriculum 1v0 to 3v3-consolidation, a new copilot unless resume_run_id (train or confirm_only)"
         required: false
         type: choice
         options: [complet, strategique]
@@ -90,8 +90,8 @@ env:
   SEGMENT_MINUTES: ${{ inputs.segment_minutes || '300' }}
   FROM_SCRATCH: ${{ inputs.from_scratch || false }}
   CONFIRM_ONLY: ${{ inputs.confirm_only || false }}
-  # The strategic curriculum ends at 4v4-consolidation; another stage is refused below.
-  STAGE: ${{ inputs.curriculum == 'strategique' && '4v4-consolidation' || inputs.stage }}
+  # The strategic curriculum ends at 3v3-consolidation; another stage is refused below.
+  STAGE: ${{ inputs.curriculum == 'strategique' && '3v3-consolidation' || inputs.stage }}
   STAGE_REQUESTED: ${{ inputs.stage }}
   START_STAGE: ${{ inputs.start_stage }}
   ENVIRONMENTS: ${{ inputs.environments || '0' }}
@@ -144,8 +144,8 @@ jobs:
               echo "::error::the strategic curriculum is the copilot's (project Cloudbreak), in mode train or confirm_only"
               exit 1
             fi
-            if [ -n "$STAGE_REQUESTED" ] && [ "$STAGE_REQUESTED" != "4v4-consolidation" ]; then
-              echo "::error::the strategic curriculum ends at 4v4-consolidation: stage '$STAGE_REQUESTED' is refused"
+            if [ -n "$STAGE_REQUESTED" ] && [ "$STAGE_REQUESTED" != "3v3-consolidation" ]; then
+              echo "::error::the strategic curriculum ends at 3v3-consolidation: stage '$STAGE_REQUESTED' is refused"
               exit 1
             fi
           fi

@@ -176,11 +176,12 @@ unique 0,75 (décision 149), Rouges différés et répartis dès `1v1-free` (dé
 
 | Stage | Référence | Succès | Qualifié à 0,75 |
 |---|---|---:|---|
-| 1v0, 2v0, 3v0, 4v0 | sentinelle (patrouille) | 100 % | oui |
+| 1v0, 2v0, 3v0 | sentinelle (patrouille) | 100 % | oui |
 | 1v1, 2v1, 1v1-free, 2v1-free | as | 100 % | oui |
 | 1v1-fighter, 2v1-fighter | as | 81 % | oui |
 | 2v2-rookie, 2v2, 2v2-objective, 3v2 | as | 42, 54, 38, 58 % | non |
-| 3v3, 3v3-zones, 4v3, 4v4, 4v4-consolidation | as | 8, 8, 35, 8, 8 % | non |
+| 3v3, 3v3-zones, 3v3-consolidation | as | 8, 8, 8 % | non |
+| hors plan actif : 4v0 ; 4v3, 4v4, 4v4-consolidation | sentinelle ; as | 100 % ; 35, 8, 8 % | non |
 
 À chaque stage, le retour actualisé de la référence est au-dessus de « sans tir » : le
 classement des récompenses est le bon. Au-delà de `2v1-fighter`, **aucun contrôleur de

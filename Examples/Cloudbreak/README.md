@@ -191,6 +191,8 @@ l'option la plus simple et réversible).
 | 154 | Entraînement | **Le curriculum stratégique part d'un copilote neuf et mélange tôt patrouille et combat.** Ordre : `1v0` au seuil, `1v1` avec la moitié des blocs en `1v0`, puis `2v0`, `3v0`, `4v0` avec trois blocs de `1v1` sur huit à dix, puis les stades de combat inchangés ; nouveau stade `4v0-confirmation` avant `4v3` (payload de `4v0`, comme le stade 11 de BlueDefense). `curriculum=strategique` crée un copilote neuf au premier segment (les checkpoints du dépôt sont retirés de la copie de travail, le copilote versionné reste en référence) | Le copilote versionné, parfait en patrouille après 1575 mises à jour, plafonne à 30 % en `1v1` (runs 48464421175 et 48555313993) alors qu'un copilote neuf l'apprend en 100. Essais CI depuis un copilote neuf, anciennes récompenses : patrouille 10 mises à jour par stade puis combat (run 48711230566) : `1v1` à 130, `2v1` à 540, `1v1-free` à 820, patrouille jamais apprise, puis `1v1` retombé à 60 sur 100 ; combat puis patrouille (runs 48721503118 et 48739334444) : la patrouille décolle vers 610 et le `1v1` tombe de 92 % à 45 sur 100. Avec les n° 152 et 153 et cet ordre (run 48758644706) : `1v0` à 150, `1v1` à 710 (81 %), `2v0` à 720, `3v0` à 730, rappel `1v0` 88 sur 100. Le mélange dès la première mise à jour (run 48758585587) va dans le même sens, plus lentement. Entropie 0,01 au lieu de 0,002 : 88 et 69 % contre 85 et 77 %, sans effet, inchangée |
 | 155 | CI | **Rétention par stades protégés, archive du runtime.** Un stade déjà promu devient protégé la première fois que le LATEST y fait 24 sur 26 au rappel (`checkpoints/rappel/protected.json`, conservé d'un segment et d'une reprise à l'autre) ; un stade protégé qui retombe à 23 ou moins est rejoué sur les 100 graines de `confirmation`, et le run ne s'arrête (code 4) que s'il n'y tient plus le seuil de promotion. Le job `prepare` publie `cloudbreak-runtime-linux-release` (`tools/cloudbreak/package_runtime.sh`) : moteur, bibliothèques, projets, outils d'audit et `libstdc++`, pour évaluer ou entraîner sur une machine Linux sans la CI | L'ancienne règle (22 sur 26 en patrouille arrête) stoppait un copilote neuf qui n'avait encore rien appris. Deux défauts des versions d'essai, corrigés avant ce commit : un plancher fixe à 85 sur 100 arrêtait un `1v1` à 81 % au-dessus de son seuil de 75 % ; un `4v0` à 25 sur 26 sans entraînement était protégé alors qu'il restait à apprendre |
 | 156 | Récompenses | **Transposition de BlueDefense en 3D (prompt de Benoît, 11 décembre) : une seule convergence de patrouille pour le leader et les ailiers.** `PatrolTracking` et `FormationKeeping` sont payés par la même fonction, la convergence unifiée de BlueDefense terme pour terme (porte de place, progrès vers le point visé figé, porte et coût de vitesse, alignement, avance qualifiée, coût borné), avec des distances, des erreurs et des directions prises dans l'espace. La cible de l'ailier est sa place du coin, qui tourne avec le leader. `FormationKeeping` : poids 0,1 → 0,5, celui du leader, comme BlueDefense met les deux à la même amplitude. Réglages dans `config/rewards.json`, objet `patrol`. Aucun canal nouveau, contrat `cloudbreak@5` inchangé, pilote inchangé (`95a34e12…`). Formule et écarts voulus dans ARCHITECTURE.md | Remplace le progrès signé seul du n° 152 et le terme de direction des ailiers (n° 137). Avant : l'ailier touchait de 0 à 0,01 par pas, jamais négatif, la moitié du maximum loin de sa place, cinq fois moins que le leader ; il manquait au leader la convergence vers la piste, la vitesse de référence, l'alignement, l'avance qualifiée. Deux écarts à BlueDefense, mesurés sur sa formule : la place figée paie à plein un ailier qui suit sa place de loin à la vitesse du leader (la distance réellement gagnée le remplace), et le coût de vitesse annule le gain d'un ailier qui rattrape sa place (il n'est demandé qu'en place). Copilote de référence par l'interface du copilote, 26 épisodes : `1v0` 100 %, retour 89 contre −7 en croisière et −60 à l'abandon ; `3v0` 100 %, 58 contre −12 et −39 |
+| 157 | Entraînement | **Périmètre réduit à 3v3 et à une seule patrouille (prompt de Benoît, 11 décembre).** Plan actif de 16 stades : A `1v0`, `2v0`, `3v0` ; B `1v1`, `2v1`, `1v1-free`, `2v1-free`, `1v1-fighter`, `2v1-fighter`, `2v2-rookie`, `2v2`, `2v2-objective`, `3v2` ; C `3v3`, `3v3-zones`, `3v3-consolidation` (300 mises à jour, payload de `3v3-zones`). `4v0`, `4v3`, `4v4`, `4v4-consolidation` et `sp-3v3` restent dans `curriculum.json` après le plan actif, sans rappel ; `4v0-confirmation` disparaît. Rappels : `1v0`, `2v0`, `3v0` un bloc chacun, les deux stades de combat précédents un bloc chacun, le stade courant dix. `strategique` finit à `3v3-consolidation` ; rappels de patrouille et suite finale à `1v0`, `2v0`, `3v0` (et `3v3`) | Remplace l'ordre du n° 154. Avec trois Bleus au plus il n'y a qu'une patrouille : la cause mesurée du plateau de `4v0` (un avion seul à côté d'une autre patrouille) sort du plan. Le simulateur garde toutes ses capacités (tests et smoke de chaque stade inchangés). Au-delà de `2v1-fighter` aucun contrôleur de référence ne passe 75 % (as : `3v3` 8 %) : ces seuils restent non qualifiés |
+| 158 | CI | **LATEST, BEST et point de contrôle qualifié ; promotion écrite en clair.** À la fin d'un segment dont les rappels tiennent, le LATEST est copié dans `checkpoints/qualified` ; le verdict de la règle de rétention va dans `checkpoints/rappel/retention.json` (arrêt, SHA-256 de la politique, stades tombés, mise à jour du point qualifié). Un LATEST arrêté par la règle n'est ni repris ni transféré (`start_stage`) : le segment repart du point qualifié, ou est refusé. Le résumé écrit « Promotion of <stade> : success.rate = x, required y : PASSED ou NOT PASSED » sous la validation, et la table des barrières s'intitule « gate of the suite (not the promotion) » | Run 48790488231 : il reprenait le LATEST que la règle venait d'arrêter dans le run 48758644706, et son journal affichait « passed [duel.mean 1 ok] » à 0 % de réussite en `2v1`. Le moteur n'est pas modifié : sa ligne « passed » reste celle des barrières de la suite |
 
 ## Carte des modules (état M8)
 
@@ -341,7 +343,7 @@ travaille sur une copie du projet et ne pousse rien. Ses entrées :
 | `confirm_only` | ne pas entraîner : jouer la suite `validation` sur le LATEST |
 | `stage` | `train` : dernier stage à franchir (vide : tout le curriculum) ; `smoke` : le stage (vide : le dernier) |
 | `environments` | environnements de collecte (0 : ceux de `training.json`) |
-| `curriculum` | `complet` (défaut) : `curriculum.json` jusqu'à `stage` ; `strategique` : le curriculum stratégique du copilote, de `1v0` à `4v4-consolidation`, en `train` ou `confirm_only`, depuis un copilote neuf sauf `resume_run_id` (un autre `stage` est refusé) |
+| `curriculum` | `complet` (défaut) : `curriculum.json` jusqu'à `stage` ; `strategique` : le curriculum stratégique du copilote, de `1v0` à `3v3-consolidation`, en `train` ou `confirm_only`, depuis un copilote neuf sauf `resume_run_id` (un autre `stage` est refusé) |
 | `threshold` | copilote : seuil de promotion de tous les stages `success.rate`, en pourcentage (75 par défaut, de 1 à 100), comme `threshold_percent` de BlueDefense. Il fait partie du plan : une reprise doit garder le même, sinon le moteur la refuse |
 
 L'artefact `cloudbreak-training-<projet>` contient `<projet>/checkpoints/` (`latest/`, `best/` et
@@ -364,27 +366,28 @@ la règle de rétention l'arrête (code 4). Un budget épuisé avant la fin du c
 
 Avant la fusion, le label `cloudbreak-smoke` posé sur la PR lance le mode `smoke`.
 
-### Curriculum stratégique jusqu'à 4v4 (décisions 148 à 155)
+### Curriculum stratégique jusqu'à 3v3 (décisions 148 à 158)
 
 `curriculum=strategique` entraîne un copilote neuf (pilote entraîné figé, Rouges scriptés)
-sur 20 stades, sans jamais plus de Rouges que de Bleus au départ, ni renfort :
+sur 16 stades, jusqu'à 3v3 au plus et avec une seule patrouille (un leader, jusqu'à deux
+ailiers, un hippodrome), sans jamais plus de Rouges que de Bleus au départ, ni renfort
+(décision 157) :
 
 | Phase | Stades | Départ des Rouges |
 |---|---|---|
-| A patrouille et premier combat | `1v0`, `1v1`, `2v0`, `3v0`, `4v0` | aucun Rouge ; `1v1` face à face |
-| B assistée | `2v1` | face à face, présents dès le départ (inchangé) |
-| C libre | `1v1-free`, `2v1-free` | répartis (ci-dessous) |
-| D chasseurs | `1v1-fighter`, `2v1-fighter`, `2v2-rookie`, `2v2` | répartis |
-| E objectif | `2v2-objective`, `3v2`, `3v3`, `3v3-zones` | répartis |
-| F confirmation | `4v0-confirmation` | aucun Rouge |
-| G | `4v3`, `4v4`, `4v4-consolidation` (300 mises à jour) | répartis |
+| A patrouille | `1v0`, `2v0`, `3v0` | aucun Rouge |
+| B combat, une difficulté à la fois | `1v1`, `2v1` (assistés, face à face), `1v1-free`, `2v1-free`, `1v1-fighter`, `2v1-fighter`, `2v2-rookie`, `2v2`, `2v2-objective`, `3v2` | répartis dès `1v1-free` (ci-dessous) |
+| C jusqu'à 3v3 | `3v3`, `3v3-zones`, `3v3-consolidation` (300 mises à jour) | répartis |
 
-`sp-3v3` reste le dernier stade du curriculum `complet`. La phase A mélange tôt les deux
-missions (n° 154) : `1v1` s'apprend avec un bloc de `1v0` sur deux, puis `2v0`, `3v0` et `4v0`
-avec trois blocs de `1v1` sur huit à dix. Rappels de chaque stade de combat suivant,
-en blocs de 10 mises à jour sur 20 : `1v0` à `4v0` un bloc chacun, le stade de combat
-précédent 2, les deux d'avant 1, le stade courant le reste (12 dès `2v1-free`). Un stade de
-patrouille revient donc au plus tard 20 blocs après son dernier passage (200 mises à jour).
+Hors du plan actif, gardés dans `curriculum.json` après `3v3-consolidation` pour le
+simulateur, ses tests et une reprise ultérieure : `4v0`, `4v3`, `4v4`, `4v4-consolidation`,
+`sp-3v3` (le curriculum `complet` les atteint encore). Rappels, en blocs de 10 mises à jour :
+en phase A, un bloc par stade de patrouille déjà passé pour trois ou quatre du stade courant ;
+ensuite, sur 15 blocs, un de `1v0`, un de `2v0`, un de `3v0`, un de chacun des deux stades de
+combat précédents, dix du stade courant. La patrouille tient donc un cinquième des mises à
+jour et chaque stade de patrouille revient au plus tard 150 mises à jour après son dernier
+passage. BlueDefense fait moins (un bloc de 20 sur huit) avec des lots tout aussi homogènes :
+la part des rappels n'est pas copiée, elle est celle mesurée ici comme tenant la patrouille.
 
 « Répartis », dès la phase C, c'est trois options du payload :
 - `"red_arrival": {"delayed_share": 0.5, "window_s": [10, 60]}` : dans la moitié des
@@ -407,15 +410,24 @@ Sans ces clés, un payload garde ses épisodes et l'ordre de ses tirages.
 
 Chaque segment du copilote (`train` et `confirm_only`) finit par ses **rappels** : la suite
 `rappel` (26 graines dès 940001, sans gate ni BEST) jouée par le LATEST et le BEST à `1v0`,
-`2v0`, `3v0`, `4v0` et à chaque stade de combat franchi, en tableau dans le résumé. Règle de
+`2v0`, `3v0` et à chaque stade de combat franchi, en tableau dans le résumé. Règle de
 rétention (n° 155) : un stade déjà promu devient protégé la première fois que le LATEST y
 fait 24 sur 26 ; avant, et pour un stade encore à apprendre, son rappel est seulement
 montré. Un stade protégé qui retombe à 23 ou moins est rejoué sur la suite `confirmation`
 (100 graines dès 960001) ; le run ne s'arrête (code 4) que s'il n'y tient plus le seuil de
-promotion, pour analyse, rien n'est corrigé tout seul. Une fois le curriculum terminé, la suite `final`
-(100 graines dès 950001, jamais utilisées pour une promotion) est jouée par le BEST à `1v0`
-à `4v0`, `4v4` et, à titre indicatif, `5v0`. Un modèle n'est déclaré qualifié qu'après la
-consolidation et cette suite.
+promotion, pour analyse. Une fois le curriculum terminé, la suite `final`
+(100 graines dès 950001, jamais utilisées pour une promotion) est jouée par le BEST à `1v0`,
+`2v0`, `3v0` et `3v3`. Un modèle n'est déclaré qualifié qu'après la consolidation et cette suite.
+
+Trois points de contrôle sont distingués (décision 158) : le **LATEST** (le courant), le
+**BEST** (du stade en cours d'apprentissage, tenu par le moteur) et le **qualifié**
+(`checkpoints/qualified`, le dernier LATEST dont les rappels tenaient tous les stades
+protégés). Le verdict de la règle est écrit dans `checkpoints/rappel/retention.json`. Un
+LATEST que la règle a arrêté n'est jamais repris ni utilisé comme poids de départ : le
+segment ou le run suivant repart du point de contrôle qualifié, et il est refusé s'il n'y en
+a pas. Le résumé d'un segment écrit en une ligne la promotion du stade évalué (métrique,
+valeur, seuil, PASSED ou NOT PASSED) : la ligne « passed » du moteur ne parle que des
+barrières de la suite (`duel.mean`), qu'une suite peut tenir avec 0 % de réussite.
 
 Le premier segment sans `resume_run_id` crée un copilote neuf (n° 154) ; les suivants, et un
 run relancé avec `resume_run_id` et les mêmes options, reprennent le même plan.
