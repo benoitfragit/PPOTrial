@@ -178,7 +178,13 @@ prepare_copy() {
     # Only the weights and the optimiser carry over: the curriculum state of the checkpoint
     # belongs to the curriculum it was saved with.
     [ -f "$copy/checkpoints/latest/training.ppokit" ] || fail "start_stage needs a checkpoint to start from"
-    mv "$copy/checkpoints/latest/training.ppokit" "$start_weights"
+    # ESSAI : partir du BEST (patrouille intacte) quand il existe.
+    if [ -f "$copy/checkpoints/best/training.ppokit" ]; then
+      echo "ESSAI: start from the BEST weights" >&2
+      mv "$copy/checkpoints/best/training.ppokit" "$start_weights"
+    else
+      mv "$copy/checkpoints/latest/training.ppokit" "$start_weights"
+    fi
     rm -rf "$copy/checkpoints"
   fi
   local edits='.'
@@ -302,6 +308,10 @@ evaluate() {
     stage=(--curriculum-stage "$(jq -r '.stage' "$status_file")")
   fi
   "$RUN" eval --project "$copy" --suite validation --model LATEST "${stage[@]}" "${replay[@]}" > "$evaluation_log" 2>&1 || status=$?
+  # ESSAI : lecture des trajectoires du rejeu, dans le journal du job.
+  if [ -f "$copy/checkpoints/evaluation_validation.ppkr" ]; then
+    python3 "$(dirname "$0")/lecture_2v1.py" "$copy/checkpoints/evaluation_validation.ppkr" >&2 || true
+  fi
   echo "$status"
 }
 
