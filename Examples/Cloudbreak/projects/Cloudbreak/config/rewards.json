@@ -8,12 +8,7 @@
     "airspeed_scale_mps": 30,
     "altitude_scale_m": 700
   },
-  "patrol": {
-    "lookahead_m": 1000,
-    "speed_tolerance": 0.2,
-    "direction_tolerance_rad": 0.35,
-    "advance_scale": 0.004
-  },
+  "patrol_lookahead_m": 1000,
   "formation_scale_m": 150,
   "engagement_scale_m": 750,
   "energy_scale_m": 1000,
