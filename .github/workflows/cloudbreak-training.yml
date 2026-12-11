@@ -60,7 +60,7 @@ on:
         type: number
         default: 0
       curriculum:
-        description: "complet: curriculum.json (up to stage); strategique: the copilot's strategic curriculum 1v0 to 4v4-consolidation, from the trained copilot (train or confirm_only, no from_scratch)"
+        description: "complet: curriculum.json (up to stage); strategique: the copilot's strategic curriculum 1v0 to 4v4-consolidation, a new copilot unless resume_run_id (train or confirm_only)"
         required: false
         type: choice
         options: [complet, strategique]
@@ -140,8 +140,8 @@ jobs:
             exit 1
           fi
           if [ "$CURRICULUM" = "strategique" ]; then
-            if [ "$PROJECT_NAME" != "Cloudbreak" ] || [ "$MODE" != "train" ] || [ "$FROM_SCRATCH" = "true" ]; then
-              echo "::error::the strategic curriculum is the copilot's (project Cloudbreak), in mode train or confirm_only, without from_scratch"
+            if [ "$PROJECT_NAME" != "Cloudbreak" ] || [ "$MODE" != "train" ]; then
+              echo "::error::the strategic curriculum is the copilot's (project Cloudbreak), in mode train or confirm_only"
               exit 1
             fi
             if [ -n "$STAGE_REQUESTED" ] && [ "$STAGE_REQUESTED" != "4v4-consolidation" ]; then
@@ -200,6 +200,17 @@ jobs:
       - name: Test Cloudbreak and its bricks
         if: ${{ steps.runtime.outputs.cache-hit != 'true' }}
         run: ctest --test-dir build/release -C Release -R "^(Cloudbreak|Shared)" --output-on-failure
+
+      # The same runtime as one archive, to evaluate or train on a Linux machine without the CI.
+      - name: Pack the runtime
+        run: tools/cloudbreak/package_runtime.sh cloudbreak-runtime-linux-release.tar.gz
+
+      - name: Publish the runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudbreak-runtime-linux-release
+          path: cloudbreak-runtime-linux-release.tar.gz
+          retention-days: 30
 
   segment_1:
     needs: prepare

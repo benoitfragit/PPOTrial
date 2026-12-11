@@ -10,7 +10,7 @@
   },
   "patrol_lookahead_m": 1000,
   "formation_scale_m": 150,
-  "engagement_scale_m": 3000,
+  "engagement_scale_m": 750,
   "energy_scale_m": 1000,
   "separation": { "horizon_s": 5, "minimum_m": 150 }
 }
