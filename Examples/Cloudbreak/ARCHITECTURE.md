@@ -96,8 +96,9 @@ direction de la place sur `patrol.direction_tolerance_rad`.
 ```
 porte        = clamp(1 − erreur de position, 0, 1)
 rapprochement = porte × progrès vers le point visé, figé avant le pas
-              + (1 − porte) × distance réellement gagnée sur la place / foulée
-progrès      = clamp(2 × rapprochement, −1, 1), multiplié s'il est positif par 1 − porte × (1 − porte de vitesse)
+              + (1 − porte) × distance gagnée sur ce que l'avion rejoint / foulée
+progrès      = clamp(gain × rapprochement, −1, 1), multiplié s'il est positif par 1 − porte × (1 − porte de vitesse)
+gain         = 0,8 × sommet de la bande / vitesse de patrouille
 porte de vitesse = min(1, v_ref / v)²
 valeur       = clamp(progrès − porte × 0,4 × sat(e_vitesse)
                      + patrol.advance_scale × (avance × porte × alignement × porte de vitesse − 0,15 × coût borné), −1, 1)
@@ -113,10 +114,24 @@ vitesse de patrouille (le milieu de la bande) ; son point visé est `patrol.look
 loin sur le tour. La cible de l'ailier est sa place du coin, dont la vitesse est celle du
 leader composée avec son virage (plus rapide à l'extérieur, plus lente à l'intérieur) ; son
 point visé est la place portée de la même anticipation le long du cap du leader. Le rôle est
-celui d'avant le pas. Deux écarts à BlueDefense, voulus : la distance à la place est celle
-réellement gagnée (la place d'un ailier vole avec son leader : figée, elle paierait à plein
-un ailier qui la suit de loin sans jamais la rejoindre), et la vitesse de la place n'est
-demandée qu'à mesure qu'on y est (rejoindre demande de voler plus vite qu'elle).
+celui d'avant le pas. Quatre écarts à BlueDefense, voulus et mesurés :
+
+- **Ce que l'avion rejoint hors de sa place.** L'ailier rejoint sa place, qui vole avec son
+  leader : c'est la distance réellement gagnée qui compte (figée comme dans BlueDefense, elle
+  paierait à plein un ailier qui suit sa place de loin sans jamais la rejoindre). Le leader
+  rejoint sa piste par le point visé, figé : le leader de BlueDefense part sur son circuit,
+  celui de Cloudbreak de 200 m à 4,7 km de sa piste et de 350 à 970 m trop haut ou trop bas ;
+  payé pour le seul point le plus proche, il ne gagne rien à voler le long de la piste et un
+  copilote neuf reste à récompense nulle (trois essais `1v0`, aucun tour en 75 mises à jour).
+- **Le gain du progrès.** Celui de BlueDefense (2, sur une foulée à 750 m/s) donne 0,8 à sa
+  vitesse de croisière (300 m/s). Repris tel quel, il saturerait ici en dessous de la vitesse
+  la plus lente demandée (65 m/s) et paierait un suivi approximatif comme un suivi exact : le
+  gain est celui qui donne ce même 0,8 à la vitesse de patrouille.
+- **La vitesse de la place** n'est demandée qu'à mesure qu'on y est : rejoindre demande de
+  voler plus vite qu'elle.
+- **L'anticipation** reste `patrol.lookahead_m` (1 km, un rayon de virage) au lieu de 3 s de
+  vol : dans un virage le point visé est alors à un demi-radian de la tangente, et le suivi
+  exact y gagne 0,70 au lieu de 0,80.
 
 **La limite de temps termine l'épisode (décision 142).** Le copilote observe l'horloge et
 `Timeout` est payé à la limite : c'est une fin de mission comme une défaite, sans rien après.

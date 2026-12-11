@@ -26,6 +26,10 @@ using ppo::shared::testing::Near;
 std::shared_ptr<GameSettings const> const Settings = RepositorySettings();
 RewardSettings const Rewards = LoadRewardSettings(RepositoryProject());
 double const Step = Settings->arena.timing.DecisionStep();
+/** @brief Per second, what an aircraft earns flying straight at its point at the patrol speed (100 m/s here). */
+constexpr double AtPatrolSpeed = 0.8;
+/** @brief Gain of a closing counted over the stride of the top of the band. */
+double const Gain = AtPatrolSpeed * Rewards.airspeedBand.maximum / 100.0;
 
 double Value(Channel channel, GameState const& before, GameState const& after, Side side, std::size_t slot)
 {
@@ -139,11 +143,12 @@ void PatrolTrackingAndLap()
 {
     GameState const onTrack = PatrolInPlace();
     GameState const along = AfterOneStep(onTrack);
-    Check(Near(LeaderRate(onTrack), 1.0, 1e-9), "a leader on its racetrack, along it at the patrol speed, earns the whole second");
+    Check(Near(LeaderRate(onTrack), AtPatrolSpeed + Rewards.patrolAdvanceScale, 1e-9),
+        "a leader on its racetrack, along it at the patrol speed, earns the progress of that speed and its qualified advance");
     Check(Near(Value(Channel::PatrolTracking, onTrack, along, Side::Blue, 1), 0.0), "a wingman earns nothing from the racetrack");
     Check(Near(Value(Channel::PatrolTracking, onTrack, onTrack, Side::Blue, 0), 0.0, 1e-12), "a leader that does not move earns nothing");
-    Check(Near(Value(Channel::PatrolTracking, along, onTrack, Side::Blue, 0), -Step, 1e-9),
-        "flying the racetrack backwards costs what flying it pays");
+    Check(Near(Value(Channel::PatrolTracking, along, onTrack, Side::Blue, 0), -AtPatrolSpeed * Step, 1e-9),
+        "flying the racetrack backwards costs the progress flying it pays");
     // A leader lost during the step, or one that was not there before it, has no progress.
     GameState lost = along;
     LoseUnit(lost.TeamOf(Side::Blue), 0, LossCause::Boundary);
@@ -208,13 +213,20 @@ void LeaderConvergence()
     GameState climbing = onTrack;
     leaderOf(climbing).flight.position.z -= 3.0 * corridor;
     leaderOf(climbing).flight.velocity = Vec3{0.0, 0.0, 100.0};
-    Check(LeaderRate(converging) > 0.999 && LeaderRate(converging) < 1.0,
-        "far from the racetrack, flying straight back to it earns the second, less the bounded tracking cost");
-    Check(Near(LeaderRate(diverging), -1.0, 1e-9), "and flying away from it costs it");
-    Check(Near(LeaderRate(climbing), LeaderRate(converging), 1e-9), "below the racetrack, climbing back to it is the same convergence");
+    Check(LeaderRate(converging) > 0.6 && LeaderRate(converging) < AtPatrolSpeed,
+        "far from the racetrack, flying back to it closes on the point aimed at, ahead on the lap");
+    Check(Near(LeaderRate(diverging), -LeaderRate(converging), 2e-3), "and flying away from it costs as much");
+    Check(LeaderRate(climbing) > 0.5, "below the racetrack, climbing back to it is paid too");
     GameState parallelFar = converging;
     leaderOf(parallelFar).flight.velocity = east * 100.0;
-    Check(std::abs(LeaderRate(parallelFar)) < 0.05, "far from the racetrack, flying along it without coming back earns nothing");
+    Check(LeaderRate(parallelFar) > 0.2 && LeaderRate(parallelFar) < LeaderRate(converging),
+        "far from the racetrack, flying along it closes on the point ahead, less than flying back to the racetrack");
+    // Straight at the point aimed at, from far: the progress of the patrol speed, as on the racetrack.
+    GameState aiming = converging;
+    Vec3 const aimed = PointOnTrack(onTrack.TeamOf(Side::Blue).patrols[0].track,
+        ProjectOnTrack(onTrack.TeamOf(Side::Blue).patrols[0].track, leaderOf(aiming).flight.position).arc + Rewards.patrolLookahead);
+    leaderOf(aiming).flight.velocity = ppo::shared::math3d::Normalized(aimed - leaderOf(aiming).flight.position) * 100.0;
+    Check(Near(LeaderRate(aiming), AtPatrolSpeed, 2e-3), "a leader far from its racetrack is paid in full for flying to the point aimed at");
 
     // Speed error alone: faster than the patrol speed, the progress is worth less and the speed costs.
     GameState fast = onTrack;
@@ -233,7 +245,7 @@ void LeaderConvergence()
     Check(std::abs(LeaderRate(across)) < 0.05, "across the racetrack: no progress");
     GameState reversed = onTrack;
     leaderOf(reversed).flight.velocity = east * -100.0;
-    Check(Near(LeaderRate(reversed), -1.0, 1e-9), "the racetrack flown the wrong way costs the whole second");
+    Check(Near(LeaderRate(reversed), -AtPatrolSpeed, 2e-3), "the racetrack flown the wrong way costs what flying it pays");
     // The order of the behaviours: followed, approximate, aimless, reversed.
     Check(LeaderRate(onTrack) > LeaderRate(beside) && LeaderRate(beside) > LeaderRate(across)
             && LeaderRate(across) > LeaderRate(reversed),
@@ -241,8 +253,8 @@ void LeaderConvergence()
     // A come and go earns nothing: what the step away costs, the step back pays.
     GameState const there = AfterOneStep(onTrack);
     Check(Near(Value(Channel::PatrolTracking, onTrack, there, Side::Blue, 0)
-            + Value(Channel::PatrolTracking, there, onTrack, Side::Blue, 0), 0.0, 1e-9),
-        "a come and go on the racetrack earns nothing");
+            + Value(Channel::PatrolTracking, there, onTrack, Side::Blue, 0), Rewards.patrolAdvanceScale * Step, 1e-9),
+        "a come and go on the racetrack earns no progress: only the qualified advance of its forward step");
     // A jump of the projection (a shortcut across the racetrack) has no qualified advance, and its progress is one stride at most.
     GameState jump = onTrack;
     leaderOf(jump).flight.position = PointOnTrack(onTrack.TeamOf(Side::Blue).patrols[0].track, 2500.0);
@@ -260,7 +272,9 @@ void LeaderConvergence()
         leaderOf(after).flight.position = PointOnTrack(track, arc + 100.0 * Step);
         leaderOf(after).flight.velocity = ProjectOnTrack(track, leaderOf(after).flight.position).tangent * 100.0;
         double const rate = Value(Channel::PatrolTracking, before, after, Side::Blue, 0) / Step;
-        Check(rate > 0.99 && rate <= 1.0, "the racetrack pays alike on its legs, in its turns and across their junctions");
+        // In a turn the point aimed at lies across the chord, half a radian off the tangent: the cosine of it is earned.
+        Check(rate > AtPatrolSpeed * std::cos(0.65) && rate <= AtPatrolSpeed + Rewards.patrolAdvanceScale + 1e-9,
+            "the racetrack pays on its legs, in its turns and across their junctions, with no break");
     }
 
     // With no vertical component the value is BlueDefense's plane formula, computed here by hand.
@@ -282,13 +296,13 @@ void LeaderConvergence()
         double const directionMiss = std::acos((20.0 * reached.tangent.x + 110.0 * reached.tangent.y) / speed) / Rewards.patrolDirectionTolerance;
         double const placeGate = 1.0 - position;
         double const closing = placeGate * (plane(from, waypoint) - plane(to, waypoint)) / stride
-            + (1.0 - placeGate) * (plane(from, projection.nearest) - plane(to, reached.nearest)) / stride;
+            + (1.0 - placeGate) * (plane(from, waypoint) - plane(to, waypoint)) / stride;
         double const speedGate = (100.0 / speed) * (100.0 / speed);
         double const advance = std::min((reached.arc - projection.arc) / (100.0 * Step), 1.0);
         double const bounded = 0.5 * position / (1.0 + position) + 0.3 * speedMiss / (1.0 + speedMiss)
             + 0.2 * directionMiss / (1.0 + directionMiss);
         // Out of place, the speed of the place is asked less: the only departure from BlueDefense's formula.
-        double const expected = std::min(2.0 * closing, 1.0) * (1.0 - placeGate * (1.0 - speedGate))
+        double const expected = std::min(Gain * closing, 1.0) * (1.0 - placeGate * (1.0 - speedGate))
             - placeGate * 0.4 * speedMiss / (1.0 + speedMiss)
             + Rewards.patrolAdvanceScale * (advance * placeGate * std::max(0.0, 1.0 - std::max(speedMiss, directionMiss)) * speedGate
                 - 0.15 * bounded);
@@ -369,8 +383,8 @@ void PatrolInvariance()
 void FormationKeeping()
 {
     GameState const inPlace = PatrolInPlace();
-    Check(Near(WingmanRate(inPlace, 1), 1.0, 1e-9) && Near(WingmanRate(inPlace, 2), 1.0, 1e-9),
-        "a wingman in place, flying with its leader, earns the whole second, as the leader does");
+    Check(Near(WingmanRate(inPlace, 1), AtPatrolSpeed, 1e-9) && Near(WingmanRate(inPlace, 2), AtPatrolSpeed, 1e-9),
+        "a wingman in place, flying with its leader, earns the progress of the patrol speed, as the leader does");
     Check(Near(Value(Channel::FormationKeeping, inPlace, AfterOneStep(inPlace), Side::Blue, 0), 0.0), "a leader has no place to hold");
     auto const wingmanOf = [](GameState& state) -> Unit& { return state.TeamOf(Side::Blue).units[1]; };
     double const scale = Rewards.formationScale;
@@ -391,7 +405,7 @@ void FormationKeeping()
         wingmanOf(rejoining).flight.velocity = leaderVelocity - ppo::shared::math3d::Normalized(offset) * 30.0;
         GameState leaving = far;
         wingmanOf(leaving).flight.velocity = leaderVelocity + ppo::shared::math3d::Normalized(offset) * 30.0;
-        double const closed = 2.0 * 30.0 / Rewards.airspeedBand.maximum;
+        double const closed = Gain * 30.0 / Rewards.airspeedBand.maximum;
         Check(Near(WingmanRate(rejoining), closed, 2e-3) && Near(WingmanRate(leaving), -closed, 2e-3),
             "a far wingman is paid for the gap it closes on its place and pays for the gap it opens");
     }
@@ -426,8 +440,10 @@ void FormationKeeping()
         turnedTeam.units[slot].flight.position = place;
         turnedTeam.units[slot].flight.velocity =
             Vec3{leaderVelocityNow.x - turnRate * arm.y, leaderVelocityNow.y + turnRate * arm.x, leaderVelocityNow.z};
-        Check(Value(Channel::FormationKeeping, turning, turned, Side::Blue, slot) / Step > 0.95,
-            "a wingman that holds its place through a turn of the leader is paid in full, inside and outside");
+        // The progress follows the speed of the place: 15 % less inside the turn, 15 % more outside, and no speed cost.
+        double const held = Value(Channel::FormationKeeping, turning, turned, Side::Blue, slot) / Step;
+        Check(held > 0.8 * AtPatrolSpeed && held < 1.2 * AtPatrolSpeed,
+            "a wingman that holds its place through a turn of the leader is paid for the speed of its place, inside and outside");
     }
     GameState const contested = CombatState(*Settings, 3, 1);
     Check(Near(Value(Channel::FormationKeeping, contested, AfterOneStep(contested), Side::Blue, 1), 0.0)
@@ -436,11 +452,11 @@ void FormationKeeping()
     // A wingman lost: the other keeps its place and its pay; the lost one earns nothing.
     GameState oneLost = inPlace;
     LoseUnit(oneLost.TeamOf(Side::Blue), 2, LossCause::Collision);
-    Check(Near(WingmanRate(oneLost, 1), 1.0, 1e-9) && Near(WingmanRate(oneLost, 2), 0.0), "a lost wingman does not change the place of the other");
+    Check(Near(WingmanRate(oneLost, 1), AtPatrolSpeed, 1e-9) && Near(WingmanRate(oneLost, 2), 0.0), "a lost wingman does not change the place of the other");
     Check(Near(LeaderRate(oneLost), LeaderRate(inPlace), 1e-12), "nor the leader's racetrack");
     GameState losing = AfterOneStep(inPlace);
     LoseUnit(losing.TeamOf(Side::Blue), 2, LossCause::Collision);
-    Check(Near(Value(Channel::PatrolTracking, inPlace, losing, Side::Blue, 0) / Step, 1.0, 1e-9),
+    Check(Near(Value(Channel::PatrolTracking, inPlace, losing, Side::Blue, 0) / Step, AtPatrolSpeed + Rewards.patrolAdvanceScale, 1e-9),
         "the leader is paid for its racetrack whatever its wingmen do");
     // The leader lost during a step: the wingman who takes over has no place for that step, then the racetrack pays it.
     GameState promoted = inPlace;
