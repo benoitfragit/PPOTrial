@@ -570,6 +570,99 @@ void PursuitProgress()
 }
 
 /**
+ * @brief Pursuit cannot be earned without closing in: a step across the line of sight, a come
+ *        and go, an enemy that is not there yet, the loss of the nearest aircraft and the size
+ *        of the team leave nothing to collect.
+ */
+void PursuitPaysTheApproachOnly()
+{
+    double const scale = Rewards.engagementScale;
+    double const stride = 12.0;
+    GameState far = CombatState(*Settings, 1, 1);
+    far.TeamOf(Side::Blue).units[0].flight.position = {0.0, 0.0, 1500.0};
+    far.TeamOf(Side::Blue).units[0].flight.attitude = {0.0, 0.0, 0.0};
+    far.TeamOf(Side::Red).units[0].flight.position = {6000.0, 0.0, 1500.0};
+
+    // Across the line of sight nothing is closed: the step opens the distance by a second-order amount.
+    GameState across = far;
+    across.TeamOf(Side::Blue).units[0].flight.position.y += stride;
+    double const opened = std::hypot(6000.0, stride) - 6000.0;
+    Check(Near(Pursuit(far, across, 0), -opened / scale, 1e-9), "a step across the line of sight pays nothing");
+    Check(Pursuit(far, across, 0) <= 0.0 && Pursuit(far, across, 0) > -1e-5, "and costs next to nothing");
+
+    // A come and go gives back what it took: only the discount separates the two halves.
+    std::vector<GameState> swinging{far};
+    std::vector<GameState> closing{far};
+    int const steps = 300;
+    for (int step = 0; step < steps; ++step)
+    {
+        GameState next = swinging.back();
+        next.TeamOf(Side::Blue).units[0].flight.position.x += (step % 2 == 0) ? stride : -stride;
+        swinging.push_back(next);
+        GameState nearer = closing.back();
+        nearer.TeamOf(Side::Blue).units[0].flight.position.x += stride;
+        closing.push_back(nearer);
+    }
+    double swung = 0.0;
+    double swungDiscounted = 0.0;
+    double closedDiscounted = 0.0;
+    double discount = 1.0;
+    for (int step = 0; step < steps; ++step)
+    {
+        double const value = Pursuit(swinging[step], swinging[step + 1], 0);
+        swung += value;
+        swungDiscounted += discount * value;
+        closedDiscounted += discount * Pursuit(closing[step], closing[step + 1], 0);
+        discount *= Rewards.gamma;
+    }
+    Check(Near(swung, 0.0, 1e-9), "a come and go pays nothing in the end");
+    double const cycles = 0.5 * steps;
+    Check(swungDiscounted >= 0.0 && swungDiscounted <= cycles * (1.0 - Rewards.gamma) * stride / scale + 1e-12,
+        "discounted, each come and go keeps at most the discount of one step on its stride");
+    Check(swungDiscounted < 0.01 * closedDiscounted, "a hundred times less than the same steps spent closing in");
+
+    // A Red that has not arrived is in no rule: nothing is pursued before it comes, nor at the step it comes.
+    GameState awaited = far;
+    Unit& late = awaited.TeamOf(Side::Red).units[0];
+    late.present = false;
+    late.alive = false;
+    late.pending = true;
+    GameState awaitedNearer = awaited;
+    awaitedNearer.TeamOf(Side::Blue).units[0].flight.position.x += stride;
+    Check(Pursuit(awaited, awaitedNearer, 0) == 0.0, "a Red that has not arrived is not pursued");
+    GameState arrived = far;
+    arrived.TeamOf(Side::Blue).units[0].flight.position.x += stride;
+    Check(Pursuit(awaited, arrived, 0) == 0.0, "its arrival is no distance closed or opened");
+    Check(Near(Pursuit(far, arrived, 0), stride / scale, 1e-9), "from the next step on it is pursued like any other");
+
+    // The nearest Blue lost during the step: its mate, farther, did not move, so nothing was opened.
+    GameState pair = CombatState(*Settings, 2, 1);
+    pair.TeamOf(Side::Blue).units[0].flight.position = {3000.0, 0.0, 1500.0};
+    pair.TeamOf(Side::Blue).units[1].flight.position = {0.0, 0.0, 1500.0};
+    pair.TeamOf(Side::Red).units[0].flight.position = {6000.0, 0.0, 1500.0};
+    GameState bereft = pair;
+    LoseUnit(bereft.TeamOf(Side::Blue), 0, LossCause::Shot);
+    Check(Pursuit(pair, bereft, 1) == 0.0, "the loss of the nearest aircraft is not read as distance opened");
+    GameState alone = bereft;
+    alone.TeamOf(Side::Blue).units[1].flight.position.x += stride;
+    Check(Near(Pursuit(bereft, alone, 1), stride / scale, 1e-9), "the aircraft left takes the pursuit over from where it is");
+
+    // The same metres closed by the nearest aircraft pay the same in a team of one, two or four.
+    for (std::size_t blues : {std::size_t{2}, std::size_t{4}})
+    {
+        GameState team = CombatState(*Settings, blues, 1);
+        for (std::size_t slot = 0; slot < blues; ++slot)
+        {
+            team.TeamOf(Side::Blue).units[slot].flight.position = {-500.0 * static_cast<double>(slot), 0.0, 1500.0};
+        }
+        team.TeamOf(Side::Red).units[0].flight.position = {6000.0, 0.0, 1500.0};
+        GameState nearer = team;
+        nearer.TeamOf(Side::Blue).units[0].flight.position.x += stride;
+        Check(Near(Pursuit(team, nearer, blues - 1), stride / scale, 1e-9), "the size of the team does not change what an approach pays");
+    }
+}
+
+/**
  * @brief The launch position of Engagement: how near the launch distance of the missile the
  *        best enemy is, times how well the nose points at it; a potential, no target is assigned.
  */
@@ -887,6 +980,7 @@ int main()
         BothCampsAreValuedAlike();
         CombatEvents();
         PursuitProgress();
+        PursuitPaysTheApproachOnly();
         EngagementShaping();
         EnergyAdvantage();
         EnergyAdvantageTelescopes();
