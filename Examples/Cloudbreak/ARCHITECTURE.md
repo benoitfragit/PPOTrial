@@ -84,54 +84,14 @@ appartiennent au pilote ; `ShotCost`, `NearMiss` et `FriendlyFire` sortent avec 
 missile étant la seule arme (décision 145 du README). Le potentiel `Engagement`
 vaut au plus 0 : la fin d'un épisode réussi ne coûte rien et la mise en forme reste
 invariante (Σ γ^t F = γ^T Φ_T − Φ_0). `LapCompleted` ne paie pas en mission de vol libre.
-`PatrolTracking` et `FormationKeeping` ne sont pas des potentiels : c'est la convergence unifiée
-de BlueDefense (`GeneralizedUnifiedPatrolConvergenceShaping`), transposée en trois dimensions
-(décision 156) et payée chaque seconde, entre −1 et 1, par une seule fonction
-(`PatrolConvergence`) : au leader vers son hippodrome, à l'ailier vers sa place du coin, au
-même poids (0,5). Les erreurs se lisent dans l'espace, hauteur comprise : distance à la place
-sur sa tolérance (le demi-couloir du tour pour le leader, `formation_scale_m` pour l'ailier),
-écart à la vitesse de référence sur `patrol.speed_tolerance`, angle entre la vitesse et la
-direction de la place sur `patrol.direction_tolerance_rad`.
-
-```
-porte        = clamp(1 − erreur de position, 0, 1)
-rapprochement = porte × progrès vers le point visé, figé avant le pas
-              + (1 − porte) × distance gagnée sur ce que l'avion rejoint / foulée
-progrès      = clamp(gain × rapprochement, −1, 1), multiplié s'il est positif par 1 − porte × (1 − porte de vitesse)
-gain         = 0,8 × sommet de la bande / vitesse de patrouille
-porte de vitesse = min(1, v_ref / v)²
-valeur       = clamp(progrès − porte × 0,4 × sat(e_vitesse)
-                     + patrol.advance_scale × (avance × porte × alignement × porte de vitesse − 0,15 × coût borné), −1, 1)
-```
-
-La foulée est le pas volé au sommet de la bande de vitesse, `sat(e) = e / (1 + e)`,
-l'alignement `clamp(1 − max(e_vitesse, e_direction), 0, 1)`, le coût borné
-`0,5 sat(e_position) + 0,3 sat(e_vitesse) + 0,2 sat(e_direction)`. L'avance est l'arc
-d'hippodrome parcouru vers l'avant sur l'arc d'un pas à la vitesse de patrouille, nulle en
-recul, sur place ou sur un saut de projection de plus de 1,5 foulée ; seul le leader en a une.
-La cible du leader est le point le plus proche de sa piste, volé le long de la tangente à la
-vitesse de patrouille (le milieu de la bande) ; son point visé est `patrol.lookahead_m` plus
-loin sur le tour. La cible de l'ailier est sa place du coin, dont la vitesse est celle du
-leader composée avec son virage (plus rapide à l'extérieur, plus lente à l'intérieur) ; son
-point visé est la place portée de la même anticipation le long du cap du leader. Le rôle est
-celui d'avant le pas. Quatre écarts à BlueDefense, voulus et mesurés :
-
-- **Ce que l'avion rejoint hors de sa place.** L'ailier rejoint sa place, qui vole avec son
-  leader : c'est la distance réellement gagnée qui compte (figée comme dans BlueDefense, elle
-  paierait à plein un ailier qui suit sa place de loin sans jamais la rejoindre). Le leader
-  rejoint sa piste par le point visé, figé : le leader de BlueDefense part sur son circuit,
-  celui de Cloudbreak de 200 m à 4,7 km de sa piste et de 350 à 970 m trop haut ou trop bas ;
-  payé pour le seul point le plus proche, il ne gagne rien à voler le long de la piste et un
-  copilote neuf reste à récompense nulle (trois essais `1v0`, aucun tour en 75 mises à jour).
-- **Le gain du progrès.** Celui de BlueDefense (2, sur une foulée à 750 m/s) donne 0,8 à sa
-  vitesse de croisière (300 m/s). Repris tel quel, il saturerait ici en dessous de la vitesse
-  la plus lente demandée (65 m/s) et paierait un suivi approximatif comme un suivi exact : le
-  gain est celui qui donne ce même 0,8 à la vitesse de patrouille.
-- **La vitesse de la place** n'est demandée qu'à mesure qu'on y est : rejoindre demande de
-  voler plus vite qu'elle.
-- **L'anticipation** reste `patrol.lookahead_m` (1 km, un rayon de virage) au lieu de 3 s de
-  vol : dans un virage le point visé est alors à un demi-radian de la tangente, et le suivi
-  exact y gagne 0,70 au lieu de 0,80.
+`PatrolTracking` n'est pas un potentiel : c'est le progrès signé de BlueDefense (décision 152),
+payé chaque seconde au leader en patrouille, les mètres dont il s'est rapproché du point de
+l'hippodrome situé `patrol_lookahead_m` (1 km) plus loin sur le tour que sa position d'avant
+le pas, sur la foulée d'un pas au sommet de la bande de vitesse, entre −1 et 1
+(poids 0,5). `FormationKeeping` garde le terme de direction pour un ailier : chaque seconde, la
+moitié pour voler vers sa place de wedge (portée 1 km en avant le long du cap du leader), la
+moitié pour en être proche (`formation_scale_m` / (échelle + distance)), poids 0,1. Un
+potentiel seul ne donnait aucun objectif par seconde.
 
 **La limite de temps termine l'épisode (décision 142).** Le copilote observe l'horloge et
 `Timeout` est payé à la limite : c'est une fin de mission comme une défaite, sans rien après.
@@ -191,12 +151,11 @@ unique 0,75 (décision 149), Rouges différés et répartis dès `1v1-free` (dé
 
 | Stage | Référence | Succès | Qualifié à 0,75 |
 |---|---|---:|---|
-| 1v0, 2v0, 3v0 | sentinelle (patrouille) | 100 % | oui |
+| 1v0, 2v0, 3v0, 4v0 | sentinelle (patrouille) | 100 % | oui |
 | 1v1, 2v1, 1v1-free, 2v1-free | as | 100 % | oui |
 | 1v1-fighter, 2v1-fighter | as | 81 % | oui |
 | 2v2-rookie, 2v2, 2v2-objective, 3v2 | as | 42, 54, 38, 58 % | non |
-| 3v3, 3v3-zones, 3v3-consolidation | as | 8, 8, 8 % | non |
-| hors plan actif : 4v0 ; 4v3, 4v4, 4v4-consolidation | sentinelle ; as | 100 % ; 35, 8, 8 % | non |
+| 3v3, 3v3-zones, 4v3, 4v4, 4v4-consolidation | as | 8, 8, 35, 8, 8 % | non |
 
 À chaque stage, le retour actualisé de la référence est au-dessus de « sans tir » : le
 classement des récompenses est le bon. Au-delà de `2v1-fighter`, **aucun contrôleur de
