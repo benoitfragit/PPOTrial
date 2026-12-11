@@ -232,7 +232,7 @@ void TrainingAndReplay()
     std::string const at = " --project \"" + project.string() + "\"";
 
     // Training: the observer block of network.json sends the world frames.
-    Check(RunWhileReceiving("train --fresh --updates 1" + at, session) == 0, "the copy trains for one update");
+    Check(RunWhileReceiving("train --fresh --updates 1 --curriculum-stage 1v0 --one-curriculum-stage" + at, session) == 0, "the copy trains for one update");
     Recording const live = Render(session);
     Check(session.Received() > 0, "training sends world frames to the view");
     Check(live.balanced && live.lines > 0 && live.Find("Cloudbreak  patrol") != nullptr && live.Find("B1") != nullptr,
