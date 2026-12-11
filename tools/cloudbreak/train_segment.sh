@@ -37,7 +37,7 @@
 # The copilot (a project with eval/rappel.json) ends each train or confirm_only segment with
 # its recalls: the rappel suite (independent seeds) played by the LATEST and the BEST at 1v0
 # to 4v0 and at every combat stage passed, reports in checkpoints/rappel/. Retention rule: a
-# stage becomes protected the first time the LATEST reaches 24 of the 26 recall episodes at it
+# stage the curriculum has promoted becomes protected the first time the LATEST reaches 24 of the 26 recall episodes at it
 # (checkpoints/rappel/protected.json, kept across segments and resumed runs); before that its
 # recalls are only shown. A protected stage that falls to 23 or fewer is played again on the
 # 100 seeds of the confirmation suite, and the run stops (exit 4) only when it no longer passes
@@ -453,10 +453,20 @@ passed_combat_stages() {
     | $stages[0:$reached][] | select(.payload.mission == "combat") | .name' "$copy/curriculum.json"
 }
 
-# Whether a stage is protected by the retention rule (checkpoints/rappel/protected.json).
+# Whether the curriculum has promoted a stage: it stands before the stage reached.
+stage_passed() {
+  local status_file="$copy/checkpoints/curriculum-status.json"
+  [ -f "$status_file" ] || return 1
+  jq -e --arg stage "$1" --slurpfile status "$status_file" '[.stages[].name] as $names
+    | ($names | index($stage)) < ($names | index($status[0].stage))' "$copy/curriculum.json" > /dev/null
+}
+
+# Whether a stage is protected by the retention rule (checkpoints/rappel/protected.json): a
+# stage the curriculum has promoted. One still to be learned, or being learned, is only shown,
+# however well it was played before its turn.
 is_protected() {
   local file="$copy/checkpoints/rappel/protected.json"
-  [ -f "$file" ] && jq -e --arg stage "$1" 'has($stage)' "$file" > /dev/null
+  stage_passed "$1" && [ -f "$file" ] && jq -e --arg stage "$1" 'has($stage)' "$file" > /dev/null
 }
 
 # Protects a stage: the update and the recall successes that qualified it are kept.
@@ -501,7 +511,7 @@ run_recalls() {
           best_fallen+=("$stage ($successes/26)")
         fi
       elif [ "$successes" -ge "$RETENTION_KEEP" ]; then
-        if ! is_protected "$stage"; then
+        if stage_passed "$stage" && ! is_protected "$stage"; then
           protect "$stage" "$successes"
           newly+=("$stage")
         fi
