@@ -51,11 +51,17 @@ struct RewardSettings final
     double airspeedScale{};
     double altitudeScale{};
     /**
-     * @brief Distance ahead of the point a patrol is paid to fly towards, in metres: along the
-     *        racetrack for a leader, along the leader's heading from the wedge place for a wingman.
+     * @brief Distance ahead of its place of the point a patrol aircraft aims at, in metres: along
+     *        the racetrack for a leader, along the leader's heading from the wedge place for a wingman.
      */
     double patrolLookahead{};
-    /** @brief Distance to the wedge place at which a wingman's nearness is one half, in metres. */
+    /** @brief Difference to the reference speed that counts for a full speed error, as a share of that speed. */
+    double patrolSpeedTolerance{};
+    /** @brief Angle between the velocity and the reference direction that counts for a full direction error, in radians. */
+    double patrolDirectionTolerance{};
+    /** @brief Share of a step's convergence given to the qualified advance less the bounded tracking cost. */
+    double patrolAdvanceScale{};
+    /** @brief Distance to the wedge place that counts for a full position error of a wingman, in metres. */
     double formationScale{};
     /**
      * @brief Metres closed on the enemies that count for 1 of pursuit progress; also the distance

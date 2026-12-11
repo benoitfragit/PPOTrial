@@ -227,7 +227,7 @@
     },
     "FormationKeeping": {
       "label": "Formation keeping",
-      "weight": 0.1
+      "weight": 0.5
     },
     "Separation": {
       "label": "Separation",
