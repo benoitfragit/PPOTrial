@@ -12,7 +12,7 @@
       "name": "1v1",
       "payload": { "blue": 1, "red": 1, "mission": "combat", "opponent": "scripted", "red_types": { "drone": 1 }, "missile_assist": true, "arena_km": 15, "max_seconds": 300, "red_arrival": { "delayed_share": 0.5, "window_s": [40, 180] } },
       "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.75 },
-      "rehearsal_weights": { "1v0": 1, "1v1": 1 }
+      "rehearsal_weights": { "1v0": 1, "1v1": 9 }
     },
     {
       "name": "2v0",
