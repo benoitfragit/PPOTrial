@@ -40,8 +40,8 @@
 # stage becomes protected the first time the LATEST reaches 24 of the 26 recall episodes at it
 # (checkpoints/rappel/protected.json, kept across segments and resumed runs); before that its
 # recalls are only shown. A protected stage that falls to 23 or fewer is played again on the
-# 100 seeds of the confirmation suite, and the run stops (exit 4) only when fewer than 85 of
-# them succeed. The promotion threshold of the curriculum (75 % by default) is another matter.
+# 100 seeds of the confirmation suite, and the run stops (exit 4) only when it no longer passes
+# the promotion threshold of the curriculum there (THRESHOLD, 75 % by default).
 # Once the strategic curriculum is completed, the final suite (100 seeds never used to promote)
 # is played by the BEST at 1v0 to 4v0, 4v4 and, as an indication, 5v0.
 #
@@ -81,9 +81,10 @@ readonly RETENTION_STOP=4
 readonly STRATEGIC_LAST_STAGE=4v4-consolidation
 readonly PATROL_STAGES=(1v0 2v0 3v0 4v0)
 # Retention rule: successes of the 26 recall episodes that protect a stage, and successes of
-# the 100 confirmation episodes under which a protected stage that fell stops the run.
+# the 100 confirmation episodes under which a protected stage that fell stops the run: the
+# promotion threshold, a skill is lost when it would no longer pass its own gate.
 readonly RETENTION_KEEP=24
-readonly RETENTION_CONFIRMED=85
+readonly RETENTION_CONFIRMED="${THRESHOLD:-75}"
 # Set by run_recalls when the retention rule stops the run.
 retention_stopped=false
 # Last update of the journal before this segment trained (describe_evaluations).
@@ -526,7 +527,7 @@ run_recalls() {
     echo "BEST: $([ "${#best_fallen[@]}" -eq 0 ] && echo "it holds every protected stage (24/26 or more)" || echo "**it does not hold ${best_fallen[*]}: not to be versioned as it is**")."
   fi
   if [ "${#fallen[@]}" -gt 0 ] && [ "${#stopped[@]}" -eq 0 ]; then
-    echo "::warning::protected recall under 24/26 for the LATEST at ${fallen[*]}: not confirmed on 100 seeds (85 or more succeed), the run goes on"
+    echo "::warning::protected recall under 24/26 for the LATEST at ${fallen[*]}: not confirmed on 100 seeds ($RETENTION_CONFIRMED or more succeed), the run goes on"
   fi
   if [ "${#stopped[@]}" -gt 0 ]; then
     retention_stopped=true
