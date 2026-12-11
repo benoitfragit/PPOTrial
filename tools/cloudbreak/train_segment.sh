@@ -25,7 +25,7 @@
 #                     starting checkpoint's weights (restored, else the repository's), even when
 #                     curriculum.json changed since it was saved (ppokit-run transfer)
 #   CURRICULUM        complet (default): the whole curriculum.json, up to STAGE when set;
-#                     strategique: the copilot's strategic curriculum, 1v0 to 4v4-consolidation
+#                     strategique: the copilot's strategic curriculum, 1v0 to 3v3-consolidation
 #                     (train or confirm_only). Its first segment without restored checkpoints
 #                     starts a new copilot (as from_scratch): the repository's one is not resumed.
 #   THRESHOLD         promotion threshold of every success.rate stage, in percent (1 to 100;
@@ -36,15 +36,21 @@
 #
 # The copilot (a project with eval/rappel.json) ends each train or confirm_only segment with
 # its recalls: the rappel suite (independent seeds) played by the LATEST and the BEST at 1v0
-# to 4v0 and at every combat stage passed, reports in checkpoints/rappel/. Retention rule: a
+# to 3v0 and at every combat stage passed, reports in checkpoints/rappel/. Retention rule: a
 # stage the curriculum has promoted becomes protected the first time the LATEST reaches 24 of
 # the 26 recall episodes at it (checkpoints/rappel/protected.json, kept across segments and
 # resumed runs); before that, and for a stage still to be learned, its recalls are only shown.
 # A protected stage that falls to 23 or fewer is played again on the 100 seeds of the
 # confirmation suite, and the run stops (exit 4) only when it no longer passes the promotion
 # threshold of the curriculum there (THRESHOLD, 75 % by default).
+# Three checkpoints are told apart: the LATEST (the current one), the BEST (of the stage being
+# learned, kept by the engine) and the qualified one (checkpoints/qualified: the last LATEST
+# whose recalls held every protected stage). The verdict of the retention rule is written in
+# checkpoints/rappel/retention.json; a LATEST the rule stopped is never resumed nor used as
+# starting weights: the next segment or run restarts from the qualified checkpoint, and is
+# refused when there is none.
 # Once the strategic curriculum is completed, the final suite (100 seeds never used to promote)
-# is played by the BEST at 1v0 to 4v0, 4v4 and, as an indication, 5v0.
+# is played by the BEST at 1v0 to 3v0 and 3v3.
 #
 # Output: WORK/<name>/checkpoints (LATEST, BEST, reports, journal, stage reached, replay),
 # WORK/training.log and WORK/evaluation.log; `finished=true|false` in $GITHUB_OUTPUT when set
@@ -79,8 +85,8 @@ readonly NOT_PASSED=3
 # Exit code of a run stopped by the retention rule of the recalls.
 readonly RETENTION_STOP=4
 # The strategic curriculum: its last stage, and the patrol stages recalled at every segment.
-readonly STRATEGIC_LAST_STAGE=4v4-consolidation
-readonly PATROL_STAGES=(1v0 2v0 3v0 4v0)
+readonly STRATEGIC_LAST_STAGE=3v3-consolidation
+readonly PATROL_STAGES=(1v0 2v0 3v0)
 # Retention rule: successes of the 26 recall episodes that protect a stage, and successes of
 # the 100 confirmation episodes under which a protected stage that fell stops the run: the
 # promotion threshold, a skill is lost when it would no longer pass its own gate.
@@ -154,6 +160,25 @@ check_request() {
   fi
 }
 
+# A LATEST the retention rule stopped (checkpoints/rappel/retention.json names its policy) is
+# not trained further: the qualified checkpoint, the last LATEST whose recalls held every
+# protected stage, takes its place. Without one the segment is refused.
+leave_regressed_latest() {
+  local verdict="$copy/checkpoints/rappel/retention.json"
+  [ "$MODE" = "train" ] && [ -f "$verdict" ] && [ -f "$copy/checkpoints/latest/policy.ppokit" ] || return 0
+  [ "$(jq -r '.stopped' "$verdict")" = "true" ] || return 0
+  local stopped_sha latest_sha
+  stopped_sha="$(jq -r '.policy_sha256' "$verdict")"
+  latest_sha="$(sha256sum "$copy/checkpoints/latest/policy.ppokit" | cut -d' ' -f1)"
+  [ "$stopped_sha" = "$latest_sha" ] || return 0
+  if [ ! -f "$copy/checkpoints/qualified/training.ppokit" ]; then
+    fail "the restored LATEST ($latest_sha) was stopped by the retention rule ($(jq -r '.stages | join(", ")' "$verdict")) and no qualified checkpoint exists: it is not resumed. Start a new copilot, or name a run whose LATEST holds its recalls"
+  fi
+  rm -rf "$copy/checkpoints/latest"
+  cp -r "$copy/checkpoints/qualified" "$copy/checkpoints/latest"
+  echo "::warning::the restored LATEST was stopped by the retention rule: this segment restarts from the qualified checkpoint (update $(jq -r '.qualified_update // "?"' "$verdict"))"
+}
+
 # Whether this segment starts at START_STAGE from a checkpoint's weights.
 starts_at_stage() {
   [ -n "$START_STAGE" ] && [ "$SEGMENT" = "1" ] && [ "$MODE" = "train" ] && [ "$CONFIRM_ONLY" != "true" ]
@@ -170,6 +195,7 @@ prepare_copy() {
     mv "$restored" "$copy/checkpoints"
   fi
   rm -rf "$WORK/restored"
+  leave_regressed_latest
   if [ "$FROM_SCRATCH" = "true" ] && [ "$SEGMENT" = "1" ] && [ "$MODE" = "train" ]; then
     # A new model owes nothing to the repository's checkpoints: neither weights nor BEST.
     rm -rf "$copy/checkpoints"
@@ -336,6 +362,18 @@ describe_qualification() {
     | "Stages qualified by a reference controller: up to \(.) (qualification.json)"' "$qualification" || true
 }
 
+# The promotion verdict of the stage evaluated, in one line: the suite's gates say nothing of it
+# (a suite can hold its gates with no success at all).
+describe_promotion() {
+  local stage
+  stage="$(jq -r '(.effective_environment_state | fromjson? | .stage) // empty' "$1")"
+  [ -n "$stage" ] || return 0
+  jq -r --arg stage "$stage" --slurpfile report "$1" '.stages[] | select(.name == $stage) | .promotion
+    | select(.source == "evaluation") | . as $promotion | ($report[0].aggregates[$promotion.metric] // null) as $value
+    | "**Promotion of \($stage): \($promotion.metric) = \($value // "n/a" | if type == "number" then . * 1000 | round / 1000 else . end), required \($promotion.threshold): \(if $value != null and $value >= $promotion.threshold then "PASSED" else "NOT PASSED" end)**"' \
+    "$copy/curriculum.json" || true
+}
+
 # The final validation report, what a reader needs to trust it: the policy's SHA-256, the
 # stage its episodes were really played at, their number, the gates and every aggregate,
 # the failure causes (defeat, draw, losses_*) included.
@@ -343,9 +381,10 @@ describe_report() {
   local report="$copy/checkpoints/evaluation_validation.json"
   [ -f "$report" ] || return 0
   echo
-  jq -r '"Validation of update \(.update): policy SHA-256 \(.policy_sha256), stage evaluated \((.effective_environment_state | fromjson? | .stage) // "?"), pilot \((.effective_environment_state | fromjson? | .pilot) // "n/a"), \(.episodes | length) episodes (seeds \(.seeds[0])..\(.seeds[-1])), gates passed: \(.passed)"' "$report" || true
+  jq -r '"Validation of update \(.update): policy SHA-256 \(.policy_sha256), stage evaluated \((.effective_environment_state | fromjson? | .stage) // "?"), pilot \((.effective_environment_state | fromjson? | .pilot) // "n/a"), \(.episodes | length) episodes (seeds \(.seeds[0])..\(.seeds[-1])), gates of the suite held: \(.passed) (the promotion of the stage is the line below)"' "$report" || true
+  describe_promotion "$report"
   echo
-  echo "| gate | value | threshold | passed |"
+  echo "| gate of the suite (not the promotion) | value | threshold | held |"
   echo "|---|---:|---:|---|"
   jq -r '.gates[] | "| \(.metric) \(.comparison) | \(.value * 1000 | round / 1000) | \(.threshold) | \(.passed) |"' "$report" || true
   echo
@@ -481,6 +520,23 @@ protect() {
   echo "$kept" > "$file"
 }
 
+# Writes the verdict of the retention rule for the LATEST of this segment, and the update of
+# the qualified checkpoint, in checkpoints/rappel/retention.json.
+record_retention() {
+  local sha="$1"
+  shift
+  local qualified_update=null
+  if [ -f "$copy/checkpoints/qualified/training.ppokit" ]; then
+    qualified_update="$(jq -r '.qualified_update // "null"' "$copy/checkpoints/rappel/retention.json" 2> /dev/null || echo null)"
+    [ "$#" -eq 0 ] && qualified_update="$(last_update)"
+  fi
+  mkdir -p "$copy/checkpoints/rappel"
+  jq -n --arg sha "$sha" --argjson update "$(last_update)" --argjson qualified "${qualified_update:-null}" \
+    '{stopped: ($ARGS.positional | length > 0), policy_sha256: $sha, update: $update, stages: $ARGS.positional, qualified_update: $qualified}' \
+    --args "$@" > "$copy/checkpoints/rappel/retention.json.new"
+  mv "$copy/checkpoints/rappel/retention.json.new" "$copy/checkpoints/rappel/retention.json"
+}
+
 # Recalls at the end of a copilot's segment, the retention rule, and the final suite once the
 # strategic curriculum is completed. Sets retention_stopped.
 run_recalls() {
@@ -542,30 +598,31 @@ run_recalls() {
   fi
   if [ "${#stopped[@]}" -gt 0 ]; then
     retention_stopped=true
-    echo "**Retention rule: the LATEST lost ${stopped[*]}, confirmed on 100 seeds. The run stops here, to be analysed (nothing is corrected automatically).**"
+    echo "**Retention rule: the LATEST lost ${stopped[*]}, confirmed on 100 seeds. The run stops here, to be analysed. This LATEST will not be resumed: a next segment restarts from the qualified checkpoint.**"
+  else
+    # The LATEST holds every protected stage: it becomes the qualified checkpoint.
+    rm -rf "$copy/checkpoints/qualified"
+    cp -r "$copy/checkpoints/latest" "$copy/checkpoints/qualified"
   fi
+  record_retention "$latest_sha" "${stopped[@]}"
   run_final
 }
 
 # The final suite, once the strategic curriculum is completed: the BEST (else the LATEST) at
-# 1v0 to 4v0, 4v4 and 5v0 (an indication: a stage appended to the copy's curriculum only).
+# 1v0 to 3v0 and 3v3.
 run_final() {
   [ "$CURRICULUM" = "strategique" ] || return 0
   local status_file="$copy/checkpoints/curriculum-status.json"
   [ -f "$status_file" ] && [ "$(jq -r '.completed' "$status_file")" = "true" ] || return 0
   local model=LATEST
   [ -n "$(policy_sha best)" ] && model=BEST
-  local curriculum
-  curriculum="$(jq '.stages += [{"name": "5v0", "payload": {"blue": 5, "mission": "patrol", "arena_km": 15, "max_seconds": 300},
-    "promotion": {"source": "updates", "updates": 1}}]' "$copy/curriculum.json")"
-  echo "$curriculum" > "$copy/curriculum.json"
   echo
   echo "#### Final qualification (suite final, 100 seeds 950001.. never used to promote), $model"
   echo
   echo "| stage | model | suite | successes | success | laps | lost at the limits | collisions | policy SHA-256 |"
   echo "|---|---|---|---:|---:|---:|---:|---:|---|"
   local stage report
-  for stage in "${PATROL_STAGES[@]}" 4v4 5v0; do
+  for stage in "${PATROL_STAGES[@]}" 3v3; do
     report="$(recall final "$model" "$stage")"
     recall_row "$report" "$model" "$stage" final
   done
