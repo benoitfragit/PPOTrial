@@ -161,7 +161,7 @@ jobs:
           # ppokit-run and the BlueDefense DLLs only: the ECS world without graphics.
           cmake -S . -B build/release -G "Visual Studio 17 2022" -A x64 `
             -DCMAKE_CONFIGURATION_TYPES=Release `
-            -DPPO_PPOSTUDIO_SOURCE_REF=v0.2.1 `
+            -DPPO_PPOSTUDIO_SOURCE_REF=HEAD `
             -DPPO_BUILD_DESKTOP=OFF `
             -DPPO_BUILD_WORLD=ON `
             -DPPO_BUILD_CORE_TESTS=OFF `

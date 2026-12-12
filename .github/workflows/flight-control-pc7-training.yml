@@ -87,7 +87,7 @@ jobs:
       - name: Configure Release headless runtime
         run: >-
           cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
-          -DPPO_PPOSTUDIO_SOURCE_REF=v0.2.1
+          -DPPO_PPOSTUDIO_SOURCE_REF=HEAD
           -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON
           -DPPO_BUILD_CHECKPOINT_TESTS=OFF -DPPO_BUILD_FLIGHT_CONTROL=ON
 
