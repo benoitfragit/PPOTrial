@@ -88,7 +88,9 @@ invariante (Σ γ^t F = γ^T Φ_T − Φ_0). `LapCompleted` ne paie pas en missi
 payé chaque seconde au leader en patrouille, les mètres dont il s'est rapproché du point de
 l'hippodrome situé `patrol_lookahead_m` (1 km) plus loin sur le tour que sa position d'avant
 le pas, sur la foulée d'un pas au sommet de la bande de vitesse, entre −1 et 1
-(poids 0,5). `FormationKeeping` garde le terme de direction pour un ailier : chaque seconde, la
+(poids 0,5). Ce progrès n'est payé que dans le couloir qui valide le tour (décision 157) :
+il est pondéré par 1 − distance à l'hippodrome / demi-largeur du couloir, et le reste paie
+les mètres regagnés sur l'hippodrome ; tourner hors du couloir ne rapporte rien. `FormationKeeping` garde le terme de direction pour un ailier : chaque seconde, la
 moitié pour voler vers sa place de wedge (portée 1 km en avant le long du cap du leader), la
 moitié pour en être proche (`formation_scale_m` / (échelle + distance)), poids 0,1. Un
 potentiel seul ne donnait aucun objectif par seconde.

@@ -283,6 +283,13 @@ double SignedProgress(Vec3 const& before, Vec3 const& after, Vec3 const& point, 
  * potential: flying the racetrack is the mission. A leader off the racetrack is paid for
  * flying back to it, one on it for flying along it; turning in place, across the line to the
  * point as often as along it, earns nothing.
+ *
+ * The progress along the lap is paid only where the lap is validated (BlueDefense's track
+ * gate): gate = 1 - distance to the racetrack / half-width of the lap's corridor, in [0, 1],
+ * measured before the step, height difference included as in the lap rule. The step earns
+ * gate * progress to the look-ahead point + (1 - gate) * metres closed on the racetrack itself.
+ * A leader circling beside or above its racetrack, out of the corridor, closes nothing and
+ * earns nothing; it is paid again as it comes back in.
  */
 double PatrolProgress(RewardContext const& context) noexcept
 {
@@ -299,7 +306,11 @@ double PatrolProgress(RewardContext const& context) noexcept
     double const ahead = std::fmod(projection.arc + context.rewards.patrolLookahead, LapLength(patrol.track));
     double const step = context.game.arena.timing.DecisionStep();
     double const stride = context.rewards.airspeedBand.maximum * step;
-    return SignedProgress(unitBefore.flight.position, unit.flight.position, PointOnTrack(patrol.track, ahead), stride) * step;
+    double const gate = std::clamp(1.0 - projection.distance / context.game.arena.patrol.lap.corridorHalfWidth, 0.0, 1.0);
+    double const along = SignedProgress(unitBefore.flight.position, unit.flight.position, PointOnTrack(patrol.track, ahead), stride);
+    double const closed = projection.distance - ProjectOnTrack(patrol.track, unit.flight.position).distance;
+    double const back = std::clamp(closed / stride, -1.0, 1.0);
+    return (gate * along + (1.0 - gate) * back) * step;
 }
 
 /**
