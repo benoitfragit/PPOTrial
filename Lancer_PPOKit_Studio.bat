@@ -7,7 +7,7 @@ rem PPOStudio 0.2.1 binary package remains a fallback for an explicitly empty so
 rem Each project finds its DLLs beside its project.json (cmake --install, component projects).
 setlocal
 cd /d "%~dp0"
-set "STUDIO_EXECUTABLE=%~dp0build\release\_deps\ppostudio_source-build\Release\ppokit-studio.exe"
+set "STUDIO_EXECUTABLE=%~dp0build\release\_deps\ppostudio_source-build\studio\Release\ppokit-studio.exe"
 if not exist "%STUDIO_EXECUTABLE%" (
     set "STUDIO_EXECUTABLE=%~dp0build\release\_deps\ppostudio-src\bin\ppokit-studio.exe"
 )
