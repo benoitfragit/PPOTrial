@@ -55,6 +55,9 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
@@ -163,6 +166,8 @@ public:
     {
         std::mt19937 random(seed * EvaluationSeedSpread + episode);
         StartEpisode(random, frozenPilot_.Loaded() && episode % 2 == 0);
+        trace_.seed = seed;
+        trace_.episode = episode;
         WriteTeam(observations, available, world);
     }
 
@@ -176,6 +181,7 @@ public:
         OpponentPilot& reds = before_.frozenOpponent ? static_cast<OpponentPilot&>(frozenReds_) : scriptedReds_;
         FlyMacroStep(game_, blue, pilot_, reds, &shotCounter_, mission_, rewards_, weights_, stepBefore_, macro_);
         WriteRewards(rewards, rewardChannels);
+        TraceRewards();
         WriteTeam(observations, available, world);
         switch (game_.State().outcome)
         {
@@ -484,6 +490,60 @@ private:
             redPilot_.Reset(game_.State(), Side::Red, random);
         }
         episode_ = EpisodeCounts{};
+        trace_ = RewardTrace{};
+    }
+
+    /**
+     * @brief AUDIT (trial branch only): sums of the rewards of the episode, raw and discounted
+     *        per decision as the learner discounts them, per aircraft and per channel; one line
+     *        per aircraft at the end of the episode in the file CLOUDBREAK_REWARD_TRACE names.
+     */
+    void TraceRewards()
+    {
+        char const* const path = std::getenv("CLOUDBREAK_REWARD_TRACE");
+        if (path == nullptr)
+        {
+            return;
+        }
+        std::size_t const blues = before_.TeamOf(Side::Blue).count;
+        for (std::size_t slot = 0; slot < blues; ++slot)
+        {
+            trace_.raw[slot] += macro_.reward[slot];
+            trace_.discounted[slot] += trace_.discount * macro_.reward[slot];
+            for (std::size_t channel = 0; channel < Channels; ++channel)
+            {
+                trace_.rawChannels[slot][channel] += macro_.channels[slot][channel];
+                trace_.discountedChannels[slot][channel] += trace_.discount * macro_.channels[slot][channel];
+            }
+        }
+        trace_.discount *= CopilotDiscount(rewards_, mission_);
+        ++trace_.decisions;
+        GameState const& state = game_.State();
+        if (state.outcome == Outcome::Running)
+        {
+            return;
+        }
+        std::FILE* const file = std::fopen(path, "a");
+        if (file == nullptr)
+        {
+            return;
+        }
+        Team const& blue = state.TeamOf(Side::Blue);
+        for (std::size_t slot = 0; slot < blues; ++slot)
+        {
+            std::string line = "TRACE " + std::to_string(trace_.seed) + " " + std::to_string(trace_.episode) + " "
+                + std::to_string(slot) + " " + std::to_string(blue.units[slot].role == Role::Leader ? 1 : 0) + " "
+                + std::to_string(blue.units[slot].patrol) + " " + std::to_string(static_cast<int>(state.outcome)) + " "
+                + std::to_string(trace_.decisions) + " " + std::to_string(state.seconds) + " "
+                + std::to_string(trace_.raw[slot]) + " " + std::to_string(trace_.discounted[slot]);
+            for (std::size_t channel = 0; channel < Channels; ++channel)
+            {
+                line += " " + std::to_string(trace_.rawChannels[slot][channel]) + " "
+                    + std::to_string(trace_.discountedChannels[slot][channel]);
+            }
+            std::fprintf(file, "%s\n", line.c_str());
+        }
+        std::fclose(file);
     }
 
     /** @brief Each blue row's reward and weighted channels for the decision just flown. */
@@ -537,6 +597,19 @@ private:
     GameState stepBefore_{};
     /** @brief Rewards of the decision in progress. */
     MacroStepRewards macro_{};
+    /** @brief AUDIT (trial branch only): sums of the episode in progress (TraceRewards). */
+    struct RewardTrace final
+    {
+        std::uint32_t seed = 0;
+        std::uint32_t episode = 0;
+        std::size_t decisions = 0;
+        double discount = 1.0;
+        std::array<double, Agents> raw{};
+        std::array<double, Agents> discounted{};
+        std::array<std::array<double, Channels>, Agents> rawChannels{};
+        std::array<std::array<double, Channels>, Agents> discountedChannels{};
+    };
+    RewardTrace trace_{};
     std::uint32_t seed_;
     /** @brief Generator of the training episodes; an evaluation episode uses its own. */
     std::mt19937 random_;

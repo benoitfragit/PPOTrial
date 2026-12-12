@@ -437,8 +437,18 @@ recall() {
   if [ "$model" = "BEST" ]; then
     policy=(--policy "checkpoints/best/$(jq -r '.policy' "$copy/checkpoints/best/validation.json")")
   fi
-  "$RUN" eval --project "$copy" --suite "$suite" "${policy[@]}" --curriculum-stage "$stage" >> "$evaluation_log" 2>&1 \
+  # AUDIT (trial branch only): per-episode reward trace and replay of the recalls.
+  local audit="$WORK/audit" replay=() trace=/dev/null
+  mkdir -p "$audit"
+  if [ "$suite" = "rappel" ]; then
+    replay=(--replay)
+    trace="$audit/trace-$model-$stage.txt"
+  fi
+  CLOUDBREAK_REWARD_TRACE="$trace" "$RUN" eval --project "$copy" --suite "$suite" "${policy[@]}" --curriculum-stage "$stage" "${replay[@]}" >> "$evaluation_log" 2>&1 \
     || fail "the $suite suite could not be played by the $model at $stage (evaluation.log)"
+  if [ -f "$copy/checkpoints/evaluation_$suite.ppkr" ]; then
+    mv "$copy/checkpoints/evaluation_$suite.ppkr" "$audit/replay-$model-$stage.ppkr"
+  fi
   mv "$copy/checkpoints/evaluation_$suite.json" "$kept"
   echo "$kept"
 }
@@ -608,6 +618,7 @@ describe_run | summarize
 recalls="$WORK/recalls.md"
 run_recalls > "$recalls"
 summarize < "$recalls"
+python3 "$(dirname "$0")/audit_objectif.py" "$WORK/audit" "$copy" >&2 || true
 if [ "$retention_stopped" = "true" ]; then
   finished=true
 fi
