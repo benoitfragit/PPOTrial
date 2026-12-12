@@ -304,7 +304,11 @@ MissileType LoadMissileType(std::filesystem::path const& project, std::string co
     missile.speed = root.Number("speed_mps", 10.0, 2000.0);
     missile.turnRate = root.Number("turn_rate_deg_s", 1.0, 360.0) * DegreesToRadians;
     missile.lifetime = root.Number("lifetime_s", 0.5, 120.0);
+    missile.hitRadius = root.Number("hit_radius_m", 1.0, 1000.0);
     missile.seekerCone = root.Number("seeker_cone_deg", 1.0, 90.0) * DegreesToRadians;
+    missile.launchCone = root.Has("launch_cone_deg")
+        ? root.Number("launch_cone_deg", 1.0, missile.seekerCone / DegreesToRadians) * DegreesToRadians
+        : missile.seekerCone;
     missile.lockRange = root.Number("lock_range_m", 10.0, 100000.0);
     missile.launchDistance = root.Number("launch_distance_m", 10.0, missile.lockRange);
     missile.rounds = root.Integer("rounds", 1, 100);

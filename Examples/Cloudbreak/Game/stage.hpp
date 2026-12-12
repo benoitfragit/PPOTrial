@@ -95,7 +95,8 @@ struct StageSettings final
     /**
      * @brief Assisted launcher, for the first combat stages: the missiles of the learned team's
      *        loadout leave by themselves when an enemy is locked within the scripted pilots'
-     *        launch distance (ReadyToLaunch). The copilot's own launch request is not read.
+     *        launch distance and cone (ReadyToLaunch). The copilot's own launch request is
+     *        not read.
      */
     bool missileAssist = false;
     /**

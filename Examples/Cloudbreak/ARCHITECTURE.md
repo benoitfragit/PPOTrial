@@ -52,6 +52,14 @@ l'objet `pilot` (par exemple `"replaces": "reference"` pour faire voler par le p
 un copilote appris sur la référence).
 Le pilote neuronal ne vole que le type d'avion de son projet ; les autres gardent `FlyTowards`.
 
+## Reprise d'un entraînement
+
+Une reprise ordinaire continue le `LATEST` avec `--resume` : elle conserve exactement le
+réseau, l'optimiseur et l'état du curriculum, et exige donc le même plan. Si le curriculum a
+changé, `START_STAGE` utilise `ppokit-run transfer` sur le `BEST` : le réseau et l'optimiseur
+du meilleur copilote connu sont importés, puis un nouvel état du curriculum courant est créé
+au stade demandé. L'ancien état de plan n'est jamais copié dans ce cas.
+
 ## Un macro-pas du copilote (`MissionControl::FlyMacroStep`)
 
 Pour k = `pilot_steps` sous-pas : le pilote bleu donne les gouvernes de la consigne tenue ; les
@@ -62,6 +70,13 @@ détente reste tenue. Chaque canal somme ses sous-pas avec
 télescopent exactement sur le macro-pas (testé, `RewardsTests`). Cet accord est vérifié au
 chargement de l'environnement (`RequireLearnerDiscount`) : un `training.json` dont le γ n'est
 pas γs^k (copilote) ou celui de `config/pilot.json` (pilote) est refusé, les valeurs nommées.
+
+Dans les stades `1v1` et `2v1`, `missile_assist` laisse le copilote apprendre d'abord la
+poursuite : le moteur lance automatiquement quand la cible respecte la distance et le cône de
+tir de référence. Dans `1v1-free` et les stades suivants, l'assistance disparaît et l'action
+`missile` du copilote décide du tir. L'accroche reste disponible dans tout le cône du chercheur.
+Les darts bleus et rouges emploient un fusible de proximité de 30 m ; une cible dont le rayon
+physique est supérieur conserve son propre rayon de collision.
 
 ## Récompenses
 

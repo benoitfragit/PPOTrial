@@ -1,10 +1,14 @@
 # PPOStudio: the PPOKit programs (ppokit-run, ppokit-studio, ppokit-viewer, ppokit-codegen...)
-# and SDK the examples build on, from a PPOStudio release published in this repository
-# (tags ppostudio-v<version>, assets checked against their SHA-256).
+# and SDK the examples build on. By default, use the verified 0.2.1 release package published
+# in this repository. For integration work, PPO_PPOSTUDIO_SOURCE_REF builds a PPOStudio Git
+# reference (for example HEAD or v0.2.1) directly through FetchContent.
 #
 #   PPO_PPOSTUDIO_DIR   an installed PPOStudio (the folder holding bin/, include/, lib/), to
 #                       use instead of the release, e.g. a local PPOStudio build installed
 #                       with cmake --install. Empty: the release package below is downloaded.
+#   PPO_PPOSTUDIO_SOURCE_REF
+#                       a PPOStudio Git reference to build instead of using a package. Empty:
+#                       use the release; HEAD follows the upstream default branch.
 #
 # After this file: the PPOKit::<Name> libraries, the imported programs under their own names
 # (ppokit-run, ppokit_graph_network...), nlohmann_json::nlohmann_json and RLtools::Core, and
@@ -14,8 +18,49 @@ set(PPOSTUDIO_SHA256_linux-x64 84c9f99654e98f64918cf71a965c6b105ba4b90009a63fba6
 set(PPOSTUDIO_SHA256_windows-x64 6bf8750bd17ab2af3e746f80f6af93446541c975ff774b1f51cd3d6c0b9b14c3)
 
 set(PPO_PPOSTUDIO_DIR "" CACHE PATH "Installed PPOStudio to use instead of the release package")
+set(PPO_PPOSTUDIO_SOURCE_REF "" CACHE STRING
+    "PPOStudio Git reference to build with FetchContent instead of using the 0.2.1 package (for example HEAD or v0.2.1)")
 
-if (PPO_PPOSTUDIO_DIR)
+if (PPO_PPOSTUDIO_DIR AND PPO_PPOSTUDIO_SOURCE_REF)
+    message(FATAL_ERROR "PPO_PPOSTUDIO_DIR and PPO_PPOSTUDIO_SOURCE_REF are mutually exclusive")
+endif()
+
+set(_ppostudio_from_source FALSE)
+if (PPO_PPOSTUDIO_SOURCE_REF)
+    if (CMAKE_VERSION VERSION_LESS 3.21)
+        message(FATAL_ERROR "PPOStudio source builds require CMake 3.21 or newer")
+    endif()
+    set(_ppostudio_from_source TRUE)
+    include(FetchContent)
+    # PPOTrial only needs the SDK and its programs. Desktop follows PPOTrial's own build;
+    # PPOStudio's tests, documentation and example games belong to its upstream build.
+    set(PPOSTUDIO_BUILD_DESKTOP ${PPO_BUILD_DESKTOP} CACHE BOOL "" FORCE)
+    set(PPOSTUDIO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(PPOSTUDIO_BUILD_GAMES OFF CACHE BOOL "" FORCE)
+    set(PPOSTUDIO_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+    set(_ppostudio_git_tag "${PPO_PPOSTUDIO_SOURCE_REF}")
+    if (PPO_PPOSTUDIO_SOURCE_REF STREQUAL "HEAD")
+        # A literal detached HEAD would not advance on the next configure. Track the upstream
+        # default branch while keeping HEAD as the short user-facing choice.
+        set(_ppostudio_git_tag main)
+    endif()
+    FetchContent_Declare(ppostudio_source
+        GIT_REPOSITORY https://github.com/benoitfragit/PPOStudio.git
+        GIT_TAG "${_ppostudio_git_tag}"
+        GIT_SHALLOW TRUE
+        GIT_PROGRESS TRUE)
+    FetchContent_MakeAvailable(ppostudio_source)
+    if (NOT TARGET PPOKit::Core OR NOT TARGET ppokit-run OR NOT TARGET ppokit_graph_network)
+        message(FATAL_ERROR "PPOStudio ${PPO_PPOSTUDIO_SOURCE_REF} does not expose the PPOKit CMake contract required by PPOTrial")
+    endif()
+    # PPOKitTask.cmake defines global helper functions, but this implementation path was set
+    # in the fetched subdirectory's scope. Expose it where PPOTrial calls
+    # ppokit_bind_task_contract so environment DLLs embed their task identity.
+    set(PPOKIT_TASK_CONTRACT_SOURCE
+        "${ppostudio_source_SOURCE_DIR}/src/component/module_task_contract.cpp")
+    set(PPOSTUDIO_BIN_DIR "$<TARGET_FILE_DIR:ppokit-run>")
+    message(STATUS "PPOStudio from Git reference ${PPO_PPOSTUDIO_SOURCE_REF}: ${ppostudio_source_SOURCE_DIR}")
+elseif (PPO_PPOSTUDIO_DIR)
     set(_ppostudio_root "${PPO_PPOSTUDIO_DIR}")
 else()
     if (WIN32)
@@ -37,25 +82,41 @@ else()
     set(_ppostudio_root "${ppostudio_SOURCE_DIR}")
 endif()
 
-# The package and its two dependencies come from the chosen root, also when PPO_PPOSTUDIO_DIR
-# changes in an existing build: their cached locations are dropped first.
-unset(PPOStudio_DIR CACHE)
-unset(nlohmann_json_DIR CACHE)
-unset(RLtools_DIR CACHE)
-find_package(PPOStudio ${PPOSTUDIO_VERSION} EXACT CONFIG REQUIRED PATHS "${_ppostudio_root}" NO_DEFAULT_PATH)
-message(STATUS "PPOStudio ${PPOStudio_VERSION}: ${_ppostudio_root}")
-# The installed programs, for the launchers, the workflows and the tests that run them.
-set(PPOSTUDIO_BIN_DIR "${_ppostudio_root}/bin")
+if (NOT _ppostudio_from_source)
+    # The package and its two dependencies come from the chosen root, also when
+    # PPO_PPOSTUDIO_DIR changes in an existing build: their cached locations are dropped first.
+    unset(PPOStudio_DIR CACHE)
+    unset(nlohmann_json_DIR CACHE)
+    unset(RLtools_DIR CACHE)
+    find_package(PPOStudio ${PPOSTUDIO_VERSION} EXACT CONFIG REQUIRED PATHS "${_ppostudio_root}" NO_DEFAULT_PATH)
+    message(STATUS "PPOStudio ${PPOStudio_VERSION}: ${_ppostudio_root}")
+    # The installed programs, for the launchers, the workflows and the tests that run them.
+    set(PPOSTUDIO_BIN_DIR "${_ppostudio_root}/bin")
+endif()
 
 
 # The registry of this build (ppokit_write_program_registry) also lists the PPOStudio programs
 # and the network library, as the PPOKit build did: the examples' own lookups (e.g. the frozen
 # Cloudbreak pilot) find them there.
-ppokit_register_program(ppokit_graph_network)
-ppokit_register_program(ppokit-run)
-if (TARGET ppokit-viewer)
-    ppokit_register_program(ppokit-viewer)
+# A source build registers its own programs. An installed package only imports them, so
+# PPOTrial adds them to the registry it writes at the end of its root CMakeLists.txt.
+if (NOT _ppostudio_from_source)
+    ppokit_register_program(ppokit_graph_network)
+    ppokit_register_program(ppokit-run)
+    if (TARGET ppokit-viewer)
+        ppokit_register_program(ppokit-viewer)
+    endif()
 endif()
+
+# ppo_write_program_registry(): finishes the program registry once all PPOTrial targets exist.
+# A source PPOStudio already generated its registry from the same build and a second
+# file(GENERATE) for that path is invalid. In that mode, project DLLs are resolved beside each
+# installed project, which is also the normal package-mode runtime layout.
+function(ppo_write_program_registry)
+    if (NOT _ppostudio_from_source)
+        ppokit_write_program_registry()
+    endif()
+endfunction()
 
 # ppo_install_beside_project(PROJECT <project folder> TARGETS <environment and component DLLs>...)
 #     The project is the entry point: project.json names its environment and network libraries

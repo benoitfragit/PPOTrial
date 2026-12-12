@@ -76,13 +76,19 @@ void LoadedMissile()
     Check(Dart.Carried() && Dart.rounds == 2, "the Blues carry two missiles");
     Check(std::abs(Dart.speed - 250.0) < 1e-9 && std::abs(Dart.turnRate - 25.0 * DegreesToRadians) < 1e-12,
         "250 m/s, turning at most 25 degrees per second");
+    Check(std::abs(Dart.hitRadius - 30.0) < 1e-9, "the missile proximity fuse reaches 30 metres");
     Check(std::abs(Dart.seekerCone - 45.0 * DegreesToRadians) < 1e-12 && std::abs(Dart.lockRange - 5000.0) < 1e-9,
         "a seeker cone of 45 degrees and a lock range of 5 km");
+    Check(std::abs(Dart.launchCone - 44.0 * DegreesToRadians) < 1e-12,
+        "the reference launcher keeps one degree of seeker margin");
     for (RedType const& type : Settings->redTypes)
     {
         MissileType const& red = type.loadout.missile;
         Check(red.Carried() && !type.loadout.weapon.Carried(), "every red type carries missiles and no gun");
         Check(red.speed < Dart.speed && red.turnRate < Dart.turnRate, "the red missile is a little weaker");
+        Check(std::abs(red.hitRadius - 30.0) < 1e-9, "the red missile has the same proximity-fuse radius");
+        Check(std::abs(red.launchCone - red.seekerCone) < 1e-12,
+            "without a launch cone setting, the seeker cone remains the launch cone");
     }
     Check(!Settings->blue.weapon.Carried(), "the Blues carry no gun");
 }
@@ -134,12 +140,17 @@ void Launches()
     Check(!MissileAvailable(Duel(3000.0, 0.0, Pi), Side::Blue, 0, *Settings), "an enemy out of the seeker cone: nothing to decide");
 }
 
-/** @brief The reference rule launches within the launch distance only. */
+/** @brief The reference rule waits for both the launch distance and a clean launch angle. */
 void ReferenceRule()
 {
     double const launch = Settings->blue.missile.launchDistance;
     Check(ReadyToLaunch(Duel(launch - 100.0, 0.0), Side::Blue, 0, *Settings), "a lock within the launch distance: launch");
     Check(!ReadyToLaunch(Duel(launch + 100.0, 0.0), Side::Blue, 0, *Settings), "farther: wait");
+    double const outsideLaunchCone = 44.5 * DegreesToRadians;
+    GameState const oblique = Duel(launch - 100.0, 0.0, outsideLaunchCone);
+    Check(LockTarget(oblique, Side::Blue, 0, *Settings) == 0, "the target remains locked inside the seeker cone");
+    Check(!ReadyToLaunch(oblique, Side::Blue, 0, *Settings),
+        "a lock outside the narrower launch cone waits for cleaner geometry");
 }
 
 /** @brief From behind and near, the target cannot escape, even turning hard; the hit destroys it. */
@@ -157,6 +168,28 @@ void NoEscape()
             "one hit for the launcher and the target");
         Check(state.TeamOf(Side::Red).lossesThisStep == 1 && MissilesInFlight(state) == 0, "the missile is gone with its target");
     }
+}
+
+/** @brief The missile's 30 m proximity fuse hits beyond the aircraft's physical 15 m radius. */
+void ProximityFuse()
+{
+    GameState state = Duel(1000.0, 0.0);
+    Unit const& target = state.TeamOf(Side::Red).units[0];
+    Check(Settings->blue.aircraft.hitRadius < Dart.hitRadius,
+        "the regression geometry is outside the aircraft but inside the fuse");
+    Missile& missile = state.missiles[0];
+    missile.active = true;
+    missile.locked = true;
+    missile.side = Side::Blue;
+    missile.slot = 0;
+    missile.target = 0;
+    // At 120 Hz the 250 m/s missile travels 2.08 m: this segment enters the 30 m
+    // fuse while staying more than 15 m from the aircraft centre.
+    missile.position = target.flight.position + Vec3{-22.0, -21.0, 0.0};
+    missile.velocity = Vec3{Dart.speed, 0.0, 0.0};
+    AdvanceMissiles(state, *Settings, PhysicsStep);
+    Check(!state.TeamOf(Side::Red).units[0].alive && state.TeamOf(Side::Blue).units[0].events.missileHits == 1,
+        "a pass within 30 metres triggers the missile and destroys its target");
 }
 
 /** @brief Crossing the missile's path at 90 degrees and turning hard away, the target escapes. */
@@ -281,6 +314,7 @@ int main()
         Launches();
         ReferenceRule();
         NoEscape();
+        ProximityFuse();
         EscapeByTurning();
         EscapeByDistance();
         ObjectiveTarget();

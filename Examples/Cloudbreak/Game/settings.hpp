@@ -147,8 +147,15 @@ struct MissileType final
     double turnRate{};
     /** @brief Flight time after which it is gone, in seconds. */
     double lifetime{};
+    /** @brief Proximity-fuse radius around the missile centre, in metres. */
+    double hitRadius{};
     /** @brief Half-angle of the seeker cone around its flight path, in radians. */
     double seekerCone{};
+    /**
+     * @brief Half-angle within which scripted pilots and the assisted launcher may fire,
+     *        in radians. It cannot exceed the seeker cone.
+     */
+    double launchCone{};
     /** @brief Farthest enemy it can lock at launch, in metres. */
     double lockRange{};
     /**

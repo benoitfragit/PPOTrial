@@ -2,7 +2,9 @@
 
 PPOTrial est un ensemble de démonstrateurs de reinforcement learning en C++17,
 entraînés et exécutés avec PPOKit (`ppokit-run`, `ppokit-viewer`, `ppokit-studio`),
-livré par les releases PPOStudio de ce dépôt (tags `ppostudio-v<version>`) :
+fourni par **PPOStudio 0.2.1**. Cette version est la dépendance reproductible par défaut ;
+le HEAD de `benoitfragit/PPOStudio` peut aussi être construit par `FetchContent` pour les
+travaux d'intégration :
 
 - **RLMission** : démonstrateur PPO 2D pour un agent individuel.
 - **Blue MAPPO** : démonstrateur MA-PPO 2D pour une équipe de 1 à 9 Bleus face à
@@ -21,11 +23,14 @@ ppokit-run play  --project Examples/BlueDefense/projects/BluePatrol --realtime
 ppokit-run eval  --project Examples/Airspace/projects/RLMission
 ```
 
-La configuration télécharge la release PPOStudio fixée dans `cmake/PPOStudio.cmake`
+La configuration télécharge la release PPOStudio 0.2.1 fixée dans `cmake/PPOStudio.cmake`
 (empreinte SHA-256 vérifiée) dans `build/<config>/_deps/ppostudio-src` : programmes dans
 `bin/`, SDK (`find_package(PPOStudio)`, cibles `PPOKit::*`), licences dans
 `share/doc/PPOStudio/`. `-DPPO_PPOSTUDIO_DIR=<dossier>` utilise à la place un PPOStudio
-installé. Le projet est le point d'entrée : `project.json` nomme ses DLL, et
+installé. `-DPPO_PPOSTUDIO_SOURCE_REF=HEAD` récupère et construit le HEAD de PPOStudio ;
+`v0.2.1` permet de tester la même version depuis ses sources. `HEAD` est volontairement
+non reproductible et doit rester un choix explicite. Le projet est le point d'entrée :
+`project.json` nomme ses DLL, et
 `cmake --install <build> --component projects` les installe à côté de lui (DLL
 d'environnement, Visualiseur et `ppokit_graph_network` de PPOStudio, ignorées par git).
 CTest, les lanceurs `.bat` et les workflows font cette installation avant d'ouvrir un projet.

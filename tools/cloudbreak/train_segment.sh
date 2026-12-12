@@ -22,8 +22,9 @@
 #                     smoke: the stage to exercise (empty: the last one of curriculum.json)
 #   ENVIRONMENTS      environments of the collection (empty or 0: those of training.json)
 #   START_STAGE       train, first segment: start at this stage of curriculum.json from the
-#                     starting checkpoint's weights (restored, else the repository's), even when
-#                     curriculum.json changed since it was saved (ppokit-run transfer)
+#                     BEST checkpoint (restored, else the repository's), even when curriculum.json
+#                     changed since it was saved (ppokit-run transfer). A normal resume without
+#                     START_STAGE continues the LATEST and requires the same curriculum plan.
 #   CURRICULUM        complet (default): the whole curriculum.json, up to STAGE when set;
 #                     strategique: the copilot's strategic curriculum, 1v0 to 4v4-consolidation
 #                     (train or confirm_only). Its first segment without restored checkpoints
@@ -94,7 +95,7 @@ segment_start_update=0
 name="$(basename "$PROJECT")"
 copy="$WORK/$name"
 restored="$WORK/restored/$name/checkpoints"
-start_weights="$WORK/start-training.ppokit"
+start_training="$WORK/start-best-training.ppokit"
 training_log="$WORK/training.log"
 evaluation_log="$WORK/evaluation.log"
 
@@ -175,10 +176,10 @@ prepare_copy() {
     rm -rf "$copy/checkpoints"
   fi
   if starts_at_stage; then
-    # Only the weights and the optimiser carry over: the curriculum state of the checkpoint
-    # belongs to the curriculum it was saved with.
-    [ -f "$copy/checkpoints/latest/training.ppokit" ] || fail "start_stage needs a checkpoint to start from"
-    mv "$copy/checkpoints/latest/training.ppokit" "$start_weights"
+    # The BEST is the most capable known copilot, while LATEST is only the exact continuation
+    # point. Transfer its network and optimiser, but not the state of the former curriculum.
+    [ -f "$copy/checkpoints/best/training.ppokit" ] || fail "start_stage needs a BEST training checkpoint to start from"
+    mv "$copy/checkpoints/best/training.ppokit" "$start_training"
     rm -rf "$copy/checkpoints"
   fi
   local edits='.'
@@ -253,7 +254,7 @@ run_training() {
     options+=(--curriculum-last-stage "$STAGE")
   fi
   if starts_at_stage; then
-    "$RUN" transfer --project "$copy" --from "$start_weights" | tee -a "$training_log"
+    "$RUN" transfer --project "$copy" --from "$start_training" | tee -a "$training_log"
     options+=(--resume --curriculum-stage "$START_STAGE")
   elif [ "$SEGMENT" -gt 1 ]; then
     options+=(--resume)

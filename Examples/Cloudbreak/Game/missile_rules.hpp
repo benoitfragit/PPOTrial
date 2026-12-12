@@ -46,9 +46,9 @@ bool MissileAvailable(GameState const& state, Side side, std::size_t slot, GameS
 
 /**
  * @brief The reference rule of a launch: a missile is left and none in flight, and the enemy
- *        a launch would lock is within the launch distance of the unit's missile
- *        (MissileType::launchDistance). The scripted pilots and the assisted launcher
- *        follow it.
+ *        a launch would lock is within the launch distance and launch cone of the unit's
+ *        missile (MissileType::launchDistance and MissileType::launchCone). The scripted
+ *        pilots and the assisted launcher follow it.
  */
 bool ReadyToLaunch(GameState const& state, Side side, std::size_t slot, GameSettings const& settings) noexcept;
 

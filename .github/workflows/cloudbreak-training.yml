@@ -40,7 +40,7 @@ on:
         type: string
         default: ""
       start_stage:
-        description: "train: start at this stage from the weights of resume_run_id (else of the repository), even if curriculum.json changed"
+        description: "train: transfer the BEST of resume_run_id (else of the repository) to this stage, even if curriculum.json changed"
         required: false
         type: string
         default: ""

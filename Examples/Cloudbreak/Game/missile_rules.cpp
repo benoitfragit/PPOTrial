@@ -135,7 +135,9 @@ void AdvanceMissile(GameState& state, Missile& missile, GameSettings const& sett
     Vec3 const from = missile.position;
     missile.position = missile.position + missile.velocity * step;
     missile.age += step;
-    shared::combat::HitSphere const sphere{target->position, target->hitRadius};
+    // The proximity fuse is a property of the missile. A physically larger target keeps its
+    // own radius instead of becoming harder to hit.
+    shared::combat::HitSphere const sphere{target->position, std::max(target->hitRadius, type.hitRadius)};
     if (missile.locked && shared::combat::FirstSphereHit(from, missile.position, &sphere, 1) != shared::combat::NoHit)
     {
         ApplyMissileHit(state, missile);
@@ -242,7 +244,10 @@ bool ReadyToLaunch(GameState const& state, Side side, std::size_t slot, GameSett
     Vec3 const targetPosition = target == MissileObjectiveTarget
         ? state.objectives[TeamIndex(enemy)].target.position
         : state.TeamOf(enemy).units[static_cast<std::size_t>(target)].flight.position;
-    return shared::math3d::Distance(unit.flight.position, targetPosition) <= LoadoutOf(settings, unit).missile.launchDistance;
+    MissileType const& missile = LoadoutOf(settings, unit).missile;
+    Vec3 const line = targetPosition - unit.flight.position;
+    Vec3 const nose = Rotation(unit.flight.attitude).Forward();
+    return Norm(line) <= missile.launchDistance && AngleBetween(nose, line) <= missile.launchCone;
 }
 
 bool LaunchMissile(GameState& state, Side side, std::size_t slot, GameSettings const& settings) noexcept
