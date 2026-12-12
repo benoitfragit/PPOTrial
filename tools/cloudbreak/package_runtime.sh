@@ -5,7 +5,8 @@
 # The archive keeps the repository's paths, so that, unpacked anywhere, the commands of the
 # repository work from its root with their default settings:
 #   LD_LIBRARY_PATH=lib tools/cloudbreak/train_segment.sh
-#   LD_LIBRARY_PATH=lib build/release/_deps/ppostudio-src/bin/ppokit-run eval --project ...
+#   LD_LIBRARY_PATH=lib build/release/_deps/ppostudio_source-build/ppokit-run eval --project ...
+#   (build/release/_deps/ppostudio-src/bin/ppokit-run with the PPOStudio binary package)
 #
 # It holds ppokit-run and its libraries, the two projects with their environment libraries and
 # their versioned checkpoints (the trained pilot included), the audit tools, the scripts of
@@ -18,7 +19,15 @@
 set -euo pipefail
 
 archive="${1:?usage: package_runtime.sh ARCHIVE.tar.gz}"
-readonly RUN=build/release/_deps/ppostudio-src/bin/ppokit-run
+# ppokit-run and the network library: built from the PPOStudio sources (the default), else
+# taken from the installed PPOStudio package.
+if [ -x build/release/_deps/ppostudio_source-build/ppokit-run ]; then
+  readonly PROGRAMS=(build/release/_deps/ppostudio_source-build/ppokit-run
+    build/release/_deps/ppostudio_source-build/ppokit_graph_network.so)
+else
+  readonly PROGRAMS=(build/release/_deps/ppostudio-src/bin)
+fi
+readonly RUN="${PROGRAMS[0]%/ppokit-run}/ppokit-run"
 readonly AUDITS=(cloudbreak_reward_audit cloudbreak_pilot_audit cloudbreak_start_audit)
 readonly CXX_LIBRARIES=(libstdc++.so.6 libgcc_s.so.1)
 
@@ -36,7 +45,7 @@ for library in "${CXX_LIBRARIES[@]}"; do
 done
 
 paths=(
-  build/release/_deps/ppostudio-src/bin
+  "${PROGRAMS[@]}"
   build/release/resources/Cloudbreak
   Examples/Cloudbreak/projects/Cloudbreak
   Examples/Cloudbreak/projects/CloudbreakPilot
