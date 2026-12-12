@@ -130,6 +130,20 @@ void PatrolTrackingAndLap()
     above.TeamOf(Side::Blue).units[0].flight.position.z += flown;
     double const across = Value(Channel::PatrolTracking, onTrack, above, Side::Blue, 0);
     Check(across <= 0.0 && across > -0.02 * step, "a step across the line to the point ahead earns nothing");
+    // The progress along the lap is paid only inside the corridor that validates the lap.
+    double const halfWidth = Settings->arena.patrol.lap.corridorHalfWidth;
+    auto const lifted = [&](GameState state, double height) {
+        state.TeamOf(Side::Blue).units[0].flight.position.z += height;
+        return state;
+    };
+    Check(Near(Value(Channel::PatrolTracking, lifted(onTrack, 1.5 * halfWidth), lifted(along, 1.5 * halfWidth), Side::Blue, 0), 0.0, 1e-9),
+        "a leader flying along its racetrack out of the corridor earns nothing");
+    double const midway = Value(Channel::PatrolTracking, lifted(onTrack, 0.5 * halfWidth), lifted(along, 0.5 * halfWidth), Side::Blue, 0);
+    Check(midway > 0.3 * forwards && midway < 0.6 * forwards, "half-way to the edge of the corridor it earns about half");
+    double const back = Value(Channel::PatrolTracking, lifted(onTrack, 1.5 * halfWidth), lifted(onTrack, 1.5 * halfWidth - flown), Side::Blue, 0);
+    Check(Near(back, flown / stride * step, 1e-9), "out of the corridor it is paid for the metres closed on its racetrack");
+    Check(Near(Value(Channel::PatrolTracking, lifted(onTrack, 1.5 * halfWidth - flown), lifted(onTrack, 1.5 * halfWidth), Side::Blue, 0), -back, 1e-9),
+        "and flying further away costs as much");
     // A come and go, or a turn in place, earns nothing: what a step away costs, the step back pays.
     Check(Near(forwards + Value(Channel::PatrolTracking, along, onTrack, Side::Blue, 0), 0.0, 0.02 * step),
         "a come and go on the racetrack earns nothing");
