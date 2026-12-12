@@ -39,6 +39,7 @@ jobs:
           cmake -S . -B ${{ matrix.build_dir }}
           -DCMAKE_BUILD_TYPE=${{ matrix.configuration }}
           ${{ matrix.compiler_flags }}
+          -DPPO_PPOSTUDIO_SOURCE_REF=v0.2.1
           -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON
           -DPPO_BUILD_FLIGHT_CONTROL=ON
       - name: Build
