@@ -7,7 +7,9 @@
 # of curriculum.json; this script only prepares the copy, bounds the time and reads the verdict.
 #
 # Environment variables (all optional but RUN):
-#   RUN               ppokit-run (default: build/release/_deps/ppostudio-src/bin/ppokit-run)
+#   RUN               ppokit-run (default: the one built from the PPOStudio sources,
+#                     build/release/_deps/ppostudio_source-build/ppokit-run, else the binary
+#                     package's, build/release/_deps/ppostudio-src/bin/ppokit-run)
 #   PROJECT           project to copy (default: Examples/Cloudbreak/projects/Cloudbreak, the
 #                     copilot; Examples/Cloudbreak/projects/CloudbreakPilot is the pilot)
 #   WORK              working folder (default: build/cloudbreak-training); the copy is
@@ -55,7 +57,10 @@
 # failure, a non-finite value included.
 set -euo pipefail
 
-RUN="${RUN:-build/release/_deps/ppostudio-src/bin/ppokit-run}"
+if [ -z "${RUN:-}" ]; then
+  RUN=build/release/_deps/ppostudio_source-build/ppokit-run
+  [ -x "$RUN" ] || RUN=build/release/_deps/ppostudio-src/bin/ppokit-run
+fi
 PROJECT="${PROJECT:-Examples/Cloudbreak/projects/Cloudbreak}"
 WORK="${WORK:-build/cloudbreak-training}"
 MODE="${MODE:-train}"
