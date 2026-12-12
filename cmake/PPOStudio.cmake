@@ -1,14 +1,14 @@
 # PPOStudio: the PPOKit programs (ppokit-run, ppokit-studio, ppokit-viewer, ppokit-codegen...)
-# and SDK the examples build on. By default, use the verified 0.2.1 release package published
-# in this repository. For integration work, PPO_PPOSTUDIO_SOURCE_REF builds a PPOStudio Git
-# reference (for example HEAD or v0.2.1) directly through FetchContent.
+# and SDK the examples build on. By default, FetchContent builds the HEAD of PPOStudio.
+# PPO_PPOSTUDIO_SOURCE_REF can pin another Git reference (for example v0.2.1); an explicitly
+# empty reference keeps the verified 0.2.1 binary package as a fallback.
 #
 #   PPO_PPOSTUDIO_DIR   an installed PPOStudio (the folder holding bin/, include/, lib/), to
-#                       use instead of the release, e.g. a local PPOStudio build installed
-#                       with cmake --install. Empty: the release package below is downloaded.
+#                       use instead of FetchContent, e.g. a local PPOStudio build installed
+#                       with cmake --install.
 #   PPO_PPOSTUDIO_SOURCE_REF
-#                       a PPOStudio Git reference to build instead of using a package. Empty:
-#                       use the release; HEAD follows the upstream default branch.
+#                       a PPOStudio Git reference built through FetchContent. HEAD (default)
+#                       follows the upstream default branch; empty uses the 0.2.1 package.
 #
 # After this file: the PPOKit::<Name> libraries, the imported programs under their own names
 # (ppokit-run, ppokit_graph_network...), nlohmann_json::nlohmann_json and RLtools::Core, and
@@ -18,7 +18,7 @@ set(PPOSTUDIO_SHA256_linux-x64 84c9f99654e98f64918cf71a965c6b105ba4b90009a63fba6
 set(PPOSTUDIO_SHA256_windows-x64 6bf8750bd17ab2af3e746f80f6af93446541c975ff774b1f51cd3d6c0b9b14c3)
 
 set(PPO_PPOSTUDIO_DIR "" CACHE PATH "Installed PPOStudio to use instead of the release package")
-set(PPO_PPOSTUDIO_SOURCE_REF "" CACHE STRING
+set(PPO_PPOSTUDIO_SOURCE_REF "HEAD" CACHE STRING
     "PPOStudio Git reference to build with FetchContent instead of using the 0.2.1 package (for example HEAD or v0.2.1)")
 
 if (PPO_PPOSTUDIO_DIR AND PPO_PPOSTUDIO_SOURCE_REF)

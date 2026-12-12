@@ -2,14 +2,14 @@
 rem ppokit-studio (PPOStudio): open, create, train and run PPOKit projects.
 rem Without argument: the start screen (open a folder, new project, recent projects).
 rem A project folder as argument opens it directly.
-rem By default ppokit-studio comes from the PPOStudio 0.2.1 package. A build configured with
-rem PPO_PPOSTUDIO_SOURCE_REF uses the executable built from that source instead.
+rem By default ppokit-studio is built from PPOStudio HEAD through FetchContent. The verified
+rem PPOStudio 0.2.1 binary package remains a fallback for an explicitly empty source ref.
 rem Each project finds its DLLs beside its project.json (cmake --install, component projects).
 setlocal
 cd /d "%~dp0"
-set "STUDIO_EXECUTABLE=%~dp0build\release\_deps\ppostudio-src\bin\ppokit-studio.exe"
+set "STUDIO_EXECUTABLE=%~dp0build\release\_deps\ppostudio_source-build\Release\ppokit-studio.exe"
 if not exist "%STUDIO_EXECUTABLE%" (
-    set "STUDIO_EXECUTABLE=%~dp0build\release\_deps\ppostudio_source-build\Release\ppokit-studio.exe"
+    set "STUDIO_EXECUTABLE=%~dp0build\release\_deps\ppostudio-src\bin\ppokit-studio.exe"
 )
 if not exist "%STUDIO_EXECUTABLE%" (
     echo [STUDIO] ppokit-studio introuvable. Configurez build/release puis relancez :

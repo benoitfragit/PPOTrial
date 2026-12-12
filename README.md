@@ -2,9 +2,7 @@
 
 PPOTrial est un ensemble de démonstrateurs de reinforcement learning en C++17,
 entraînés et exécutés avec PPOKit (`ppokit-run`, `ppokit-viewer`, `ppokit-studio`),
-fourni par **PPOStudio 0.2.1**. Cette version est la dépendance reproductible par défaut ;
-le HEAD de `benoitfragit/PPOStudio` peut aussi être construit par `FetchContent` pour les
-travaux d'intégration :
+construit depuis le **HEAD de PPOStudio** par `FetchContent` :
 
 - **RLMission** : démonstrateur PPO 2D pour un agent individuel.
 - **Blue MAPPO** : démonstrateur MA-PPO 2D pour une équipe de 1 à 9 Bleus face à
@@ -17,19 +15,17 @@ travaux d'intégration :
 cmake -S . -B build/debug -G "Visual Studio 17 2022" -A x64 -DCMAKE_CONFIGURATION_TYPES=Debug -DPPO_BUILD_DESKTOP=ON
 cmake --build build/debug --config Debug
 cmake --install build/debug --config Debug --component projects
-$env:Path = "$PWD\build\debug\_deps\ppostudio-src\bin;$env:Path"
+$env:Path = "$PWD\build\debug\_deps\ppostudio_source-build\Debug;$env:Path"
 ppokit-run train --project Examples/BlueDefense/projects/BluePatrol
 ppokit-run play  --project Examples/BlueDefense/projects/BluePatrol --realtime
 ppokit-run eval  --project Examples/Airspace/projects/RLMission
 ```
 
-La configuration télécharge la release PPOStudio 0.2.1 fixée dans `cmake/PPOStudio.cmake`
-(empreinte SHA-256 vérifiée) dans `build/<config>/_deps/ppostudio-src` : programmes dans
-`bin/`, SDK (`find_package(PPOStudio)`, cibles `PPOKit::*`), licences dans
-`share/doc/PPOStudio/`. `-DPPO_PPOSTUDIO_DIR=<dossier>` utilise à la place un PPOStudio
-installé. `-DPPO_PPOSTUDIO_SOURCE_REF=HEAD` récupère et construit le HEAD de PPOStudio ;
-`v0.2.1` permet de tester la même version depuis ses sources. `HEAD` est volontairement
-non reproductible et doit rester un choix explicite. Le projet est le point d'entrée :
+La configuration récupère et construit par défaut le HEAD de
+`benoitfragit/PPOStudio`. `-DPPO_PPOSTUDIO_SOURCE_REF=v0.2.1` épingle la version 0.2.1
+depuis ses sources ; une valeur explicitement vide utilise en secours son archive binaire
+vérifiée par SHA-256. `-DPPO_PPOSTUDIO_DIR=<dossier>` sélectionne à la place un PPOStudio
+déjà installé. Le projet est le point d'entrée :
 `project.json` nomme ses DLL, et
 `cmake --install <build> --component projects` les installe à côté de lui (DLL
 d'environnement, Visualiseur et `ppokit_graph_network` de PPOStudio, ignorées par git).

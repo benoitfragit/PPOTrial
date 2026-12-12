@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Verification of PPOTrial on Linux (no desktop), against the PPOStudio release the
-# configuration downloads (build/<config>/_deps/ppostudio-src) or PPO_PPOSTUDIO_DIR.
+# Verification of PPOTrial on Linux (no desktop), against the PPOStudio source selected by
+# PPO_PPOSTUDIO_SOURCE_REF (HEAD by default), its binary fallback, or PPO_PPOSTUDIO_DIR.
 #
 #   tools/ppokit/verify.sh            build Debug and Release, run all guards
 #   tools/ppokit/verify.sh release    one configuration only
@@ -36,27 +36,41 @@ configure_and_test() {
 
 blue_manual_checks() {
     local backend=Examples/BlueDefense/Agents/BluePatrol out=build/release/manual_checks
-    # The PPOStudio of build/release: PPO_PPOSTUDIO_DIR, or the downloaded release.
-    local ppostudio
+    # Locate PPOStudio's headers, code generator and libraries for either source or package mode.
+    local ppostudio source_ref codegen
+    local -a dependency_includes libraries
     ppostudio="$(sed -n 's/^PPO_PPOSTUDIO_DIR:PATH=//p' build/release/CMakeCache.txt)"
-    [[ -n "$ppostudio" ]] || ppostudio=build/release/_deps/ppostudio-src
+    source_ref="$(sed -n 's/^PPO_PPOSTUDIO_SOURCE_REF:STRING=//p' build/release/CMakeCache.txt)"
+    if [[ -n "$source_ref" ]]; then
+        ppostudio=build/release/_deps/ppostudio_source-src
+        codegen=build/release/_deps/ppostudio_source-build/ppokit-codegen
+        dependency_includes=(-Ibuild/release/_deps/rltools-src/include -Ibuild/release/_deps/json-src/include)
+        libraries=(build/release/_deps/ppostudio_source-build/libppokit_schema.a
+            build/release/_deps/ppostudio_source-build/libppokit_component.a
+            build/release/_deps/ppostudio_source-build/libppokit_artifacts.a)
+    else
+        [[ -n "$ppostudio" ]] || ppostudio=build/release/_deps/ppostudio-src
+        codegen="$ppostudio/bin/ppokit-codegen"
+        libraries=("$ppostudio/lib/libppokit_schema.a" "$ppostudio/lib/libppokit_component.a"
+            "$ppostudio/lib/libppokit_artifacts.a")
+    fi
     # The Blue task contract has one source: the task.json of the BluePatrol project.
     local task=Examples/BlueDefense/projects/BluePatrol/task.json
     mkdir -p "$out"
     # The actor embeds task.json and graph_blocks.json, as the desktop build does.
     mkdir -p "$out/generated"
-    "$ppostudio/bin/ppokit-codegen" embed ppo::examples::bluedefense::defenders::embedded \
+    "$codegen" embed ppo::examples::bluedefense::defenders::embedded \
         "BlueTaskJson=$task" "BlueGraphBlocksJson=$backend/graph_blocks.json" \
         "$out/generated/blue_actor_graph_files.hpp" || { echo "FAILED: Blue actor graph embedding"; exit 1; }
     # PPOStudio's include/ holds the SDK headers, rl_tools and nlohmann/json.
-    local include=(-I"$ppostudio/include" -I"$backend/Core" -I"$backend/Runtime" -I"$backend/Training"
+    local include=(-I"$ppostudio/include" "${dependency_includes[@]}"
+        -I"$backend/Core" -I"$backend/Runtime" -I"$backend/Training"
         -IExamples/BlueDefense/Evaluation -I"$out/generated"
         -Ibuild/release/BlueDefenseCoreTests/ppokit_generated/BlueDefenseNetworkTypeTests)
     for test in generalized_actor_tests attention_tests; do
         # rl_tools prints informational #pragma messages: keep them in a log.
         g++ -std=c++17 -O2 -w "${include[@]}" "Examples/BlueDefense/tests/$test.cpp" \
-            "$ppostudio/lib/libppokit_schema.a" "$ppostudio/lib/libppokit_component.a" \
-            "$ppostudio/lib/libppokit_artifacts.a" -ldl \
+            "${libraries[@]}" -ldl \
             -o "$out/$test" 2> "$out/$test.build.log" \
             || { cat "$out/$test.build.log"; echo "FAILED: Blue $test does not build"; exit 1; }
         (cd /tmp && "$root/$out/$test") > "$out/$test.log" 2>&1 \
