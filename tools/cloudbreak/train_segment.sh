@@ -311,6 +311,7 @@ evaluate() {
   # ESSAI : lecture des trajectoires du rejeu, dans le journal du job.
   if [ -f "$copy/checkpoints/evaluation_validation.ppkr" ]; then
     python3 "$(dirname "$0")/lecture_2v1.py" "$copy/checkpoints/evaluation_validation.ppkr" >&2 || true
+    python3 "$(dirname "$0")/lecture_tirs.py" "$copy/checkpoints/evaluation_validation.ppkr" >&2 || true
   fi
   echo "$status"
 }
