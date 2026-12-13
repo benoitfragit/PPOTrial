@@ -307,14 +307,15 @@ void Missiles()
     std::vector<float> const ready = ObservationOf(observer, state, Side::Blue, 0);
     Check(Feature<Layout::Self>(ready, Layout::Self::Feature::Missiles) == 1.0F
             && Feature<Layout::Self>(ready, Layout::Self::Feature::MissileAvailable) == 1.0F,
-        "both missiles left, the launch is mine");
+        "every missile left, the launch is mine");
     Check(enemy(ready, Enemy::Lockable) == 1.0F && enemy(ready, Enemy::MissileChasing) == 0.0F,
         "the enemy on my nose would be locked; nothing chases it yet");
     Check(LaunchMissile(state, Side::Blue, 0, *Settings), "launched");
     std::vector<float> const launched = ObservationOf(observer, state, Side::Blue, 0);
-    Check(Near(Feature<Layout::Self>(launched, Layout::Self::Feature::Missiles), 0.5, 1e-6)
+    double const rounds = static_cast<double>(Settings->blue.missile.rounds);
+    Check(Near(Feature<Layout::Self>(launched, Layout::Self::Feature::Missiles), (rounds - 1.0) / rounds, 1e-6)
             && Feature<Layout::Self>(launched, Layout::Self::Feature::MissileAvailable) == 0.0F,
-        "one missile left, none to launch while mine flies");
+        "one missile less, none to launch while mine flies");
     Check(enemy(launched, Enemy::MissileChasing) == 1.0F, "my team's missile chases the enemy");
     Check(Feature<Layout::Self>(launched, Layout::Self::Feature::MissileWarning) == 0.0F, "no warning for the launcher");
     Check(Feature<Layout::Self>(ObservationOf(observer, state, Side::Red, 0), Layout::Self::Feature::MissileWarning) == 1.0F,

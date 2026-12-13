@@ -73,7 +73,8 @@ void FlyUntilMissilesEnd(GameState& state, double breakTurn)
 /** @brief The missile of the repository is the arcade one the README describes. */
 void LoadedMissile()
 {
-    Check(Dart.Carried() && Dart.rounds == 2, "the Blues carry two missiles");
+    Check(Dart.Carried() && Dart.rounds == 8, "the Blues carry eight missiles");
+    Check(std::abs(Dart.speed * Dart.lifetime - Dart.lockRange) < 1e-6, "a missile flies as far as it locks: 5 km");
     Check(std::abs(Dart.speed - 250.0) < 1e-9 && std::abs(Dart.turnRate - 25.0 * DegreesToRadians) < 1e-12,
         "250 m/s, turning at most 25 degrees per second");
     Check(std::abs(Dart.hitRadius - 30.0) < 1e-9, "the missile proximity fuse reaches 30 metres");
