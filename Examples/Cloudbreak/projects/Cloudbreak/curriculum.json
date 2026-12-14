@@ -123,10 +123,58 @@
       "rehearsal_weights": { "1v0": 1, "2v0": 1, "3v0": 1, "4v0": 1, "4v4": 2, "3v3-zones": 1, "4v3": 1, "4v4-consolidation": 12 }
     },
     {
+      "name": "5v0",
+      "payload": { "blue": 5, "mission": "patrol", "arena_km": 15, "max_seconds": 300 },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.75 },
+      "rehearsal_weights": { "1v0": 1, "2v0": 1, "3v0": 1, "4v4": 2, "3v3-zones": 1, "4v3": 1, "5v0": 13 }
+    },
+    {
+      "name": "5v4",
+      "payload": { "blue": 5, "red": 4, "mission": "combat", "opponent": "scripted", "red_types": { "escort": 1, "fighter": 2, "pc7_fighter": 2, "striker": 2, "wolf": 2 }, "objective": true, "hostile_zones": 2, "arena_km": 15, "max_seconds": 300, "red_start": { "merge": 1, "around": 1 }, "rotate_layout": true, "red_arrival": { "delayed_share": 0.5, "window_s": [10, 60] } },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.75 },
+      "rehearsal_weights": { "1v0": 1, "2v0": 1, "3v0": 1, "4v0": 1, "5v0": 1, "4v4": 2, "4v3": 1, "5v4": 12 }
+    },
+    {
+      "name": "5v5",
+      "payload": { "blue": 5, "red": 5, "mission": "combat", "opponent": "scripted", "red_types": { "escort": 1, "fighter": 2, "pc7_fighter": 2, "striker": 2, "wolf": 2 }, "objective": true, "hostile_zones": 2, "arena_km": 15, "max_seconds": 300, "red_start": { "merge": 1, "around": 1 }, "rotate_layout": true, "red_arrival": { "delayed_share": 0.5, "window_s": [10, 60] } },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.75 },
+      "rehearsal_weights": { "1v0": 1, "2v0": 1, "3v0": 1, "4v0": 1, "5v0": 1, "5v4": 2, "4v4": 1, "5v5": 12 }
+    },
+    {
+      "name": "5v5-consolidation",
+      "payload": { "blue": 5, "red": 5, "mission": "combat", "opponent": "scripted", "red_types": { "escort": 1, "fighter": 2, "pc7_fighter": 2, "striker": 2, "wolf": 2 }, "objective": true, "hostile_zones": 2, "arena_km": 15, "max_seconds": 300, "red_start": { "merge": 1, "around": 1 }, "rotate_layout": true, "red_arrival": { "delayed_share": 0.5, "window_s": [10, 60] } },
+      "promotion": { "source": "updates", "updates": 300 },
+      "rehearsal_weights": { "1v0": 1, "2v0": 1, "3v0": 1, "4v0": 1, "5v0": 1, "2v2-objective": 1, "3v3-zones": 1, "4v4": 1, "5v4": 1, "5v5-consolidation": 9 }
+    },
+    {
+      "name": "6v0",
+      "payload": { "blue": 6, "mission": "patrol", "arena_km": 15, "max_seconds": 300 },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.75 },
+      "rehearsal_weights": { "1v0": 1, "2v0": 1, "3v0": 1, "5v0": 1, "5v5": 2, "4v4": 1, "5v4": 1, "6v0": 13 }
+    },
+    {
+      "name": "6v5",
+      "payload": { "blue": 6, "red": 5, "mission": "combat", "opponent": "scripted", "red_types": { "escort": 1, "fighter": 2, "pc7_fighter": 2, "striker": 2, "wolf": 2 }, "objective": true, "hostile_zones": 2, "arena_km": 15, "max_seconds": 300, "red_start": { "merge": 1, "around": 1 }, "rotate_layout": true, "red_arrival": { "delayed_share": 0.5, "window_s": [10, 60] } },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.75 },
+      "rehearsal_weights": { "1v0": 1, "2v0": 1, "3v0": 1, "4v0": 1, "5v0": 1, "6v0": 1, "5v5": 2, "5v4": 1, "6v5": 12 }
+    },
+    {
+      "name": "6v6",
+      "payload": { "blue": 6, "red": 6, "mission": "combat", "opponent": "scripted", "red_types": { "escort": 1, "fighter": 2, "pc7_fighter": 2, "striker": 2, "wolf": 2 }, "objective": true, "hostile_zones": 2, "arena_km": 15, "max_seconds": 300, "red_start": { "merge": 1, "around": 1 }, "rotate_layout": true, "red_arrival": { "delayed_share": 0.5, "window_s": [10, 60] } },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "success.rate", "threshold": 0.75 },
+      "rehearsal_weights": { "1v0": 1, "2v0": 1, "3v0": 1, "4v0": 1, "5v0": 1, "6v0": 1, "6v5": 2, "5v5": 1, "6v6": 12 }
+    },
+    {
+      "name": "6v6-consolidation",
+      "payload": { "blue": 6, "red": 6, "mission": "combat", "opponent": "scripted", "red_types": { "escort": 1, "fighter": 2, "pc7_fighter": 2, "striker": 2, "wolf": 2 }, "objective": true, "hostile_zones": 2, "arena_km": 15, "max_seconds": 300, "red_start": { "merge": 1, "around": 1 }, "rotate_layout": true, "red_arrival": { "delayed_share": 0.5, "window_s": [10, 60] } },
+      "promotion": { "source": "updates", "updates": 300 },
+      "rehearsal_weights": { "1v0": 1, "2v0": 1, "3v0": 1, "4v0": 1, "5v0": 1, "6v0": 1, "2v2-objective": 1, "3v3-zones": 1, "5v5": 1, "6v5": 1, "6v6-consolidation": 10 }
+    },
+    {
       "name": "sp-3v3",
       "payload": { "blue": 3, "red": 3, "mission": "combat", "opponent": "frozen", "red_types": { "escort": 1, "fighter": 1, "striker": 1 }, "objective": true, "hostile_zones": 2, "arena_km": 15, "max_seconds": 300 },
       "promotion": { "source": "evaluation", "suite": "validation", "metric": "selfplay_stage_generation.mean", "threshold": 3 },
-      "rehearsal_weights": { "1v0": 1, "2v0": 1, "3v0": 1, "4v0": 1, "4v3": 1, "4v4": 2, "sp-3v3": 12 }
+      "rehearsal_weights": { "1v0": 1, "2v0": 1, "3v0": 1, "4v0": 1, "5v0": 1, "6v0": 1, "4v4": 1, "6v6": 1, "sp-3v3": 8 }
     }
   ]
 }

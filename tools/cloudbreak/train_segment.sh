@@ -28,7 +28,7 @@
 #                     changed since it was saved (ppokit-run transfer). A normal resume without
 #                     START_STAGE continues the LATEST and requires the same curriculum plan.
 #   CURRICULUM        complet (default): the whole curriculum.json, up to STAGE when set;
-#                     strategique: the copilot's strategic curriculum, 1v0 to 4v4-consolidation
+#                     strategique: the copilot's strategic curriculum, 1v0 to 6v6-consolidation
 #                     (train or confirm_only). Its first segment without restored checkpoints
 #                     starts a new copilot (as from_scratch): the repository's one is not resumed.
 #   THRESHOLD         promotion threshold of every success.rate stage, in percent (1 to 100;
@@ -47,7 +47,7 @@
 # confirmation suite, and the run stops (exit 4) only when it no longer passes the promotion
 # threshold of the curriculum there (THRESHOLD, 75 % by default).
 # Once the strategic curriculum is completed, the final suite (100 seeds never used to promote)
-# is played by the BEST at 1v0 to 4v0, 4v4 and, as an indication, 5v0.
+# is played by the LATEST and the BEST at every patrol stage and every combat stage passed.
 #
 # Output: WORK/<name>/checkpoints (LATEST, BEST, reports, journal, stage reached, replay),
 # WORK/training.log and WORK/evaluation.log; `finished=true|false` in $GITHUB_OUTPUT when set
@@ -85,8 +85,8 @@ readonly NOT_PASSED=3
 # Exit code of a run stopped by the retention rule of the recalls.
 readonly RETENTION_STOP=4
 # The strategic curriculum: its last stage, and the patrol stages recalled at every segment.
-readonly STRATEGIC_LAST_STAGE=4v4-consolidation
-readonly PATROL_STAGES=(1v0 2v0 3v0 4v0)
+readonly STRATEGIC_LAST_STAGE=6v6-consolidation
+readonly PATROL_STAGES=(1v0 2v0 3v0 4v0 5v0 6v0)
 # Retention rule: successes of the 26 recall episodes that protect a stage, and successes of
 # the 100 confirmation episodes under which a protected stage that fell stops the run: the
 # promotion threshold, a skill is lost when it would no longer pass its own gate.
@@ -553,27 +553,32 @@ run_recalls() {
   run_final
 }
 
-# The final suite, once the strategic curriculum is completed: the BEST (else the LATEST) at
-# 1v0 to 4v0, 4v4 and 5v0 (an indication: a stage appended to the copy's curriculum only).
+# The final suite, once the strategic curriculum is completed: the LATEST and the BEST (when
+# it is another policy) at every patrol stage and every combat stage passed.
 run_final() {
   [ "$CURRICULUM" = "strategique" ] || return 0
   local status_file="$copy/checkpoints/curriculum-status.json"
   [ -f "$status_file" ] && [ "$(jq -r '.completed' "$status_file")" = "true" ] || return 0
-  local model=LATEST
-  [ -n "$(policy_sha best)" ] && model=BEST
-  local curriculum
-  curriculum="$(jq '.stages += [{"name": "5v0", "payload": {"blue": 5, "mission": "patrol", "arena_km": 15, "max_seconds": 300},
-    "promotion": {"source": "updates", "updates": 1}}]' "$copy/curriculum.json")"
-  echo "$curriculum" > "$copy/curriculum.json"
+  local models=(LATEST)
+  local latest_sha best_sha
+  latest_sha="$(policy_sha latest)"
+  best_sha="$(policy_sha best)"
+  if [ -n "$best_sha" ] && [ "$best_sha" != "$latest_sha" ]; then
+    models+=(BEST)
+  fi
+  local stages=("${PATROL_STAGES[@]}")
+  mapfile -t -O "${#stages[@]}" stages < <(passed_combat_stages)
   echo
-  echo "#### Final qualification (suite final, 100 seeds 950001.. never used to promote), $model"
+  echo "#### Final qualification (suite final, 100 seeds 950001.. never used to promote), ${models[*]}, every stage"
   echo
   echo "| stage | model | suite | successes | success | laps | lost at the limits | collisions | policy SHA-256 |"
   echo "|---|---|---|---:|---:|---:|---:|---:|---|"
-  local stage report
-  for stage in "${PATROL_STAGES[@]}" 4v4 5v0; do
-    report="$(recall final "$model" "$stage")"
-    recall_row "$report" "$model" "$stage" final
+  local model stage report
+  for model in "${models[@]}"; do
+    for stage in "${stages[@]}"; do
+      report="$(recall final "$model" "$stage")"
+      recall_row "$report" "$model" "$stage" final
+    done
   done
 }
 
