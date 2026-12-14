@@ -198,6 +198,8 @@ l'option la plus simple et réversible).
 | 161 | Copilote | **Copilote du curriculum stratégique complet, de 1v0 à 4v4, versionné (demande de Benoît du 13 décembre).** `checkpoints/best` et `checkpoints/latest` viennent du run 49093260831 (update 2071) : `policy.ppokit` (le réseau) et `training.ppokit` (réseau, critique et état des deux optimiseurs Adam, pour reprendre l'entraînement). Meilleur `9b82458ead52…`, courant `99aa16c4e249…`. Sans fichiers de génération : `train --resume` reprend à l'update 2072 | Qualification finale du meilleur sur 100 graines jamais utilisées : `1v0` à `4v0` 100/100, `4v4` 90/100, `5v0` 100/100 sans l'avoir apprise. Rappels sur 26 graines : meilleur à 24/26 ou plus partout sauf `2v2` 20 et `2v2-objective` 21 ; courant à 24/26 ou plus sauf `2v2` 22, `2v2-objective` 23, `3v2` 23, `3v3` 20, `3v3-zones` 21. Pilote inchangé (`95a34e12…`) |
 | 162 | Curriculum | **Le self-play `sp-3v3` rejoue la patrouille (13 décembre).** `sp-3v3` était la seule étape sans rappel de patrouille (`4v3`, `4v4` et elle-même). Ses rappels deviennent `1v0`, `2v0`, `3v0`, `4v0` (1 chacun), `4v3` 1, `4v4` 2, `sp-3v3` 12, comme les autres étapes | Sans rappel (run 49097742820, depuis le copilote de la décision 161) : génération 3 atteinte en 100 updates, mais patrouille perdue (`1v0` 8/26, `2v0` 9, `3v0` 5, `4v0` 6 ; `2v0` 33/100), arrêt par la règle de rétention. Avec rappels (run 49108743805, même départ) : génération 3 atteinte en 70 updates, patrouille tenue (26, 26, 25, 26 sur 26), combats de 22 à 26 sur 26 |
 | 163 | Copilote | **Copilote issu du self-play `sp-3v3` versionné (demande de Benoît du 13 décembre).** `checkpoints/best` et `checkpoints/latest` sont le même modèle, celui du run 49108743805 (update 1920, parti du meilleur de la décision 161 à l'update 1850) : `policy.ppokit` `0e22a8659165…` et `training.ppokit` (réseau, critique, état des deux optimiseurs Adam). Sans fichiers de génération : `train --resume` reprend à l'update 1921 | Rappels sur 26 graines : `1v0` 26, `2v0` 26, `3v0` 25, `4v0` 26 ; combats à 1 ou 2 Bleus simples 25 à 26 ; `2v2` 22, `2v2-objective` 25, `3v2` 23, `3v3` 25, `3v3-zones` 24, `4v3` 25, `4v4` 25. Contre sa copie figée à `sp-3v3` : 81 % de victoires. Qualification sur 100 graines jamais utilisées (run 49117020322) : `1v0` 100, `2v0` 100, `3v0` 99, `4v0` 96, `2v2` 96, `2v2-objective` 87, `3v2` 92, `3v3` 92, `3v3-zones` 90, `4v3` 99, `4v4` 91, `5v0` 95 sans l'avoir apprise. Pilote inchangé (`95a34e12…`) |
+| 164 | Curriculum | **Montée à 5 puis 6 avions (demande de Benoît du 13 décembre : « de 5v0 à 5v5 et 6v0 à 6v6, même curriculum que les autres »).** Huit stades après `4v4-consolidation`, avant `sp-3v3` : `5v0`, `5v4`, `5v5`, `5v5-consolidation`, `6v0`, `6v5`, `6v6`, `6v6-consolidation` (réglages de `4v4`, consolidations de 300 mises à jour). Le curriculum `strategique` finit à `6v6-consolidation` ; les rappels de patrouille vont de `1v0` à `6v0`. Rappels des consolidations : chaque patrouille, `2v2-objective`, `3v3-zones` et les deux stades voisins, un bloc chacun, le stade lui-même autant que tous les rappels réunis ; `sp-3v3` rejoue `1v0` à `6v0`, `4v4` et `6v6`. La qualification finale joue désormais le LATEST et le BEST sur les 100 graines finales à chaque stade franchi (environ une heure de plus en fin de curriculum) | Mesuré par trois essais : sans patrouille rejouée au moins toutes les 30 mises à jour, la patrouille s'effondre en 60 mises à jour de combat à 5 (run 49097740716 : `5v0` 6/26, `6v0` 4/26) ; avec, elle tient 26/26 mais `2v2` et `2v2-objective` s'érodent sous 75 % (run 49136130111) ; avec `2v2-objective` et `3v3-zones` en plus, `5v5-consolidation` passe sans arrêt de rétention (run 49176705508). Références scriptées sur 26 graines : `5v0` et `6v0` 100 %, `5v4` 92 %, `5v5` 85 %, `6v5` 85 %, `6v6` 88 %. Jeu inchangé : 9 Bleus au plus, patrouilles de 3 (5 = 3 + 2, 6 = 3 + 3), contrat `cloudbreak@5` |
+| 165 | Copilote | **Copilote de la montée à 6v6 versionné (demande de Benoît du 14 décembre, modèle et optimiseur).** Archive du run 49251157365 telle quelle : `checkpoints/latest` est le copilote à la fin de `6v6-consolidation` (update 2690, `policy.ppokit` `b32fcc897042…`, `training.ppokit` avec l'état des deux optimiseurs Adam) ; `checkpoints/best` est le BEST de ce run (update 2640, `f2f9ea97563f…`). Parcours : copilote de la décision 163, montée `5v0` à `6v6` (run 49176705508), self-play `sp-3v3` (run 49235650235), puis les 300 mises à jour de `6v6-consolidation` sans arrêt de rétention. Sans fichiers de génération : `train --resume` reprend le LATEST au premier stage | Qualification sur 100 graines jamais utilisées (run 49351608650), LATEST puis BEST : `1v0` 100 / 100, `2v0` 100 / 100, `3v0` 100 / 97, `4v0` 100 / 96, `5v0` 98 / 98, `6v0` 99 / 100 ; `1v1` 100 / 94, `2v1` 99 / 97, `1v1-free` 100 / 99, `2v1-free` 99 / 100, `1v1-fighter` 95 / 92, `2v1-fighter` 99 / 99, `2v2-rookie` 98 / 97, `2v2` 87 / 79, `2v2-objective` 87 / 86, `3v2` 90 / 93, `3v3` 87 / 89, `3v3-zones` 85 / 86, `4v3` 97 / 97, `4v4` 90 / 93, `5v4` 99 / 94, `5v5` 95 / 94, `6v5` 97 / 96, `6v6` 97 / 99. Face au copilote de la décision 163 : les stades à 5 et 6 avions sont acquis, `2v2` recule de 96 à 87 et `3v3` de 92 à 87 (LATEST). Pilote inchangé (`95a34e12…`) |
 
 ## Carte des modules (état M8)
 
@@ -284,7 +286,7 @@ encore combattre** : son BEST et son LATEST sont la mise à jour 1566 (mêmes oc
 `95a34e1226ad…`), qui a passé `2v0`, `3v0` et `4v0` (24 sur 26 à la validation de `4v0`).
 Sur 100 graines jamais vues (930001 à 930100, 300 s), la mission réussit à 99 % en `1v0`,
 98 % en `2v0`, 97 % en `3v0`, 93 % en `4v0` et 94 % en `5v0`, jamais entraîné. Il n'a jamais
-vu un Rouge : `--curriculum-stage` accepte chacun des 18 stages (`sp-3v3` oppose ce BEST à
+vu un Rouge : `--curriculum-stage` accepte chacun des 29 stages (`sp-3v3` oppose ce BEST à
 lui-même), mais le combat reste à apprendre. Sa génération n'est pas versionnée (n° 147) :
 `train` reprend ce LATEST au premier stage. Pour voir l'épisode, voir « Voir un épisode, voir
 un replay ».
@@ -302,7 +304,7 @@ build/release/_deps/ppostudio-src/bin/ppokit-run play  --project Examples/Cloudb
 `train` reprend le LATEST du projet (`--fresh` repart de zéro) ; `eval` joue la suite
 `validation` et écrit son rapport dans `checkpoints/`.
 
-`train` suit `curriculum.json` (18 stages, de la patrouille `2v0` au self-play `sp-3v3`) et
+`train` suit `curriculum.json` (29 stages, de la patrouille `1v0` au self-play `sp-3v3`) et
 écrit le LATEST dans `checkpoints/latest/` ; `--threads auto|N` règle la collecte. `play` et
 `eval` jouent le stage où en est l'entraînement, ou celui nommé par `--curriculum-stage`.
 Sous Windows, les mêmes commandes avec le build bureau (`build/release`), ou depuis
@@ -348,7 +350,7 @@ travaille sur une copie du projet et ne pousse rien. Ses entrées :
 | `confirm_only` | ne pas entraîner : jouer la suite `validation` sur le LATEST |
 | `stage` | `train` : dernier stage à franchir (vide : tout le curriculum) ; `smoke` : le stage (vide : le dernier) |
 | `environments` | environnements de collecte (0 : ceux de `training.json`) |
-| `curriculum` | `complet` (défaut) : `curriculum.json` jusqu'à `stage` ; `strategique` : le curriculum stratégique du copilote, de `1v0` à `4v4-consolidation`, en `train` ou `confirm_only`, depuis un copilote neuf sauf `resume_run_id` (un autre `stage` est refusé) |
+| `curriculum` | `complet` (défaut) : `curriculum.json` jusqu'à `stage` ; `strategique` : le curriculum stratégique du copilote, de `1v0` à `6v6-consolidation`, en `train` ou `confirm_only`, depuis un copilote neuf sauf `resume_run_id` (un autre `stage` est refusé) |
 | `threshold` | copilote : seuil de promotion de tous les stages `success.rate`, en pourcentage (75 par défaut, de 1 à 100), comme `threshold_percent` de BlueDefense. Il fait partie du plan : une reprise doit garder le même, sinon le moteur la refuse |
 
 L'artefact `cloudbreak-training-<projet>` contient `<projet>/checkpoints/` (`latest/`, `best/` et
@@ -371,10 +373,10 @@ la règle de rétention l'arrête (code 4). Un budget épuisé avant la fin du c
 
 Avant la fusion, le label `cloudbreak-smoke` posé sur la PR lance le mode `smoke`.
 
-### Curriculum stratégique jusqu'à 4v4 (décisions 148 à 155)
+### Curriculum stratégique jusqu'à 6v6 (décisions 148 à 155, 164)
 
 `curriculum=strategique` entraîne un copilote neuf (pilote entraîné figé, Rouges scriptés)
-sur 20 stades, sans jamais plus de Rouges que de Bleus au départ, ni renfort :
+sur 28 stades, sans jamais plus de Rouges que de Bleus au départ, ni renfort :
 
 | Phase | Stades | Départ des Rouges |
 |---|---|---|
@@ -385,6 +387,8 @@ sur 20 stades, sans jamais plus de Rouges que de Bleus au départ, ni renfort :
 | E objectif | `2v2-objective`, `3v2`, `3v3`, `3v3-zones` | répartis |
 | F confirmation | `4v0-confirmation` | aucun Rouge |
 | G | `4v3`, `4v4`, `4v4-consolidation` (300 mises à jour) | répartis |
+| H cinq avions | `5v0`, `5v4`, `5v5`, `5v5-consolidation` (300 mises à jour) | aucun Rouge en `5v0`, puis répartis |
+| I six avions | `6v0`, `6v5`, `6v6`, `6v6-consolidation` (300 mises à jour) | aucun Rouge en `6v0`, puis répartis |
 
 `sp-3v3` reste le dernier stade du curriculum `complet`. La phase A mélange tôt les deux
 missions (n° 154) : `1v1` s'apprend avec un bloc de `1v0` sur deux, puis `2v0`, `3v0` et `4v0`

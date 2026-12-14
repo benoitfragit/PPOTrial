@@ -22,6 +22,14 @@
     "4v3": {"reference": "ace", "success": 0.346, "qualified": false},
     "4v4": {"reference": "ace", "success": 0.077, "qualified": false},
     "4v4-consolidation": {"reference": "ace", "success": 0.077, "qualified": false},
+    "5v0": {"reference": "sentinel", "success": 1.0, "qualified": false},
+    "5v4": {"reference": "ace", "success": 0.923, "qualified": false},
+    "5v5": {"reference": "ace", "success": 0.846, "qualified": false},
+    "5v5-consolidation": {"reference": "ace", "success": 0.846, "qualified": false},
+    "6v0": {"reference": "sentinel", "success": 1.0, "qualified": false},
+    "6v5": {"reference": "ace", "success": 0.846, "qualified": false},
+    "6v6": {"reference": "ace", "success": 0.885, "qualified": false},
+    "6v6-consolidation": {"reference": "ace", "success": 0.885, "qualified": false},
     "sp-3v3": {"reference": null, "qualified": false}
   }
 }
