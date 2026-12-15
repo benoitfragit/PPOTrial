@@ -87,6 +87,9 @@ void LoadedMissile()
         MissileType const& red = type.loadout.missile;
         Check(red.Carried() && !type.loadout.weapon.Carried(), "every red type carries missiles and no gun");
         Check(red.speed < Dart.speed && red.turnRate < Dart.turnRate, "the red missile is a little weaker");
+        Check(std::abs(red.lockRange - Dart.lockRange) < 1e-9
+                && std::abs(red.speed * red.lifetime - Dart.lockRange) < 1e-6,
+            "both camps have a 3 km lock and nominal flight range");
         Check(std::abs(red.hitRadius - 30.0) < 1e-9, "the red missile has the same proximity-fuse radius");
         Check(std::abs(red.launchCone - red.seekerCone) < 1e-12,
             "without a launch cone setting, the seeker cone remains the launch cone");
@@ -101,6 +104,16 @@ void Locks()
     Check(LockTarget(Duel(3001.0, 0.0), Side::Blue, 0, *Settings) == NoMissileTarget, "beyond the lock range: nothing");
     Check(!MissileAvailable(Duel(3001.0, 0.0), Side::Blue, 0, *Settings),
         "beyond the lock range: no launch is offered");
+    GameState redDuel = Duel(3000.0, Pi);
+    Unit& red = redDuel.TeamOf(Side::Red).units[0];
+    red.redType = RedTypeIndex(*Settings, "fighter");
+    Check(red.redType >= 0, "the repository has the red fighter type");
+    red.missiles = Settings->redTypes[static_cast<std::size_t>(red.redType)].loadout.missile.rounds;
+    Check(LockTarget(redDuel, Side::Red, 0, *Settings) == 0, "a Red locks a target at 3 km");
+    red.flight.position.x = 3001.0;
+    Check(LockTarget(redDuel, Side::Red, 0, *Settings) == NoMissileTarget
+            && !MissileAvailable(redDuel, Side::Red, 0, *Settings),
+        "a Red cannot lock or launch beyond 3 km");
     Check(LockTarget(Duel(2000.0, 0.0, 60.0 * DegreesToRadians), Side::Blue, 0, *Settings) == NoMissileTarget,
         "outside the seeker cone: nothing");
     GameState two = CombatState(*Settings, 1, 2);
