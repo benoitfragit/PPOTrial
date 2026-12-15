@@ -179,8 +179,8 @@
     {
       "name": "sp-6v6",
       "payload": { "blue": 6, "red": 6, "mission": "combat", "opponent": "frozen", "red_types": { "escort": 1, "fighter": 2, "pc7_fighter": 2, "striker": 2, "wolf": 2 }, "objective": true, "hostile_zones": 2, "arena_km": 15, "max_seconds": 300, "rotate_layout": true, "camp_start": { "north_fraction": [-0.85, -0.4], "east_fraction": [-0.85, 0.85], "altitude_m": [900, 3100], "heading_spread_deg": 180, "enemy_clearance_m": 6000 } },
-      "promotion": { "source": "evaluation", "suite": "validation", "metric": "selfplay_stage_generation.mean", "threshold": 3 },
-      "rehearsal_weights": { "1v0": 1, "2v0": 1, "3v0": 1, "4v0": 1, "5v0": 1, "6v0": 1, "2v2-objective": 1, "3v3": 1, "6v6": 1, "sp-6v6": 8 }
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "selfplay_stage_generation.mean", "threshold": 8 },
+      "rehearsal_weights": { "1v0": 1, "2v0": 1, "3v0": 1, "4v0": 1, "5v0": 1, "6v0": 1, "2v2-objective": 1, "3v3": 1, "6v6": 2, "sp-6v6": 8 }
     }
   ]
 }
