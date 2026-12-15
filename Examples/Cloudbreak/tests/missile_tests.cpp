@@ -74,12 +74,12 @@ void FlyUntilMissilesEnd(GameState& state, double breakTurn)
 void LoadedMissile()
 {
     Check(Dart.Carried() && Dart.rounds == 8, "the Blues carry eight missiles");
-    Check(std::abs(Dart.speed * Dart.lifetime - Dart.lockRange) < 1e-6, "a missile flies as far as it locks: 5 km");
+    Check(std::abs(Dart.speed * Dart.lifetime - Dart.lockRange) < 1e-6, "a missile flies as far as it locks: 3 km");
     Check(std::abs(Dart.speed - 250.0) < 1e-9 && std::abs(Dart.turnRate - 25.0 * DegreesToRadians) < 1e-12,
         "250 m/s, turning at most 25 degrees per second");
     Check(std::abs(Dart.hitRadius - 30.0) < 1e-9, "the missile proximity fuse reaches 30 metres");
-    Check(std::abs(Dart.seekerCone - 45.0 * DegreesToRadians) < 1e-12 && std::abs(Dart.lockRange - 5000.0) < 1e-9,
-        "a seeker cone of 45 degrees and a lock range of 5 km");
+    Check(std::abs(Dart.seekerCone - 45.0 * DegreesToRadians) < 1e-12 && std::abs(Dart.lockRange - 3000.0) < 1e-9,
+        "a seeker cone of 45 degrees and a lock range of 3 km");
     Check(std::abs(Dart.launchCone - 44.0 * DegreesToRadians) < 1e-12,
         "the reference launcher keeps one degree of seeker margin");
     for (RedType const& type : Settings->redTypes)
@@ -98,7 +98,9 @@ void LoadedMissile()
 void Locks()
 {
     Check(LockTarget(Duel(3000.0, 0.0), Side::Blue, 0, *Settings) == 0, "an enemy on the nose is locked");
-    Check(LockTarget(Duel(5500.0, 0.0), Side::Blue, 0, *Settings) == NoMissileTarget, "beyond the lock range: nothing");
+    Check(LockTarget(Duel(3001.0, 0.0), Side::Blue, 0, *Settings) == NoMissileTarget, "beyond the lock range: nothing");
+    Check(!MissileAvailable(Duel(3001.0, 0.0), Side::Blue, 0, *Settings),
+        "beyond the lock range: no launch is offered");
     Check(LockTarget(Duel(2000.0, 0.0, 60.0 * DegreesToRadians), Side::Blue, 0, *Settings) == NoMissileTarget,
         "outside the seeker cone: nothing");
     GameState two = CombatState(*Settings, 1, 2);
@@ -106,7 +108,7 @@ void Locks()
     blue = FlyingUnit({0.0, 0.0, 1500.0}, 0.0);
     // The nearer one is farther off the nose: the nose chooses, not the distance.
     two.TeamOf(Side::Red).units[0] = FlyingUnit({1000.0, 500.0, 1500.0}, Pi);
-    two.TeamOf(Side::Red).units[1] = FlyingUnit({3000.0, 100.0, 1500.0}, Pi);
+    two.TeamOf(Side::Red).units[1] = FlyingUnit({2900.0, 100.0, 1500.0}, Pi);
     Check(LockTarget(two, Side::Blue, 0, *Settings) == 1, "the enemy nearest to the nose is locked");
     two.TeamOf(Side::Red).units[1].alive = false;
     Check(LockTarget(two, Side::Blue, 0, *Settings) == 0, "a lost enemy is never locked");
@@ -205,7 +207,7 @@ void EscapeByTurning()
 /** @brief Fleeing far ahead, the target outlasts the missile: it is gone at the end of its lifetime. */
 void EscapeByDistance()
 {
-    GameState state = Duel(4000.0, 0.0);
+    GameState state = Duel(3000.0, 0.0);
     Check(LaunchMissile(state, Side::Blue, 0, *Settings), "launched at a fleeing target");
     int steps = 0;
     while (MissilesInFlight(state) > 0 && steps < 10000)

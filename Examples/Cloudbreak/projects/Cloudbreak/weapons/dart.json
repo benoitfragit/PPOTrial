@@ -2,11 +2,11 @@
   "schema": "cloudbreak.missile/1",
   "speed_mps": 250,
   "turn_rate_deg_s": 25,
-  "lifetime_s": 20,
+  "lifetime_s": 12,
   "hit_radius_m": 30,
   "seeker_cone_deg": 45,
   "launch_cone_deg": 44,
-  "lock_range_m": 5000,
+  "lock_range_m": 3000,
   "launch_distance_m": 1200,
   "rounds": 8
 }
