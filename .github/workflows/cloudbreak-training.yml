@@ -1,51 +1,374 @@
-# ESSAI, NE PAS FUSIONNER : dépose sur la branche du fil le copilote d'un run d'entraînement
-# (meilleur et courant, modèle et optimiseur), et remet ce fichier comme il était.
 name: Cloudbreak Training
+
 on:
+  # Before merge, adding the 'cloudbreak-smoke' label to a pull request runs the smoke mode:
+  # workflow_dispatch only reaches a workflow that is already on the default branch.
+  pull_request:
+    types: [labeled]
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "train: the curriculum, resumable; smoke: a few updates at one stage"
+        required: true
+        type: choice
+        options: [train, smoke]
+        default: train
+      project:
+        description: "Cloudbreak: the MAPPO copilot (flown by config/mission_control.json's pilot); CloudbreakPilot: the PPO pilot that tracks flight goals"
+        required: false
+        type: choice
+        options: [Cloudbreak, CloudbreakPilot]
+        default: Cloudbreak
+      max_minutes:
+        description: "Training budget of the whole run, in minutes (900 at most, and at most ten jobs of segment_minutes)"
+        required: true
+        type: number
+        default: 300
+      segment_minutes:
+        description: "Training minutes of one job (30 to 300): each job ends with an evaluation and a readable log, the next one resumes"
+        required: false
+        type: number
+        default: 300
+      from_scratch:
+        description: "Start from nothing: ignore the repository's checkpoint (not with resume_run_id)"
+        required: false
+        type: boolean
+        default: false
+      resume_run_id:
+        description: "Optional previous training run ID of the same project to resume"
+        required: false
+        type: string
+        default: ""
+      start_stage:
+        description: "train: transfer the BEST of resume_run_id (else of the repository) to this stage, even if curriculum.json changed"
+        required: false
+        type: string
+        default: ""
+      confirm_only:
+        description: "Do not train: play the validation suite on the LATEST (of resume_run_id, else of the repository)"
+        required: false
+        type: boolean
+        default: false
+      stage:
+        description: "train: last curriculum stage to pass (empty: all); smoke: the stage (empty: the last one)"
+        required: false
+        type: string
+        default: ""
+      environments:
+        description: "Environments of the collection (0: those of training.json)"
+        required: false
+        type: number
+        default: 0
+      curriculum:
+        description: "complet: curriculum.json (up to stage); strategique: the copilot's strategic curriculum 1v0 to 6v6-consolidation, a new copilot unless resume_run_id (train or confirm_only)"
+        required: false
+        type: choice
+        options: [complet, strategique]
+        default: complet
+      threshold:
+        description: "Copilot: promotion threshold of every success.rate stage, in percent (1 to 100); a resumed run keeps the same"
+        required: false
+        type: number
+        default: 75
+
 permissions:
-  contents: write
+  contents: read
   actions: read
+
+# The pilot and the copilot train in parallel; two runs of the same project queue.
+concurrency:
+  group: cloudbreak-training-${{ github.ref }}-${{ inputs.project || 'Cloudbreak' }}
+  cancel-in-progress: false
+
 env:
-  RUN_ID: "49514091605"
-  BEST_SHA: 1ff1e7c060d8
-  LATEST_SHA: 026c39fc9a9f
-  BEST_FROM: best
-  TARGET: claude/project-thread-rs17vb
+  # A pull request label has no inputs: it is a smoke of the curriculum's last stage.
+  MODE: ${{ github.event_name == 'pull_request' && 'smoke' || inputs.mode }}
+  PROJECT: Examples/Cloudbreak/projects/${{ inputs.project || 'Cloudbreak' }}
+  # One artifact name per project: a run resumes only a run of its own project.
+  ARTIFACT: cloudbreak-training-${{ inputs.project || 'Cloudbreak' }}
+  MAX_MINUTES: ${{ inputs.max_minutes || '300' }}
+  SEGMENT_MINUTES: ${{ inputs.segment_minutes || '300' }}
+  FROM_SCRATCH: ${{ inputs.from_scratch || false }}
+  CONFIRM_ONLY: ${{ inputs.confirm_only || false }}
+  # The strategic curriculum ends at 6v6-consolidation; another stage is refused below.
+  STAGE: ${{ inputs.curriculum == 'strategique' && '6v6-consolidation' || inputs.stage }}
+  STAGE_REQUESTED: ${{ inputs.stage }}
+  START_STAGE: ${{ inputs.start_stage }}
+  ENVIRONMENTS: ${{ inputs.environments || '0' }}
+  CURRICULUM: ${{ inputs.curriculum || 'complet' }}
+  # The copilot's threshold; the pilot keeps the gates of its curriculum.json.
+  THRESHOLD: ${{ (inputs.project || 'Cloudbreak') == 'Cloudbreak' && (inputs.threshold || '75') || '' }}
+
 jobs:
-  depot:
+  # Builds and tests the exact sources once; the segments reuse the runtime from the cache,
+  # and so does a later run of the same sources.
+  prepare:
+    if: ${{ github.event_name != 'pull_request' || github.event.label.name == 'cloudbreak-smoke' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      runtime-key: ${{ steps.key.outputs.key }}
+    steps:
+      - name: Checkout exact training sources
+        uses: actions/checkout@v4
+
+      # Refused before anything is built: a run holds 900 minutes, in ten segments at most.
+      - name: Check the request
+        env:
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+          PROJECT_NAME: ${{ inputs.project || 'Cloudbreak' }}
+          THRESHOLD_REQUESTED: ${{ inputs.threshold || '75' }}
+        run: |
+          if [ "$SEGMENT_MINUTES" -lt 30 ] || [ "$SEGMENT_MINUTES" -gt 300 ]; then
+            echo "::error::segment_minutes is between 30 and 300"
+            exit 1
+          fi
+          if [ "$MAX_MINUTES" -lt 1 ] || [ "$MAX_MINUTES" -gt 900 ] || [ "$MAX_MINUTES" -gt $((SEGMENT_MINUTES * 10)) ]; then
+            echo "::error::max_minutes is between 1 and 900, and at most ten jobs of segment_minutes ($((SEGMENT_MINUTES * 10)))"
+            exit 1
+          fi
+          if [ "$FROM_SCRATCH" = "true" ] && [ -n "$RESUME_RUN_ID" ]; then
+            echo "::error::from_scratch starts from nothing: it cannot be combined with resume_run_id"
+            exit 1
+          fi
+          if [ -n "$START_STAGE" ] && { [ "$FROM_SCRATCH" = "true" ] || [ "$MODE" != "train" ] || [ "$CONFIRM_ONLY" = "true" ]; }; then
+            echo "::error::start_stage trains from a checkpoint's weights: not with from_scratch, smoke or confirm_only"
+            exit 1
+          fi
+          if [ "$CONFIRM_ONLY" = "true" ] && { [ "$FROM_SCRATCH" = "true" ] || [ "$MODE" = "smoke" ]; }; then
+            echo "::error::confirm_only plays the validation suite on an existing LATEST: no from_scratch, no smoke"
+            exit 1
+          fi
+          if [ "$CURRICULUM" = "strategique" ]; then
+            if [ "$PROJECT_NAME" != "Cloudbreak" ] || [ "$MODE" != "train" ]; then
+              echo "::error::the strategic curriculum is the copilot's (project Cloudbreak), in mode train or confirm_only"
+              exit 1
+            fi
+            if [ -n "$STAGE_REQUESTED" ] && [ "$STAGE_REQUESTED" != "6v6-consolidation" ]; then
+              echo "::error::the strategic curriculum ends at 6v6-consolidation: stage '$STAGE_REQUESTED' is refused"
+              exit 1
+            fi
+          fi
+          if [ "$PROJECT_NAME" = "Cloudbreak" ] && { [ "$THRESHOLD_REQUESTED" -lt 1 ] || [ "$THRESHOLD_REQUESTED" -gt 100 ]; }; then
+            echo "::error::threshold is a percentage from 1 to 100"
+            exit 1
+          fi
+          if [ "$PROJECT_NAME" != "Cloudbreak" ] && [ "$THRESHOLD_REQUESTED" != "75" ]; then
+            echo "::error::threshold is the copilot's (project Cloudbreak): the pilot keeps the gates of its curriculum.json"
+            exit 1
+          fi
+
+      - name: Name the runtime of these sources
+        id: key
+        run: echo "key=cloudbreak-runtime-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', '*.cmake', 'tools/cloudbreak/runtime_paths.txt', 'cmake/**', 'Framework/**', 'Examples/**', '!Examples/*/projects/*/checkpoints/**') }}" >> "$GITHUB_OUTPUT"
+
+      # A cache is found by its key and its paths together: the list is written once, in
+      # tools/cloudbreak/runtime_paths.txt, for this job and for the segments.
+      - name: Read the paths of the runtime
+        id: paths
+        run: |
+          {
+            echo "list<<END_OF_PATHS"
+            cat tools/cloudbreak/runtime_paths.txt
+            echo "END_OF_PATHS"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Look for the runtime in the cache
+        id: runtime
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.paths.outputs.list }}
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Configure Release headless runtime
+        if: ${{ steps.runtime.outputs.cache-hit != 'true' }}
+        run: >-
+          cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER=gcc-13 -DCMAKE_CXX_COMPILER=g++-13
+          -DPPO_PPOSTUDIO_SOURCE_REF=HEAD
+          -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_CLOUDBREAK=ON
+
+      - name: Build the Cloudbreak libraries and their tests
+        if: ${{ steps.runtime.outputs.cache-hit != 'true' }}
+        run: cmake --build build/release --config Release --parallel 4
+
+      # Each project is the entry point: its DLLs go beside its project.json.
+      - name: Install the project DLLs
+        if: ${{ steps.runtime.outputs.cache-hit != 'true' }}
+        run: cmake --install build/release --config Release --component projects
+
+      # The shared 3D bricks and Cloudbreak, their smokes under ppokit-run included.
+      - name: Test Cloudbreak and its bricks
+        if: ${{ steps.runtime.outputs.cache-hit != 'true' }}
+        run: ctest --test-dir build/release -C Release -R "^(Cloudbreak|Shared)" --output-on-failure
+
+      # The same runtime as one archive, to evaluate or train on a Linux machine without the CI.
+      - name: Pack the runtime
+        run: tools/cloudbreak/package_runtime.sh cloudbreak-runtime-linux-release.tar.gz
+
+      - name: Publish the runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudbreak-runtime-linux-release
+          path: cloudbreak-runtime-linux-release.tar.gz
+          retention-days: 30
+
+  segment_1:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.segment.outputs.finished }}
     steps:
       - uses: actions/checkout@v4
+      - id: segment
+        uses: ./.github/actions/cloudbreak-segment
         with:
-          ref: claude/project-thread-rs17vb
-          fetch-depth: 3
-          path: repo
-      - uses: actions/download-artifact@v4
-        with:
-          name: cloudbreak-training-Cloudbreak
-          run-id: ${{ env.RUN_ID }}
+          segment: 1
+          runtime-key: ${{ needs.prepare.outputs.runtime-key }}
+          resume-run-id: ${{ inputs.resume_run_id }}
           github-token: ${{ github.token }}
-          path: art
-      - name: Copy the copilot and push the branch
-        run: |
-          set -euo pipefail
-          find art -name '*.ppokit' | sort
-          best="$(dirname "$(find art -path "*/checkpoints/$BEST_FROM/training.ppokit")")"
-          latest="$(dirname "$(find art -path '*/checkpoints/latest/training.ppokit')")"
-          [ -d "$best" ] && [ -d "$latest" ]
-          sha256sum "$best/policy.ppokit" | grep "^$BEST_SHA"
-          sha256sum "$latest/policy.ppokit" | grep "^$LATEST_SHA"
-          dest=repo/Examples/Cloudbreak/projects/Cloudbreak/checkpoints
-          cp "$best/policy.ppokit" "$best/training.ppokit" "$dest/best/"
-          if [ -f "$best/validation.json" ]; then cp "$best/validation.json" "$dest/best/"; fi
-          cp "$latest/policy.ppokit" "$latest/training.ppokit" "$dest/latest/"
-          cd repo
-          git checkout HEAD~1 -- .github/workflows/cloudbreak-training.yml
-          sha256sum Examples/Cloudbreak/projects/Cloudbreak/checkpoints/*/*
-          git status --short
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A Examples/Cloudbreak/projects/Cloudbreak/checkpoints .github/workflows/cloudbreak-training.yml
-          git commit -m "Cloudbreak : copilote du self-play sp-6v6 (run $RUN_ID), workflow d'entraînement remis"
-          git push origin "HEAD:$TARGET"
+
+  # The next segments resume the artifact of the previous one, while budget and stages remain.
+  # A skipped segment skips the ones after it.
+  segment_2:
+    needs: [prepare, segment_1]
+    if: ${{ needs.segment_1.outputs.finished == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.segment.outputs.finished }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: segment
+        uses: ./.github/actions/cloudbreak-segment
+        with:
+          segment: 2
+          runtime-key: ${{ needs.prepare.outputs.runtime-key }}
+          github-token: ${{ github.token }}
+
+  segment_3:
+    needs: [prepare, segment_2]
+    if: ${{ needs.segment_2.outputs.finished == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.segment.outputs.finished }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: segment
+        uses: ./.github/actions/cloudbreak-segment
+        with:
+          segment: 3
+          runtime-key: ${{ needs.prepare.outputs.runtime-key }}
+          github-token: ${{ github.token }}
+
+  segment_4:
+    needs: [prepare, segment_3]
+    if: ${{ needs.segment_3.outputs.finished == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.segment.outputs.finished }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: segment
+        uses: ./.github/actions/cloudbreak-segment
+        with:
+          segment: 4
+          runtime-key: ${{ needs.prepare.outputs.runtime-key }}
+          github-token: ${{ github.token }}
+
+  segment_5:
+    needs: [prepare, segment_4]
+    if: ${{ needs.segment_4.outputs.finished == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.segment.outputs.finished }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: segment
+        uses: ./.github/actions/cloudbreak-segment
+        with:
+          segment: 5
+          runtime-key: ${{ needs.prepare.outputs.runtime-key }}
+          github-token: ${{ github.token }}
+
+  segment_6:
+    needs: [prepare, segment_5]
+    if: ${{ needs.segment_5.outputs.finished == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.segment.outputs.finished }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: segment
+        uses: ./.github/actions/cloudbreak-segment
+        with:
+          segment: 6
+          runtime-key: ${{ needs.prepare.outputs.runtime-key }}
+          github-token: ${{ github.token }}
+
+  segment_7:
+    needs: [prepare, segment_6]
+    if: ${{ needs.segment_6.outputs.finished == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.segment.outputs.finished }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: segment
+        uses: ./.github/actions/cloudbreak-segment
+        with:
+          segment: 7
+          runtime-key: ${{ needs.prepare.outputs.runtime-key }}
+          github-token: ${{ github.token }}
+
+  segment_8:
+    needs: [prepare, segment_7]
+    if: ${{ needs.segment_7.outputs.finished == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.segment.outputs.finished }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: segment
+        uses: ./.github/actions/cloudbreak-segment
+        with:
+          segment: 8
+          runtime-key: ${{ needs.prepare.outputs.runtime-key }}
+          github-token: ${{ github.token }}
+
+  segment_9:
+    needs: [prepare, segment_8]
+    if: ${{ needs.segment_8.outputs.finished == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.segment.outputs.finished }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: segment
+        uses: ./.github/actions/cloudbreak-segment
+        with:
+          segment: 9
+          runtime-key: ${{ needs.prepare.outputs.runtime-key }}
+          github-token: ${{ github.token }}
+
+  segment_10:
+    needs: [prepare, segment_9]
+    if: ${{ needs.segment_9.outputs.finished == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - id: segment
+        uses: ./.github/actions/cloudbreak-segment
+        with:
+          segment: 10
+          runtime-key: ${{ needs.prepare.outputs.runtime-key }}
+          github-token: ${{ github.token }}
