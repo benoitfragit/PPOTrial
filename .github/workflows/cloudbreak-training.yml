@@ -185,7 +185,7 @@ jobs:
         run: >-
           cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_C_COMPILER=gcc-13 -DCMAKE_CXX_COMPILER=g++-13
-          -DPPO_PPOSTUDIO_SOURCE_REF=HEAD
+          -DPPO_PPOSTUDIO_SOURCE_REF=claude/project-thread-kbutc9
           -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_CLOUDBREAK=ON
 
       - name: Build the Cloudbreak libraries and their tests
