@@ -19,7 +19,8 @@
 #   MAX_MINUTES       training budget of the whole run, in minutes (default 300)
 #   SEGMENT_MINUTES   budget of one segment, in minutes (default 300)
 #   FROM_SCRATCH      true: the first segment ignores the copy's checkpoint (--fresh)
-#   CONFIRM_ONLY      true: no training, the validation suite is the verdict
+#   CONFIRM_ONLY      true: no training, the validation suite is the verdict; the final suite
+#                     (100 seeds) qualifies the LATEST and the BEST at every stage passed
 #   STAGE             train: last stage of the curriculum to pass (empty: all of it);
 #                     smoke: the stage to exercise (empty: the last one of curriculum.json)
 #   ENVIRONMENTS      environments of the collection (empty or 0: those of training.json)
@@ -553,12 +554,15 @@ run_recalls() {
   run_final
 }
 
-# The final suite, once the strategic curriculum is completed: the LATEST and the BEST (when
+# The final suite, once the strategic curriculum is completed, and for any confirm_only run
+# (the qualification of a checkpoint before it is versioned): the LATEST and the BEST (when
 # it is another policy) at every patrol stage and every combat stage passed.
 run_final() {
-  [ "$CURRICULUM" = "strategique" ] || return 0
-  local status_file="$copy/checkpoints/curriculum-status.json"
-  [ -f "$status_file" ] && [ "$(jq -r '.completed' "$status_file")" = "true" ] || return 0
+  if [ "$CONFIRM_ONLY" != "true" ]; then
+    [ "$CURRICULUM" = "strategique" ] || return 0
+    local status_file="$copy/checkpoints/curriculum-status.json"
+    [ -f "$status_file" ] && [ "$(jq -r '.completed' "$status_file")" = "true" ] || return 0
+  fi
   local models=(LATEST)
   local latest_sha best_sha
   latest_sha="$(policy_sha latest)"

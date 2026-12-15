@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -389,6 +390,128 @@ void LoneBlue()
         "the Red arrives around the Blue of this instant: " + std::to_string(distance) + " m");
 }
 
+
+/** @brief Where each Blue first sees its nearest enemy, over many episodes of a self-play stage. */
+struct FirstSight final
+{
+    /** @brief Nearest enemy ahead (within 45 deg of the nose), on the left, on the right, behind. */
+    std::array<int, 4> sectors{};
+    /** @brief Nearest enemy more than 300 m above, more than 300 m below. */
+    int above = 0;
+    int below = 0;
+    /** @brief The four sides the Reds come from (wall nearest to their mean position). */
+    std::array<int, 4> redSides{};
+    int blues = 0;
+    double closestEnemy = 1e9;
+    bool inside = true;
+};
+
+FirstSight SightsOf(StageSettings const& stage, int episodes)
+{
+    Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
+    game.Configure(stage);
+    std::mt19937 random(11);
+    FirstSight sight;
+    for (int episode = 0; episode < episodes; ++episode)
+    {
+        game.Reset(random, true);
+        GameState const& state = game.State();
+        Team const& blues = state.TeamOf(Side::Blue);
+        Team const& reds = state.TeamOf(Side::Red);
+        Vec3 mean{};
+        for (std::size_t red = 0; red < reds.count; ++red)
+        {
+            mean = mean + reds.units[red].flight.position;
+        }
+        ++sight.redSides[static_cast<std::size_t>(std::lround(std::atan2(mean.y, mean.x) / (0.5 * Pi)) + 4) % 4];
+        for (Team const* team : {&blues, &reds})
+        {
+            for (std::size_t slot = 0; slot < team->count; ++slot)
+            {
+                Vec3 const p = team->units[slot].flight.position;
+                double const margin = 1000.0;
+                sight.inside = sight.inside && std::abs(p.x) <= state.arena.halfNorth - margin
+                    && std::abs(p.y) <= state.arena.halfEast - margin && p.z >= state.arena.floor + 500.0
+                    && p.z <= state.arena.ceiling - 500.0;
+            }
+        }
+        for (std::size_t slot = 0; slot < blues.count; ++slot)
+        {
+            Unit const& blue = blues.units[slot];
+            Vec3 nearest{};
+            double nearestDistance = 1e9;
+            for (std::size_t red = 0; red < reds.count; ++red)
+            {
+                double const distance = ppo::shared::math3d::Distance(blue.flight.position, reds.units[red].flight.position);
+                if (distance < nearestDistance)
+                {
+                    nearestDistance = distance;
+                    nearest = reds.units[red].flight.position - blue.flight.position;
+                }
+            }
+            sight.closestEnemy = std::min(sight.closestEnemy, nearestDistance);
+            double const bearing = ppo::shared::math3d::WrapAngle(std::atan2(nearest.y, nearest.x) - blue.flight.attitude.heading);
+            std::size_t const sector = std::abs(bearing) <= 0.25 * Pi ? 0 : (std::abs(bearing) >= 0.75 * Pi ? 3 : (bearing < 0.0 ? 1 : 2));
+            ++sight.sectors[sector];
+            sight.above += nearest.z > 300.0 ? 1 : 0;
+            sight.below += nearest.z < -300.0 ? 1 : 0;
+            ++sight.blues;
+        }
+    }
+    return sight;
+}
+
+void PrintSight(char const* name, FirstSight const& sight)
+{
+    auto share = [&sight](int count) { return 100.0 * count / sight.blues; };
+    std::printf("%s: nearest enemy ahead %.0f %%, left %.0f %%, right %.0f %%, behind %.0f %%, above %.0f %%, below %.0f %%;"
+                " Reds from N/E/S/W %d/%d/%d/%d; closest enemy at start %.0f m\n",
+        name, share(sight.sectors[0]), share(sight.sectors[1]), share(sight.sectors[2]), share(sight.sectors[3]),
+        share(sight.above), share(sight.below), sight.redSides[0], sight.redSides[1], sight.redSides[2], sight.redSides[3],
+        sight.closestEnemy);
+}
+
+/**
+ * @brief "camp_start": read, written back and refused where it makes no sense; in self-play the
+ *        enemies are first seen ahead, on both sides, behind, above and below, from the four
+ *        sides of the arena, and never within weapon range (enemy_clearance_m).
+ */
+void CampStarts()
+{
+    constexpr char SelfplayHead[] = R"({"blue":6,"red":6,"mission":"combat","opponent":"frozen","red_types":{"fighter":1},"objective":true,"hostile_zones":2,"arena_km":15,"max_seconds":300)";
+    constexpr char Spread[] = R"(,"rotate_layout":true,"camp_start":{"north_fraction":[-0.85,-0.4],"east_fraction":[-0.85,0.85],"altitude_m":[900,3100],"heading_spread_deg":180,"enemy_clearance_m":6000})";
+    StageSettings const stage = ParseStage("sp-6v6", std::string(SelfplayHead) + Spread + "}");
+    Check(stage.campStart.set && Near(stage.campStart.northMinimum, -0.85) && Near(stage.campStart.eastMaximum, 0.85)
+            && Near(stage.campStart.altitudeMaximum, 3100.0) && Near(stage.campStart.headingSpread, Pi)
+            && Near(stage.campStart.enemyClearance, 6000.0),
+        "camp_start is read");
+    StageSettings const again = ParseStage("sp-6v6", StagePayload(stage));
+    Check(again.campStart.set && Near(again.campStart.headingSpread, Pi) && Near(again.campStart.enemyClearance, 6000.0)
+            && Near(again.campStart.altitudeMinimum, 900.0),
+        "camp_start round-trips");
+    Check(StagePayload(Combat(2, 2, "")).find("camp_start") == std::string::npos, "a payload without camp_start does not grow");
+    RejectsNaming([] { Combat(2, 2, R"(,"camp_start":{"north_fraction":[-0.5,0.2],"east_fraction":[-0.5,0.5],"altitude_m":[1300,1900],"heading_spread_deg":30})"); },
+        "camp_start.north_fraction", "a camp is kept in its own half");
+    RejectsNaming([] { Combat(2, 2, R"(,"red_start":{"merge":1},"camp_start":{"north_fraction":[-0.5,-0.3],"east_fraction":[-0.5,0.5],"altitude_m":[1300,1900],"heading_spread_deg":30})"); },
+        "camp_start: places the two camps in their halves", "camp_start and red_start together are refused");
+    RejectsNaming([] { Combat(2, 2, R"(,"camp_start":{"north_fraction":[-0.5,-0.3],"east_fraction":[-0.5,0.5],"altitude_m":[1300,1900],"heading_spread_deg":200})"); },
+        "camp_start.heading_spread_deg", "a heading spread above 180 deg is refused");
+
+    constexpr int Episodes = 400;
+    FirstSight const before = SightsOf(ParseStage("sp-6v6", std::string(SelfplayHead) + "}"), Episodes);
+    FirstSight const after = SightsOf(stage, Episodes);
+    PrintSight("self-play starts of arena.json (sp-3v3)", before);
+    PrintSight("camp_start of sp-6v6", after);
+    Check(after.inside, "every start keeps 1 km from the walls and 500 m from the floor and the ceiling");
+    Check(after.closestEnemy >= 6000.0, "no enemy starts within 6 km: out of the 5 km of a missile");
+    for (int const sector : after.sectors)
+    {
+        Check(sector > after.blues / 8, "the nearest enemy is seen ahead, on the left, on the right and behind");
+    }
+    Check(after.above > after.blues / 5 && after.below > after.blues / 5, "the nearest enemy is seen above and below");
+    Check(*std::min_element(after.redSides.begin(), after.redSides.end()) > Episodes / 8, "the Reds come from the four sides");
+}
+
 } // namespace
 
 int main()
@@ -405,5 +528,6 @@ int main()
         SpreadAround();
         Capacity();
         LoneBlue();
+        CampStarts();
     });
 }

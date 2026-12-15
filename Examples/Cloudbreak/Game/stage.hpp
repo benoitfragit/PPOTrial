@@ -20,6 +20,9 @@
  * (RedStartMix), with the around starts of StartAroundFamilies. "rotate_layout": true turns the
  * whole layout of an episode by a drawn quarter turn. "red_arrival": {"delayed_share": 0.5,
  * "window_s": [10, 60]} delays the arrival of the Reds in a share of the episodes (RedArrival).
+ * "camp_start": {"north_fraction": [-0.85, -0.4], "east_fraction": [-0.85, 0.85],
+ * "altitude_m": [900, 3100], "heading_spread_deg": 180, "enemy_clearance_m": 6000} replaces, for
+ * this stage, the start box of arena.json in which each camp starts in its own half (CampStart).
  * Without these keys the episodes and their draws are those of a payload that never had them.
  *
  * A faulty payload is refused with an error naming the stage and the field.
@@ -65,6 +68,30 @@ struct RedStartMix final
 {
     double merge = 0.0;
     double around = 0.0;
+};
+
+/**
+ * @brief Start box of the stage, in place of arena.json's "start": where each camp starts in its
+ *        own half (blue layout; the Reds by the half turn), with every aircraft at least
+ *        enemyClearance away from every enemy already placed. Self-play uses it to vary the
+ *        sides, heights and headings from which the enemies are first seen, out of weapon range.
+ */
+struct CampStart final
+{
+    /** @brief The stage sets its own start box; otherwise arena.json's applies. */
+    bool set = false;
+    /** @brief Start box, as fractions of the arena's half extents (blue layout). */
+    double northMinimum = 0.0;
+    double northMaximum = 0.0;
+    double eastMinimum = 0.0;
+    double eastMaximum = 0.0;
+    /** @brief Start heights, in metres. */
+    double altitudeMinimum = 0.0;
+    double altitudeMaximum = 0.0;
+    /** @brief Half width of the heading draw around the camp's facing, in radians (pi: any heading). */
+    double headingSpread = 0.0;
+    /** @brief Smallest distance, in metres, between an aircraft's start and any enemy's. */
+    double enemyClearance = 0.0;
 };
 
 /** @brief Validated payload of a stage. */
@@ -124,6 +151,7 @@ struct StageSettings final
      */
     bool rotateLayout = false;
     RedArrival redArrival{};
+    CampStart campStart{};
     /** @brief Side of the square arena, in metres. */
     double arenaSide = 0.0;
     /** @brief Time limit of an episode, in seconds. */

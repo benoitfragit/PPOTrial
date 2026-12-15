@@ -253,7 +253,7 @@ shared::aircraft3d::Aircraft& Game::AircraftOf(Side side, std::size_t slot, Airc
 
 bool Game::DrawsSpreadStarts() const noexcept
 {
-    return stage_.redStartMixed || stage_.rotateLayout || stage_.redArrival.delayedShare > 0.0;
+    return stage_.redStartMixed || stage_.rotateLayout || stage_.redArrival.delayedShare > 0.0 || stage_.campStart.set;
 }
 
 bool Game::Separated(Side side, std::size_t slot, Vec3 position) const noexcept
@@ -285,9 +285,36 @@ bool Game::Separated(Side side, std::size_t slot, Vec3 position) const noexcept
     return true;
 }
 
+bool Game::ClearOfEnemies(Side side, Vec3 position) const noexcept
+{
+    double const clearance = stage_.campStart.enemyClearance;
+    if (clearance <= 0.0)
+    {
+        return true;
+    }
+    Team const& enemies = state_.TeamOf(side == Side::Blue ? Side::Red : Side::Blue);
+    for (std::size_t other = 0; other < enemies.count; ++other)
+    {
+        if (enemies.units[other].alive && shared::math3d::Distance(enemies.units[other].flight.position, position) < clearance)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 shared::aircraft3d::StartCondition Game::DrawStart(std::mt19937& random, Side side, std::size_t slot) const
 {
-    StartSettings const& start = settings_->arena.start;
+    // The stage's own start box (CampStart) replaces arena.json's; the separation is the arena's.
+    StartSettings start = settings_->arena.start;
+    CampStart const& camp = stage_.campStart;
+    if (camp.set)
+    {
+        start.northFraction = {camp.northMinimum, camp.northMaximum};
+        start.eastFraction = {camp.eastMinimum, camp.eastMaximum};
+        start.altitude = {camp.altitudeMinimum, camp.altitudeMaximum};
+        start.headingSpread = camp.headingSpread;
+    }
     shared::aircraft3d::StartCondition condition{};
     ++drawCounts_.starts;
     for (int attempt = 0; attempt < StartAttempts; ++attempt)
@@ -300,7 +327,7 @@ shared::aircraft3d::StartCondition Game::DrawStart(std::mt19937& random, Side si
         condition.position = TurnedPoint(shared::world3d::PlaceForSide(blueLayout, side), state_.layoutTurns);
         condition.heading = TurnedHeading(shared::world3d::HeadingForSide(
             UniformDraw(random, -start.headingSpread, start.headingSpread), side), state_.layoutTurns);
-        if (Separated(side, slot, condition.position))
+        if (Separated(side, slot, condition.position) && ClearOfEnemies(side, condition.position))
         {
             return condition;
         }

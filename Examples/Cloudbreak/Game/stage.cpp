@@ -122,6 +122,32 @@ void ReadRedArrival(ConfigNode& root, StageSettings& stage)
     stage.redArrival.latestSeconds = window.maximum;
 }
 
+/** @brief "camp_start": the stage's own start box of the two camps (CampStart). */
+void ReadCampStart(ConfigNode& root, StageSettings& stage)
+{
+    if (root.Has("start") || root.Has("red_start"))
+    {
+        root.Fail("camp_start", "places the two camps in their halves: not with \"start\" or \"red_start\"");
+    }
+    ConfigNode start = root.Object("camp_start");
+    // Each camp stays in its own half: the Reds' box is the half turn of the Blues'.
+    shared::obsnorm::Domain const north = start.Range("north_fraction", -1.0, 0.0);
+    shared::obsnorm::Domain const east = start.Range("east_fraction", -1.0, 1.0);
+    shared::obsnorm::Domain const altitude = start.Range("altitude_m", 0.0, 100000.0);
+    double const spread = start.Number("heading_spread_deg", 0.0, 180.0);
+    double const clearance = start.Has("enemy_clearance_m") ? start.Number("enemy_clearance_m", 0.0, 100000.0) : 0.0;
+    start.Finish();
+    stage.campStart.set = true;
+    stage.campStart.northMinimum = north.minimum;
+    stage.campStart.northMaximum = north.maximum;
+    stage.campStart.eastMinimum = east.minimum;
+    stage.campStart.eastMaximum = east.maximum;
+    stage.campStart.altitudeMinimum = altitude.minimum;
+    stage.campStart.altitudeMaximum = altitude.maximum;
+    stage.campStart.headingSpread = spread * shared::math3d::DegreesToRadians;
+    stage.campStart.enemyClearance = clearance;
+}
+
 } // namespace
 
 StageSettings ParseStage(std::string const& name, std::string const& payload)
@@ -199,6 +225,10 @@ StageSettings ParseStage(std::string const& name, std::string const& payload)
     {
         ReadRedArrival(root, stage);
     }
+    if (root.Has("camp_start"))
+    {
+        ReadCampStart(root, stage);
+    }
     stage.arenaSide = root.Number("arena_km", 5.0, 100.0) * MetresPerKilometre;
     stage.maximumSeconds = root.Number("max_seconds", 5.0, 3600.0);
     // A Red that arrives after the time limit would never be met: the episode could not be won.
@@ -261,6 +291,15 @@ std::string StagePayload(StageSettings const& stage)
     {
         payload["red_arrival"] = {{"delayed_share", stage.redArrival.delayedShare},
             {"window_s", {stage.redArrival.earliestSeconds, stage.redArrival.latestSeconds}}};
+    }
+    if (stage.campStart.set)
+    {
+        CampStart const& start = stage.campStart;
+        payload["camp_start"] = {{"north_fraction", {start.northMinimum, start.northMaximum}},
+            {"east_fraction", {start.eastMinimum, start.eastMaximum}},
+            {"altitude_m", {start.altitudeMinimum, start.altitudeMaximum}},
+            {"heading_spread_deg", start.headingSpread / shared::math3d::DegreesToRadians},
+            {"enemy_clearance_m", start.enemyClearance}};
     }
     return payload.dump();
 }
