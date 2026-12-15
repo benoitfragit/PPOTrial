@@ -57,7 +57,7 @@ MissionControlSettings LoadMissionControlSettings(std::filesystem::path const& p
     settings.pilotSteps = root.Integer("pilot_steps", 1, 50);
     ConfigNode goal = root.Object("goal");
     settings.headingOffset = goal.Number("heading_offset_deg", 1.0, 180.0) * shared::math3d::DegreesToRadians;
-    settings.airspeed = goal.Domain("airspeed_mps", 30.0, 300.0);
+    settings.airspeed = goal.Domain("airspeed_mps", 30.0, 500.0);
     goal.Finish();
     settings.pilot = ReadPilotChoice(root.Object("pilot"), project);
     root.Finish();

@@ -163,7 +163,7 @@ void Commands()
     auto const settings = std::make_shared<GameSettings const>(LoadGameSettings(CLOUDBREAK_PROJECT));
     MissionControlSettings const mission = LoadMissionControlSettings(CLOUDBREAK_PROJECT);
     Game game(settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
-    game.Configure(ParseStage("commands", R"({"blue":3,"mission":"patrol","arena_km":15,"max_seconds":60})"));
+    game.Configure(ParseStage("commands", R"({"blue":3,"mission":"patrol","arena_km":70,"max_seconds":60})"));
     std::mt19937 random(5);
     game.Reset(random);
     GameState state = game.State();
@@ -301,7 +301,7 @@ void TrainedOpponent()
     MissionControlSettings const mission = LoadMissionControlSettings(project.Path());
     Game game(settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
     game.Configure(ParseStage(SelfplayStage,
-        R"({"blue":3,"red":3,"mission":"combat","opponent":"frozen","red_types":{"fighter":1},"objective":true,"hostile_zones":2,"arena_km":15,"max_seconds":300})"));
+        R"({"blue":3,"red":3,"mission":"combat","opponent":"frozen","red_types":{"fighter":1},"objective":true,"hostile_zones":2,"arena_km":70,"max_seconds":300})"));
     std::mt19937 random(31);
     game.Reset(random, true);
     GameState const state = game.State();

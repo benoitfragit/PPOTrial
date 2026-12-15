@@ -26,6 +26,7 @@
 #include "game.hpp"
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <random>
@@ -97,6 +98,21 @@ PilotSettings LoadPilotSettings(std::filesystem::path const& project);
 /** @brief Parses a stage payload. @throws ConfigError naming the stage and the field. */
 PilotStage ParsePilotStage(std::string const& name, std::string const& payload);
 
+/**
+ * @brief Seed of the generator that draws an evaluation episode of the course.
+ * @details ppokit-run numbers the episodes of an evaluation suite from 0 across all its seeds
+ *          and hands that index to the environment with the seed: the pilot environment and
+ *          cloudbreak_pilot_audit both draw an episode from this seed, so that they fly the same
+ *          scenarios. The seed is spread by the golden ratio (unsigned arithmetic wraps).
+ * @param seed The suite's seed of the episode.
+ * @param episode The episode's index in the evaluation campaign.
+ * @return The seed of the episode's generator.
+ */
+constexpr std::uint32_t EvaluationSeed(std::uint32_t seed, std::uint32_t episode) noexcept
+{
+    return seed * 0x9e3779b9U + episode;
+}
+
 /** @brief Raw values of the pilot's reward channels, in task.json order. */
 enum class PilotChannel : std::size_t
 {
@@ -113,8 +129,16 @@ using PilotChannelValues = std::array<double, PilotChannelCount>;
 /** @brief Index of the yaw action among the control actions of the game (pitch, roll, yaw, power). */
 inline constexpr std::size_t YawAction = 2;
 
-/** @brief The control actions a pilot's actions become: the yaw action keeps its airborne authority. */
-std::array<double, ControlActions> PilotControls(std::array<double, ControlActions> actions, PilotSettings const& settings) noexcept;
+/** @brief Index of the roll action among the control actions of the game. */
+inline constexpr std::size_t RollAction = 1;
+
+/**
+ * @brief The control actions a pilot's actions become: the yaw action keeps its airborne
+ *        authority, and the bank stays within the aircraft's maximum bank (the limit of its
+ *        flight laws): beyond it the roll action rolls back at least as the laws would.
+ */
+std::array<double, ControlActions> PilotControls(std::array<double, ControlActions> actions, PilotSettings const& settings,
+    shared::aircraft3d::AircraftState const& flight, FlightLaws const& laws) noexcept;
 
 /** @brief Unit vector of a goal's heading and climb angle, world frame. */
 shared::math3d::Vec3 GoalDirection(FlightGoal const& goal) noexcept;

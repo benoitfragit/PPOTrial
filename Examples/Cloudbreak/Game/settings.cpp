@@ -157,10 +157,10 @@ PatrolSettings ReadPatrol(ConfigNode patrol, double floor, double ceiling)
 {
     PatrolSettings result{};
     ConfigNode racetrack = patrol.Object("racetrack");
-    result.straight = racetrack.Number("straight_m", 500.0, 20000.0);
-    result.turnRadius = racetrack.Number("turn_radius_m", 200.0, 5000.0);
-    result.drawnStraight = racetrack.Range("drawn_straight_m", 500.0, 20000.0);
-    result.drawnTurnRadius = racetrack.Range("drawn_turn_radius_m", 200.0, 5000.0);
+    result.straight = racetrack.Number("straight_m", 500.0, 50000.0);
+    result.turnRadius = racetrack.Number("turn_radius_m", 200.0, 20000.0);
+    result.drawnStraight = racetrack.Range("drawn_straight_m", 500.0, 50000.0);
+    result.drawnTurnRadius = racetrack.Range("drawn_turn_radius_m", 200.0, 20000.0);
     result.lap.gates = racetrack.Integer("gates", 4, 64);
     result.lap.corridorHalfWidth = racetrack.Number("corridor_half_width_m", 50.0, 5000.0);
     racetrack.Finish();

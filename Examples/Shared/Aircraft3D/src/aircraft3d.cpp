@@ -353,17 +353,34 @@ AircraftState Aircraft::Reset(StartCondition const& start, LevelFlightTrim const
         throw std::invalid_argument("Aircraft3D: invalid start condition or trim");
     }
     Impl& impl = *impl_;
-    impl.executive->ResetToInitialConditions(JSBSim::FGFDMExec::DONT_EXECUTE_RUN_IC);
-    impl.SetInitialKinematics(start, trim);
-    impl.SetInitialControls(trim);
-    if (!impl.executive->RunIC())
+    // Two passes. JSBSim's reset keeps the centre of gravity of the last frame flown, with the
+    // fuel that was left then, and the first initialization reads the pilot's accelerations
+    // from it before the mass balance runs. A model whose flight controls close a loop on
+    // those accelerations would start each episode, in its last bits, from the fuel of the
+    // previous one. The first pass brings the mass balance back to the model's initial
+    // tanks; the second starts from a state that no longer depends on the flights before.
+    // Two rounds of the whole start. An engine settled near full military power (the trim
+    // throttle of a fast aircraft) keeps, after one settling, the last bits of the spool of
+    // the episode before; a second round starts it from a state that no longer depends on it.
+    for (int round = 0; round < 2; ++round)
     {
-        throw std::runtime_error("Aircraft3D: JSBSim cannot initialize the start condition");
-    }
-    impl.PreparePropulsion();
-    if (!impl.SettlePropulsion())
-    {
-        throw std::runtime_error("Aircraft3D: JSBSim cannot settle the propulsion of the start condition");
+        bool initialized = true;
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            impl.executive->ResetToInitialConditions(JSBSim::FGFDMExec::DONT_EXECUTE_RUN_IC);
+            impl.SetInitialKinematics(start, trim);
+            impl.SetInitialControls(trim);
+            initialized = impl.executive->RunIC() && initialized;
+        }
+        if (!initialized)
+        {
+            throw std::runtime_error("Aircraft3D: JSBSim cannot initialize the start condition");
+        }
+        impl.PreparePropulsion();
+        if (!impl.SettlePropulsion())
+        {
+            throw std::runtime_error("Aircraft3D: JSBSim cannot settle the propulsion of the start condition");
+        }
     }
     AircraftState const state = impl.Read();
     if (!state.finite)

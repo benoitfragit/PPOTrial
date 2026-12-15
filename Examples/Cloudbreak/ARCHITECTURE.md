@@ -11,7 +11,7 @@ Ce document décrit l'architecture depuis la refonte du 6 décembre 2026 (README
 | Algorithme | PPO mono-agent | MAPPO (critique centralisé de PPOKit) |
 | Projet | `projects/CloudbreakPilot` | `projects/Cloudbreak` |
 | DLL | `cloudbreak_pilot_environment` | `cloudbreak_environment` |
-| Contrat | `cloudbreak-pilot@2` | `cloudbreak@5` |
+| Contrat | `cloudbreak-pilot@2` | `cloudbreak@6` |
 | Fréquence | 10 Hz (pas de décision du jeu) | 5 Hz (`pilot_steps` = 2 pas du pilote) |
 | γ (`training.json`) | 0,997 (λ 0,97) | 0,998001 = 0,999² |
 | Code | `FlightControl/` | `MissionControl/`, `Environment/`, `Rewards/`, `Observation/` |
@@ -28,8 +28,8 @@ struct FlightGoal { double heading; double climbAngle; double airspeed; };   // 
 ```
 
 - Le copilote sort trois actions gaussiennes dans [−1, 1] (`MissionControl::GoalOfAction`) :
-  cap = cap actuel + a0 × `heading_offset_deg` (45°) ; pente = a1 × pente maximale de
-  l'avion (piqué maximal si a1 < 0) ; vitesse linéaire sur `airspeed_mps` [70, 140].
+  cap = cap actuel + a0 × `heading_offset_deg` (60°) ; pente = a1 × pente maximale de
+  l'avion (piqué maximal si a1 < 0) ; vitesse linéaire sur `airspeed_mps` [140, 280].
   `ActionOfGoal` est l'inverse exact (testé), utilisé par les audits et le self-play.
 - Le pilote reçoit la consigne dans son observation (erreur de cap en sin/cos, erreur de pente,
   erreur de vitesse) et sort tangage, roulis, lacet, puissance.
@@ -82,7 +82,7 @@ physique est supérieur conserve son propre rayon de collision.
 
 **Pilote** (4 canaux, la recette de FlightControl3D, décision 136) : `Direction`, `Climb` et
 `Speed` paient chaque seconde tolérance / (tolérance + |erreur|) sur le cap, la pente et la
-vitesse (tolérances 5°, 2°, 5 m/s ; poids 0,05 chacun) : 1 sur la consigne, la moitié à la
+vitesse (tolérances 5°, 2°, 17,5 m/s ; poids 0,05 chacun) : 1 sur la consigne, la moitié à la
 tolérance, et encore une pente loin d'elle. `Loss` (poids 1) retire 1 à la perte de l'avion.
 Les poids tiennent le retour d'un épisode à quelques unités, l'échelle de FlightControl3D : PPOKit
 ne normalise pas la valeur, et avec des poids de 2 (retours vers 250) le critique n'apprenait
@@ -91,8 +91,8 @@ Aucun potentiel, aucun coût d'enveloppe ni d'effort : un avion perdu renonce à
 encore gagné. Hyperparamètres, réseau (2 × 128 tanh) et exploration sont ceux de
 FlightControl3D ; la gouverne de direction en vol est bornée à 0,4 (`rudder_authority`),
 comme son `airborneRudderAuthority`. La mesure d'une
-consigne commence après le temps qu'il faut pour l'atteindre (taux de virage 6°/s,
-accélération 0,6 m/s², 3 s de stabilisation) : rien n'est exigé d'infaisable.
+consigne commence après le temps qu'il faut pour l'atteindre (taux de virage 1,5°/s,
+accélération 2,1 m/s², 25 s de stabilisation, le temps de réponse du jet en virage) : rien n'est exigé d'infaisable.
 
 **Copilote** (18 canaux, 23 au départ) : `FlightEnvelope` et `ControlEffort` sortent, ils
 appartiennent au pilote ; `ShotCost`, `NearMiss` et `FriendlyFire` sortent avec le canon, le
@@ -101,12 +101,12 @@ vaut au plus 0 : la fin d'un épisode réussi ne coûte rien et la mise en forme
 invariante (Σ γ^t F = γ^T Φ_T − Φ_0). `LapCompleted` ne paie pas en mission de vol libre.
 `PatrolTracking` n'est pas un potentiel : c'est le progrès signé de BlueDefense (décision 152),
 payé chaque seconde au leader en patrouille, les mètres dont il s'est rapproché du point de
-l'hippodrome situé `patrol_lookahead_m` (1 km) plus loin sur le tour que sa position d'avant
+l'hippodrome situé `patrol_lookahead_m` (2,7 km) plus loin sur le tour que sa position d'avant
 le pas, sur la foulée d'un pas au sommet de la bande de vitesse, entre −1 et 1
 (poids 0,5). Ce progrès n'est payé que dans le couloir qui valide le tour (décision 157) :
 il est pondéré par 1 − distance à l'hippodrome / demi-largeur du couloir, et le reste paie
 les mètres regagnés sur l'hippodrome ; tourner hors du couloir ne rapporte rien. `FormationKeeping` garde le terme de direction pour un ailier : chaque seconde, la
-moitié pour voler vers sa place de wedge (portée 1 km en avant le long du cap du leader), la
+moitié pour voler vers sa place de wedge (portée 2,7 km en avant le long du cap du leader), la
 moitié pour en être proche (`formation_scale_m` / (échelle + distance)), poids 0,1. Un
 potentiel seul ne donnait aucun objectif par seconde.
 
@@ -126,32 +126,54 @@ les portes déjà payées sont reprises (`gatesForfeited`, `LapCompleted` = (val
 Les deux outils jouent les **graines de validation** du projet avec le **γ de son
 `training.json`** et ses **poids** ; ils donnent les retours actualisés canal par canal.
 
-`cloudbreak_pilot_audit --project projects/CloudbreakPilot --stage S` (26 épisodes) : la
+`cloudbreak_pilot_audit --project projects/CloudbreakPilot --stage S [--suite confirmation]`
+(26 épisodes de `validation`, ou les 100 de `confirmation`) : la
 référence `FlyTowards` est première en retour à chaque stage devant neutre, molle, bang-bang
-et saccadée, et ne perd aucun avion. Un épisode réussit si l'avion n'est pas perdu et si le
+et saccadée, et ne perd aucun avion. Il joue les épisodes de la suite comme `ppokit-run` les
+numérote (`EvaluationSeed` : graine × 0x9e3779b9 + numéro de l'épisode dans la campagne),
+donc les mêmes scénarios que l'évaluation PPO, et donne le nombre de consignes et le temps
+mesuré (après stabilisation) par épisode. Un épisode réussit si l'avion n'est pas perdu et si le
 suivi atteint `tracking_required` ; un stage est promu quand la suite `validation` passe
 **toutes ses gates** (`flight_held.rate >= 0.96` et `success.rate >= 0.92`), jamais sur le
 suivi seul.
 
-| Stage | `tracking_required` | Succès de la référence | Suivi tenu par 92 % de ses épisodes |
-|---|---:|---:|---:|
-| level | 0,9 | 100 % | 1,00 |
-| speed | 0,9 | 100 % | 1,00 |
-| climb | 0,85 | 92,3 % | 0,99 |
-| heading | 0,6 | 100 % | 0,66 |
-| combined | 0,45 | 96,2 % | 0,51 |
-| waypoints | 0 | 100 % | 0 |
-| varied | 0 | 100 % | 0 |
-| cadence | 0 | 100 % | 0 |
+| Stage | `tracking_required` | Succès de la référence (validation, 26) | Confirmation (100) | Suivi tenu par 92 % de ses épisodes | Temps mesuré moyen / le plus court |
+|---|---:|---:|---:|---:|---:|
+| level | 0,9 | 100 % | 100 % | 1,00 | 15 / 15 s |
+| speed | 0,9 | 100 % | 100 % | 1,00 | 24 / 11 s |
+| climb | 0,85 | 100 % | 100 % | 1,00 | 12 / 10 s |
+| heading-45 | 0,6 | 100 % | 100 % | 0,94 | 73 / 50 s |
+| heading | 0,6 | 100 % | 100 % | 0,97 | 89 / 49 s |
+| heading-340 | 0,6 | 100 % | 100 % | 0,95 | 65 / 47 s |
+| heading-350 | 0,6 | 100 % | 100 % | 0,90 | 62 / 46 s |
+| heading-360 | 0,6 | 100 % | 100 % | 0,86 | 59 / 41 s |
+| heading-380 | 0,6 | 100 % | 99 % | 0,81 | 55 / 26 s |
+| heading-400 | 0,6 | 100 % | 98 % | 0,90 | 50 / 12 s |
+| heading-420 | 0,6 | 96,2 % | 96 % | 0,94 | 47 / 0 s |
+| heading-fast | 0,6 | 96,2 % | 95 % | 0,71 | 84 / 28 s |
+| combined | 0,45 | 96,2 % | 92 % | 0,72 | 22 / 0 s |
+| waypoints | 0 | 100 % | 100 % | 0 | — |
+| varied | 0 | 100 % | 100 % | 0 | — |
+| cadence | 0 | 100 % | 100 % | 0 | — |
+
+Un épisode sans temps mesuré ne compte jamais comme réussi (suivi 0) : une consigne de
+sécurité (mur ou hauteur) recommence la stabilisation, et un épisode qu'elle tient jusqu'à sa fin
+ne mesure rien. À `heading-420`, c'est le 17e épisode de validation, parti près du bord de la
+zone : la référence y garde l'avion, ne mesure rien et échoue (test `MeasuredPeriods`). La
+colonne de confirmation joue les 100 graines de la suite `confirmation` (960001…), celles de la
+règle de rétention.
 
 `waypoints`, `varied` et `cadence` n'exigent que la tenue du vol : la référence n'y tient
 pas ses consignes dans 92 % des épisodes (elle est lente sur la vitesse en montée), donc
 aucun seuil de suivi n'y est qualifié (**amendement 2**) ; le suivi y est mesuré et classe le
 BEST. `cadence` (décision 131) donne des consignes toutes les 0,2 à 2 s sans attendre
 qu'elles soient atteintes, comme un copilote à 5 Hz : la référence y garde 100 % des vols.
-Limite connue : le cours ne demande que ±8° de pente et 80 à 125 m/s, le copilote peut
-demander de −34° à +14° et de 70 à 140 m/s ; au-delà du cours, seul `FlyTowards` est
-qualifié.
+Le copilote ne demande que ce que le cours enseigne en pente : ±8° (`maximum_climb_rad` et
+`maximum_dive_rad` du `jet`, 0,14). Limite connue : le cours va de 262 à 450 m/s et de ±45°
+par consigne à `cadence`, le copilote peut demander de 245 à 450 m/s et ±60°. L'inclinaison
+du pilote appris est bornée à celle de l'avion (`maximum_bank_rad`, 78°) par `PilotControls`,
+dans le cours comme dans le jeu : au-delà, l'action de roulis ramène l'avion comme le
+feraient les lois de vol.
 
 Métriques d'épisode du pilote : `tracking`, part tenue par axe (`heading_held`, `climb_held`,
 `airspeed_held`), `reach_s` (temps pour tenir une consigne), `safety_share` (part du temps
@@ -236,6 +258,12 @@ validation ne donne que le retour total).
   (`train` refuse un autre plan) ; ses poids passent par l'entrée `start_stage` du workflow.
 - Pilote entraîné par défaut (décision 144) : un copilote appris sur la référence est refusé
   (`RequireTrainedPilot`), sauf `"replaces": "reference"`.
+- Contrat `cloudbreak@6` (décisions 168 et 169) : le jeu passe au `jet` (350 m/s, arène de 70 km) et
+  la place relative des équipiers, des ennemis, des objectifs, de l'hippodrome et de la place
+  dans la formation garde sa direction exacte,
+  sa distance étant comprimée au-delà d'une échelle (1 + ln). Les copilotes `cloudbreak@5`
+  ne se chargent plus et ne sont plus versionnés ; un pilote appris sur l'ancien avion ne
+  vaut pas pour le `jet` : pilote puis copilote se réentraînent de zéro (`from_scratch`).
 
 ## Non démontré
 

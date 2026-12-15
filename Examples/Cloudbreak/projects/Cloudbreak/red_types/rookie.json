@@ -1,12 +1,12 @@
 {
   "schema": "cloudbreak.red_type/1",
-  "aircraft": "t6",
+  "aircraft": "jet",
   "missile": "dart_red",
   "behaviour": {
     "tactic": "fighter",
     "coordination": "none",
-    "cruise_speed_mps": 100,
-    "pursuit_range_m": 5000,
+    "cruise_speed_mps": 350,
+    "pursuit_range_m": 23275,
     "attack_bank_rad": 0.25
   }
 }
