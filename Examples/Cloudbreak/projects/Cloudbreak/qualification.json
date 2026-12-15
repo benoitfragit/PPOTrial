@@ -30,6 +30,7 @@
     "6v5": {"reference": "ace", "success": 0.846, "qualified": false},
     "6v6": {"reference": "ace", "success": 0.885, "qualified": false},
     "6v6-consolidation": {"reference": "ace", "success": 0.885, "qualified": false},
-    "sp-3v3": {"reference": null, "qualified": false}
+    "sp-3v3": {"reference": null, "qualified": false},
+    "sp-6v6": {"reference": null, "qualified": false}
   }
 }
