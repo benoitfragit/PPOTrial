@@ -75,7 +75,7 @@ void MacroStepFliesTheGoals()
 {
     Game macro(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
     Game manual(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
-    StageSettings const stage = ParseStage("macro", R"({"blue":2,"mission":"patrol","arena_km":15,"max_seconds":60})");
+    StageSettings const stage = ParseStage("macro", R"({"blue":2,"mission":"patrol","arena_km":70,"max_seconds":60})");
     macro.Configure(stage);
     manual.Configure(stage);
     std::mt19937 first(3);
@@ -121,7 +121,7 @@ void MacroStepFliesTheGoals()
 void MacroStepDiscountsTheSteps()
 {
     Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
-    game.Configure(ParseStage("macro", R"({"blue":1,"mission":"patrol","arena_km":15,"max_seconds":60})"));
+    game.Configure(ParseStage("macro", R"({"blue":1,"mission":"patrol","arena_km":70,"max_seconds":60})"));
     std::mt19937 random(9);
     game.Reset(random);
     GoalPilot pilot(Settings, PilotChoice{}, CLOUDBREAK_PROGRAM_REGISTRY);

@@ -1,7 +1,7 @@
 {
   "schema": "ppokit.task/1",
   "name": "cloudbreak",
-  "contract": "cloudbreak@5",
+  "contract": "cloudbreak@6",
   "namespace": "ppo::examples::cloudbreak::task",
   "agents": {
     "min": 1,

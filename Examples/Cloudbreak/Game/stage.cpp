@@ -229,7 +229,7 @@ StageSettings ParseStage(std::string const& name, std::string const& payload)
     {
         ReadCampStart(root, stage);
     }
-    stage.arenaSide = root.Number("arena_km", 5.0, 100.0) * MetresPerKilometre;
+    stage.arenaSide = root.Number("arena_km", 5.0, 300.0) * MetresPerKilometre;
     stage.maximumSeconds = root.Number("max_seconds", 5.0, 3600.0);
     // A Red that arrives after the time limit would never be met: the episode could not be won.
     if (stage.redArrival.delayedShare > 0.0 && stage.redArrival.latestSeconds >= stage.maximumSeconds)

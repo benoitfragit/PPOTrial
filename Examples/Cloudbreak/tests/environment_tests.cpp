@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstddef>
+#include <cmath>
 #include <cstdint>
 #include <fstream>
 #include <vector>
@@ -27,10 +28,12 @@ using ppo::shared::testing::Near;
 using ppokit::runtime::StepEnd;
 
 /** @brief A lone patrol of five seconds: nothing but the time limit can end it. */
-constexpr char ShortPatrol[] = R"({"blue": 1, "mission": "patrol", "arena_km": 15, "max_seconds": 5})";
+constexpr char ShortPatrol[] = R"({"blue": 1, "mission": "patrol", "arena_km": 70, "max_seconds": 5})";
 constexpr double ShortPatrolSeconds = 5.0;
-/** @brief Seconds between two decisions of a copilot (config/arena.json: 10 Hz, two steps). */
-constexpr double DecisionSeconds = 0.2;
+/** @brief Seconds between two decisions of a copilot (config/arena.json: 10 Hz, five steps). */
+constexpr double DecisionSeconds = 0.5;
+/** @brief Game steps of one copilot decision (config/mission_control.json "pilot_steps"). */
+constexpr int PilotSteps = 5;
 /** @brief More decisions than the short patrol lasts: the loop below always ends. */
 constexpr std::size_t DecisionBound = 100;
 
@@ -83,8 +86,9 @@ void TimeLimitTerminatesTheEpisode()
     Check(end == StepEnd::Terminated, "the time limit is reported as a termination, not as a truncation");
     Check(Near(static_cast<double>(decisions) * DecisionSeconds, ShortPatrolSeconds, 1e-9),
         "the episode lasted its five seconds");
-    // The limit falls on the second game step of the last decision: its penalty is discounted once.
-    Check(Near(channels[timeout], -weights[timeout] * GameStepDiscount()) && Near(channels[outOfArena], 0.0),
+    // The limit falls on the last game step of the last decision: its penalty is discounted
+    // once per game step before it.
+    Check(Near(channels[timeout], -weights[timeout] * std::pow(GameStepDiscount(), PilotSteps - 1)) && Near(channels[outOfArena], 0.0),
         "the last step pays the timeout penalty, and nothing else ended the episode");
     using Clock = Layout::Observation::Clock;
     Check(Near(observations[Clock::Offset + static_cast<std::size_t>(Clock::Feature::TimeRemaining)], 0.0),

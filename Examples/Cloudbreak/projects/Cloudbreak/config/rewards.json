@@ -3,14 +3,23 @@
   "gamma": 0.999,
   "step_clamp": 100,
   "band": {
-    "airspeed_mps": [70, 130],
-    "altitude_m": [1000, 2600],
-    "airspeed_scale_mps": 30,
-    "altitude_scale_m": 700
+    "airspeed_mps": [
+      245,
+      455
+    ],
+    "altitude_m": [
+      2000,
+      5200
+    ],
+    "airspeed_scale_mps": 105,
+    "altitude_scale_m": 1400
   },
-  "patrol_lookahead_m": 1000,
-  "formation_scale_m": 150,
-  "engagement_scale_m": 750,
-  "energy_scale_m": 1000,
-  "separation": { "horizon_s": 5, "minimum_m": 150 }
+  "patrol_lookahead_m": 4725,
+  "formation_scale_m": 700,
+  "engagement_scale_m": 3500,
+  "energy_scale_m": 3500,
+  "separation": {
+    "horizon_s": 5,
+    "minimum_m": 700
+  }
 }

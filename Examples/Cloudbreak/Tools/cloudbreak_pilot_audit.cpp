@@ -6,14 +6,22 @@
  *        rank them as intended.
  * @details The course, the rewards and the weights are those of the CloudbreakPilot
  * environment (PilotCourse, task.json default weights), the discount config/pilot.json's
- * "gamma" (which training.json repeats), the episodes those of the validation suite.
+ * "gamma" (which training.json repeats), the episodes those of an evaluation suite of the
+ * project (eval/<suite>.json: validation by default, confirmation for the 100 seeds of the
+ * retention rule).
  *
  * Pilots: reference (the flight laws, FlyTowards), neutral (the zero action: the trim of the
  * start), sluggish (the reference's actions times 0.3), bang (full deflection in the
  * reference's direction), jittery (the reference plus a uniform noise of 0.5).
  *
+ * The episodes are those ppokit-run plays for the suite: the same seeds, numbered from 0
+ * across the suite as its evaluation numbers them (EvaluationSeed), so a stage's audit and the
+ * evaluation of a learned pilot fly the same scenarios. --episodes N plays the suite's first N
+ * seeds only. The measured time of an episode is the time after the settling of its goals, the
+ * only time tracking counts: a stage must leave enough of it for a success to mean something.
+ *
  * @verbatim
- * cloudbreak_pilot_audit --project DIR --stage NAME [--episodes N]
+ * cloudbreak_pilot_audit --project DIR --stage NAME [--suite NAME] [--episodes N]
  * @endverbatim
  */
 #include "cloudbreak_pilot_layout.hpp"
@@ -82,6 +90,11 @@ struct Tally final
     int floorLosses = 0;
     int ceilingLosses = 0;
     int wallLosses = 0;
+    /** @brief Goals given, and seconds measured (after the settling of their goal), summed over the episodes. */
+    double goals = 0.0;
+    double measuredSeconds = 0.0;
+    /** @brief The shortest measured time of an episode. */
+    double shortestMeasuredSeconds = 0.0;
     double total = 0.0;
     double discounted = 0.0;
     std::array<double, PilotChannelCount> channels{};
@@ -113,16 +126,47 @@ std::array<double, ControlActions> ActionsOf(Pilot pilot, PilotCourse const& cou
     return actions;
 }
 
-Tally Audit(std::string const& project, PilotStage const& stage, Pilot pilot, std::vector<std::uint32_t> const& seeds)
+/** @brief An episode of an evaluation suite: its seed, and its index in the evaluation campaign. */
+struct SuiteEpisode final
+{
+    std::uint32_t seed = 0;
+    std::uint32_t index = 0;
+};
+
+/**
+ * @brief The episodes ppokit-run plays for a suite: each seed in turn, its "episodes" episodes
+ *        each, numbered from 0 across the suite.
+ * @param suite The suite (eval/<suite>.json).
+ * @param seedCount The number of its seeds to play from the first; 0: all of them.
+ * @return The episodes, in the evaluation's order.
+ */
+std::vector<SuiteEpisode> SuiteEpisodes(nlohmann::json const& suite, int seedCount)
+{
+    std::uint32_t const first = suite.at("seeds").at("first").get<std::uint32_t>();
+    int const count = seedCount > 0 ? seedCount : suite.at("seeds").at("count").get<int>();
+    int const perSeed = suite.value("episodes", 1);
+    std::vector<SuiteEpisode> episodes;
+    for (int seed = 0; seed < count; ++seed)
+    {
+        for (int repeat = 0; repeat < perSeed; ++repeat)
+        {
+            episodes.push_back({first + static_cast<std::uint32_t>(seed), static_cast<std::uint32_t>(episodes.size())});
+        }
+    }
+    return episodes;
+}
+
+Tally Audit(std::string const& project, PilotStage const& stage, Pilot pilot, std::vector<SuiteEpisode> const& episodes)
 {
     PilotCourse course(project, CLOUDBREAK_JSBSIM_DATA_ROOT);
     course.Configure(stage);
     double const gamma = course.Settings().gamma;
     Tally tally;
     std::mt19937 noise(17);
-    for (std::uint32_t const seed : seeds)
+    tally.shortestMeasuredSeconds = stage.maximumSeconds;
+    for (SuiteEpisode const& suiteEpisode : episodes)
     {
-        std::mt19937 random(seed * 0x9e3779b9U);
+        std::mt19937 random(EvaluationSeed(suiteEpisode.seed, suiteEpisode.index));
         course.Reset(random);
         double discount = 1.0;
         while (!course.Ended())
@@ -155,6 +199,10 @@ Tally Audit(std::string const& project, PilotStage const& stage, Pilot pilot, st
         tally.floorLosses += episode.lostAtFloor ? 1 : 0;
         tally.ceilingLosses += episode.lostAtCeiling ? 1 : 0;
         tally.wallLosses += episode.lostAtWall ? 1 : 0;
+        double const measured = episode.settledSteps * course.Game().arena.timing.DecisionStep();
+        tally.goals += episode.goals;
+        tally.measuredSeconds += measured;
+        tally.shortestMeasuredSeconds = std::min(tally.shortestMeasuredSeconds, measured);
     }
     return tally;
 }
@@ -167,19 +215,21 @@ int main(int argc, char** argv)
     {
         std::string project;
         std::string stageName;
-        int episodes = 0;
+        std::string suite = "validation";
+        int seeds = 0;
         for (int index = 1; index + 1 < argc; index += 2)
         {
             std::string const option = argv[index];
             std::string const value = argv[index + 1];
             if (option == "--project") project = value;
             else if (option == "--stage") stageName = value;
-            else if (option == "--episodes") episodes = std::stoi(value);
+            else if (option == "--suite") suite = value;
+            else if (option == "--episodes") seeds = std::stoi(value);
             else throw std::runtime_error("unknown option " + option);
         }
         if (project.empty() || stageName.empty())
         {
-            std::cerr << "cloudbreak_pilot_audit --project DIR --stage NAME [--episodes N]\n";
+            std::cerr << "cloudbreak_pilot_audit --project DIR --stage NAME [--suite NAME] [--episodes N]\n";
             return 2;
         }
         PilotStage stage{};
@@ -197,21 +247,14 @@ int main(int argc, char** argv)
         {
             throw std::runtime_error("no stage '" + stageName + "' in the pilot's curriculum.json");
         }
-        nlohmann::json const suite = ReadJson(project + "/eval/validation.json");
-        std::uint32_t const first = suite.at("seeds").at("first").get<std::uint32_t>();
-        int const count = episodes > 0 ? episodes : suite.at("seeds").at("count").get<int>();
-        std::vector<std::uint32_t> seeds;
-        for (int index = 0; index < count; ++index)
-        {
-            seeds.push_back(first + static_cast<std::uint32_t>(index));
-        }
+        std::vector<SuiteEpisode> const suiteEpisodes = SuiteEpisodes(ReadJson(project + "/eval/" + suite + ".json"), seeds);
         std::vector<Tally> tallies;
         for (Pilot pilot : Pilots)
         {
-            tallies.push_back(Audit(project, stage, pilot, seeds));
+            tallies.push_back(Audit(project, stage, pilot, suiteEpisodes));
         }
-        std::printf("pilot stage %s, %zu validation episodes per pilot, per episode (tracking required %.2f)\n\n",
-            stageName.c_str(), seeds.size(), stage.trackingRequired);
+        std::printf("pilot stage %s, %zu %s episodes per pilot, per episode (tracking required %.2f)\n\n",
+            stageName.c_str(), suiteEpisodes.size(), suite.c_str(), stage.trackingRequired);
         std::printf("%-22s", "");
         for (Pilot pilot : Pilots) std::printf("%11s", NameOf(pilot));
         std::printf("\n");
@@ -238,6 +281,9 @@ int main(int argc, char** argv)
         row("airspeed held", [&](Tally const& t) { return per(t, t.airspeedHeld); });
         row("time to hold (s)", [&](Tally const& t) { return per(t, t.reachSeconds); });
         row("safety share", [&](Tally const& t) { return per(t, t.safetyShare); });
+        row("goals", [&](Tally const& t) { return per(t, t.goals); });
+        row("measured time (s)", [&](Tally const& t) { return per(t, t.measuredSeconds); });
+        row("shortest measured (s)", [&](Tally const& t) { return t.shortestMeasuredSeconds; });
         row("heading error (deg)", [&](Tally const& t) { return per(t, t.headingError); });
         row("climb error (deg)", [&](Tally const& t) { return per(t, t.climbError); });
         row("airspeed error (m/s)", [&](Tally const& t) { return per(t, t.airspeedError); });

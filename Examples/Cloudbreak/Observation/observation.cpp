@@ -25,7 +25,7 @@ using shared::obsnorm::Domain;
 
 /** @brief Climb-angle error (radians) and airspeed error (m/s) of the goal observed as 1, softly saturated beyond. */
 constexpr double GoalClimbScale = 0.35;
-constexpr double GoalAirspeedScale = 30.0;
+constexpr double GoalAirspeedScale = 60.0;
 
 /** @brief Writes the named features of one observation, group by group. */
 class FeatureWriter final
@@ -63,6 +63,32 @@ double Scaled(double value, double scale) noexcept
 Vec3 ScaledVector(Vec3 value, double scale) noexcept
 {
     return {Scaled(value.x, scale), Scaled(value.y, scale), Scaled(value.z, scale)};
+}
+
+/**
+ * @brief A range in scales, compressed without ever saturating: unchanged up to 1, then
+ *        1 + ln(range), continuous in value and slope at 1. Two far ranges stay distinct.
+ */
+double CompressedRange(double range) noexcept
+{
+    return range <= 1.0 ? range : 1.0 + std::log(range);
+}
+
+/**
+ * @brief The place of something relative to the viewer: its direction kept exactly, its
+ *        distance in scales compressed by CompressedRange.
+ * @details Scaling each axis apart would bend the bearing of a far object towards the
+ * diagonals and make far distances alike; the norm is compressed instead.
+ */
+Vec3 RangedVector(Vec3 offset, double scale) noexcept
+{
+    double const distance = shared::math3d::Norm(offset);
+    if (distance <= 0.0)
+    {
+        return {0.0, 0.0, 0.0};
+    }
+    double const factor = CompressedRange(distance / scale) / distance;
+    return {offset.x * factor, offset.y * factor, offset.z * factor};
 }
 
 double DamageShare(Unit const& unit) noexcept
@@ -180,14 +206,14 @@ void WritePatrol(Viewer const& viewer, GameSettings const& settings, FeatureWrit
         static_cast<double>(viewer.unit.patrol) / static_cast<double>(PatrolCount(MaximumBlues) - 1));
     TrackProjection const projection = ProjectOnTrack(patrol.track, viewer.unit.flight.position);
     writer.SetVector<Layout::Patrol>(Layout::Patrol::Feature::TrackOffsetForward,
-        ScaledVector(viewer.ToFrame(projection.nearest - viewer.unit.flight.position), scales.trackOffset));
+        RangedVector(viewer.ToFrame(projection.nearest - viewer.unit.flight.position), scales.trackOffset));
     writer.SetVector<Layout::Patrol>(Layout::Patrol::Feature::TrackTangentForward, viewer.ToFrame(projection.tangent));
     writer.Set<Layout::Patrol>(Layout::Patrol::Feature::LapProgress, LapShare(patrol.lap, rules.lap));
     std::optional<Vec3> const place = WedgePlace(viewer.team, viewer.slot, rules);
     if (place)
     {
         writer.SetVector<Layout::Patrol>(Layout::Patrol::Feature::SlotOffsetForward,
-            ScaledVector(viewer.ToFrame(*place - viewer.unit.flight.position), scales.wedgeOffset));
+            RangedVector(viewer.ToFrame(*place - viewer.unit.flight.position), scales.wedgeOffset));
         writer.Set<Layout::Patrol>(Layout::Patrol::Feature::SlotValid, 1.0);
     }
     WriteOtherPatrols(viewer, writer);
@@ -226,7 +252,7 @@ void WriteMates(Viewer const& viewer, ObservationScales const& scales, float* ob
             continue;
         }
         Vec3 const position =
-            ScaledVector(viewer.ToFrame(mate.flight.position - viewer.unit.flight.position), scales.relativePosition);
+            RangedVector(viewer.ToFrame(mate.flight.position - viewer.unit.flight.position), scales.relativePosition);
         Vec3 const velocity =
             ScaledVector(viewer.ToFrame(mate.flight.velocity - viewer.unit.flight.velocity), scales.relativeVelocity);
         auto const set = [features](Feature feature, double value) {
@@ -270,7 +296,7 @@ void WriteEnemies(Viewer const& viewer, GameSettings const& settings, float* obs
         }
         float* const features = observation + Layout::Enemies::Offset + slot * Layout::Enemies::Features;
         Vec3 const position =
-            ScaledVector(viewer.ToFrame(enemy.flight.position - viewer.unit.flight.position), scales.relativePosition);
+            RangedVector(viewer.ToFrame(enemy.flight.position - viewer.unit.flight.position), scales.relativePosition);
         Vec3 const velocity =
             ScaledVector(viewer.ToFrame(enemy.flight.velocity - viewer.unit.flight.velocity), scales.relativeVelocity);
         auto const set = [features](Feature feature, double value) {
@@ -317,7 +343,7 @@ void WriteObjectives(Viewer const& viewer, GameSettings const& settings, float* 
         }
         float* const features = observation + Layout::Objectives::Offset + entity * Layout::Objectives::Features;
         Vec3 const position =
-            ScaledVector(viewer.ToFrame(objective.target.position - viewer.unit.flight.position), scales.relativePosition);
+            RangedVector(viewer.ToFrame(objective.target.position - viewer.unit.flight.position), scales.relativePosition);
         auto const set = [features](Feature feature, double value) {
             features[static_cast<std::size_t>(feature)] = static_cast<float>(value);
         };
