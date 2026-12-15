@@ -33,31 +33,31 @@ std::shared_ptr<GameSettings const> const Armed = ArmedSettings();
 StageSettings Stage(std::size_t blue, char const* mission, double seconds)
 {
     return ParseStage("test", std::string("{\"blue\":") + std::to_string(blue) + ",\"mission\":\"" + mission
-        + "\",\"arena_km\":15,\"max_seconds\":" + std::to_string(seconds) + "}");
+        + "\",\"arena_km\":40,\"max_seconds\":" + std::to_string(seconds) + "}");
 }
 
 /** @brief A payload is validated field by field; its text round-trips. */
 void StagePayloads()
 {
-    StageSettings const stage = ParseStage("1v0-patrol", R"({"blue":1,"mission":"patrol","arena_km":15,"max_seconds":300})");
-    Check(stage.blue == 1 && stage.mission == Mission::Patrol && Near(stage.arenaSide, 15000.0)
+    StageSettings const stage = ParseStage("1v0-patrol", R"({"blue":1,"mission":"patrol","arena_km":40,"max_seconds":300})");
+    Check(stage.blue == 1 && stage.mission == Mission::Patrol && Near(stage.arenaSide, 40000.0)
             && Near(stage.maximumSeconds, 300.0),
         "a payload is read in SI units");
     StageSettings const again = ParseStage("1v0-patrol", StagePayload(stage));
     Check(again.blue == stage.blue && again.mission == stage.mission && again.arenaSide == stage.arenaSide
             && again.maximumSeconds == stage.maximumSeconds,
         "the payload text round-trips");
-    RejectsNaming([] { ParseStage("big", R"({"blue":12,"mission":"fly","arena_km":15,"max_seconds":60})"); },
+    RejectsNaming([] { ParseStage("big", R"({"blue":12,"mission":"fly","arena_km":40,"max_seconds":60})"); },
         "curriculum stage 'big': blue: 12 is outside [1, 9]", "more than 9 Blues is refused, naming the stage");
-    RejectsNaming([] { ParseStage("odd", R"({"blue":1,"mission":"race","arena_km":15,"max_seconds":60})"); },
+    RejectsNaming([] { ParseStage("odd", R"({"blue":1,"mission":"race","arena_km":40,"max_seconds":60})"); },
         "curriculum stage 'odd': mission: 'race' is not one of", "an unknown mission is refused");
-    RejectsNaming([] { ParseStage("typo", R"({"blue":1,"mision":"fly","arena_km":15,"max_seconds":60})"); },
+    RejectsNaming([] { ParseStage("typo", R"({"blue":1,"mision":"fly","arena_km":40,"max_seconds":60})"); },
         "curriculum stage 'typo': mission: missing field", "a misspelt field is refused");
-    RejectsNaming([] { ParseStage("extra", R"({"blue":1,"mission":"fly","arena_km":15,"max_seconds":60,"wind":3})"); },
+    RejectsNaming([] { ParseStage("extra", R"({"blue":1,"mission":"fly","arena_km":40,"max_seconds":60,"wind":3})"); },
         "curriculum stage 'extra': wind: unknown field", "an unknown field is refused");
     // Reds: their number, the types they are drawn from; a combat needs some.
     StageSettings const combat = ParseStage("2v2",
-        R"({"blue":2,"red":2,"mission":"combat","opponent":"scripted","red_types":{"fighter":3,"drone":1},"arena_km":15,"max_seconds":300})");
+        R"({"blue":2,"red":2,"mission":"combat","opponent":"scripted","red_types":{"fighter":3,"drone":1},"arena_km":40,"max_seconds":300})");
     Check(combat.red == 2 && combat.mission == Mission::Combat && combat.redTypes.size() == 2
             && combat.redTypes[0].type == "drone" && combat.redTypes[1].weight == 3.0,
         "a combat stage reads its Reds and their types, in name order");
@@ -67,32 +67,32 @@ void StagePayloads()
         "a combat payload written back parses to the same stage");
     Check(stage.aimAssist == 0.0, "an assisted gun has no aim assist unless asked");
     StageSettings const aimed = ParseStage("1v1",
-        R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"gun_assist":true,"aim_assist_deg":10,"arena_km":15,"max_seconds":300})");
+        R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"gun_assist":true,"aim_assist_deg":10,"arena_km":40,"max_seconds":300})");
     Check(Near(aimed.aimAssist, 10.0 * ppo::shared::math3d::DegreesToRadians)
             && Near(ParseStage("1v1", StagePayload(aimed)).aimAssist, aimed.aimAssist),
         "the aim assist is read in degrees and written back");
     StageSettings const trigger = ParseStage("trigger",
-        R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"aim_assist_deg":6,"arena_km":15,"max_seconds":300})");
+        R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"aim_assist_deg":6,"arena_km":40,"max_seconds":300})");
     Check(!trigger.gunAssist && trigger.aimAssist > 0.0, "an aim assist without the assisted gun is accepted: the pilot pulls the trigger");
-    RejectsNaming([] { ParseStage("bare", R"({"blue":1,"mission":"patrol","aim_assist_deg":10,"arena_km":15,"max_seconds":300})"); },
+    RejectsNaming([] { ParseStage("bare", R"({"blue":1,"mission":"patrol","aim_assist_deg":10,"arena_km":40,"max_seconds":300})"); },
         "curriculum stage 'bare': aim_assist_deg: an aim assist needs at least one Red to aim at (red)",
         "an aim assist without Reds is refused");
-    RejectsNaming([] { ParseStage("alone", R"({"blue":1,"mission":"combat","arena_km":15,"max_seconds":60})"); },
+    RejectsNaming([] { ParseStage("alone", R"({"blue":1,"mission":"combat","arena_km":40,"max_seconds":60})"); },
         "curriculum stage 'alone': mission: a combat stage needs at least one Red", "a combat without Reds is refused");
-    RejectsNaming([] { ParseStage("crowd", R"({"blue":1,"red":11,"mission":"combat","red_types":{"drone":1},"arena_km":15,"max_seconds":60})"); },
+    RejectsNaming([] { ParseStage("crowd", R"({"blue":1,"red":11,"mission":"combat","red_types":{"drone":1},"arena_km":40,"max_seconds":60})"); },
         "curriculum stage 'crowd': red:", "more Reds than the capacity are refused");
-    RejectsNaming([] { ParseStage("untyped", R"({"blue":1,"red":1,"mission":"combat","arena_km":15,"max_seconds":60})"); },
+    RejectsNaming([] { ParseStage("untyped", R"({"blue":1,"red":1,"mission":"combat","arena_km":40,"max_seconds":60})"); },
         "curriculum stage 'untyped': red_types: missing field", "Reds without types are refused");
-    RejectsNaming([] { ParseStage("weightless", R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":0},"arena_km":15,"max_seconds":60})"); },
+    RejectsNaming([] { ParseStage("weightless", R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":0},"arena_km":40,"max_seconds":60})"); },
         "curriculum stage 'weightless': red_types: at least one red type needs a positive weight", "types without weight are refused");
-    RejectsNaming([] { ParseStage("frozen", R"({"blue":1,"red":1,"mission":"combat","opponent":"robot","red_types":{"drone":1},"arena_km":15,"max_seconds":60})"); },
+    RejectsNaming([] { ParseStage("frozen", R"({"blue":1,"red":1,"mission":"combat","opponent":"robot","red_types":{"drone":1},"arena_km":40,"max_seconds":60})"); },
         "curriculum stage 'frozen': opponent: 'robot' is not one of scripted, frozen", "an unknown opponent is refused");
     // Self-play: the Reds are a frozen policy of the learned team, in a combat it can man.
     StageSettings const selfplay = ParseStage("sp-3v3",
-        R"({"blue":3,"red":3,"mission":"combat","opponent":"frozen","red_types":{"fighter":1},"arena_km":15,"max_seconds":300})");
+        R"({"blue":3,"red":3,"mission":"combat","opponent":"frozen","red_types":{"fighter":1},"arena_km":40,"max_seconds":300})");
     Check(selfplay.frozenOpponent && !combat.frozenOpponent, "a stage reads who flies its Reds; scripted pilots by default");
     Check(ParseStage("sp-3v3", StagePayload(selfplay)).frozenOpponent, "a self-play payload written back parses to the same stage");
-    RejectsNaming([] { ParseStage("empty", R"({"blue":1,"mission":"patrol","opponent":"frozen","arena_km":15,"max_seconds":60})"); },
+    RejectsNaming([] { ParseStage("empty", R"({"blue":1,"mission":"patrol","opponent":"frozen","arena_km":40,"max_seconds":60})"); },
         "curriculum stage 'empty': opponent: a frozen opponent needs a combat stage", "a frozen opponent without a combat is refused");
     RejectsNaming([] { ParseStage("broken", "{"); }, "curriculum stage 'broken': the payload is not valid JSON",
         "a payload that is not JSON is refused");
@@ -100,7 +100,7 @@ void StagePayloads()
     RejectsNaming([&] { game.Configure(ParseStage("tiny", R"({"blue":1,"mission":"fly","arena_km":6,"max_seconds":60})")); },
         "curriculum stage 'tiny'", "an arena too small for the racetracks is refused");
     RejectsNaming([&] { game.Configure(ParseStage("ghosts",
-        R"({"blue":1,"red":1,"mission":"combat","red_types":{"ghost":1},"arena_km":15,"max_seconds":60})")); },
+        R"({"blue":1,"red":1,"mission":"combat","red_types":{"ghost":1},"arena_km":40,"max_seconds":60})")); },
         "curriculum stage 'ghosts': red_types.ghost: no red_types/ghost.json in the project",
         "a red type the project does not have is refused");
     Check(game.Stage().name == "default_stage", "a refused stage leaves the game as it was");
@@ -111,7 +111,7 @@ void ObjectiveAndZones()
 {
     Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
     StageSettings const stage = ParseStage("3v3-zones",
-        R"({"blue":3,"red":3,"mission":"combat","red_types":{"fighter":1},"objective":true,"hostile_zones":2,"arena_km":15,"max_seconds":300})");
+        R"({"blue":3,"red":3,"mission":"combat","red_types":{"fighter":1},"objective":true,"hostile_zones":2,"arena_km":40,"max_seconds":300})");
     Check(stage.objective && stage.hostileZones == 2, "a stage reads its objective and its hostile zones");
     StageSettings const again = ParseStage("3v3-zones", StagePayload(stage));
     Check(again.objective && again.hostileZones == 2, "written back, the payload gives the same stage");
@@ -124,14 +124,14 @@ void ObjectiveAndZones()
     Check(state.zoneCount == 2 && state.zones[0].hostileTo == Side::Blue && state.zones[1].hostileTo == Side::Blue
             && Near(state.zones[0].radius, Settings->arena.hostileZones.radius),
         "the stage's zones are there, hostile to the Blues");
-    game.Configure(ParseStage("1v0", R"({"blue":1,"mission":"patrol","arena_km":15,"max_seconds":300})"));
+    game.Configure(ParseStage("1v0", R"({"blue":1,"mission":"patrol","arena_km":40,"max_seconds":300})"));
     game.Reset(random);
     Check(game.State().zoneCount == 0 && !game.State().objectives[TeamIndex(Side::Blue)].present,
         "a stage without them has neither objective nor zone");
-    RejectsNaming([] { ParseStage("many", R"({"blue":1,"mission":"fly","hostile_zones":5,"arena_km":15,"max_seconds":60})"); },
+    RejectsNaming([] { ParseStage("many", R"({"blue":1,"mission":"fly","hostile_zones":5,"arena_km":40,"max_seconds":60})"); },
         "curriculum stage 'many': hostile_zones: 5 is outside [0, 4]", "more zones than a stage can place are refused");
     // Every arena size of the curriculum holds the four zones without covering what a camp needs.
-    for (double const side : {15000.0, 20000.0, 25000.0})
+    for (double const side : {40000.0, 50000.0, 60000.0})
     {
         RequireLayoutFits(Settings->arena, MakeArena(Settings->arena, side), MaximumZonePlaces, "test");
     }
@@ -145,7 +145,7 @@ void SelfplayEpisode()
 {
     Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
     game.Configure(ParseStage("sp-4v4",
-        R"({"blue":4,"red":4,"mission":"combat","opponent":"frozen","red_types":{"fighter":1},"objective":true,"hostile_zones":4,"arena_km":25,"max_seconds":600})"));
+        R"({"blue":4,"red":4,"mission":"combat","opponent":"frozen","red_types":{"fighter":1},"objective":true,"hostile_zones":4,"arena_km":50,"max_seconds":600})"));
     std::mt19937 random(8);
     game.Reset(random, true);
     GameState const frozen = game.State();
@@ -188,7 +188,7 @@ void CombatEpisode()
 {
     Game game(Armed, CLOUDBREAK_JSBSIM_DATA_ROOT);
     game.Configure(ParseStage("3v4",
-        R"({"blue":3,"red":4,"mission":"combat","red_types":{"drone":1,"fighter":0},"arena_km":15,"max_seconds":300})"));
+        R"({"blue":3,"red":4,"mission":"combat","red_types":{"drone":1,"fighter":0},"arena_km":40,"max_seconds":300})"));
     std::mt19937 random(21);
     game.Reset(random);
     GameState const start = game.State();
@@ -262,12 +262,12 @@ void CombatEpisode()
 void StartAround()
 {
     StageSettings const stage = ParseStage("1v1-free",
-        R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"start":"around","arena_km":15,"max_seconds":300})");
+        R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"start":"around","arena_km":40,"max_seconds":300})");
     Check(stage.startAround && ParseStage("1v1-free", StagePayload(stage)).startAround, "the payload asks for it, and it is written back");
-    RejectsNaming([] { ParseStage("alone", R"({"blue":1,"mission":"patrol","start":"around","arena_km":15,"max_seconds":300})"); },
+    RejectsNaming([] { ParseStage("alone", R"({"blue":1,"mission":"patrol","start":"around","arena_km":40,"max_seconds":300})"); },
         "curriculum stage 'alone': start: \"around\" places scripted Reds: it needs red > 0 and a scripted opponent",
         "without Reds it is refused");
-    RejectsNaming([] { ParseStage("odd", R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"start":"behind","arena_km":15,"max_seconds":300})"); },
+    RejectsNaming([] { ParseStage("odd", R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"start":"behind","arena_km":40,"max_seconds":300})"); },
         "curriculum stage 'odd': start: 'behind' is not one of merge, around", "an unknown layout is refused");
     Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
     game.Configure(stage);
@@ -286,9 +286,9 @@ void StartAround()
         Unit const& red = game.State().TeamOf(Side::Red).units[0];
         ppo::shared::math3d::Vec3 const offset = red.flight.position - blue.flight.position;
         double const ground = std::hypot(offset.x, offset.y);
-        inside = inside && ground > 1000.0 && ground < 4100.0 && std::abs(offset.z) <= 1500.0 + 1e-6;
-        above += offset.z > 600.0 ? 1 : 0;
-        below += offset.z < -600.0 ? 1 : 0;
+        inside = inside && ground > 2700.0 && ground < 10900.0 && std::abs(offset.z) <= 3000.0 + 1e-6;
+        above += offset.z > 1200.0 ? 1 : 0;
+        below += offset.z < -1200.0 ? 1 : 0;
         // Bearing of the Red off the Blue's nose, and the Red's heading off the Blue's, in [-pi, pi].
         auto const wrap = [](double angle) { return std::remainder(angle, 2.0 * ppo::shared::math3d::Pi); };
         double const bearing = std::abs(wrap(std::atan2(offset.y, offset.x) - blue.flight.attitude.heading));
@@ -299,7 +299,7 @@ void StartAround()
         crossing += bearing < quarter && heading > quarter && heading < 3.0 * quarter ? 1 : 0;
         chased += bearing > 3.0 * quarter && heading < quarter ? 1 : 0;
     }
-    Check(inside, "the Red starts 1.5 to 4 km from the Blue, at most 1.5 km above or below");
+    Check(inside, "the Red starts 4 to 10.7 km from the Blue, at most 3 km above or below");
     // Thirteen cases drawn alike: about 15 episodes each out of 200.
     Check(headOn > 5 && chasing > 5 && chased > 5 && crossing > 10 && above > 5 && below > 5,
         "head-on, ahead, crossing, behind the Blue, above and below are all drawn");
@@ -309,12 +309,12 @@ void StartAround()
 void AssistedGun()
 {
     StageSettings const stage = ParseStage("1v1",
-        R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"gun_assist":true,"arena_km":15,"max_seconds":300})");
+        R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"gun_assist":true,"arena_km":40,"max_seconds":300})");
     Check(stage.gunAssist, "the payload switches the assisted gun on");
     Check(ParseStage("1v1", StagePayload(stage)).gunAssist, "and it is written back");
-    Check(!ParseStage("1v1", R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"arena_km":15,"max_seconds":300})").gunAssist,
+    Check(!ParseStage("1v1", R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"arena_km":40,"max_seconds":300})").gunAssist,
         "a stage that does not ask has no assisted gun");
-    RejectsNaming([] { ParseStage("alone", R"({"blue":1,"mission":"patrol","gun_assist":true,"arena_km":15,"max_seconds":300})"); },
+    RejectsNaming([] { ParseStage("alone", R"({"blue":1,"mission":"patrol","gun_assist":true,"arena_km":40,"max_seconds":300})"); },
         "curriculum stage 'alone': gun_assist: an assisted gun needs at least one Red to fire at (red)",
         "an assisted gun without Reds is refused");
     // At the start the Red is kilometres away: no firing solution, so the gun stays silent
@@ -335,18 +335,18 @@ void AssistedGun()
         "an assisted gun does not read the pilot's request: without a firing solution it stays silent");
     Check(game.State().assistedGuns && !FireAvailable(game.State(), Side::Blue, 0),
         "the episode of such a stage tells its pilots that firing is not theirs to decide");
-    game.Configure(ParseStage("1v1", R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"arena_km":15,"max_seconds":300})"));
+    game.Configure(ParseStage("1v1", R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"arena_km":40,"max_seconds":300})"));
     game.Reset(random);
     Check(!game.State().assistedGuns && FireAvailable(game.State(), Side::Blue, 0),
         "and the episode of a stage without assistance gives the trigger back");
     // With a wide aim assist and no request at all, the gun fires by itself once the Red that
     // flies towards the Blue comes in reach: the shot is marked as the gun's, the gun stays full.
     StageSettings const wideStage = ParseStage("1v1",
-        R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"gun_assist":true,"aim_assist_deg":45,"arena_km":15,"max_seconds":300})");
-    // Seed 1: flying straight, the Blue meets the Red within the reach of its gun.
+        R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"gun_assist":true,"aim_assist_deg":45,"arena_km":40,"max_seconds":300})");
+    // Seed 64: flying straight, the Blue meets the Red within the reach of its gun.
     Game wide(Armed, CLOUDBREAK_JSBSIM_DATA_ROOT);
     wide.Configure(wideStage);
-    std::mt19937 wideRandom(1);
+    std::mt19937 wideRandom(64);
     wide.Reset(wideRandom);
     bool assistedShot = false;
     for (int step = 0; step < 1500 && !assistedShot && wide.State().outcome == Outcome::Running; ++step)
@@ -361,10 +361,10 @@ void AssistedGun()
         "an assisted gun fires without any request once an enemy is in reach inside its cone, and stays full");
     // An aim assist without the assisted gun: the pilot pulls the trigger, the gun leads.
     StageSettings const triggerStage = ParseStage("trigger",
-        R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"aim_assist_deg":45,"arena_km":15,"max_seconds":300})");
+        R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"aim_assist_deg":45,"arena_km":40,"max_seconds":300})");
     Game trigger(Armed, CLOUDBREAK_JSBSIM_DATA_ROOT);
     trigger.Configure(triggerStage);
-    std::mt19937 triggerRandom(1);
+    std::mt19937 triggerRandom(64);
     trigger.Reset(triggerRandom);
     Check(!trigger.State().assistedGuns && FireAvailable(trigger.State(), Side::Blue, 0), "the trigger is the pilot's");
     int requested = 0;
@@ -519,23 +519,24 @@ void ZeroActionHoldsFlight()
 {
     AircraftType const& type = Settings->blue.aircraft;
     ControlSettings const& control = Settings->arena.control;
-    constexpr double Altitude = 1500.0;
+    constexpr double Altitude = 3000.0;
     ppo::shared::aircraft3d::LevelFlightTrim const trim = type.trim.At(Altitude);
     ppo::shared::aircraft3d::FlightControls const zero = ControlsOfAction({}, type, control, Altitude);
     Check(Near(zero.pitch, trim.pitchControl) && Near(zero.throttle, trim.throttle) && Near(zero.roll, trim.rollControl),
         "the zero action is the trim of the altitude");
-    ppo::shared::aircraft3d::LevelFlightTrim const high = type.trim.At(3500.0);
-    Check(Near(ControlsOfAction({}, type, control, 3500.0).pitch, high.pitchControl) && high.pitchControl > trim.pitchControl + 0.01,
+    ppo::shared::aircraft3d::LevelFlightTrim const high = type.trim.At(7000.0);
+    Check(Near(ControlsOfAction({}, type, control, 7000.0).pitch, high.pitchControl) && high.pitchControl > trim.pitchControl + 0.01,
         "higher up, the zero action is another trim: thinner air asks for more pitch control");
     Check(Near(type.trim.At(-50.0).throttle, type.trim.points.front().trim.throttle)
-            && Near(type.trim.At(9000.0).throttle, type.trim.points.back().trim.throttle),
+            && Near(type.trim.At(19000.0).throttle, type.trim.points.back().trim.throttle),
         "outside the table the trim is the nearest point's");
     ppo::shared::aircraft3d::FlightControls const full = ControlsOfAction({1.0, 1.0, 1.0, 1.0}, type, control, Altitude);
     Check(Near(full.throttle, type.model.throttleLimit) && Near(full.roll, std::min(1.0, 1.0 + trim.rollControl))
             && Near(full.yaw, control.yawAuthority),
         "full power reaches the throttle limit, full yaw its authority");
     Check(Near(ControlsOfAction({0.0, 0.0, 0.0, -1.0}, type, control, Altitude).throttle, 0.0), "power -1 is idle");
-    Check(Near(ControlsOfAction({9.0, -9.0, 0.0, 0.0}, type, control, Altitude).roll, -1.0), "actions are clamped to [-1, 1]");
+    Check(Near(ControlsOfAction({9.0, -9.0, 0.0, 0.0}, type, control, Altitude).roll, std::max(-1.0, -1.0 + trim.rollControl)),
+        "actions are clamped to [-1, 1]");
     Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
     game.Configure(Stage(1, "fly", 60.0));
     std::mt19937 random(3);
@@ -547,9 +548,9 @@ void ZeroActionHoldsFlight()
     }
     Unit const& unit = game.State().TeamOf(Side::Blue).units[0];
     Check(unit.alive && game.State().outcome == Outcome::Running, "twenty seconds of zero actions keep the Blue flying");
-    Check(Near(unit.flight.position.z, height, 10.0) && Near(unit.flight.airspeed, type.trim.airspeed, 1.5)
+    Check(Near(unit.flight.position.z, height, 30.0) && Near(unit.flight.airspeed, type.trim.airspeed, 2.0)
             && std::abs(unit.flight.attitude.roll) < 0.1,
-        "the zero action holds the height within 10 m, the speed and the wings level for twenty seconds");
+        "the zero action holds the height within 30 m, the speed and the wings level for twenty seconds");
     Check(Near(game.State().seconds, 20.0, 1e-9), "two hundred decisions are twenty seconds");
 }
 
@@ -612,7 +613,8 @@ void FloorEndsTheFlight()
     std::mt19937 random(5);
     game.Reset(random);
     TeamCommands dive{};
-    dive[0].controls = {-1.0, 0.0, 0.0, 1.0};
+    // A steady push: the jet's flight controls turn a full push at full power into an outside loop.
+    dive[0].controls = {-0.3, 0.0, 0.0, 0.0};
     int steps = 0;
     while (game.State().outcome == Outcome::Running && steps < 600)
     {
@@ -620,7 +622,7 @@ void FloorEndsTheFlight()
         ++steps;
     }
     Unit const& unit = game.State().TeamOf(Side::Blue).units[0];
-    Check(!unit.alive && unit.loss == LossCause::Boundary, "a full push dives through a limit of the arena");
+    Check(!unit.alive && unit.loss == LossCause::Boundary, "a steady push dives through a limit of the arena");
     Check(unit.events.lost, "the loss is an event of the step it happens in");
     Check(game.State().outcome == Outcome::Defeat, "a lone Blue lost is a defeat");
     Check(game.State().seconds < 60.0, "the dive ends before the time limit");

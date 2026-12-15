@@ -22,9 +22,9 @@ constexpr double Degrees = shared::math3d::DegreesToRadians;
 /** @brief Share of the arena's half side beyond which the course turns the heading goal to the centre. */
 constexpr double WallShare = 0.85;
 /** @brief Distance of a waypoint, in metres, and the distance at which it is reached (the next one is drawn). */
-constexpr double WaypointNear = 2000.0;
-constexpr double WaypointFar = 5000.0;
-constexpr double WaypointReached = 800.0;
+constexpr double WaypointNear = 5300.0;
+constexpr double WaypointFar = 13300.0;
+constexpr double WaypointReached = 2100.0;
 
 /**
  * @brief tolerance / (tolerance + |error|): 1 on the goal, a half at the tolerance, and still a
@@ -37,9 +37,19 @@ double Nearness(double error, double tolerance) noexcept
 
 } // namespace
 
-std::array<double, ControlActions> PilotControls(std::array<double, ControlActions> actions, PilotSettings const& settings) noexcept
+std::array<double, ControlActions> PilotControls(std::array<double, ControlActions> actions, PilotSettings const& settings,
+    shared::aircraft3d::AircraftState const& flight, FlightLaws const& laws) noexcept
 {
     actions[YawAction] = std::clamp(actions[YawAction], -1.0, 1.0) * settings.rudderAuthority;
+    // A learned pilot that banks past the aircraft's limit in a tight descending turn pulls
+    // into a spiral it was never shown: the limit of the flight laws holds for it too.
+    double const roll = flight.attitude.roll;
+    double const beyond = std::abs(roll) - laws.maximumBank;
+    if (beyond > 0.0)
+    {
+        double const back = std::min(laws.rollPerBankError * beyond, 1.0);
+        actions[RollAction] = roll > 0.0 ? std::min(actions[RollAction], -back) : std::max(actions[RollAction], back);
+    }
     return actions;
 }
 
@@ -112,7 +122,7 @@ PilotStage ParsePilotStage(std::string const& name, std::string const& payload)
     stage.holdAfterSettling = !root.Has("hold_after_settling") || root.Flag("hold_after_settling");
     stage.headingChange = root.Number("heading_change_deg", 0.0, 180.0) * Degrees;
     stage.climbAngle = root.Number("climb_deg", 0.0, 30.0) * Degrees;
-    stage.airspeedGoals = root.Range("airspeed_mps", 40.0, 200.0);
+    stage.airspeedGoals = root.Range("airspeed_mps", 40.0, 500.0);
     stage.maximumSeconds = root.Number("max_seconds", 5.0, 3600.0);
     stage.trackingRequired = root.Number("tracking_required", 0.0, 1.0);
     root.Finish();
@@ -241,7 +251,8 @@ PilotChannelValues PilotCourse::Step(std::array<double, ControlActions> const& a
     PilotChannelValues raw{};
     FlightGoal const goal = goal_;
     TeamCommands blue{};
-    blue[0].controls = PilotControls(actions, pilot_);
+    Unit const& flown = Aircraft();
+    blue[0].controls = PilotControls(actions, pilot_, flown.flight, LoadoutOf(*settings_, flown).aircraft.laws);
     blue[0].goal = goal;
     game_.Step(blue, TeamCommands{});
     Unit const& unit = Aircraft();

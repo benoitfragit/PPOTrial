@@ -18,8 +18,8 @@
         "heading_change_deg": 0,
         "climb_deg": 0,
         "airspeed_mps": [
-          100,
-          100
+          200,
+          200
         ],
         "max_seconds": 40,
         "tracking_required": 0.9
@@ -45,8 +45,8 @@
         "heading_change_deg": 0,
         "climb_deg": 0,
         "airspeed_mps": [
-          75,
-          130
+          150,
+          260
         ],
         "max_seconds": 60,
         "tracking_required": 0.9
@@ -76,8 +76,8 @@
         "heading_change_deg": 0,
         "climb_deg": 6,
         "airspeed_mps": [
-          100,
-          100
+          200,
+          200
         ],
         "max_seconds": 60,
         "tracking_required": 0.85
@@ -108,10 +108,10 @@
         "heading_change_deg": 90,
         "climb_deg": 0,
         "airspeed_mps": [
-          100,
-          100
+          200,
+          200
         ],
-        "max_seconds": 60,
+        "max_seconds": 120,
         "tracking_required": 0.6
       },
       "promotion": {
@@ -141,8 +141,8 @@
         "heading_change_deg": 90,
         "climb_deg": 6,
         "airspeed_mps": [
-          85,
-          120
+          170,
+          240
         ],
         "max_seconds": 90,
         "tracking_required": 0.45
@@ -176,8 +176,8 @@
         "heading_change_deg": 90,
         "climb_deg": 6,
         "airspeed_mps": [
-          85,
-          120
+          170,
+          240
         ],
         "max_seconds": 90,
         "tracking_required": 0
@@ -211,8 +211,8 @@
         "heading_change_deg": 180,
         "climb_deg": 8,
         "airspeed_mps": [
-          80,
-          125
+          160,
+          250
         ],
         "max_seconds": 120,
         "tracking_required": 0
@@ -248,8 +248,8 @@
         "heading_change_deg": 45,
         "climb_deg": 8,
         "airspeed_mps": [
-          80,
-          125
+          160,
+          250
         ],
         "max_seconds": 120,
         "tracking_required": 0

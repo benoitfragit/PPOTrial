@@ -37,7 +37,7 @@ constexpr double Pi = shared::math3d::Pi;
 constexpr double HalfPi = 0.5 * Pi;
 constexpr double QuarterPi = 0.25 * Pi;
 /** @brief Height of the Red in the cases above or below the Blue, in metres. */
-constexpr double EngagementStep = 1000.0;
+constexpr double EngagementStep = 2000.0;
 /**
  * @brief The cases, drawn alike: head-on; ahead on the same heading; crossing to the right
  *        and to the left; behind the Blue, on its heading; abeam left and right; oncoming at
@@ -53,12 +53,12 @@ constexpr std::array<EngagementCase, 13> EngagementCases{{
 /** @brief Spread drawn around the bearing and the heading of a case, in radians (15 degrees). */
 constexpr double EngagementSpread = 15.0 * shared::math3d::Pi / 180.0;
 /** @brief Distance of the Red from its Blue, in metres. */
-constexpr double EngagementNearest = 1500.0;
-constexpr double EngagementFarthest = 4000.0;
+constexpr double EngagementNearest = 4000.0;
+constexpr double EngagementFarthest = 10700.0;
 /** @brief Largest height of the Red above or below its Blue, in metres. */
-constexpr double EngagementHeight = 500.0;
+constexpr double EngagementHeight = 1000.0;
 /** @brief Least distance kept between a start and the walls, the floor or the ceiling, in metres. */
-constexpr double EngagementMargin = 300.0;
+constexpr double EngagementMargin = 800.0;
 /**
  * @brief The horizontal engagement cases: the first 11 of EngagementCases. The drawn starts
  *        (StageSettings::redStart) add the height by a vertical family instead.

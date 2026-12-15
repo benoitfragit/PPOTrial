@@ -27,7 +27,7 @@ using ppo::shared::testing::Near;
 using ppokit::runtime::StepEnd;
 
 /** @brief A lone patrol of five seconds: nothing but the time limit can end it. */
-constexpr char ShortPatrol[] = R"({"blue": 1, "mission": "patrol", "arena_km": 15, "max_seconds": 5})";
+constexpr char ShortPatrol[] = R"({"blue": 1, "mission": "patrol", "arena_km": 40, "max_seconds": 5})";
 constexpr double ShortPatrolSeconds = 5.0;
 /** @brief Seconds between two decisions of a copilot (config/arena.json: 10 Hz, two steps). */
 constexpr double DecisionSeconds = 0.2;

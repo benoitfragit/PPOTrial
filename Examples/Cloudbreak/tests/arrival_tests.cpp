@@ -36,7 +36,7 @@ std::shared_ptr<GameSettings const> const Settings = RepositorySettings();
 StageSettings Combat(std::size_t blue, std::size_t red, std::string const& extra, double seconds = 300.0)
 {
     return ParseStage("test", "{\"blue\":" + std::to_string(blue) + ",\"red\":" + std::to_string(red)
-        + R"(,"mission":"combat","opponent":"scripted","red_types":{"fighter":1},"arena_km":15,"max_seconds":)"
+        + R"(,"mission":"combat","opponent":"scripted","red_types":{"fighter":1},"arena_km":40,"max_seconds":)"
         + std::to_string(seconds) + extra + "}");
 }
 
@@ -69,7 +69,7 @@ void Payloads()
     Check(!old.redStartMixed && !old.rotateLayout && old.redArrival.delayedShare == 0.0
             && StagePayload(old).find("red_arrival") == std::string::npos,
         "an old payload has none of the new options, and its text does not grow");
-    RejectsNaming([] { ParseStage("p", R"({"blue":2,"mission":"patrol","red_arrival":{"delayed_share":0.5,"window_s":[10,60]},"arena_km":15,"max_seconds":300})"); },
+    RejectsNaming([] { ParseStage("p", R"({"blue":2,"mission":"patrol","red_arrival":{"delayed_share":0.5,"window_s":[10,60]},"arena_km":40,"max_seconds":300})"); },
         "curriculum stage 'p': red_arrival: places scripted Reds", "a patrol has no Red to delay");
     RejectsNaming([] { Combat(2, 2, R"(,"red_arrival":{"delayed_share":1.5,"window_s":[10,60]})"); },
         "red_arrival.delayed_share: 1.5 is outside", "a share above 1 is refused");
@@ -85,7 +85,7 @@ void Payloads()
         "red_start: draws the start of each Red: it replaces \"start\"", "start and red_start together are refused");
     RejectsNaming([] { Combat(2, 2, R"(,"red_start":{"merge":1,"behind":1})"); },
         "red_start.behind: unknown field", "an unknown start is refused");
-    RejectsNaming([] { ParseStage("sp", R"({"blue":2,"red":2,"mission":"combat","opponent":"frozen","red_types":{"fighter":1},"red_arrival":{"delayed_share":0.5,"window_s":[10,60]},"arena_km":15,"max_seconds":300})"); },
+    RejectsNaming([] { ParseStage("sp", R"({"blue":2,"red":2,"mission":"combat","opponent":"frozen","red_types":{"fighter":1},"red_arrival":{"delayed_share":0.5,"window_s":[10,60]},"arena_km":40,"max_seconds":300})"); },
         "curriculum stage 'sp': red_arrival: places scripted Reds", "a frozen opponent is not delayed");
 }
 
@@ -325,8 +325,8 @@ void SpreadAround()
         GameState const& state = lone.State();
         Unit const& red = state.TeamOf(Side::Red).units[0];
         double const height = red.flight.position.z - state.TeamOf(Side::Blue).units[0].flight.position.z;
-        ++families[height > 500.0 ? 0 : (height < -500.0 ? 2 : 1)];
-        double const margin = 300.0 - 1e-6;
+        ++families[height > 1000.0 ? 0 : (height < -1000.0 ? 2 : 1)];
+        double const margin = 800.0 - 1e-6;
         inside = inside && std::abs(red.flight.position.x) <= state.arena.halfNorth - margin
             && std::abs(red.flight.position.y) <= state.arena.halfEast - margin
             && red.flight.position.z >= state.arena.floor + margin && red.flight.position.z <= state.arena.ceiling - margin;
@@ -385,7 +385,7 @@ void LoneBlue()
     GameState const& state = game.State();
     double const distance = ppo::shared::math3d::Distance(state.TeamOf(Side::Blue).units[0].flight.position,
         state.TeamOf(Side::Red).units[0].flight.position);
-    Check(LivingCount(state.TeamOf(Side::Red)) == 1 && distance > 1000.0 && distance < 5700.0,
+    Check(LivingCount(state.TeamOf(Side::Red)) == 1 && distance > 2700.0 && distance < 15200.0,
         "the Red arrives around the Blue of this instant: " + std::to_string(distance) + " m");
 }
 

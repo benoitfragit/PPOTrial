@@ -113,8 +113,16 @@ using PilotChannelValues = std::array<double, PilotChannelCount>;
 /** @brief Index of the yaw action among the control actions of the game (pitch, roll, yaw, power). */
 inline constexpr std::size_t YawAction = 2;
 
-/** @brief The control actions a pilot's actions become: the yaw action keeps its airborne authority. */
-std::array<double, ControlActions> PilotControls(std::array<double, ControlActions> actions, PilotSettings const& settings) noexcept;
+/** @brief Index of the roll action among the control actions of the game. */
+inline constexpr std::size_t RollAction = 1;
+
+/**
+ * @brief The control actions a pilot's actions become: the yaw action keeps its airborne
+ *        authority, and the bank stays within the aircraft's maximum bank (the limit of its
+ *        flight laws): beyond it the roll action rolls back at least as the laws would.
+ */
+std::array<double, ControlActions> PilotControls(std::array<double, ControlActions> actions, PilotSettings const& settings,
+    shared::aircraft3d::AircraftState const& flight, FlightLaws const& laws) noexcept;
 
 /** @brief Unit vector of a goal's heading and climb angle, world frame. */
 shared::math3d::Vec3 GoalDirection(FlightGoal const& goal) noexcept;
