@@ -38,9 +38,10 @@ struct FlightGoal { double heading; double climbAngle; double airspeed; };   // 
   décision 144 du README, le pilote appris, versionné dans `projects/CloudbreakPilot/checkpoints`,
   vole par défaut (`config/mission_control.json`) : un copilote appris sur la référence ne
   vole pas avec lui (0 sur 26), copilote et pilote s'apprennent ensemble. Depuis la décision
-  171 (contrat `cloudbreak-pilot@3`, sans position sur le sol), le jeu revole la référence
-  tant que le nouveau pilote n'est ni entraîné ni versionné ; `CloudbreakMissionControlTests`
-  vérifie que le jeu vole le pilote versionné s'il y en a un, la référence sinon.
+  171 (contrat `cloudbreak-pilot@3`, sans position sur le sol), le pilote `@2` est retiré ;
+  le pilote `@3`, entraîné de zéro, vole par défaut depuis la décision 172.
+  `CloudbreakMissionControlTests` vérifie que le jeu vole le pilote versionné s'il y en a un,
+  la référence sinon.
 
 ```
 "pilot": { "kind": "reference" }
@@ -221,25 +222,28 @@ Les deux tables sont écrites dans `projects/*/qualification.json` ; le test
 de sa référence, ou si un stage qualifié suit un stage qui ne l'est pas.
 
 `cloudbreak_reward_audit --project projects/Cloudbreak --stage S` (copilote sur le pilote de
-`config/mission_control.json`, la référence depuis la décision 171, consignes passées par
+`config/mission_control.json`, le pilote `@3` entraîné depuis la décision 172, consignes passées par
 `ActionOfGoal`/`GoalOfAction`), seuil unique 0,75 (décision 149), Rouges différés et répartis
 dès `1v1-free` (décision 150), 26 graines de validation, mesuré le 16 décembre :
 
 | Stage | Référence | Succès | Qualifié à 0,75 |
 |---|---|---:|---|
-| 1v0, 2v0, 3v0, 4v0 | sentinelle (patrouille) | 100 % | oui |
+| 1v0, 2v0, 3v0, 4v0 | sentinelle (patrouille) | 100, 96, 100, 100 % | oui |
 | 1v1, 2v1, 1v1-free, 2v1-free | as | 100 % | oui |
-| 1v1-fighter, 2v1-fighter, 2v2-rookie | as | 85, 81, 81 % | oui |
-| 2v2, 2v2-objective, 3v2 | as | 54, 65, 81 % | non |
-| 3v3, 3v3-zones, 4v3, 4v4, 4v4-consolidation | as | 42, 38, 73, 46, 46 % | non |
+| 1v1-fighter, 2v1-fighter, 2v2-rookie | as | 88, 96, 92 % | oui |
+| 2v2, 2v2-objective, 3v2 | as | 58, 54, 81 % | non |
+| 3v3, 3v3-zones, 4v3, 4v4, 4v4-consolidation | as | 38, 38, 69, 50, 50 % | non |
 | 5v0, 6v0, 4v0-confirmation | sentinelle | 100 % | non (après un stage non qualifié) |
-| 5v4, 5v5, 5v5-consolidation, 6v5, 6v6, 6v6-consolidation | as | 88, 65, 65, 73, 58, 58 % | non |
+| 5v4, 5v5, 5v5-consolidation, 6v5, 6v6, 6v6-consolidation | as | 81, 62, 62, 69, 62, 62 % | non |
 
 Au-delà de `2v2-rookie`, **aucun contrôleur de référence n'atteint le seuil sur tous les
 stades** : l'as scripté n'est pas un plafond, mais rien ne montre encore que ces stades se
 franchissent. Avec la même référence de pilote avant la décision 171 (trim 330 m/s), l'as
 faisait 54 % à `2v2`, 42 % à `3v3`, 38 % à `3v3-zones`, 42 % à `4v4` et 38 % à `6v6` : la
-cohérence des repères ne retire rien.
+cohérence des repères ne retire rien. Volé par le pilote de référence (décision 171), l'as
+faisait 85, 81 et 81 % à `1v1-fighter`, `2v1-fighter` et `2v2-rookie` : le pilote `@3`
+entraîné (décision 172) fait mieux sur ces petits combats, et reste à 1 à 3 épisodes sur 26
+de la référence ailleurs (`2v2-objective` 65 → 54 %, `6v6` 58 → 62 %).
 
 `cloudbreak_start_audit --project projects/Cloudbreak --stage S` qualifie le générateur de
 départs d'un stage : sur 10 000 Rouges au départ de leur épisode, gisement et cap relatifs au
@@ -296,13 +300,13 @@ validation ne donne que le retour total).
   plus ; les artefacts `cloudbreak-training` d'avant la décision 135 ne se reprennent pas.
 - Contrat `cloudbreak-pilot@3` (décision 171 : 31 entrées, plus de marge au mur) : les
   pilotes `@2` ne se chargent plus (leur identité porte le contrat et 32 entrées), ni dans le
-  jeu ni par `transfer` ; le pilote versionné `@2` est retiré, le jeu vole la référence et le
-  pilote se réentraîne de zéro (`from_scratch`).
+  jeu ni par `transfer` ; le pilote versionné `@2` est retiré et le pilote `@3` s'entraîne de
+  zéro (`from_scratch`, run 49785363612, versionné par la décision 172).
 - Curriculum depuis `2v0` (décision 143) : un état sauvé sous l'ancien plan ne se reprend pas
   (`train` refuse un autre plan) ; ses poids passent par l'entrée `start_stage` du workflow.
 - Pilote entraîné par défaut (décisions 144 à 170) : un copilote appris sur la référence était
-  refusé (`RequireTrainedPilot`), sauf `"replaces": "reference"`. Depuis la décision 171 le
-  jeu vole la référence : c'est un copilote appris avec le pilote `@2` qui est refusé.
+  refusé (`RequireTrainedPilot`), sauf `"replaces": "reference"`. Depuis la décision 171, un
+  copilote appris avec le pilote `@2` est refusé ; depuis la 172, le jeu vole le pilote `@3`.
 - Contrat `cloudbreak@6` (décisions 168 et 169) : le jeu passe au `jet` (350 m/s, arène de 70 km) et
   la place relative des équipiers, des ennemis, des objectifs, de l'hippodrome et de la place
   dans la formation garde sa direction exacte,

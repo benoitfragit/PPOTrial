@@ -9,6 +9,8 @@
     ]
   },
   "pilot": {
-    "kind": "reference"
+    "kind": "neural",
+    "project": "../CloudbreakPilot",
+    "policy": "checkpoints/latest/policy.ppokit"
   }
 }
