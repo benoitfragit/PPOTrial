@@ -7,7 +7,6 @@
 #include "cloudbreak_pilot_layout.hpp"
 #include "flight_laws.hpp"
 
-#include <algorithm>
 #include <cmath>
 
 namespace ppo::examples::cloudbreak {
@@ -40,7 +39,7 @@ void WritePilotObservation(Unit const& unit, FlightGoal const& goal, FlightDomai
     using Goal = Layout::Observation::Goal;
     shared::aircraft3d::AircraftState const& flight = unit.flight;
     Set<Flight>(out, Flight::Feature::Airspeed, Observe(flight.airspeed, domains.airspeed));
-    Set<Flight>(out, Flight::Feature::Altitude, Observe(flight.position.z, domains.altitude));
+    Set<Flight>(out, Flight::Feature::Altitude, Observe(flight.altitude, domains.altitude));
     Set<Flight>(out, Flight::Feature::AngleOfAttack, Observe(flight.angleOfAttack, domains.angleOfAttack));
     Set<Flight>(out, Flight::Feature::Sideslip, Observe(flight.sideslip, domains.sideslip));
     Set<Flight>(out, Flight::Feature::LoadFactor, Observe(flight.loadFactor, domains.loadFactor));
@@ -65,23 +64,23 @@ void WritePilotObservation(Unit const& unit, FlightGoal const& goal, FlightDomai
     Set<Goal>(out, Goal::Feature::GoalClimb, SoftSaturate(goal.climbAngle / (2.0 * settings.climbScale)));
     Set<Goal>(out, Goal::Feature::GoalAirspeed, Observe(goal.airspeed, domains.airspeed));
     // Where the goal points and where the aircraft flies, in the aircraft's axes (forward,
-    // right, up): what FlightControl3D shows its pilot.
+    // right, up): what FlightControl3D shows its pilot. The attitude, the goal and the velocity
+    // are all taken in the local horizon, the one JSBSim measures the attitude against.
     shared::math3d::Rotation const axes(flight.attitude);
     shared::math3d::Vec3 const target = axes.ToBody(GoalDirection(goal));
-    shared::math3d::Vec3 const moving = axes.ToBody(shared::math3d::Normalized(flight.velocity));
+    shared::math3d::Vec3 const moving = axes.ToBody(shared::math3d::Normalized(flight.localVelocity));
     Set<Directions>(out, Directions::Feature::TargetForward, target.x);
     Set<Directions>(out, Directions::Feature::TargetRight, target.y);
     Set<Directions>(out, Directions::Feature::TargetUp, target.z);
     Set<Directions>(out, Directions::Feature::VelocityForward, moving.x);
     Set<Directions>(out, Directions::Feature::VelocityRight, moving.y);
     Set<Directions>(out, Directions::Feature::VelocityUp, moving.z);
-    // What the arena leaves: crossing the floor, the ceiling or a wall loses the aircraft.
-    shared::math3d::Vec3 const& position = flight.position;
-    double const wall = std::min(arena.halfNorth - std::abs(position.x), arena.halfEast - std::abs(position.y));
-    Set<Navigation>(out, Navigation::Feature::FloorMargin, SoftSaturate((position.z - arena.floor) / settings.heightMarginScale));
-    Set<Navigation>(out, Navigation::Feature::CeilingMargin,
-        SoftSaturate((arena.ceiling - position.z) / settings.heightMarginScale));
-    Set<Navigation>(out, Navigation::Feature::WallMargin, SoftSaturate(wall / settings.wallMarginScale));
+    // What the arena leaves above and below, in altitude: crossing the floor or the ceiling
+    // loses the aircraft. No horizontal position: a margin to the walls let the throttle follow
+    // the place over the ground instead of the airspeed (README, decision 171).
+    double const height = flight.altitude;
+    Set<Navigation>(out, Navigation::Feature::FloorMargin, SoftSaturate((height - arena.floor) / settings.heightMarginScale));
+    Set<Navigation>(out, Navigation::Feature::CeilingMargin, SoftSaturate((arena.ceiling - height) / settings.heightMarginScale));
 }
 
 } // namespace ppo::examples::cloudbreak

@@ -24,6 +24,15 @@ using shared::math3d::Rotation;
 using shared::math3d::StandardGravity;
 
 /**
+ * @brief A direction of the world frame as the unit sees it, in its local horizon: the
+ *        frame its attitude, and so the goals of its flight laws, are read in.
+ */
+Vec3 Seen(Unit const& unit, Vec3 world) noexcept
+{
+    return shared::aircraft3d::ToLocal(unit.flight.localAxes, world);
+}
+
+/**
  * @brief Where to point a gun to hit a target, moving or not: the offset to the target, moved by
  *        the relative velocity during the bullet's flight and raised by the bullet's fall.
  * @details The bullet leaves with the shooter's velocity plus the muzzle speed along the
@@ -84,7 +93,7 @@ void ScriptedPilot::Reset(GameState const& state, Side side, std::mt19937& rando
 void ScriptedPilot::RememberStart(Unit const& unit, Memory& memory) noexcept
 {
     memory.course = unit.flight.attitude.heading;
-    memory.cruiseAltitude = unit.flight.position.z;
+    memory.cruiseAltitude = unit.flight.altitude;
     memory.started = true;
 }
 
@@ -108,18 +117,18 @@ ScriptedPilot::Intent ScriptedPilot::FlyPatrol(GameState const& state, Side side
         // A wingman flies to a point ahead of its place, along its leader's course, and
         // catches up or waits with its speed.
         Unit const& leader = team.units[static_cast<std::size_t>(team.patrols[unit.patrol].leader)];
-        Vec3 const course = Rotation(leader.flight.attitude).Forward();
+        Vec3 const course = shared::aircraft3d::WorldNose(leader.flight);
         Vec3 const ahead = *place + course * pilot.formationLead - unit.flight.position;
         double const trailing = shared::math3d::Dot(*place - unit.flight.position, course);
         double const speed = leader.flight.airspeed
             + std::clamp(pilot.formationSpeedGain * trailing, -pilot.formationSpeedRange, pilot.formationSpeedRange);
-        return {{HeadingOf(ahead), ClimbTowards(place->z, unit.flight, laws), speed}, false};
+        return {{HeadingOf(Seen(unit, ahead)), ClimbTowardsPoint(*place, unit.flight, laws), speed}, false};
     }
     // A leader, or an aircraft without one, aims at its racetrack a little ahead of where it is.
     Racetrack const& track = team.patrols[unit.patrol].track;
     TrackProjection const projection = ProjectOnTrack(track, unit.flight.position);
     Vec3 const ahead = PointOnTrack(track, projection.arc + pilot.trackLead) - unit.flight.position;
-    return {{HeadingOf(ahead), ClimbTowards(track.center.z, unit.flight, laws), behaviour.cruiseSpeed}, false};
+    return {{HeadingOf(Seen(unit, ahead)), ClimbTowardsPoint(track.center, unit.flight, laws), behaviour.cruiseSpeed}, false};
 }
 
 ScriptedPilot::Intent ScriptedPilot::AimAt(Unit const& unit, Vec3 targetPosition, Vec3 targetVelocity,
@@ -129,12 +138,13 @@ ScriptedPilot::Intent ScriptedPilot::AimAt(Unit const& unit, Vec3 targetPosition
     if (!type.loadout.weapon.Carried())
     {
         // Without a gun it points its nose at the target, where its missile locks.
-        Vec3 const line = targetPosition - unit.flight.position;
+        Vec3 const line = Seen(unit, targetPosition - unit.flight.position);
         intent.goal = {HeadingOf(line), ElevationOf(line), type.behaviour.cruiseSpeed};
         return intent;
     }
     shared::ballistics::GunSettings const& gun = type.loadout.weapon.gun;
-    Vec3 const aim = AimOffset(unit, targetPosition, targetVelocity, gun.muzzleSpeed);
+    // In the local horizon, as the nose below.
+    Vec3 const aim = Seen(unit, AimOffset(unit, targetPosition, targetVelocity, gun.muzzleSpeed));
     intent.goal.heading = HeadingOf(aim) + memory.aimErrorRight;
     // The gun fires along the nose, which sits above the flight path by the angle of attack.
     double const noseAbovePath = unit.flight.angleOfAttack * std::cos(unit.flight.attitude.roll);
@@ -164,7 +174,7 @@ ScriptedPilot::Intent ScriptedPilot::Attack(GameState const& state, Side side, s
         // A pincer's wingmen come at the target from the sides: odd slots from its left, even
         // ones from its right, until they are close enough to aim.
         Vec3 const sideways = shared::math3d::Normalized(Vec3{-line.y, line.x, 0.0}) * (slot % 2 == 0 ? offset : -offset);
-        intent.goal.heading = HeadingOf(line + sideways);
+        intent.goal.heading = HeadingOf(Seen(unit, line + sideways));
         intent.aimed = false;
     }
     return intent;
@@ -188,13 +198,13 @@ ScriptedPilot::Intent ScriptedPilot::Strike(Unit const& unit, shared::world3d::G
     }
     if (memory.breakingAway)
     {
-        return {{HeadingOf(unit.flight.velocity), ClimbTowards(pilot.strikeAltitude, unit.flight, laws),
+        return {{HeadingOf(unit.flight.localVelocity), ClimbTowards(pilot.strikeAltitude, unit.flight, laws),
                     type.behaviour.cruiseSpeed},
             false};
     }
     if (distance > pilot.strikeDistance)
     {
-        return {{HeadingOf(offset), ClimbTowards(pilot.strikeAltitude, unit.flight, laws), type.behaviour.cruiseSpeed}, false};
+        return {{HeadingOf(Seen(unit, offset)), ClimbTowards(pilot.strikeAltitude, unit.flight, laws), type.behaviour.cruiseSpeed}, false};
     }
     return AimAt(unit, objective.position, Vec3{}, objective.hitRadius, memory, type);
 }
@@ -204,7 +214,7 @@ ScriptedPilot::Intent ScriptedPilot::Evade(Unit const& unit, Missile const& miss
 {
     // Square to the missile's line of sight, on the side nearer the current heading: the turn
     // that sweeps the target fastest across the missile's view and out of its cone.
-    double const line = HeadingOf(unit.flight.position - missile.position);
+    double const line = HeadingOf(Seen(unit, unit.flight.position - missile.position));
     double const heading = unit.flight.attitude.heading;
     double const left = shared::math3d::WrapAngle(line - 0.5 * shared::math3d::Pi);
     double const right = shared::math3d::WrapAngle(line + 0.5 * shared::math3d::Pi);
@@ -273,12 +283,15 @@ ScriptedPilot::Correction ScriptedPilot::KeepInside(GameState const& state, Unit
     Vec3 const ahead = unit.flight.position + unit.flight.velocity * pilot.lookahead;
     // The floor and the ceiling are looked for closer ahead than the walls: an aircraft pulls
     // up faster than it turns back, and a strike on a ground objective needs to dive low.
-    double const heightAhead = unit.flight.position.z + unit.flight.velocity.z * pilot.altitudeLookahead;
+    // Heights are altitudes, climbed at the vertical speed of the local horizon.
+    double const heightAhead = unit.flight.altitude + unit.flight.localVelocity.z * pilot.altitudeLookahead;
     shared::world3d::Arena const& arena = state.arena;
-    if (std::abs(ahead.x) > arena.halfNorth - pilot.wallMargin || std::abs(ahead.y) > arena.halfEast - pilot.wallMargin)
+    bool const nearWall =
+        std::abs(ahead.x) > arena.halfNorth - pilot.wallMargin || std::abs(ahead.y) > arena.halfEast - pilot.wallMargin;
+    if (arena.walls && nearWall)
     {
         // Back towards the centre of the arena.
-        goal.heading = HeadingOf(Vec3{-unit.flight.position.x, -unit.flight.position.y, 0.0});
+        goal.heading = HeadingOf(Seen(unit, Vec3{-unit.flight.position.x, -unit.flight.position.y, 0.0}));
         correction.turnedBack = true;
     }
     if (heightAhead < arena.floor + pilot.altitudeMargin)

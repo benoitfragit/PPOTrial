@@ -1,7 +1,7 @@
 {
   "schema": "ppokit.task/1",
   "name": "cloudbreak_pilot",
-  "contract": "cloudbreak-pilot@2",
+  "contract": "cloudbreak-pilot@3",
   "namespace": "ppo::examples::cloudbreak::pilot_task",
   "agents": {
     "min": 1,
@@ -46,8 +46,7 @@
     "navigation": {
       "fields": [
         "floor_margin",
-        "ceiling_margin",
-        "wall_margin"
+        "ceiling_margin"
       ]
     },
     "directions": {

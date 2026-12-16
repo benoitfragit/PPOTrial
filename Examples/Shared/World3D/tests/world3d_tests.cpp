@@ -30,6 +30,15 @@ void ArenaLimits()
     Check(Near(Clearance(TestArena, {7000.0, 0.0, 2000.0}), 500.0), "the clearance is the distance to the wall");
     Check(Near(Clearance(TestArena, {0.0, 0.0, 350.0}), 50.0), "the clearance is the height above the floor");
     Check(Clearance(TestArena, {0.0, 8000.0, 1000.0}) < 0.0, "the clearance is negative outside");
+    Arena open = TestArena;
+    open.walls = false;
+    Check(IsValid(open) && Contains(open, {500000.0, -500000.0, 1000.0}), "without walls, any place between floor and ceiling is inside");
+    Check(!Contains(open, {500000.0, 0.0, 299.9}) && !Contains(open, {0.0, 0.0, 4000.1}),
+        "without walls, the floor and the ceiling still bound it");
+    Check(Near(Clearance(open, {7400.0, 0.0, 2000.0}), 1700.0), "without walls, the clearance is the floor's or the ceiling's");
+    Check(Near(RayToArenaLimit(open, {7400.0, 0.0, 2000.0}, {1.0, 0.0, 0.0}, 9000.0), 9000.0)
+            && Near(RayToArenaLimit(TestArena, {7400.0, 0.0, 2000.0}, {1.0, 0.0, 0.0}, 9000.0), 100.0),
+        "a ray meets a wall only where there is one");
 }
 
 /** @brief A zone is a full-height cylinder; its depth goes from 0 at the edge to 1 on the axis. */

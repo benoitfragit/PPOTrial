@@ -53,6 +53,7 @@ void OwnFlight()
     FlightDomains const& domains = Settings->blue.aircraft.domains;
     unit.flight.airspeed = 0.5 * (domains.airspeed.minimum + domains.airspeed.maximum);
     unit.flight.position = {10000.0, -20000.0, domains.altitude.maximum};
+    unit.flight.altitude = domains.altitude.maximum;
     unit.flight.attitude = {0.5, 0.2, Pi / 2.0};
     std::vector<float> observation = ObservationOf(observer, state, Side::Blue, 0);
     Check(Near(Feature<Layout::Flight>(observation, Layout::Flight::Feature::Airspeed), 0.0, 1e-6),
@@ -60,6 +61,7 @@ void OwnFlight()
     Check(Near(Feature<Layout::Flight>(observation, Layout::Flight::Feature::Altitude), 1.0, 1e-6),
         "the top of the altitude domain observes 1");
     unit.flight.velocity = {0.0, 200.0 * std::cos(0.1), 200.0 * std::sin(0.1)};
+    unit.flight.localVelocity = unit.flight.velocity;
     Check(Near(Feature<Layout::Flight>(ObservationOf(observer, state, Side::Blue, 0), Layout::Flight::Feature::ClimbAngle),
               ppo::shared::obsnorm::SoftSaturate(0.1 / 0.35), 1e-6),
         "the climb angle of the flight path, over the scale of a goal's climb error");
@@ -210,9 +212,12 @@ void CampSymmetry()
     // An irregular scene: attitudes, speeds, a lost unit, laps in progress.
     blues.units[0].flight.attitude = {0.4, -0.1, 1.1};
     blues.units[0].flight.velocity = {80.0, 160.0, -10.0};
+    blues.units[0].flight.localVelocity = blues.units[0].flight.velocity;
     blues.units[1].flight.position = {-3200.0, 8800.0, 5200.0};
+    blues.units[1].flight.altitude = 5200.0;
     blues.units[3].flight.attitude = {-0.7, 0.3, -2.0};
     blues.units[3].flight.position = {18400.0, -18700.0, 1300.0};
+    blues.units[3].flight.altitude = 1300.0;
     LoseUnit(blues, 2, LossCause::Boundary);
     PromoteLeaders(blues);
     blues.patrols[0].lap.gatesCrossed = 3;
@@ -231,6 +236,7 @@ void CampSymmetry()
         ppo::shared::aircraft3d::AircraftState& flight = reds.units[slot].flight;
         flight.position = ppo::shared::math3d::HalfTurn(flight.position);
         flight.velocity = ppo::shared::math3d::HalfTurn(flight.velocity);
+        flight.localVelocity = ppo::shared::math3d::HalfTurn(flight.localVelocity);
         flight.attitude.heading = ppo::shared::math3d::HalfTurnHeading(flight.attitude.heading);
         FlightGoal& goal = reds.units[slot].goal;
         goal.heading = ppo::shared::math3d::HalfTurnHeading(goal.heading);

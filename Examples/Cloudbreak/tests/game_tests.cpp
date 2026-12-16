@@ -55,6 +55,16 @@ void StagePayloads()
         "curriculum stage 'typo': mission: missing field", "a misspelt field is refused");
     RejectsNaming([] { ParseStage("extra", R"({"blue":1,"mission":"fly","arena_km":70,"max_seconds":60,"wind":3})"); },
         "curriculum stage 'extra': wind: unknown field", "an unknown field is refused");
+    // Free flight: a lone flight without walls (the pilot's course); every mission keeps them.
+    StageSettings const free = ParseStage("free", R"({"blue":1,"mission":"fly","arena_km":70,"max_seconds":60,"walls":false})");
+    Check(stage.walls && !free.walls && !ParseStage("free", StagePayload(free)).walls
+            && StagePayload(stage).find("walls") == std::string::npos,
+        "a stage has walls unless it says \"walls\": false, and its payload round-trips");
+    RejectsNaming([] { ParseStage("open", R"({"blue":1,"mission":"patrol","arena_km":70,"max_seconds":60,"walls":false})"); },
+        "walls", "a patrol without walls is refused");
+    RejectsNaming([] {
+        ParseStage("open", R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"arena_km":70,"max_seconds":60,"walls":false})");
+    }, "walls", "a fight without walls is refused");
     // Reds: their number, the types they are drawn from; a combat needs some.
     StageSettings const combat = ParseStage("2v2",
         R"({"blue":2,"red":2,"mission":"combat","opponent":"scripted","red_types":{"fighter":3,"drone":1},"arena_km":70,"max_seconds":300})");
@@ -343,11 +353,11 @@ void AssistedGun()
     // flies towards the Blue comes in reach: the shot is marked as the gun's, the gun stays full.
     StageSettings const wideStage = ParseStage("1v1",
         R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"gun_assist":true,"aim_assist_deg":45,"arena_km":70,"max_seconds":300})");
-    // Seed 492: flying straight, the Blue meets the Red within the reach of its gun (1 seed in
-    // 600 at 70 km with starts at 330 m/s).
+    // Seed 620: flying straight, the Blue meets the Red within the reach of its gun (3 seeds of
+    // the first 2080 at 70 km with starts at 330 m/s, in level flight at their altitude).
     Game wide(Armed, CLOUDBREAK_JSBSIM_DATA_ROOT);
     wide.Configure(wideStage);
-    std::mt19937 wideRandom(492);
+    std::mt19937 wideRandom(620);
     wide.Reset(wideRandom);
     bool assistedShot = false;
     for (int step = 0; step < 1500 && !assistedShot && wide.State().outcome == Outcome::Running; ++step)
@@ -365,7 +375,7 @@ void AssistedGun()
         R"({"blue":1,"red":1,"mission":"combat","red_types":{"drone":1},"aim_assist_deg":45,"arena_km":70,"max_seconds":300})");
     Game trigger(Armed, CLOUDBREAK_JSBSIM_DATA_ROOT);
     trigger.Configure(triggerStage);
-    std::mt19937 triggerRandom(492);
+    std::mt19937 triggerRandom(620);
     trigger.Reset(triggerRandom);
     Check(!trigger.State().assistedGuns && FireAvailable(trigger.State(), Side::Blue, 0), "the trigger is the pilot's");
     int requested = 0;
@@ -411,7 +421,7 @@ void EpisodeStart()
         Vec3 const position = unit.flight.position;
         Check(position.x >= start.northFraction.minimum * state.arena.halfNorth - 1.0
                 && position.x <= start.northFraction.maximum * state.arena.halfNorth + 1.0
-                && position.z >= start.altitude.minimum - 1.0 && position.z <= start.altitude.maximum + 1.0,
+                && unit.flight.altitude >= start.altitude.minimum - 1.0 && unit.flight.altitude <= start.altitude.maximum + 1.0,
             "a Blue starts in its start box");
         Check(std::abs(unit.flight.attitude.heading) <= start.headingSpread + 1e-6, "a Blue starts heading about north");
         Check(Near(unit.flight.airspeed, Settings->blue.aircraft.trim.airspeed, 0.1), "a Blue starts at its trim speed");
@@ -542,24 +552,19 @@ void ZeroActionHoldsFlight()
     game.Configure(Stage(1, "fly", 60.0));
     std::mt19937 random(3);
     game.Reset(random);
-    double const height = game.State().TeamOf(Side::Blue).units[0].flight.position.z;
-    ppo::shared::math3d::Vec3 const start = game.State().TeamOf(Side::Blue).units[0].flight.position;
+    double const altitude = game.State().TeamOf(Side::Blue).units[0].flight.altitude;
     for (int step = 0; step < 200; ++step)
     {
         game.Step(TeamCommands{}, TeamCommands{});
     }
     Unit const& unit = game.State().TeamOf(Side::Blue).units[0];
     Check(unit.alive && game.State().outcome == Outcome::Running, "twenty seconds of zero actions keep the Blue flying");
-    // The world frame is the tangent plane at the arena's centre: a level flight rises in it by
-    // (d0^2 - d1^2) / 2R as it nears the centre, about 10 m here, where starts lie 12 to 26 km out.
-    double const startRange = std::hypot(start.x, start.y);
-    double const endRange = std::hypot(unit.flight.position.x, unit.flight.position.y);
-    double const curvature = (startRange * startRange - endRange * endRange) / (2.0 * 6371000.0);
-    // At the 330 m/s trim the zero action drifts up about 2 m/s (44 m here): twice the
-    // tolerance of the 200 m/s trim, as in the trim test of the settings.
-    Check(Near(unit.flight.position.z - curvature, height, 60.0) && Near(unit.flight.airspeed, type.trim.airspeed, 2.0)
+    // The altitude, not the height in the world plane, which falls by d^2 / 2R away from the
+    // arena's centre. At the 330 m/s trim the zero action may drift about 2 m/s (44 m here):
+    // twice the tolerance of the 200 m/s trim, as in the trim test of the settings.
+    Check(Near(unit.flight.altitude, altitude, 60.0) && Near(unit.flight.airspeed, type.trim.airspeed, 2.0)
             && std::abs(unit.flight.attitude.roll) < 0.1,
-        "the zero action holds the height within 60 m, the speed and the wings level for twenty seconds");
+        "the zero action holds the altitude within 60 m, the speed and the wings level for twenty seconds");
     Check(Near(game.State().seconds, 20.0, 1e-9), "two hundred decisions are twenty seconds");
 }
 

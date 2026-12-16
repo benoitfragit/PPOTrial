@@ -262,7 +262,7 @@ void RecordedTrimHoldsLevelFlight(std::string const& name)
             state = aircraft.Advance(controls);
             largestLoad = std::max(largestLoad, std::abs(state.loadFactor - 1.0));
         }
-        Check(state.finite && Near(state.position.z, altitude, 80.0), where + "the trim holds the height within 80 m over 20 s");
+        Check(state.finite && Near(state.altitude, altitude, 80.0), where + "the trim holds the altitude within 80 m over 20 s");
         Check(Near(state.airspeed, type.trim.airspeed, 2.0), where + "the trim holds the speed within 2 m/s");
         Check(std::abs(state.attitude.roll) < 0.12 && largestLoad < 0.45, where + "the wings stay about level, the load about 1 g");
     }

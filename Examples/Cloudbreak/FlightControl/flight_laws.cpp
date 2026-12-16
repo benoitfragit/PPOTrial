@@ -21,18 +21,27 @@ double Bounded(double action) noexcept
 
 double ClimbAngle(shared::aircraft3d::AircraftState const& flight) noexcept
 {
-    double const speed = shared::math3d::Norm(flight.velocity);
-    if (speed <= 0.0)
+    // In the aircraft's local horizon, the one its attitude is measured against: in the world
+    // plane a level flight far from the tangent point would read as a climb or a dive.
+    shared::math3d::Vec3 const& velocity = flight.localVelocity;
+    double const speed = shared::math3d::Norm(velocity);
+    if (!(speed > 0.0))
     {
         return 0.0;
     }
-    return std::asin(std::clamp(flight.velocity.z / speed, -1.0, 1.0));
+    return std::asin(std::clamp(velocity.z / speed, -1.0, 1.0));
 }
 
 double ClimbTowards(double altitude, shared::aircraft3d::AircraftState const& flight, FlightLaws const& laws) noexcept
 {
-    double const wanted = laws.climbPerAltitudeError * (altitude - flight.position.z);
+    double const wanted = laws.climbPerAltitudeError * (altitude - flight.altitude);
     return std::clamp(wanted, -laws.maximumDive, laws.maximumClimb);
+}
+
+double ClimbTowardsPoint(shared::math3d::Vec3 const& point, shared::aircraft3d::AircraftState const& flight,
+    FlightLaws const& laws) noexcept
+{
+    return ClimbTowards(flight.altitude + (point.z - flight.position.z), flight, laws);
 }
 
 std::array<double, ControlActions> FlyTowards(FlightGoal const& goal, shared::aircraft3d::AircraftState const& flight,

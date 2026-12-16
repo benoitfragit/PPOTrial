@@ -115,10 +115,14 @@ bool Contains(Arena const& arena, Vec3 point) noexcept
 
 double Clearance(Arena const& arena, Vec3 point) noexcept
 {
-    double const north = arena.halfNorth - std::abs(point.x);
-    double const east = arena.halfEast - std::abs(point.y);
     double const below = point.z - arena.floor;
     double const above = arena.ceiling - point.z;
+    if (!arena.walls)
+    {
+        return std::min(below, above);
+    }
+    double const north = arena.halfNorth - std::abs(point.x);
+    double const east = arena.halfEast - std::abs(point.y);
     return std::min({north, east, below, above});
 }
 
@@ -164,9 +168,13 @@ double RayToArenaLimit(Arena const& arena, Vec3 origin, Vec3 direction, double m
         return 0.0;
     }
     // From inside a box the ray leaves by the nearest of the faces it moves towards.
+    double const vertical = AxisExitDistance(origin.z, direction.z, arena.floor, arena.ceiling);
+    if (!arena.walls)
+    {
+        return std::min(vertical, maximumRange);
+    }
     double const north = AxisExitDistance(origin.x, direction.x, -arena.halfNorth, arena.halfNorth);
     double const east = AxisExitDistance(origin.y, direction.y, -arena.halfEast, arena.halfEast);
-    double const vertical = AxisExitDistance(origin.z, direction.z, arena.floor, arena.ceiling);
     return std::min({north, east, vertical, maximumRange});
 }
 

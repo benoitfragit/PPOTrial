@@ -6,6 +6,14 @@
  * JSBSim (feet, north-east-down, geodetic locations), applies the pilot's controls and reads
  * the state back.
  *
+ * Frames. The world frame is the plane tangent to the WGS84 ellipsoid at one fixed point:
+ * every aircraft, every place of a game and every distance between them are expressed in it.
+ * Each aircraft also has its own local horizon, north, east and up where it is: JSBSim
+ * measures the attitude (roll, pitch, true heading) against it, and the flight quantities a
+ * pilot holds are read in it, its velocity and its altitude above sea level. The two
+ * agree at the tangent point and part with the distance d from it: the local vertical tilts
+ * by d / R (0.45 degree at 50 km) and the ground falls d^2 / 2R below the plane (196 m).
+ *
  * Pilot conventions of FlightControls, whatever the signs of the JSBSim model:
  * pitch +1 pulls the nose up, roll +1 rolls right wing down, yaw +1 swings the nose right,
  * throttle 0 is idle and 1 is full power.
@@ -41,6 +49,23 @@ struct FlightControls final
 /** @brief Whether every control is finite. */
 bool IsFinite(FlightControls const& controls) noexcept;
 
+/**
+ * @brief The axes of an aircraft's local horizon (north, east and up where it is), as
+ *        directions of the world frame. They are orthonormal and north x east = up.
+ */
+struct LocalAxes final
+{
+    Vec3 north{1.0, 0.0, 0.0};
+    Vec3 east{0.0, 1.0, 0.0};
+    Vec3 up{0.0, 0.0, 1.0};
+};
+
+/** @brief A vector of the world frame expressed in local axes (north, east, up). */
+Vec3 ToLocal(LocalAxes const& axes, Vec3 world) noexcept;
+
+/** @brief A local vector (north, east, up of the aircraft) in the world frame: the inverse of ToLocal. */
+Vec3 ToWorld(LocalAxes const& axes, Vec3 local) noexcept;
+
 /** @brief Measured state of an aircraft, SI units and radians. */
 struct AircraftState final
 {
@@ -48,6 +73,15 @@ struct AircraftState final
     Vec3 position{};
     /** @brief Inertial velocity, world frame, in metres per second. */
     Vec3 velocity{};
+    /** @brief Height of the centre of gravity above sea level (the WGS84 ellipsoid, the flat
+     *         ground of the games), in metres: position.z only at the tangent point. */
+    double altitude{};
+    /** @brief The same inertial velocity in the aircraft's local horizon (north, east, up), in
+     *         metres per second: ToLocal(localAxes, velocity). */
+    Vec3 localVelocity{};
+    /** @brief Axes of that local horizon in the world frame. */
+    LocalAxes localAxes{};
+    /** @brief Roll, pitch and true heading, against the local horizon (JSBSim's Euler angles). */
     Attitude attitude{};
     /** @brief Body rates p (roll), q (pitch), r (yaw), in radians per second. */
     double rollRate{};
@@ -67,6 +101,13 @@ struct AircraftState final
     /** @brief False when JSBSim failed to advance or a value is not finite. */
     bool finite{};
 };
+
+/**
+ * @brief The direction the nose points to, in the world frame. The attitude is read in the
+ *        local horizon: the nose is turned from local axes to the world's, where the lines to
+ *        other aircraft and the velocities of the game are.
+ */
+Vec3 WorldNose(AircraftState const& state) noexcept;
 
 /** @brief What distinguishes two aircraft types flown by this adapter. */
 struct AircraftModel final
@@ -93,9 +134,11 @@ struct LevelFlightTrim final
     double rollControl{};
 };
 
-/** @brief Position and course of a start in flight. */
+/** @brief Place and course of a start in flight. */
 struct StartCondition final
 {
+    /** @brief North and east in the world frame, and the altitude above sea level as third
+     *         component, in metres: a place on the map and a height. */
     Vec3 position{};
     /** @brief True heading, which is also the course: the start has no sideslip. */
     double heading{};
@@ -159,7 +202,7 @@ struct TrimSearch final
  * configuration; a game never searches a trim at run time.
  * @param aircraft Aircraft to fly; its state is left at the end of the search.
  * @param airspeed True airspeed to hold, in metres per second.
- * @param height Height to hold, in metres.
+ * @param height Altitude to hold, in metres.
  */
 TrimSearch FlyLevelTrim(Aircraft& aircraft, double airspeed, double height);
 

@@ -109,9 +109,8 @@ void SettingsAndStages()
         PilotStage const parsed = ParsePilotStage(stage.at("name"), stage.at("payload").dump());
         Check(parsed.holdAfterSettling == (parsed.name != "cadence"), "only the cadence stage gives goals faster than they can be reached");
     }
-    Check(settings.rudderAuthority > 0.0 && settings.rudderAuthority < 1.0 && settings.heightMarginScale > 0.0
-            && settings.wallMarginScale > 0.0,
-        "the airborne rudder authority and the margins' scales are read");
+    Check(settings.rudderAuthority > 0.0 && settings.rudderAuthority < 1.0 && settings.heightMarginScale > 0.0,
+        "the airborne rudder authority and the height margins' scale are read");
     FlightLaws laws{};
     laws.maximumBank = 1.2;
     laws.rollPerBankError = 2.0;
@@ -199,7 +198,7 @@ void Observation()
         return static_cast<double>(observation[Directions::Offset + static_cast<std::size_t>(feature)]);
     };
     FlightGoal along = goal;
-    along.heading = std::atan2(unit.flight.velocity.y, unit.flight.velocity.x);
+    along.heading = std::atan2(unit.flight.localVelocity.y, unit.flight.localVelocity.x);
     along.climbAngle = ClimbAngle(unit.flight);
     WritePilotObservation(unit, along, LoadoutOf(course.Game(), unit).aircraft.domains, course.State().arena, course.Settings(), observation.data());
     Check(Near(direction(Directions::Feature::TargetForward), direction(Directions::Feature::VelocityForward), 1e-4)
@@ -215,20 +214,31 @@ void Observation()
     along.climbAngle = 0.0;
     WritePilotObservation(level, along, LoadoutOf(course.Game(), unit).aircraft.domains, course.State().arena, course.Settings(), observation.data());
     Check(direction(Directions::Feature::TargetRight) > 0.9, "a goal a quarter turn to the right points to the right wing");
-    // The margins to the arena's limits: 0 on a limit, growing inside, the nearest wall.
+    // The margins to the floor and the ceiling: 0 on a limit, growing inside.
     using Navigation = Layout::Observation::Navigation;
     auto const margin = [&observation](Navigation::Feature feature) {
         return static_cast<double>(observation[Navigation::Offset + static_cast<std::size_t>(feature)]);
     };
     ppo::shared::world3d::Arena const& arena = course.State().arena;
     Unit low = unit;
-    low.flight.position = {arena.halfNorth - 1000.0, 0.0, arena.floor};
+    low.flight.altitude = arena.floor;
     WritePilotObservation(low, goal, LoadoutOf(course.Game(), unit).aircraft.domains, arena, course.Settings(), observation.data());
-    Check(Near(margin(Navigation::Feature::FloorMargin), 0.0, 1e-6), "on the floor the floor margin is 0");
+    Check(Near(margin(Navigation::Feature::FloorMargin), 0.0, 1e-6), "on the floor (in altitude) the floor margin is 0");
     Check(margin(Navigation::Feature::CeilingMargin) > 1.0, "and the ceiling is far");
-    Check(Near(margin(Navigation::Feature::WallMargin), 1000.0 / course.Settings().wallMarginScale, 1e-6),
-        "the wall margin is the distance to the nearest wall over its scale");
-    low.flight.position.z = arena.floor + 0.5 * course.Settings().heightMarginScale;
+    // A generic pilot (README, decision 171): the same flight in its local horizon reads the
+    // same anywhere, here and 500 km away, where the world plane sees its place, its velocity
+    // and its local axes otherwise (a quarter turn of the axes stands for any change).
+    std::vector<float> here(PilotObservationSize());
+    std::vector<float> farAway(PilotObservationSize());
+    Unit far = low;
+    far.flight.position = {300000.0, -400000.0, low.flight.altitude - 19600.0};
+    far.flight.velocity = {-low.flight.velocity.y, low.flight.velocity.x, low.flight.velocity.z - 30.0};
+    far.flight.localAxes = {{0.0, 1.0, 0.0}, {-1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}};
+    WritePilotObservation(low, goal, LoadoutOf(course.Game(), unit).aircraft.domains, arena, course.Settings(), here.data());
+    WritePilotObservation(far, goal, LoadoutOf(course.Game(), unit).aircraft.domains, arena, course.Settings(), farAway.data());
+    Check(here == farAway, "the observation reads the local horizon only, not the place in the world");
+    Check(PilotObservationSize() == 31, "the observation has 31 values (no wall margin)");
+    low.flight.altitude = arena.floor + 0.5 * course.Settings().heightMarginScale;
     WritePilotObservation(low, goal, LoadoutOf(course.Game(), unit).aircraft.domains, arena, course.Settings(), observation.data());
     Check(Near(margin(Navigation::Feature::FloorMargin), 0.5, 1e-6), "half the scale above the floor reads 0.5");
 }
@@ -374,7 +384,7 @@ void TurnsBothWays()
     {
         std::mt19937 random(EvaluationSeed(940001U, episode));
         course.Reset(random);
-        // Starts are far from the walls: the first goal is the drawn turn, not a safety's.
+        // Starts are at the centre: the first goal is the drawn turn, on its drawn side.
         double const turn = ppo::shared::math3d::WrapAngle(course.Goal().heading - course.Aircraft().flight.attitude.heading);
         left += turn < 0.0 ? 1U : 0U;
         largest = std::max(largest, std::abs(turn));
@@ -437,14 +447,24 @@ void MeasuredPeriods()
     for (nlohmann::json const& entry : curriculum.at("stages"))
     {
         PilotStage const stage = ParsePilotStage(entry.at("name"), entry.at("payload").dump());
+        if (stage.trackingRequired > 0.0)
+        {
+            // An episode that measures nothing, as one kept to its end under a safety goal,
+            // never succeeds: here one just started, with its flight kept.
+            course.Configure(stage);
+            std::mt19937 random(EvaluationSeed(940101U, 0U));
+            course.Reset(random);
+            Check(course.Episode().settledSteps == 0 && !course.Episode().lost && !course.Succeeded(),
+                stage.name + ": an episode with nothing measured does not succeed");
+        }
         if (stage.trackingRequired == 0.0)
         {
             // Waypoints, varied, cadence: their success is to keep the flight, nothing is measured.
             continue;
         }
         // The course's own time to reach a goal (TimeToReach): settling, turn, change of airspeed.
-        // A safety goal near a wall or out of the safe heights starts the settling again: such
-        // an episode measures less, or nothing (below).
+        // A safety goal out of the safe heights starts the settling again: such an episode
+        // measures less, or nothing.
         double const turn = stage.heading ? stage.headingChange : 0.0;
         double const speedChange = stage.airspeed
             ? std::max({stage.airspeedGoals.maximum - slowest, fastest - stage.airspeedGoals.minimum, 0.0})
@@ -457,12 +477,46 @@ void MeasuredPeriods()
         }
     }
     Check(PilotEpisode{}.Tracking() == 0.0, "nothing measured, nothing tracked");
-    // Validation episode 16 of heading-420 starts near the edge of the course: the reference
-    // flies it under the walls' safety goal to its end, keeps the flight, and measures nothing.
-    course.Configure(StageNamed("heading-420"));
-    FlyEpisode(course, EvaluationSeed(930017U, 16U), true);
-    Check(course.Episode().safetySteps > 0 && course.Episode().settledSteps == 0 && !course.Episode().lost && !course.Succeeded(),
-        "an episode kept under a safety goal with nothing measured does not succeed");
+}
+
+/**
+ * @brief Free flight (README, decision 171): the course's arena has no side wall and every
+ *        episode starts at the centre. Flying the fastest and the longest stages, the reference
+ *        law goes past where the walls of a match stand, and of the old course, without a loss.
+ */
+void FliesFree()
+{
+    PilotCourse course(Project, CLOUDBREAK_JSBSIM_DATA_ROOT);
+    course.Configure(StageNamed("heading-400"));
+    double matchHalf = 0.0;
+    for (std::uint32_t episode = 0; episode < 8; ++episode)
+    {
+        std::mt19937 random(EvaluationSeed(930001U, episode));
+        course.Reset(random);
+        Check(!course.State().arena.walls, "the course's arena has no side wall");
+        matchHalf = course.State().arena.halfNorth;
+        ppo::shared::math3d::Vec3 const& start = course.Aircraft().flight.position;
+        Check(std::hypot(start.x, start.y) < 1.0, "an episode starts at the centre of the arena");
+    }
+    double farthest = 0.0;
+    for (char const* name : {"heading-fast", "combined"})
+    {
+        course.Configure(StageNamed(name));
+        for (std::uint32_t episode = 0; episode < 2; ++episode)
+        {
+            std::mt19937 random(EvaluationSeed(930001U + episode, episode));
+            course.Reset(random);
+            while (!course.Ended())
+            {
+                course.Step(Reference(course));
+                ppo::shared::math3d::Vec3 const& position = course.Aircraft().flight.position;
+                farthest = std::max(farthest, std::hypot(position.x, position.y));
+            }
+            Check(!course.Episode().lost && !course.Episode().lostAtWall && course.Episode().settledSteps > 0,
+                std::string(name) + ": the reference keeps its flight and its measured goals");
+        }
+    }
+    Check(farthest > 2.0 * matchHalf, "the reference flies past where the walls of a match, and of the old 140 km course, stand");
 }
 
 /** @brief The share of a stage's training updates each stage of `plan` is trained in, over a whole cycle of its rehearsals. */
@@ -597,6 +651,7 @@ int main()
         SpeedStepsAskTheirAirspeed();
         TurnsBothWays();
         MeasuredPeriods();
+        FliesFree();
         Rehearsals();
         EvaluationSeeds();
     });

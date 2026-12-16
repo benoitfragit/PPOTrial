@@ -19,6 +19,8 @@
  * evaluation of a learned pilot fly the same scenarios. --episodes N plays the suite's first N
  * seeds only. The measured time of an episode is the time after the settling of its goals, the
  * only time tracking counts: a stage must leave enough of it for a success to mean something.
+ * The course flies free from the centre of the arena: the distance an episode reaches from it
+ * (horizontal, in the world plane) tells how far from the tangent point its flights go.
  *
  * @verbatim
  * cloudbreak_pilot_audit --project DIR --stage NAME [--suite NAME] [--episodes N]
@@ -95,6 +97,9 @@ struct Tally final
     double measuredSeconds = 0.0;
     /** @brief The shortest measured time of an episode. */
     double shortestMeasuredSeconds = 0.0;
+    /** @brief The farthest the aircraft went from the centre, horizontally, in metres: over all episodes, and summed. */
+    double farthest = 0.0;
+    double farthestSum = 0.0;
     double total = 0.0;
     double discounted = 0.0;
     std::array<double, PilotChannelCount> channels{};
@@ -169,9 +174,12 @@ Tally Audit(std::string const& project, PilotStage const& stage, Pilot pilot, st
         std::mt19937 random(EvaluationSeed(suiteEpisode.seed, suiteEpisode.index));
         course.Reset(random);
         double discount = 1.0;
+        double farthest = 0.0;
         while (!course.Ended())
         {
             PilotChannelValues const raw = course.Step(ActionsOf(pilot, course, noise));
+            ppo::shared::math3d::Vec3 const& position = course.Aircraft().flight.position;
+            farthest = std::max(farthest, std::hypot(position.x, position.y));
             for (std::size_t channel = 0; channel < PilotChannelCount; ++channel)
             {
                 double const weighted = Layout::Reward::DefaultWeights[channel] * raw[channel];
@@ -203,6 +211,8 @@ Tally Audit(std::string const& project, PilotStage const& stage, Pilot pilot, st
         tally.goals += episode.goals;
         tally.measuredSeconds += measured;
         tally.shortestMeasuredSeconds = std::min(tally.shortestMeasuredSeconds, measured);
+        tally.farthest = std::max(tally.farthest, farthest);
+        tally.farthestSum += farthest;
     }
     return tally;
 }
@@ -284,6 +294,8 @@ int main(int argc, char** argv)
         row("goals", [&](Tally const& t) { return per(t, t.goals); });
         row("measured time (s)", [&](Tally const& t) { return per(t, t.measuredSeconds); });
         row("shortest measured (s)", [&](Tally const& t) { return t.shortestMeasuredSeconds; });
+        row("from centre, mean (km)", [&](Tally const& t) { return per(t, t.farthestSum) / 1000.0; });
+        row("from centre, farthest (km)", [&](Tally const& t) { return t.farthest / 1000.0; });
         row("heading error (deg)", [&](Tally const& t) { return per(t, t.headingError); });
         row("climb error (deg)", [&](Tally const& t) { return per(t, t.climbError); });
         row("airspeed error (m/s)", [&](Tally const& t) { return per(t, t.airspeedError); });

@@ -175,7 +175,7 @@ public:
         {
             Unit const& unit = state.TeamOf(Side::Blue).units[slot];
             course_[slot] = unit.flight.attitude.heading;
-            altitude_[slot] = unit.flight.position.z;
+            altitude_[slot] = unit.flight.altitude;
         }
     }
 
@@ -233,7 +233,9 @@ private:
         if (std::abs(unit.flight.position.x) > 0.8 * state.arena.halfNorth
             || std::abs(unit.flight.position.y) > 0.8 * state.arena.halfEast)
         {
-            heading = std::atan2(-unit.flight.position.y, -unit.flight.position.x);
+            // In the local horizon, where the heading goal is read.
+            heading = ppo::shared::math3d::HeadingOf(
+                ppo::shared::aircraft3d::ToLocal(unit.flight.localAxes, Vec3{-unit.flight.position.x, -unit.flight.position.y, 0.0}));
             course_[slot] = heading;
         }
         return FlightGoal{heading, ClimbTowards(altitude_[slot], unit.flight, laws), 100.0};
@@ -256,7 +258,7 @@ private:
             if (distance < nearest)
             {
                 nearest = distance;
-                heading = std::atan2(away.y, away.x);
+                heading = ppo::shared::math3d::HeadingOf(ppo::shared::aircraft3d::ToLocal(unit.flight.localAxes, away));
             }
         }
         return heading;
@@ -316,7 +318,7 @@ void Geometry(GameState const& state, Unit const& blue, GameSettings const& sett
         return;
     }
     Team const& reds = state.TeamOf(Side::Red);
-    Vec3 const nose = ppo::shared::math3d::Rotation(blue.flight.attitude).Forward();
+    Vec3 const nose = ppo::shared::aircraft3d::WorldNose(blue.flight);
     for (std::size_t slot = 0; slot < reds.count; ++slot)
     {
         Unit const& red = reds.units[slot];

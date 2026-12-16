@@ -66,7 +66,7 @@ double DistanceOutside(double value, shared::obsnorm::Domain band) noexcept
 double BandPotential(Unit const& unit, RewardSettings const& rewards) noexcept
 {
     double const speed = DistanceOutside(unit.flight.airspeed, rewards.airspeedBand) / rewards.airspeedScale;
-    double const height = DistanceOutside(unit.flight.position.z, rewards.altitudeBand) / rewards.altitudeScale;
+    double const height = DistanceOutside(unit.flight.altitude, rewards.altitudeBand) / rewards.altitudeScale;
     return -std::min(std::max(speed, height), 1.0);
 }
 
@@ -120,7 +120,7 @@ double EngagementPotential(GameState const& state, Side side, Unit const& unit, 
         return 0.0;
     }
     Team const& enemies = state.TeamOf(shared::world3d::Opponent(side));
-    Vec3 const nose = shared::math3d::Rotation(unit.flight.attitude).Forward();
+    Vec3 const nose = shared::aircraft3d::WorldNose(unit.flight);
     double best = 0.0;
     bool anyEnemy = false;
     for (std::size_t slot = 0; slot < enemies.count; ++slot)
@@ -215,7 +215,7 @@ double PursuitProgress(RewardContext const& context) noexcept
 double BandEnergyHeight(Unit const& unit, RewardSettings const& rewards) noexcept
 {
     double const speed = std::clamp(unit.flight.airspeed, rewards.airspeedBand.minimum, rewards.airspeedBand.maximum);
-    double const height = std::clamp(unit.flight.position.z, rewards.altitudeBand.minimum, rewards.altitudeBand.maximum);
+    double const height = std::clamp(unit.flight.altitude, rewards.altitudeBand.minimum, rewards.altitudeBand.maximum);
     return height + speed * speed / (2.0 * shared::math3d::StandardGravity);
 }
 
