@@ -8,7 +8,9 @@
  *   the third component changes sign in ToNed / FromNed;
  * - geodesy: the world frame is the local tangent plane at a fixed reference point of the
  *   WGS84 ellipsoid, at sea level; JSBSim locations are converted with
- *   FGLocation::LocationToLocal;
+ *   FGLocation::LocationToLocal. JSBSim's own local frame is the north-east-down of the
+ *   aircraft's position (FGPropagate: the Euler angles are those of Tl2b, GetVel() is
+ *   Tb2l * uvw): the state gives both, the world for places, the local horizon for flight;
  * - controls: a positive JSBSim elevator command pitches the nose down and a positive
  *   rudder command swings it left, the opposite of FlightControls; the roll signs agree.
  *
@@ -89,6 +91,21 @@ Vec3 FromNed(JSBSim::FGColumnVector3 const& ned)
     return {ned(1) * FeetToMetres, ned(2) * FeetToMetres, -ned(3) * FeetToMetres};
 }
 
+/**
+ * @brief Axes of an aircraft's local horizon in the world frame.
+ * @param localToReference Rotation from the aircraft's north-east-down to the reference
+ *        point's north-east-down (JSBSim: Tec2l of the reference times Tl2ec of the aircraft).
+ *        Its columns are the aircraft's north, east and down; down negated is up.
+ */
+LocalAxes AxesOf(JSBSim::FGMatrix33 const& localToReference)
+{
+    LocalAxes axes;
+    axes.north = {localToReference(1, 1), localToReference(2, 1), -localToReference(3, 1)};
+    axes.east = {localToReference(1, 2), localToReference(2, 2), -localToReference(3, 2)};
+    axes.up = {-localToReference(1, 3), -localToReference(2, 3), localToReference(3, 3)};
+    return axes;
+}
+
 /** @brief JSBSim properties read at every step, in the order of PropertyNames. */
 enum PropertyIndex : std::size_t
 {
@@ -121,7 +138,10 @@ bool AllFinite(AircraftState const& state) noexcept
         state.loadFactor, state.throttle, state.airDensity};
     bool const scalarsFinite =
         std::all_of(scalars.begin(), scalars.end(), [](double value) { return std::isfinite(value); });
-    return scalarsFinite && math3d::IsFinite(state.position) && math3d::IsFinite(state.velocity);
+    return scalarsFinite && std::isfinite(state.altitude) && math3d::IsFinite(state.position)
+        && math3d::IsFinite(state.velocity) && math3d::IsFinite(state.localVelocity)
+        && math3d::IsFinite(state.localAxes.north) && math3d::IsFinite(state.localAxes.east)
+        && math3d::IsFinite(state.localAxes.up);
 }
 
 void RequireValidModel(AircraftModel const& model, double timeStep)
@@ -145,6 +165,21 @@ void RequireValidModel(AircraftModel const& model, double timeStep)
 }
 
 } // namespace
+
+Vec3 ToLocal(LocalAxes const& axes, Vec3 world) noexcept
+{
+    return {math3d::Dot(world, axes.north), math3d::Dot(world, axes.east), math3d::Dot(world, axes.up)};
+}
+
+Vec3 ToWorld(LocalAxes const& axes, Vec3 local) noexcept
+{
+    return axes.north * local.x + axes.east * local.y + axes.up * local.z;
+}
+
+Vec3 WorldNose(AircraftState const& state) noexcept
+{
+    return ToWorld(state.localAxes, math3d::Rotation(state.attitude).Forward());
+}
 
 bool IsFinite(FlightControls const& controls) noexcept
 {
@@ -228,8 +263,14 @@ struct Aircraft::Impl final
         AircraftState state{};
         auto const propagate = executive->GetPropagate();
         state.position = FromNed(reference.LocationToLocal(propagate->GetLocation()));
-        // Body velocity -> Earth-centred frame -> local frame of the reference point.
-        state.velocity = FromNed(reference.GetTec2l() * propagate->GetTl2ec() * propagate->GetVel());
+        // Above sea level as JSBSim measures it, the altitude of its atmosphere and of the
+        // start (SetAltitudeASLFtIC): along the radius, within centimetres of the normal.
+        state.altitude = propagate->GetAltitudeASL() * FeetToMetres;
+        // Local frame of the aircraft -> Earth-centred frame -> local frame of the reference point.
+        JSBSim::FGMatrix33 const localToReference = reference.GetTec2l() * propagate->GetTl2ec();
+        state.localAxes = AxesOf(localToReference);
+        state.localVelocity = FromNed(propagate->GetVel());
+        state.velocity = FromNed(localToReference * propagate->GetVel());
         state.attitude = {value[Roll], value[Pitch], math3d::WrapAngle(value[Heading])};
         state.rollRate = value[RollRate];
         state.pitchRate = value[PitchRate];
@@ -244,11 +285,42 @@ struct Aircraft::Impl final
         return state;
     }
 
-    /** @brief Position, level course at the trim's speed, then the trimmed attitude. */
+    /**
+     * @brief The place at world coordinates (x, y) whose altitude above sea level is z.
+     * @details The local vertical leans from the world plane's by d / R, so a point lifted
+     * along it drifts h d / R off the world's (x, y). The place is therefore sought along the
+     * world plane's normal instead: its world height is corrected by the altitude still
+     * missing until the correction falls below a micrometre. Each round multiplies the
+     * error by about 1 - cos(d / R), 6e-5 at 70 km: three corrections there (385 m, 2 cm,
+     * 1 micrometre), five at 500 km; MostRounds only bounds a loop that would not converge.
+     */
+    JSBSim::FGLocation StartLocation(Vec3 const& start) const
+    {
+        constexpr double Micrometre = 1e-6;
+        constexpr int MostRounds = 16;
+        double height = start.z;
+        for (int round = 0;; ++round)
+        {
+            auto location = reference.LocalToLocation(ToNed({start.x, start.y, height}));
+            SetWgs84Ellipse(location);
+            double const missing = start.z - (location.GetRadius() - location.GetSeaLevelRadius()) * FeetToMetres;
+            if (std::abs(missing) < Micrometre || round == MostRounds)
+            {
+                return location;
+            }
+            height += missing;
+        }
+    }
+
+    /**
+     * @brief Place, altitude, level course at the trim's speed, then the trimmed attitude.
+     * @details The place is the one of the world plane's (x, y) at the start's altitude above
+     *          sea level (StartLocation), as the trims are, wherever the start is; the course
+     *          and the attitude are those of the local horizon there.
+     */
     void SetInitialKinematics(StartCondition const& start, LevelFlightTrim const& trim)
     {
-        auto location = reference.LocalToLocation(ToNed(start.position));
-        SetWgs84Ellipse(location);
+        auto const location = StartLocation(start.position);
         auto* const conditions = executive->GetIC().get();
         // Blank initial conditions first: JSBSim derives a wind from the difference between
         // the ground and air velocities, and what a previous reset left there would make a
@@ -257,7 +329,7 @@ struct Aircraft::Impl final
         conditions->SetGeodLatitudeDegIC(location.GetGeodLatitudeDeg());
         conditions->SetLongitudeDegIC(location.GetLongitude() / math3d::DegreesToRadians);
         conditions->SetTerrainElevationFtIC(0.0);
-        conditions->SetAltitudeASLFtIC(location.GetGeodAltitude());
+        conditions->SetAltitudeASLFtIC(start.position.z / FeetToMetres);
         // Explicit north-east-down components keep the velocity when the attitude is set
         // last; the speed setters would otherwise trade pitch against the flight path.
         double const speedFps = trim.airspeed / FeetToMetres;
@@ -483,11 +555,12 @@ TrimSearch FlyLevelTrim(Aircraft& aircraft, double airspeed, double height)
     for (long index = 0; index < totalSteps && state.finite; ++index)
     {
         double const speed = state.airspeed - airspeed;
-        // Outer loop: a height error asks for a bounded climb rate; inner loop: the pitch
-        // control holds that climb rate, damped by the pitch rate.
-        double const climbTarget = std::clamp(HeightGain * (height - state.position.z), -LargestClimbRate,
+        // Outer loop: an altitude error asks for a bounded climb rate; inner loop: the pitch
+        // control holds that climb rate, damped by the pitch rate. Both in the local horizon:
+        // the search drifts tens of kilometres from where it starts.
+        double const climbTarget = std::clamp(HeightGain * (height - state.altitude), -LargestClimbRate,
             LargestClimbRate);
-        double const climbError = climbTarget - state.velocity.z;
+        double const climbError = climbTarget - state.localVelocity.z;
         double const pitchCommand = ClimbGain * climbError + ClimbIntegralGain * climbIntegral
             - PitchRateGain * state.pitchRate;
         double const throttleCommand = guess.throttle - SpeedGain * speed - SpeedIntegralGain * speedIntegral;
@@ -513,7 +586,7 @@ TrimSearch FlyLevelTrim(Aircraft& aircraft, double airspeed, double height)
             throttle.Add(controls.throttle);
             pitch.Add(state.attitude.pitch);
             speedError.Add(speed);
-            heightError.Add(state.position.z - height);
+            heightError.Add(state.altitude - height);
         }
         state = aircraft.Advance(controls);
     }

@@ -99,10 +99,10 @@ void FlightLawsOf(RedType const& type)
         return game.State().TeamOf(Side::Red).units[0].flight;
     };
     double const heading = flight().attitude.heading;
-    double const altitude = flight().position.z;
+    double const altitude = flight().altitude;
     double const speed = aircraft.trim.airspeed;
     fly(heading, altitude, speed, 30.0);
-    Check(std::abs(flight().position.z - altitude) < 40.0 && std::abs(flight().airspeed - speed) < 3.0
+    Check(std::abs(flight().altitude - altitude) < 40.0 && std::abs(flight().airspeed - speed) < 3.0
             && std::abs(flight().attitude.roll) < 0.05 && std::abs(WrapAngle(flight().attitude.heading - heading)) < 0.05,
         name + "holds its heading, altitude and airspeed");
     double const turned = WrapAngle(heading + 2.5);
@@ -111,9 +111,9 @@ void FlightLawsOf(RedType const& type)
     // 0.1 rad after about 65 s).
     fly(turned, altitude, speed, 100.0);
     Check(std::abs(WrapAngle(flight().attitude.heading - turned)) < 0.1, name + "turns to a heading far aside within 100 s");
-    Check(std::abs(flight().position.z - altitude) < 150.0, name + "keeps its altitude through the turn");
+    Check(std::abs(flight().altitude - altitude) < 150.0, name + "keeps its altitude through the turn");
     fly(turned, altitude + 300.0, speed, 45.0);
-    Check(std::abs(flight().position.z - (altitude + 300.0)) < 60.0, name + "climbs 300 m within 45 s");
+    Check(std::abs(flight().altitude - (altitude + 300.0)) < 60.0, name + "climbs 300 m within 45 s");
     Check(game.State().TeamOf(Side::Red).units[0].alive && inDomain, name + "never leaves the flight domain");
 }
 
@@ -278,7 +278,9 @@ void StaysInside()
         pilot.Decide(state, Side::Red, commands);
         Check(std::abs(commands[0].controls[1]) > 0.5, std::string(type) + " turns back from a wall");
         red.flight.position = {0.0, 0.0, state.arena.floor + 100.0};
+        red.flight.altitude = state.arena.floor + 100.0;
         red.flight.velocity = {350.0, 0.0, -17.5};
+        red.flight.localVelocity = red.flight.velocity;
         pilot.Decide(state, Side::Red, commands);
         Check(commands[0].controls[0] > 0.2, std::string(type) + " pulls up near the floor");
     }

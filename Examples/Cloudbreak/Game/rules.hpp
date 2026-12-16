@@ -61,7 +61,11 @@ void LoseUnit(Team& team, std::size_t slot, LossCause cause) noexcept;
 /** @brief Two living aircraft closer than `distance` are both lost, whatever their camps. */
 void ResolveCollisions(GameState& state, double distance) noexcept;
 
-/** @brief A living aircraft outside the arena, or whose flight state is not finite, is lost. */
+/**
+ * @brief A living aircraft outside the arena, or whose flight state is not finite, is lost:
+ *        past a wall (when the stage has walls), under the floor or over the ceiling, measured
+ *        on its altitude.
+ */
 void ResolveArenaLimits(GameState& state) noexcept;
 
 /**

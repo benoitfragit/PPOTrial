@@ -265,7 +265,11 @@ void ResolveArenaLimits(GameState& state) noexcept
         for (std::size_t slot = 0; slot < team.count; ++slot)
         {
             Unit const& unit = team.units[slot];
-            if (unit.alive && (!unit.flight.finite || !shared::world3d::Contains(state.arena, unit.flight.position)))
+            // The walls stand in the world plane, the floor and the ceiling are altitudes: far
+            // from the tangent point the plane passes above the ground (Aircraft3D).
+            shared::aircraft3d::AircraftState const& flight = unit.flight;
+            Vec3 const measured{flight.position.x, flight.position.y, flight.altitude};
+            if (unit.alive && (!flight.finite || !shared::world3d::Contains(state.arena, measured)))
             {
                 LoseUnit(team, slot, LossCause::Boundary);
             }

@@ -40,6 +40,9 @@ inline Unit FlyingUnit(Vec3 position, double heading, double speed = 200.0)
     unit.flight.position = position;
     unit.flight.attitude = {0.0, 0.0, heading};
     unit.flight.velocity = {speed * std::cos(heading), speed * std::sin(heading), 0.0};
+    // At the tangent point of the world plane: the local horizon is the world's.
+    unit.flight.altitude = position.z;
+    unit.flight.localVelocity = unit.flight.velocity;
     unit.flight.airspeed = speed;
     unit.flight.loadFactor = 1.0;
     unit.flight.throttle = 0.5;

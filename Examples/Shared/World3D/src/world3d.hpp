@@ -32,7 +32,10 @@ Vec3 PlaceForSide(Vec3 blueLayoutPoint, Side side) noexcept;
 /** @brief A heading of the blue camp's layout, turned for `side`. */
 double HeadingForSide(double blueLayoutHeading, Side side) noexcept;
 
-/** @brief A box centred on the origin: side walls, a floor and a ceiling. */
+/**
+ * @brief A box centred on the origin: side walls, a floor and a ceiling. Without walls, only
+ *        the floor and the ceiling bound it: free flight, its extents only place things in it.
+ */
 struct Arena final
 {
     /** @brief Half extent along north and along east, in metres. */
@@ -41,13 +44,15 @@ struct Arena final
     /** @brief Lowest and highest allowed heights, in metres. */
     double floor{};
     double ceiling{};
+    /** @brief Whether the side walls bound the arena. */
+    bool walls = true;
 };
 
 /** @brief Whether the arena has positive extents and a ceiling above its floor. */
 bool IsValid(Arena const& arena) noexcept;
-/** @brief Whether a point is inside the arena (its limits included). */
+/** @brief Whether a point is inside the arena (its limits included); the third component is its height. */
 bool Contains(Arena const& arena, Vec3 point) noexcept;
-/** @brief Distance from a point to the nearest limit; negative once outside. */
+/** @brief Distance from a point to the nearest limit (the walls when there are some); negative once outside. */
 double Clearance(Arena const& arena, Vec3 point) noexcept;
 
 /** @brief A vertical cylinder over the whole height, hostile to one camp. */

@@ -131,7 +131,7 @@ void WriteFlight(Viewer const& viewer, AircraftType const& type, FeatureWriter c
     shared::aircraft3d::AircraftState const& flight = viewer.unit.flight;
     FlightDomains const& domains = type.domains;
     writer.Set<Layout::Flight>(Layout::Flight::Feature::Airspeed, shared::obsnorm::Observe(flight.airspeed, domains.airspeed));
-    writer.Set<Layout::Flight>(Layout::Flight::Feature::Altitude, shared::obsnorm::Observe(flight.position.z, domains.altitude));
+    writer.Set<Layout::Flight>(Layout::Flight::Feature::Altitude, shared::obsnorm::Observe(flight.altitude, domains.altitude));
     // The copilot gives goals and never flies: its flight is speed, height, climb, heading and place.
     writer.Set<Layout::Flight>(Layout::Flight::Feature::ClimbAngle, shared::obsnorm::SoftSaturate(ClimbAngle(flight) / GoalClimbScale));
     // Heading and place in the arena are absolute: expressed in the viewer's camp layout.
@@ -309,7 +309,7 @@ void WriteEnemies(Viewer const& viewer, GameSettings const& settings, float* obs
         set(Feature::VelocityRight, velocity.y);
         set(Feature::VelocityUp, velocity.z);
         set(Feature::Damage, DamageShare(enemy));
-        Vec3 const worldNose = Rotation(enemy.flight.attitude).Forward();
+        Vec3 const worldNose = shared::aircraft3d::WorldNose(enemy.flight);
         Vec3 const line = enemy.flight.position - viewer.unit.flight.position;
         double const distance = shared::math3d::Norm(line);
         // Two aircraft at the same place have no line between them: the aspect is then neutral.
@@ -400,6 +400,11 @@ void Observer::ScanLidar(GameState const& state, Side side, std::size_t slot, fl
     }
     shared::sensors3d::LidarScene scene{};
     scene.arena = state.arena;
+    // The floor and the ceiling are altitudes; the rays are cast from the world plane, where
+    // the aircraft is position.z high: both are moved by the same offset.
+    double const worldOffset = unit.flight.position.z - unit.flight.altitude;
+    scene.arena.floor += worldOffset;
+    scene.arena.ceiling += worldOffset;
     scene.zones = hostile.data();
     scene.zoneCount = hostileCount;
     scene.spheres = mates.data();

@@ -170,13 +170,33 @@ void CollisionsAndLimits()
     // Limits.
     GameState limits = StateWithTeam(*Settings, Side::Blue, 4);
     Team& blue = limits.TeamOf(Side::Blue);
-    blue.units[0].flight.position.z = limits.arena.floor - 1.0;
+    blue.units[0].flight.altitude = limits.arena.floor - 1.0;
     blue.units[1].flight.position.x = limits.arena.halfNorth + 1.0;
     blue.units[2].flight.finite = false;
     ResolveArenaLimits(limits);
     Check(!blue.units[0].alive && !blue.units[1].alive && !blue.units[2].alive && blue.units[3].alive,
         "under the floor, past a wall or with a failed flight model an aircraft is lost");
     Check(blue.units[0].loss == LossCause::Boundary, "the cause is the boundary");
+    // The floor and the ceiling are altitudes: far from the tangent point the world plane passes
+    // above the ground, and its height no longer says where the floor is.
+    GameState heights = StateWithTeam(*Settings, Side::Blue, 2);
+    Team& high = heights.TeamOf(Side::Blue);
+    high.units[0].flight.altitude = heights.arena.floor - 1.0;
+    high.units[1].flight.position.z = heights.arena.floor - 500.0;
+    ResolveArenaLimits(heights);
+    Check(!high.units[0].alive && high.units[1].alive, "the floor is met in altitude, not in the world plane");
+    // Free flight: no wall, the floor, the ceiling and a failed flight model still lose.
+    GameState open = StateWithTeam(*Settings, Side::Blue, 4);
+    open.arena.walls = false;
+    Team& flying = open.TeamOf(Side::Blue);
+    flying.units[0].flight.position.x = 10.0 * open.arena.halfNorth;
+    flying.units[1].flight.altitude = open.arena.ceiling + 1.0;
+    flying.units[2].flight.finite = false;
+    flying.units[3].flight.position.y = -10.0 * open.arena.halfEast;
+    flying.units[3].flight.altitude = open.arena.floor - 1.0;
+    ResolveArenaLimits(open);
+    Check(flying.units[0].alive && !flying.units[1].alive && !flying.units[2].alive && !flying.units[3].alive,
+        "without walls an aircraft flies anywhere, and is still lost over the ceiling, under the floor or with a failed flight model");
 }
 
 /** @brief The leader validates its lap alone; an engaged patrol validates nothing. */

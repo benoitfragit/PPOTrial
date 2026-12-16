@@ -24,45 +24,45 @@
     "points": [
       {
         "altitude_m": 600,
-        "pitch_rad": 0.003,
-        "pitch_control": 0.0117,
+        "pitch_rad": -0.0063,
+        "pitch_control": 0.0105,
         "roll_control": -0.0002,
-        "throttle": 0.4477
+        "throttle": 0.4444
       },
       {
         "altitude_m": 2080,
-        "pitch_rad": 0.0061,
-        "pitch_control": 0.0193,
+        "pitch_rad": -0.0033,
+        "pitch_control": 0.0175,
         "roll_control": -0.0002,
-        "throttle": 0.4478
+        "throttle": 0.4441
       },
       {
         "altitude_m": 3560,
-        "pitch_rad": 0.0098,
-        "pitch_control": 0.0311,
+        "pitch_rad": 0.0002,
+        "pitch_control": 0.0283,
         "roll_control": -0.0002,
-        "throttle": 0.4488
+        "throttle": 0.4428
       },
       {
         "altitude_m": 5040,
-        "pitch_rad": 0.0144,
-        "pitch_control": 0.0471,
+        "pitch_rad": 0.0047,
+        "pitch_control": 0.0439,
         "roll_control": -0.0002,
-        "throttle": 0.4581
+        "throttle": 0.4511
       },
       {
         "altitude_m": 6520,
-        "pitch_rad": 0.0201,
-        "pitch_control": 0.0664,
+        "pitch_rad": 0.0102,
+        "pitch_control": 0.0625,
         "roll_control": -0.0002,
-        "throttle": 0.4683
+        "throttle": 0.4607
       },
       {
         "altitude_m": 8000,
-        "pitch_rad": 0.0271,
-        "pitch_control": 0.0898,
+        "pitch_rad": 0.0169,
+        "pitch_control": 0.085,
         "roll_control": -0.0002,
-        "throttle": 0.4802
+        "throttle": 0.4711
       }
     ]
   },

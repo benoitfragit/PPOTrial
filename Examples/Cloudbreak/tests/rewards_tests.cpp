@@ -88,7 +88,7 @@ void SpeedAltitudeBand()
     slow.TeamOf(Side::Blue).units[0].flight.airspeed = Rewards.airspeedBand.minimum - 0.5 * Rewards.airspeedScale;
     Check(Near(Potential(Channel::SpeedAltitudeBand, slow, 0), -0.5, 1e-12), "half a scale below the band: -0.5");
     GameState low = inside;
-    low.TeamOf(Side::Blue).units[0].flight.position.z = Rewards.altitudeBand.minimum - 3.0 * Rewards.altitudeScale;
+    low.TeamOf(Side::Blue).units[0].flight.altitude = Rewards.altitudeBand.minimum - 3.0 * Rewards.altitudeScale;
     Check(Near(Potential(Channel::SpeedAltitudeBand, low, 0), -1.0, 1e-12), "the potential is bounded by -1");
     // Coming back into the band is rewarded, leaving it is charged, with the learner's discount.
     Check(Near(Value(Channel::SpeedAltitudeBand, slow, inside, Side::Blue, 0), 0.5, 1e-12), "back in the band: +0.5");
@@ -784,7 +784,7 @@ void EnergyAdvantage()
     }();
     Check(Near(Potential(Channel::EnergyAdvantage, level, 0), 0.0, 1e-9), "same height and speed as the enemy: 0");
     GameState higher = level;
-    higher.TeamOf(Side::Blue).units[0].flight.position.z += 0.5 * Rewards.energyScale;
+    higher.TeamOf(Side::Blue).units[0].flight.altitude += 0.5 * Rewards.energyScale;
     Check(Near(Potential(Channel::EnergyAdvantage, higher, 0), 0.5, 1e-9), "half a scale higher than the enemy: 0.5");
     Check(Near(ChannelPotential(Channel::EnergyAdvantage, higher, Side::Red, 0, *Settings, Rewards), -0.5, 1e-9),
         "the enemy reads the same difference reversed");
@@ -795,18 +795,18 @@ void EnergyAdvantage()
         "speed counts as the height it would give: v squared / 2g");
     // Nothing is gained outside the band asked of the aircraft.
     GameState top = level;
-    top.TeamOf(Side::Blue).units[0].flight.position.z = Rewards.altitudeBand.maximum;
+    top.TeamOf(Side::Blue).units[0].flight.altitude = Rewards.altitudeBand.maximum;
     top.TeamOf(Side::Blue).units[0].flight.airspeed = Rewards.airspeedBand.maximum;
     GameState beyond = top;
-    beyond.TeamOf(Side::Blue).units[0].flight.position.z += 800.0;
+    beyond.TeamOf(Side::Blue).units[0].flight.altitude += 800.0;
     beyond.TeamOf(Side::Blue).units[0].flight.airspeed += 40.0;
     Check(Near(Potential(Channel::EnergyAdvantage, beyond, 0), Potential(Channel::EnergyAdvantage, top, 0), 1e-12),
         "climbing or accelerating out of the band adds nothing");
     Check(Potential(Channel::EnergyAdvantage, top, 0) <= 1.0, "the advantage is bounded by 1");
     GameState low = level;
-    low.TeamOf(Side::Blue).units[0].flight.position.z = Rewards.altitudeBand.minimum;
-    low.TeamOf(Side::Red).units[0].flight.position.z = Rewards.altitudeBand.maximum;
-    low.TeamOf(Side::Red).units[1].flight.position.z = Rewards.altitudeBand.maximum;
+    low.TeamOf(Side::Blue).units[0].flight.altitude = Rewards.altitudeBand.minimum;
+    low.TeamOf(Side::Red).units[0].flight.altitude = Rewards.altitudeBand.maximum;
+    low.TeamOf(Side::Red).units[1].flight.altitude = Rewards.altitudeBand.maximum;
     // Lower and slower: the height of the band alone is less than the energy scale.
     low.TeamOf(Side::Blue).units[0].flight.airspeed = Rewards.airspeedBand.minimum;
     low.TeamOf(Side::Red).units[0].flight.airspeed = Rewards.airspeedBand.maximum;
@@ -814,6 +814,7 @@ void EnergyAdvantage()
     // The nearest living enemy is the one compared with.
     GameState two = level;
     two.TeamOf(Side::Red).units[1].flight.position = {200.0, 0.0, 3000.0 + 0.2 * Rewards.energyScale};
+    two.TeamOf(Side::Red).units[1].flight.altitude = 3000.0 + 0.2 * Rewards.energyScale;
     two.TeamOf(Side::Red).units[1].flight.airspeed = 350.0;
     two.TeamOf(Side::Red).units[0].flight.position.x = 1500.0;
     Check(Near(Potential(Channel::EnergyAdvantage, two, 0), -0.2, 1e-9), "the nearest enemy is the one compared with");

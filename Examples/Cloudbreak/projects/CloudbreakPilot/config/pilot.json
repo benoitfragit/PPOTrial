@@ -2,7 +2,6 @@
   "schema": "cloudbreak.pilot/1",
   "game": "../Cloudbreak",
   "gamma": 0.999,
-  "arena_km": 140,
   "tolerance": {
     "heading_deg": 5,
     "climb_deg": 2,
@@ -23,7 +22,6 @@
     "acceleration_mps2": 2.1
   },
   "margin_scale": {
-    "height_m": 2000,
-    "wall_m": 23300
+    "height_m": 2000
   }
 }

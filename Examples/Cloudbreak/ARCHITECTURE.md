@@ -11,7 +11,7 @@ Ce document décrit l'architecture depuis la refonte du 6 décembre 2026 (README
 | Algorithme | PPO mono-agent | MAPPO (critique centralisé de PPOKit) |
 | Projet | `projects/CloudbreakPilot` | `projects/Cloudbreak` |
 | DLL | `cloudbreak_pilot_environment` | `cloudbreak_environment` |
-| Contrat | `cloudbreak-pilot@2` | `cloudbreak@6` |
+| Contrat | `cloudbreak-pilot@3` | `cloudbreak@6` |
 | Fréquence | 10 Hz (pas de décision du jeu) | 5 Hz (`pilot_steps` = 2 pas du pilote) |
 | γ (`training.json`) | 0,997 (λ 0,97) | 0,998001 = 0,999² |
 | Code | `FlightControl/` | `MissionControl/`, `Environment/`, `Rewards/`, `Observation/` |
@@ -37,7 +37,10 @@ struct FlightGoal { double heading; double climbAngle; double airspeed; };   // 
   scriptés. **Amendement 1** : le copilote s'est d'abord entraîné sur ce pilote. Depuis la
   décision 144 du README, le pilote appris, versionné dans `projects/CloudbreakPilot/checkpoints`,
   vole par défaut (`config/mission_control.json`) : un copilote appris sur la référence ne
-  vole pas avec lui (0 sur 26), copilote et pilote s'apprennent ensemble.
+  vole pas avec lui (0 sur 26), copilote et pilote s'apprennent ensemble. Depuis la décision
+  171 (contrat `cloudbreak-pilot@3`, sans position sur le sol), le jeu revole la référence
+  tant que le nouveau pilote n'est ni entraîné ni versionné ; `CloudbreakMissionControlTests`
+  vérifie que le jeu vole le pilote versionné s'il y en a un, la référence sinon.
 
 ```
 "pilot": { "kind": "reference" }
@@ -51,6 +54,27 @@ refusé (`RequireTrainedPilot`), sauf choix explicite `"replaces": "<pilote d'or
 l'objet `pilot` (par exemple `"replaces": "reference"` pour faire voler par le pilote neuronal
 un copilote appris sur la référence).
 Le pilote neuronal ne vole que le type d'avion de son projet ; les autres gardent `FlyTowards`.
+
+## Repères (décision 171)
+
+| Grandeur | Repère | Source (`AircraftState`) |
+|---|---|---|
+| Place des avions, missiles, projectiles, hippodromes, zones, objectifs | plan tangent à l'origine de la mission (45° N, 2° E), nord-est-haut, en mètres | `position` |
+| Altitude (règles du plancher et du plafond, trims, départs, récompense de bande, observations) | au-dessus du niveau de la mer, comme l'atmosphère de JSBSim | `altitude` |
+| Attitude (roulis, assiette, cap) | horizon local de l'avion (JSBSim, `attitude/phi,theta,psi`) | `attitude` |
+| Vitesse pour la pente, la vitesse verticale, le cap de route | horizon local (JSBSim `GetVel`, nord-est-bas converti en nord-est-haut) | `localVelocity` |
+| Vitesse pour la géométrie entre objets (relatives, tirs, missiles) | plan de mission | `velocity` = axes locaux × `localVelocity` |
+| Nez de l'avion dans le plan de mission (cônes de tir, lancers, visée) | attitude locale tournée par les axes locaux | `WorldNose(state)` |
+| Corps | avant-droite-haut | `Rotation(attitude)` |
+
+Un départ (`StartCondition`) donne le nord et l'est dans le plan de mission et l'altitude :
+`Aircraft3D` cherche le point où les deux se rencontrent (au micromètre). Une cible du plan
+de mission (place dans le coin de la patrouille, hippodrome) est rejointe en comparant les hauteurs dans ce
+plan (`ClimbTowardsPoint`) ; une altitude (croisière, frappe, plancher, plafond) l'est avec
+`altitude`. Le pilote ne lit que des grandeurs locales. Écart des deux repères à une distance
+d du centre : d/R pour la verticale (0,31° à 35 km, 0,63° à 70 km, 0,95° à 106 km), jusqu'à
+d·tan(45°)/R pour le cap (vers l'est ; rien vers le nord ou le sud) et d²/2R pour la hauteur
+(96 m, 385 m, 880 m).
 
 ## Reprise d'un entraînement
 
@@ -137,31 +161,41 @@ suivi atteint `tracking_required` ; un stage est promu quand la suite `validatio
 **toutes ses gates** (`flight_held.rate >= 0.96` et `success.rate >= 0.92`), jamais sur le
 suivi seul.
 
-| Stage | `tracking_required` | Succès de la référence (validation, 26) | Confirmation (100) | Suivi tenu par 92 % de ses épisodes | Temps mesuré moyen / le plus court |
-|---|---:|---:|---:|---:|---:|
-| level | 0,9 | 100 % | 100 % | 1,00 | 15 / 15 s |
-| speed | 0,9 | 100 % | 100 % | 1,00 | 24 / 11 s |
-| climb | 0,85 | 100 % | 100 % | 1,00 | 12 / 10 s |
-| heading-45 | 0,6 | 100 % | 100 % | 0,94 | 73 / 50 s |
-| heading | 0,6 | 100 % | 100 % | 0,97 | 89 / 49 s |
-| heading-340 | 0,6 | 100 % | 100 % | 0,95 | 65 / 47 s |
-| heading-350 | 0,6 | 100 % | 100 % | 0,90 | 62 / 46 s |
-| heading-360 | 0,6 | 100 % | 100 % | 0,86 | 59 / 41 s |
-| heading-380 | 0,6 | 100 % | 99 % | 0,81 | 55 / 26 s |
-| heading-400 | 0,6 | 100 % | 98 % | 0,90 | 50 / 12 s |
-| heading-420 | 0,6 | 96,2 % | 96 % | 0,94 | 47 / 0 s |
-| heading-fast | 0,6 | 96,2 % | 95 % | 0,71 | 84 / 28 s |
-| combined | 0,45 | 96,2 % | 92 % | 0,72 | 22 / 0 s |
-| waypoints | 0 | 100 % | 100 % | 0 | — |
-| varied | 0 | 100 % | 100 % | 0 | — |
-| cadence | 0 | 100 % | 100 % | 0 | — |
+| Stage | `tracking_required` | Succès de la référence (validation, 26) | Confirmation (100) | Suivi tenu par 92 % de ses épisodes | Temps mesuré moyen / le plus court | Le plus loin du centre (validation / confirmation) |
+|---|---:|---:|---:|---:|---:|---:|
+| level | 0,9 | 100 % | 100 % | 1,00 | 15 / 15 s | 13 / 13 km |
+| speed | 0,9 | 100 % | 100 % | 1,00 | 24 / 11 s | 61 / 62 km |
+| climb | 0,85 | 100 % | 100 % | 1,00 | 12 / 10 s | 20 / 20 km |
+| heading-45 | 0,6 | 100 % | 100 % | 0,94 | 73 / 50 s | 50 / 50 km |
+| heading | 0,6 | 100 % | 100 % | 0,97 | 94 / 54 s | 69 / 69 km |
+| heading-340 | 0,6 | 100 % | 100 % | 0,94 | 66 / 48 s | 61 / 61 km |
+| heading-350 | 0,6 | 100 % | 100 % | 0,90 | 63 / 46 s | 62 / 63 km |
+| heading-360 | 0,6 | 100 % | 100 % | 0,86 | 60 / 46 s | 64 / 64 km |
+| heading-380 | 0,6 | 100 % | 100 % | 0,81 | 57 / 46 s | 67 / 68 km |
+| heading-400 | 0,6 | 100 % | 100 % | 0,90 | 55 / 46 s | 70 / 71 km |
+| heading-420 | 0,6 | 100 % | 100 % | 1,00 | 54 / 46 s | 73 / 74 km |
+| heading-fast | 0,6 | 100 % | 100 % | 0,73 | 105 / 90 s | 104 / 108 km |
+| combined | 0,45 | 92,3 % | 97 % | 0,64 | 26 / 0 s | 119 / 121 km |
+| waypoints | 0 | 100 % | 100 % | 0 | — | 57 / 58 km |
+| varied | 0 | 100 % | 100 % | 0 | — | 47 / 48 km |
+| cadence | 0 | 100 % | 100 % | 0 | — | 40 / 37 km |
 
-Un épisode sans temps mesuré ne compte jamais comme réussi (suivi 0) : une consigne de
-sécurité (mur ou hauteur) recommence la stabilisation, et un épisode qu'elle tient jusqu'à sa fin
-ne mesure rien. À `heading-420`, c'est le 17e épisode de validation, parti près du bord de la
-zone : la référence y garde l'avion, ne mesure rien et échoue (test `MeasuredPeriods`). La
-colonne de confirmation joue les 100 graines de la suite `confirmation` (960001…), celles de la
-règle de rétention.
+Aucun avion perdu, ni sur les 26 ni sur les 100 épisodes. Un épisode sans temps mesuré ne
+compte jamais comme réussi (suivi 0) : une consigne de sécurité (hauteur) recommence la
+stabilisation, et un épisode qu'elle tient jusqu'à sa fin ne mesure rien (test
+`MeasuredPeriods`). La colonne de confirmation joue les 100 graines de la suite
+`confirmation` (960001…), celles de la règle de rétention.
+
+**Vol libre (décision 171).** Le cours du pilote joue la mission `fly` du jeu avec
+`"walls": false` : pas de mur latéral, pas de perte au bord, pas de consigne qui ramène
+vers le centre ; le plancher, le plafond, les pertes physiques et les valeurs non finies
+restent. Chaque épisode part du centre (`camp_start` de taille nulle), à l'altitude et au
+cap tirés par le jeu, puis vole où ses consignes le mènent (test `FliesFree`, au-delà de
+70 km). Rien de la place sur le sol n'entre dans l'observation : tout ce que le pilote lit
+(attitude, pente, vitesse verticale, altitude, marges au plancher et au plafond, consignes
+de cap et de pente vers un point de `waypoints`) est lu dans l'horizon local de l'avion
+(`AircraftState::localVelocity`, `altitude`, `localAxes`), si bien qu'un même vol observe
+la même chose au centre et à 500 km (test `Observation`).
 
 `waypoints`, `varied` et `cadence` n'exigent que la tenue du vol : la référence n'y tient
 pas ses consignes dans 92 % des épisodes (elle est lente sur la vitesse en montée), donc
@@ -178,28 +212,34 @@ feraient les lois de vol.
 Métriques d'épisode du pilote : `tracking`, part tenue par axe (`heading_held`, `climb_held`,
 `airspeed_held`), `reach_s` (temps pour tenir une consigne), `safety_share` (part du temps
 sous consigne de sécurité), cause de perte (`lost_floor`, `lost_ceiling`, `lost_wall`). Son
-observation porte ses marges au plancher, au plafond et au mur le plus proche.
+observation porte ses marges au plancher et au plafond, et rien de sa place sur le sol
+(contrat `cloudbreak-pilot@3`, décision 171 du README) : le pilote est le même partout, et
+c'est au copilote de rester loin des murs du jeu ; le cours n'en a pas.
 
 Les deux tables sont écrites dans `projects/*/qualification.json` ; le test
 `CloudbreakQualificationTests` échoue si un stage n'y figure pas, si un seuil dépasse le taux
 de sa référence, ou si un stage qualifié suit un stage qui ne l'est pas.
 
 `cloudbreak_reward_audit --project projects/Cloudbreak --stage S` (copilote sur le pilote de
-`config/mission_control.json`, consignes passées par `ActionOfGoal`/`GoalOfAction`), seuil
-unique 0,75 (décision 149), Rouges différés et répartis dès `1v1-free` (décision 150) :
+`config/mission_control.json`, la référence depuis la décision 171, consignes passées par
+`ActionOfGoal`/`GoalOfAction`), seuil unique 0,75 (décision 149), Rouges différés et répartis
+dès `1v1-free` (décision 150), 26 graines de validation, mesuré le 16 décembre :
 
 | Stage | Référence | Succès | Qualifié à 0,75 |
 |---|---|---:|---|
 | 1v0, 2v0, 3v0, 4v0 | sentinelle (patrouille) | 100 % | oui |
 | 1v1, 2v1, 1v1-free, 2v1-free | as | 100 % | oui |
-| 1v1-fighter, 2v1-fighter | as | 81 % | oui |
-| 2v2-rookie, 2v2, 2v2-objective, 3v2 | as | 42, 54, 38, 58 % | non |
-| 3v3, 3v3-zones, 4v3, 4v4, 4v4-consolidation | as | 8, 8, 35, 8, 8 % | non |
+| 1v1-fighter, 2v1-fighter, 2v2-rookie | as | 85, 81, 81 % | oui |
+| 2v2, 2v2-objective, 3v2 | as | 54, 65, 81 % | non |
+| 3v3, 3v3-zones, 4v3, 4v4, 4v4-consolidation | as | 42, 38, 73, 46, 46 % | non |
+| 5v0, 6v0, 4v0-confirmation | sentinelle | 100 % | non (après un stage non qualifié) |
+| 5v4, 5v5, 5v5-consolidation, 6v5, 6v6, 6v6-consolidation | as | 88, 65, 65, 73, 58, 58 % | non |
 
-À chaque stage, le retour actualisé de la référence est au-dessus de « sans tir » : le
-classement des récompenses est le bon. Au-delà de `2v1-fighter`, **aucun contrôleur de
-référence n'atteint le seuil** : l'as scripté n'est pas un plafond, mais rien ne montre encore
-que ces stades se franchissent.
+Au-delà de `2v2-rookie`, **aucun contrôleur de référence n'atteint le seuil sur tous les
+stades** : l'as scripté n'est pas un plafond, mais rien ne montre encore que ces stades se
+franchissent. Avec la même référence de pilote avant la décision 171 (trim 330 m/s), l'as
+faisait 54 % à `2v2`, 42 % à `3v3`, 38 % à `3v3-zones`, 42 % à `4v4` et 38 % à `6v6` : la
+cohérence des repères ne retire rien.
 
 `cloudbreak_start_audit --project projects/Cloudbreak --stage S` qualifie le générateur de
 départs d'un stage : sur 10 000 Rouges au départ de leur épisode, gisement et cap relatifs au
@@ -254,10 +294,15 @@ validation ne donne que le retour total).
 - Un run CI d'avant la refonte ne se reprend pas (`resume_run_id`) : `from_scratch`.
 - Contrat `cloudbreak-pilot@2` (marges dans l'observation) : les pilotes `@1` ne se chargent
   plus ; les artefacts `cloudbreak-training` d'avant la décision 135 ne se reprennent pas.
+- Contrat `cloudbreak-pilot@3` (décision 171 : 31 entrées, plus de marge au mur) : les
+  pilotes `@2` ne se chargent plus (leur identité porte le contrat et 32 entrées), ni dans le
+  jeu ni par `transfer` ; le pilote versionné `@2` est retiré, le jeu vole la référence et le
+  pilote se réentraîne de zéro (`from_scratch`).
 - Curriculum depuis `2v0` (décision 143) : un état sauvé sous l'ancien plan ne se reprend pas
   (`train` refuse un autre plan) ; ses poids passent par l'entrée `start_stage` du workflow.
-- Pilote entraîné par défaut (décision 144) : un copilote appris sur la référence est refusé
-  (`RequireTrainedPilot`), sauf `"replaces": "reference"`.
+- Pilote entraîné par défaut (décisions 144 à 170) : un copilote appris sur la référence était
+  refusé (`RequireTrainedPilot`), sauf `"replaces": "reference"`. Depuis la décision 171 le
+  jeu vole la référence : c'est un copilote appris avec le pilote `@2` qui est refusé.
 - Contrat `cloudbreak@6` (décisions 168 et 169) : le jeu passe au `jet` (350 m/s, arène de 70 km) et
   la place relative des équipiers, des ennemis, des objectifs, de l'hippodrome et de la place
   dans la formation garde sa direction exacte,

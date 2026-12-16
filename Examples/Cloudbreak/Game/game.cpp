@@ -85,6 +85,15 @@ double TurnedHeading(double heading, std::uint8_t turns) noexcept
     return shared::math3d::WrapAngle(heading + static_cast<double>(turns) * HalfPi);
 }
 
+/**
+ * @brief Where a unit is, written as a start is (StartCondition): north and east in the world
+ *        plane, and its altitude above sea level.
+ */
+Vec3 StartPlaceOf(shared::aircraft3d::AircraftState const& flight) noexcept
+{
+    return {flight.position.x, flight.position.y, flight.altitude};
+}
+
 /** @brief Whether a start keeps EngagementMargin from the walls, the floor and the ceiling. */
 bool InsideMargins(shared::world3d::Arena const& arena, Vec3 position) noexcept
 {
@@ -276,7 +285,7 @@ bool Game::Separated(Side side, std::size_t slot, Vec3 position) const noexcept
             {
                 continue;
             }
-            if (shared::math3d::Distance(team.units[other].flight.position, position) < separation)
+            if (shared::math3d::Distance(StartPlaceOf(team.units[other].flight), position) < separation)
             {
                 return false;
             }
@@ -295,7 +304,7 @@ bool Game::ClearOfEnemies(Side side, Vec3 position) const noexcept
     Team const& enemies = state_.TeamOf(side == Side::Blue ? Side::Red : Side::Blue);
     for (std::size_t other = 0; other < enemies.count; ++other)
     {
-        if (enemies.units[other].alive && shared::math3d::Distance(enemies.units[other].flight.position, position) < clearance)
+        if (enemies.units[other].alive && shared::math3d::Distance(StartPlaceOf(enemies.units[other].flight), position) < clearance)
         {
             return false;
         }
@@ -349,7 +358,7 @@ shared::aircraft3d::StartCondition Game::DrawStartAround(std::mt19937& random, U
     double const distance = UniformDraw(random, EngagementNearest, EngagementFarthest);
     double const height = drawn.height + UniformDraw(random, -EngagementHeight, EngagementHeight);
     shared::aircraft3d::StartCondition condition{};
-    Vec3 const position = blue.flight.position + Vec3{std::cos(bearing) * distance, std::sin(bearing) * distance, height};
+    Vec3 const position = StartPlaceOf(blue.flight) + Vec3{std::cos(bearing) * distance, std::sin(bearing) * distance, height};
     // Kept inside the arena: near a wall the Red is moved in, never dropped.
     condition.position = {
         std::clamp(position.x, -state_.arena.halfNorth + EngagementMargin, state_.arena.halfNorth - EngagementMargin),
@@ -396,7 +405,7 @@ shared::aircraft3d::StartCondition Game::DrawSpreadAround(std::mt19937& random, 
         double const distance = UniformDraw(random, EngagementNearest, EngagementFarthest);
         double const height = family + UniformDraw(random, -EngagementHeight, EngagementHeight);
         double const heading = blue.flight.attitude.heading + drawn.heading + UniformDraw(random, -EngagementSpread, EngagementSpread);
-        Vec3 const position = blue.flight.position + Vec3{std::cos(bearing) * distance, std::sin(bearing) * distance, height};
+        Vec3 const position = StartPlaceOf(blue.flight) + Vec3{std::cos(bearing) * distance, std::sin(bearing) * distance, height};
         // Drawn again rather than moved in: a clamp would pile the starts up along the walls.
         if (InsideMargins(state_.arena, position) && Separated(Side::Red, slot, position))
         {
@@ -549,6 +558,7 @@ void Game::Reset(std::mt19937& random, bool frozenReds)
 {
     state_ = GameState{};
     state_.arena = MakeArena(settings_->arena, stage_.arenaSide);
+    state_.arena.walls = stage_.walls;
     state_.mission = stage_.mission;
     state_.assistedGuns = stage_.gunAssist;
     state_.assistedMissiles = stage_.missileAssist;
@@ -666,7 +676,7 @@ void Game::AdvancePhysics()
                 continue;
             }
             AircraftType const& type = LoadoutOf(*settings_, unit).aircraft;
-            FilterControls(unit.controls, ControlsOfAction(unit.action, type, arena.control, unit.flight.position.z), gain);
+            FilterControls(unit.controls, ControlsOfAction(unit.action, type, arena.control, unit.flight.altitude), gain);
             unit.flight = flying_[TeamIndex(side)][slot]->Advance(unit.controls);
         }
     }

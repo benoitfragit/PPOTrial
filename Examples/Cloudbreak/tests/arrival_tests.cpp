@@ -325,12 +325,12 @@ void SpreadAround()
         lone.Reset(random);
         GameState const& state = lone.State();
         Unit const& red = state.TeamOf(Side::Red).units[0];
-        double const height = red.flight.position.z - state.TeamOf(Side::Blue).units[0].flight.position.z;
+        double const height = red.flight.altitude - state.TeamOf(Side::Blue).units[0].flight.altitude;
         ++families[height > 1000.0 ? 0 : (height < -1000.0 ? 2 : 1)];
         double const margin = 800.0 - 1e-6;
         inside = inside && std::abs(red.flight.position.x) <= state.arena.halfNorth - margin
             && std::abs(red.flight.position.y) <= state.arena.halfEast - margin
-            && red.flight.position.z >= state.arena.floor + margin && red.flight.position.z <= state.arena.ceiling - margin;
+            && red.flight.altitude >= state.arena.floor + margin && red.flight.altitude <= state.arena.ceiling - margin;
     }
     Check(inside, "every around start keeps its margins");
     for (int const family : families)

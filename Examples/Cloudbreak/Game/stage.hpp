@@ -23,6 +23,8 @@
  * "camp_start": {"north_fraction": [-0.85, -0.4], "east_fraction": [-0.85, 0.85],
  * "altitude_m": [900, 3100], "heading_spread_deg": 180, "enemy_clearance_m": 6000} replaces, for
  * this stage, the start box of arena.json in which each camp starts in its own half (CampStart).
+ * "walls": false is free flight: the arena keeps its floor and its ceiling, not its side walls,
+ * for a lone flight without Reds ("mission": "fly"), the course of the pilot.
  * Without these keys the episodes and their draws are those of a payload that never had them.
  *
  * A faulty payload is refused with an error naming the stage and the field.
@@ -154,6 +156,8 @@ struct StageSettings final
     CampStart campStart{};
     /** @brief Side of the square arena, in metres. */
     double arenaSide = 0.0;
+    /** @brief Whether the side walls bound the arena (false: free flight, the pilot's course). */
+    bool walls = true;
     /** @brief Time limit of an episode, in seconds. */
     double maximumSeconds = 0.0;
 };

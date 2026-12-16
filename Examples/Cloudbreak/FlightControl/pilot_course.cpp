@@ -19,8 +19,6 @@ namespace {
 
 constexpr char PilotSchema[] = "cloudbreak.pilot/1";
 constexpr double Degrees = shared::math3d::DegreesToRadians;
-/** @brief Share of the arena's half side beyond which the course turns the heading goal to the centre. */
-constexpr double WallShare = 0.85;
 /** @brief Distance of a waypoint, in metres, and the distance at which it is reached (the next one is drawn). */
 constexpr double WaypointNear = 9300.0;
 constexpr double WaypointFar = 23300.0;
@@ -33,6 +31,42 @@ constexpr double WaypointReached = 3700.0;
 double Nearness(double error, double tolerance) noexcept
 {
     return tolerance / (tolerance + std::abs(error));
+}
+
+/**
+ * @brief The game stage of a course stage: a fly mission of one aircraft in free flight (no
+ *        side wall), that starts at the centre of the game's arena (its default stage's), at
+ *        the altitudes and headings of the game's own starts.
+ */
+nlohmann::json CourseGameStage(ArenaSettings const& arena, double maximumSeconds)
+{
+    nlohmann::json const centre = nlohmann::json::array({0.0, 0.0});
+    nlohmann::json const box{{"north_fraction", centre}, {"east_fraction", centre},
+        {"altitude_m", nlohmann::json::array({arena.start.altitude.minimum, arena.start.altitude.maximum})},
+        {"heading_spread_deg", arena.start.headingSpread / Degrees}};
+    double const arenaKm = nlohmann::json::parse(arena.defaultStage).at("arena_km").get<double>();
+    return nlohmann::json{{"blue", 1}, {"mission", "fly"}, {"arena_km", arenaKm}, {"max_seconds", maximumSeconds},
+        {"walls", false}, {"camp_start", box}};
+}
+
+/** @brief A waypoint seen from an aircraft: its bearing in the local horizon, its horizontal distance and the altitude to climb to it. */
+struct WaypointView final
+{
+    double bearing{};
+    double distance{};
+    double rise{};
+};
+
+/**
+ * @brief How an aircraft sees a waypoint: the line to it in its local horizon for the
+ *        direction and the distance, the two altitudes for the height (the vertical of the
+ *        line tilts with the distance from the tangent point, an altitude does not).
+ */
+WaypointView ViewOf(shared::math3d::Vec3 const& waypoint, double waypointAltitude,
+    shared::aircraft3d::AircraftState const& flight) noexcept
+{
+    shared::math3d::Vec3 const line = shared::aircraft3d::ToLocal(flight.localAxes, waypoint - flight.position);
+    return {std::atan2(line.y, line.x), std::hypot(line.x, line.y), waypointAltitude - flight.altitude};
 }
 
 } // namespace
@@ -78,7 +112,6 @@ PilotSettings LoadPilotSettings(std::filesystem::path const& project)
     PilotSettings settings{};
     settings.game = project / root.Text("game");
     settings.gamma = root.Number("gamma", 0.5, 1.0);
-    settings.arenaKm = root.Number("arena_km", 5.0, 300.0);
     ConfigNode tolerance = root.Object("tolerance");
     settings.headingTolerance = tolerance.Number("heading_deg", 0.1, 90.0) * Degrees;
     settings.climbTolerance = tolerance.Number("climb_deg", 0.1, 45.0) * Degrees;
@@ -97,7 +130,6 @@ PilotSettings LoadPilotSettings(std::filesystem::path const& project)
     settings.rudderAuthority = root.Number("rudder_authority", 0.0, 1.0);
     ConfigNode margins = root.Object("margin_scale");
     settings.heightMarginScale = margins.Number("height_m", 10.0, 20000.0);
-    settings.wallMarginScale = margins.Number("wall_m", 10.0, 100000.0);
     margins.Finish();
     root.Finish();
     return settings;
@@ -139,8 +171,7 @@ PilotCourse::PilotCourse(std::filesystem::path const& project, std::filesystem::
 void PilotCourse::Configure(PilotStage const& stage)
 {
     stage_ = stage;
-    nlohmann::json const game{{"blue", 1}, {"mission", "fly"}, {"arena_km", pilot_.arenaKm},
-        {"max_seconds", stage.maximumSeconds}};
+    nlohmann::json const game = CourseGameStage(settings_->arena, stage.maximumSeconds);
     game_.Configure(ParseStage(stage.name, game.dump()));
 }
 
@@ -154,6 +185,7 @@ void PilotCourse::Reset(std::mt19937& random)
     settledAt_ = 0.0;
     holdUntil_ = 0.0;
     waypoint_ = flight.position;
+    waypointAltitude_ = flight.altitude;
     safety_ = false;
     givenAt_ = 0.0;
     reached_ = false;
@@ -173,12 +205,14 @@ void PilotCourse::DrawGoal()
     double turn = 0.0;
     if (stage_.waypoints)
     {
-        // A point ahead within the heading change, at a safe height.
+        // A place ahead within the heading change, at a safe altitude: drawn in the local
+        // horizon, kept as a place of the world, which the aircraft's motion does not move.
         turn = UniformDraw(random, -stage_.headingChange, stage_.headingChange);
         double const bearing = flight.attitude.heading + turn;
         double const distance = UniformDraw(random, WaypointNear, WaypointFar);
-        double const height = UniformDraw(random, pilot_.safeAltitude.minimum, pilot_.safeAltitude.maximum);
-        waypoint_ = {flight.position.x + distance * std::cos(bearing), flight.position.y + distance * std::sin(bearing), height};
+        waypointAltitude_ = UniformDraw(random, pilot_.safeAltitude.minimum, pilot_.safeAltitude.maximum);
+        shared::aircraft3d::LocalAxes const& axes = flight.localAxes;
+        waypoint_ = flight.position + (axes.north * std::cos(bearing) + axes.east * std::sin(bearing)) * distance;
     }
     if (stage_.heading)
     {
@@ -202,8 +236,7 @@ void PilotCourse::DrawGoal()
 void PilotCourse::UpdateGoal()
 {
     Unit const& unit = Aircraft();
-    bool const reached = stage_.waypoints
-        && shared::math3d::HorizontalNorm(waypoint_ - unit.flight.position) < WaypointReached;
+    bool const reached = stage_.waypoints && ViewOf(waypoint_, waypointAltitude_, unit.flight).distance < WaypointReached;
     if (State().seconds >= holdUntil_ || reached)
     {
         DrawGoal();
@@ -211,13 +244,13 @@ void PilotCourse::UpdateGoal()
     FlightGoal goal = drawn_;
     if (stage_.waypoints)
     {
-        shared::math3d::Vec3 const line = waypoint_ - unit.flight.position;
-        goal.heading = std::atan2(line.y, line.x);
-        double const horizontal = std::max(std::hypot(line.x, line.y), 1.0);
-        goal.climbAngle = std::clamp(std::atan2(line.z, horizontal), -stage_.climbAngle, stage_.climbAngle);
+        WaypointView const view = ViewOf(waypoint_, waypointAltitude_, unit.flight);
+        goal.heading = view.bearing;
+        goal.climbAngle = std::clamp(std::atan2(view.rise, std::max(view.distance, 1.0)), -stage_.climbAngle, stage_.climbAngle);
     }
-    // Safety of the course: back towards the safe heights, and away from the walls.
-    double const height = unit.flight.position.z;
+    // Safety of the course: back towards the safe altitudes. Nothing steers the aircraft
+    // towards a place: the course flies free, without walls.
+    double const height = unit.flight.altitude;
     if (height < pilot_.safeAltitude.minimum)
     {
         goal.climbAngle = std::max(goal.climbAngle, stage_.climbAngle);
@@ -226,13 +259,7 @@ void PilotCourse::UpdateGoal()
     {
         goal.climbAngle = std::min(goal.climbAngle, -stage_.climbAngle);
     }
-    double const half = 0.5 * pilot_.arenaKm * 1000.0;
-    bool const nearWall = std::abs(unit.flight.position.x) > WallShare * half || std::abs(unit.flight.position.y) > WallShare * half;
-    if (nearWall)
-    {
-        goal.heading = std::atan2(-unit.flight.position.y, -unit.flight.position.x);
-    }
-    bool const safety = nearWall || height < pilot_.safeAltitude.minimum || height > pilot_.safeAltitude.maximum;
+    bool const safety = height < pilot_.safeAltitude.minimum || height > pilot_.safeAltitude.maximum;
     if (safety && !safety_)
     {
         // A safety correction is a new goal: it settles before it is measured.
@@ -260,11 +287,12 @@ PilotChannelValues PilotCourse::Step(std::array<double, ControlActions> const& a
     if (!unit.alive)
     {
         episode_.lost = true;
-        // The flight model stops at the limit it crossed: the height tells which one.
+        // The flight model stops at the limit it crossed: the altitude tells which one. In free
+        // flight there is no wall: a loss at neither is a flight state that is not finite.
         shared::world3d::Arena const& arena = State().arena;
-        episode_.lostAtFloor = unit.flight.position.z <= arena.floor;
-        episode_.lostAtCeiling = unit.flight.position.z >= arena.ceiling;
-        episode_.lostAtWall = !episode_.lostAtFloor && !episode_.lostAtCeiling;
+        episode_.lostAtFloor = unit.flight.altitude <= arena.floor;
+        episode_.lostAtCeiling = unit.flight.altitude >= arena.ceiling;
+        episode_.lostAtWall = arena.walls && !episode_.lostAtFloor && !episode_.lostAtCeiling;
         raw[static_cast<std::size_t>(PilotChannel::Loss)] = -1.0;
         return raw;
     }
