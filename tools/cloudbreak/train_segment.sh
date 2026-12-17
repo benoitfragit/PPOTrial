@@ -25,9 +25,11 @@
 #                     smoke: the stage to exercise (empty: the last one of curriculum.json)
 #   ENVIRONMENTS      environments of the collection (empty or 0: those of training.json)
 #   START_STAGE       train, first segment: start at this stage of curriculum.json from the
-#                     BEST checkpoint (restored, else the repository's), even when curriculum.json
-#                     changed since it was saved (ppokit-run transfer). A normal resume without
-#                     START_STAGE continues the LATEST and requires the same curriculum plan.
+#                     START_MODEL checkpoint (restored, else the repository's), even when
+#                     curriculum.json changed since it was saved (ppokit-run transfer). A normal
+#                     resume without START_STAGE continues the LATEST and requires the same
+#                     curriculum plan. The stages protected by the retention rule stay protected.
+#   START_MODEL       BEST (default) or LATEST: the checkpoint START_STAGE starts from
 #   CURRICULUM        complet (default): the whole curriculum.json, up to STAGE when set;
 #                     strategique: the copilot's strategic curriculum, 1v0 to 6v6-consolidation
 #                     (train or confirm_only). Its first segment without restored checkpoints
@@ -77,6 +79,7 @@ CONFIRM_ONLY="${CONFIRM_ONLY:-false}"
 STAGE="${STAGE:-}"
 ENVIRONMENTS="${ENVIRONMENTS:-0}"
 START_STAGE="${START_STAGE:-}"
+START_MODEL="${START_MODEL:-BEST}"
 CURRICULUM="${CURRICULUM:-complet}"
 THRESHOLD="${THRESHOLD:-}"
 
@@ -105,7 +108,8 @@ segment_start_update=0
 name="$(basename "$PROJECT")"
 copy="$WORK/$name"
 restored="$WORK/restored/$name/checkpoints"
-start_training="$WORK/start-best-training.ppokit"
+start_training="$WORK/start-training.ppokit"
+start_protected="$WORK/start-protected.json"
 training_log="$WORK/training.log"
 evaluation_log="$WORK/evaluation.log"
 
@@ -142,6 +146,10 @@ check_request() {
   fi
   if [ -n "$START_STAGE" ] && { [ "$FROM_SCRATCH" = "true" ] || [ "$MODE" != "train" ] || [ "$CONFIRM_ONLY" = "true" ]; }; then
     fail "start_stage trains from a checkpoint's weights: not with from_scratch, smoke or confirm_only"
+  fi
+  case "$START_MODEL" in BEST|LATEST) ;; *) fail "START_MODEL is BEST or LATEST, not '$START_MODEL'" ;; esac
+  if [ "$START_MODEL" != "BEST" ] && [ -z "$START_STAGE" ]; then
+    fail "start_model chooses the checkpoint of start_stage: it needs start_stage"
   fi
   if [ "$CONFIRM_ONLY" = "true" ] && [ "$MODE" = "smoke" ]; then
     fail "confirm_only replays the validation suite: it is not a smoke"
@@ -186,11 +194,25 @@ prepare_copy() {
     rm -rf "$copy/checkpoints"
   fi
   if starts_at_stage; then
-    # The BEST is the most capable known copilot, while LATEST is only the exact continuation
-    # point. Transfer its network and optimiser, but not the state of the former curriculum.
-    [ -f "$copy/checkpoints/best/training.ppokit" ] || fail "start_stage needs a BEST training checkpoint to start from"
-    mv "$copy/checkpoints/best/training.ppokit" "$start_training"
+    # The BEST is the most capable known copilot by default, while LATEST is the exact
+    # continuation point (START_MODEL=LATEST when the BEST no longer holds what the LATEST
+    # holds). Transfer its network and optimiser, but not the state of the former curriculum.
+    local start_dir
+    start_dir="$(echo "$START_MODEL" | tr '[:upper:]' '[:lower:]')"
+    [ -f "$copy/checkpoints/$start_dir/training.ppokit" ] || fail "start_stage needs a $START_MODEL training checkpoint to start from"
+    mv "$copy/checkpoints/$start_dir/training.ppokit" "$start_training"
+    # What the retention rule protects is a fact about the network, not about the former
+    # curriculum: it goes with the transferred weights.
+    rm -f "$start_protected"
+    if [ -f "$copy/checkpoints/rappel/protected.json" ]; then
+      mv "$copy/checkpoints/rappel/protected.json" "$start_protected"
+    fi
     rm -rf "$copy/checkpoints"
+    if [ -f "$start_protected" ]; then
+      mkdir -p "$copy/checkpoints/rappel"
+      mv "$start_protected" "$copy/checkpoints/rappel/protected.json"
+      echo "Kept the stages protected by the retention rule: $(jq -r 'keys | join(", ")' "$copy/checkpoints/rappel/protected.json")."
+    fi
   fi
   local edits='.'
   if [ "$ENVIRONMENTS" -gt 0 ]; then

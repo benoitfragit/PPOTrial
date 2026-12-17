@@ -40,10 +40,18 @@ on:
         type: string
         default: ""
       start_stage:
-        description: "train: transfer the BEST of resume_run_id (else of the repository) to this stage, even if curriculum.json changed"
+        description: "train: transfer the start_model of resume_run_id (else of the repository) to this stage, even if curriculum.json changed"
         required: false
         type: string
         default: ""
+      start_model:
+        description: "With start_stage: the checkpoint it starts from"
+        required: false
+        type: choice
+        options:
+          - BEST
+          - LATEST
+        default: BEST
       confirm_only:
         description: "Do not train: play the validation suite on the LATEST (of resume_run_id, else of the repository)"
         required: false
@@ -94,6 +102,7 @@ env:
   STAGE: ${{ inputs.curriculum == 'strategique' && '6v6-consolidation' || inputs.stage }}
   STAGE_REQUESTED: ${{ inputs.stage }}
   START_STAGE: ${{ inputs.start_stage }}
+  START_MODEL: ${{ inputs.start_model || 'BEST' }}
   ENVIRONMENTS: ${{ inputs.environments || '0' }}
   CURRICULUM: ${{ inputs.curriculum || 'complet' }}
   # The copilot's threshold; the pilot keeps the gates of its curriculum.json.
@@ -133,6 +142,10 @@ jobs:
           fi
           if [ -n "$START_STAGE" ] && { [ "$FROM_SCRATCH" = "true" ] || [ "$MODE" != "train" ] || [ "$CONFIRM_ONLY" = "true" ]; }; then
             echo "::error::start_stage trains from a checkpoint's weights: not with from_scratch, smoke or confirm_only"
+            exit 1
+          fi
+          if [ "$START_MODEL" != "BEST" ] && [ -z "$START_STAGE" ]; then
+            echo "::error::start_model chooses the checkpoint of start_stage: it needs start_stage"
             exit 1
           fi
           if [ "$CONFIRM_ONLY" = "true" ] && { [ "$FROM_SCRATCH" = "true" ] || [ "$MODE" = "smoke" ]; }; then
