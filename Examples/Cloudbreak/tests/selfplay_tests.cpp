@@ -266,6 +266,12 @@ void TrainedOpponent()
         suite["seeds"]["count"] = 2;
         suite.erase("during_training");
     });
+    // Both updates below train the self-play stage and their environments must stay at it: its
+    // rehearsals, placed by block_updates, would hand them another stage after an update.
+    project.Edit("curriculum.json", [](Json& curriculum) {
+        for (Json& stage : curriculum.at("stages"))
+            if (stage.at("name") == SelfplayStage) stage.erase("rehearsal_weights");
+    });
     std::string const at = " --project \"" + project.Path().string() + "\"";
 
     // A fresh run has no policy file when the stage is applied: its Reds are the scripted ones.
