@@ -9,6 +9,99 @@ PPO et MAPPO : aucun matériel réel, aucune donnée réelle.
 Le cahier des charges est le prompt `claude/cloudbreak-prompt.md` du projet (version du
 3 décembre 2026, relevée sur `master` au commit `309810d`).
 
+## Modèle de base : BEST 1790 (décision 178)
+
+Le copilote versionné sur cette branche est le BEST de l'update 1790 du run
+[50182042875](https://github.com/benoitfragit/PPOTrial/actions/runs/50182042875) (artefact
+17190922728), choisi pendant `4v4-consolidation` (validation à cette update, 140 mises à jour
+de stade sur 300). Ce run a repris le BEST 1650 du run 49995482284 (branche
+`reference/cloudbreak-best-1650`), réseau et optimiseur, avec le curriculum de la décision 177
+de ce commit parent (`b3f4e7d`) : rien d'autre n'a changé entre les deux modèles. C'est le
+copilote MAPPO du `jet`, arène de 70 km, à 2 Hz (`decision_hz` 10, `pilot_steps` 5), qui
+commande le pilote figé `@3` (`CloudbreakPilot/checkpoints/latest/policy.ppokit`, SHA-256
+`da1f760adec366a42f59a82d93f59ab2f033e84a372f5bf41c7eab49f5c875c4`). Fichiers versionnés
+dans `projects/Cloudbreak/checkpoints` :
+
+| Fichier | SHA-256 |
+|---|---|
+| `best/policy.ppokit` et `latest/policy.ppokit` | `627d7181a758ea4dbae8317e9d459a57576e4688b1f5fc75653780011daa35c0` |
+| `best/training.ppokit` et `latest/training.ppokit` (réseau et états de l'optimiseur, update 1790) | `11a89be99d84614fc8bcf3e9b5c747fd2a944070bb87b4c004f881209bd1c617` |
+| `best/validation.json` (manifeste du BEST, celui de l'artefact) | `4ad3701da2d67bbe46b6599b479ece2ec59d241836f25c0e3822d443d85e13ac` |
+
+LATEST est le BEST lui-même. Le test `PPOKitPublishedModels_Cloudbreak` charge les deux
+modèles, et une reprise suivie d'une sauvegarde redonne exactement le contenu versionné. La
+liste des stades protégés par la règle de rétention n'est pas versionnée : elle se reconstruit
+au premier rappel. `qualification/best-1790-reference-300.json` garde la qualification
+ci-dessous et la comparaison graine à graine au BEST 1650 ; il est hors de `checkpoints/best`,
+dont chaque fichier JSON est lu comme un manifeste de BEST.
+
+**PPOStudio.** Le run 50182042875 a construit PPOStudio `main` au commit
+`2a6a42e906a9990f1b75379c383f0e3bac0451e9` (job `prepare` 154757219694 du 18 décembre à
+0 h 20, cache vide, `-DPPO_PPOSTUDIO_SOURCE_REF=HEAD`), et la qualification a été jouée avec le
+même commit. `main` a avancé depuis (44ea4a0, puis 658b226 le 18 décembre) : un run qui
+reconstruit PPOStudio prendra ce `main`-là.
+
+**Reprendre l'entraînement.** Workflow `Cloudbreak Training`, `mode` `train`, `curriculum`
+`strategique`, `start_stage` au stade voulu (par exemple `4v4-consolidation`), `start_model`
+`BEST`, sans `resume_run_id` : la CI transfère `checkpoints/best/training.ppokit` (réseau et
+optimiseur de l'update 1790). Sans `start_stage`, le curriculum stratégique repart d'un
+copilote neuf et garde celui-ci comme référence.
+
+**Qualification sur 300 graines.** Suite `eval/reference.json` : graines 1650001 à 1650300,
+une par épisode, politique déterministe, jamais utilisées par les autres suites (validation
+910001…, rappel 940001…, final 950001…, confirmation 960001…) ni par l'entraînement ; ce sont
+les mêmes que pour le BEST 1650, si bien que chaque épisode part du même état pour les deux
+modèles. Chaque scénario est une campagne de 300 épisodes jouée par un seul `ppokit-run eval`
+(le générateur d'un épisode part de sa graine et de son rang dans la campagne), réseau et
+pilote figés, aucune mise à jour :
+
+```bash
+ppokit-run eval --project . --suite reference --policy checkpoints/best/policy.ppokit --curriculum-stage <scénario>
+```
+
+Réussite au sens du jeu (`success`) ; défaite et timeout sont les métriques `defeat` et `draw`
+(400 s atteintes) ; IC de Wilson à 95 %. La dernière colonne compare au BEST 1650 sur les mêmes
+graines : graines réussies par 1790 seulement, par 1650 seulement, et p du test exact de
+McNemar sur ces graines discordantes.
+
+| Scénario | Réussites / 300 | % | IC 95 % | Défaites | Timeouts | Seuil 75 % | BEST 1650 | Graines gagnées / perdues (p) |
+|---|---:|---:|---|---:|---:|---|---:|---:|
+| `1v0` | 296 | 98,7 | 96,6-99,5 | 0 | 4 | oui | 254 | +42 / −0 (< 0,001) |
+| `2v0` | 300 | 100,0 | 98,7-100,0 | 0 | 0 | oui | 295 | +5 / −0 (0,06) |
+| `3v0` | 300 | 100,0 | 98,7-100,0 | 0 | 0 | oui | 281 | +19 / −0 (< 0,001) |
+| `4v0` | 294 | 98,0 | 95,7-99,1 | 0 | 6 | oui | 228 | +71 / −5 (< 0,001) |
+| `1v1` | 295 | 98,3 | 96,2-99,3 | 0 | 5 | oui | 267 | +31 / −3 (< 0,001) |
+| `1v1-free` | 296 | 98,7 | 96,6-99,5 | 2 | 2 | oui | 287 | +9 / −0 (0,004) |
+| `1v1-fighter` | 239 | 79,7 | 74,8-83,8 | 44 | 17 | oui (borne basse < 75) | 168 | +86 / −15 (< 0,001) |
+| `2v1` | 297 | 99,0 | 97,1-99,7 | 0 | 3 | oui | 297 | +2 / −2 (1) |
+| `2v1-free` | 250 | 83,3 | 78,7-87,1 | 0 | 50 | oui | 180 | +81 / −11 (< 0,001) |
+| `2v1-fighter` | 291 | 97,0 | 94,4-98,4 | 3 | 6 | oui | 250 | +49 / −8 (< 0,001) |
+| `2v2-rookie` | 264 | 88,0 | 83,8-91,2 | 16 | 20 | oui | 246 | +41 / −23 (0,03) |
+| `2v2` | 251 | 83,7 | 79,1-87,4 | 49 | 0 | oui | 237 | +39 / −25 (0,10) |
+| `2v2-objective` | 210 | 70,0 | 64,6-74,9 | 90 | 0 | **non** | 214 | +35 / −39 (0,73) |
+| `3v2` | 267 | 89,0 | 85,0-92,1 | 33 | 0 | oui | 267 | +16 / −16 (1) |
+| `3v3` | 226 | 75,3 | 70,2-79,9 | 74 | 0 | oui (borne basse < 75) | 227 | +34 / −35 (1) |
+| `3v3-zones` | 232 | 77,3 | 72,3-81,7 | 68 | 0 | oui (borne basse < 75) | 226 | +34 / −28 (0,53) |
+| `4v3` | 268 | 89,3 | 85,3-92,3 | 32 | 0 | oui | 267 | +24 / −23 (1) |
+| `4v4` | 239 | 79,7 | 74,8-83,8 | 61 | 0 | oui (borne basse < 75) | 245 | +27 / −33 (0,52) |
+
+Total : 4 815 réussites sur 5 400 (89,2 %) contre 4 436 (82,1 %) pour le BEST 1650 ; 17
+scénarios sur 18 à 75 % ou plus (13 avec la borne basse au-dessus), contre 15. La patrouille
+(`1v0` à `4v0`) et les combats contre un Rouge seul (`1v1`, `1v1-free`, `1v1-fighter`,
+`2v1-free`, `2v1-fighter`) progressent nettement ; les combats d'équipe (`2v2` à `4v4`) ne
+bougent pas au-delà du bruit. Seul échec : `2v2-objective` (70,0 %, 90 défaites), comme le BEST
+1650.
+
+**Pourquoi celui-là.** Mesurés sur les mêmes 300 graines, les modèles suivants du même run et
+de sa reprise (run 50221307658) font moins bien : LATEST 1802, 88,8 % (16 scénarios sur 18) ;
+LATEST 1925 de la reprise, 85,4 % (13 sur 18), avec des reculs significatifs sur `1v0` (91,0),
+`2v1-free` (67,3), `2v1-fighter` (91,7) et `2v2` (69,7), sans progrès en `4v4` (76,0). Prolonger
+`4v4-consolidation` au-delà dégrade le modèle. Le LATEST 1967 de la reprise, devenu BEST de ce
+run sur la validation de `5v5`, n'a pas été qualifié sur 300 graines ; ses rappels sur 26 graines
+sont en dessous (`3v3` 14, `1v1-fighter` 16, `2v2-objective` 18). Contre un Rouge seul, ce qui
+varie d'un modèle à l'autre se joue presque entièrement sur les Rouges apparus à 25 km ou plus :
+dans les nuls, les Bleus s'en approchent d'environ 7 km puis restent à 13-18 km sans refermer.
+
 ## Avancement
 
 | Jalon | Contenu | État | Vérifié |
@@ -209,9 +302,10 @@ l'option la plus simple et réversible).
 | 172 | Pilote | **Le pilote `@3`, entraîné de zéro en vol libre, est versionné et vole par défaut (demande de Benoît du 16 décembre : « Go »).** Run 49785363612 (commit 683f3b9, `from_scratch`, CloudbreakPilot, curriculum inchangé, récompenses et hyperparamètres inchangés) : les 16 étapes bouclées à l'update 1080, au segment 2. BEST = LATEST (`da1f760a…`), versionné dans `projects/CloudbreakPilot/checkpoints` (best, latest, état d'environnement 1080, génération) ; `config/mission_control.json` revole le pilote neuronal | Promotions : `level` à l'update 100, `speed` 900, `climb` 910, `heading-45` 960, puis une étape à chaque évaluation, de `heading` (970) à `cadence` (1080), `combined` à 96 % pour un seuil de 92. Rappel final (26 graines) : 26/26 partout sauf `speed` 23 et `climb` 25. Confirmation (100 graines, 960001…) : 100 % partout sauf `speed` 91, `climb` 95, `combined` 99, vol tenu 100 %. Avant la décision 171 (run 49747009403, dernier rappel de son segment 1) : `level` 9/26, `speed` 3, `climb` 4, `heading-45` 9, `heading` 5, `heading-340` 3, `heading-350` 0, `heading-360` jamais franchi. Copilote de référence (as, 26 graines) volé par ce pilote : `1v1-fighter` 88 %, `2v1-fighter` 96, `2v2-rookie` 92 (85/81/81 avec le pilote de référence), `2v2` 58, `2v2-objective` 54, `3v3` 38, `4v4` 50, `6v6` 62 ; patrouille 96-100 % (`qualification.json` réécrit). |
 | 173 | Entraînement | **Rappel de `1v0` triplé après `4v0-confirmation` (choix de Benoît du 17 décembre).** De `4v3` à `6v6-consolidation`, `rehearsal_weights` de `1v0` 1 → 3 (environ 14 % des mises à jour au lieu de 5) ; récompenses, seuils et autres stades inchangés, `sp-3v3` et `sp-6v6` aussi. Reprise du run 49979852733 à `4v4` depuis son LATEST 1599 (transfert réseau et optimiseur) | Run 49806765125 (pilote `@3`, de zéro) : 16 stades franchis jusqu'à `3v3-zones` (update 1511), puis arrêt par la règle de rétention, `1v0` à 51 sur 100. Reprise 49979852733 : `4v0-confirmation` et `4v3` franchis, `1v0` remonté à 70 sur 100 pendant `4v0-confirmation`, encore sous le seuil, nouvel arrêt ; `2v0` à `4v0` à 92-100 % au rappel. Rejeu du LATEST 1599 en `1v0` (26 graines) : seul, le copilote se cale vers 2 200-2 600 m quelle que soit l'altitude de son hippodrome (2 800 à 4 600 m) ; réussite 8 sur 9 aux pistes de 2 800 et 3 400 m, 5 sur 8 à 4 000 m, 2 sur 9 à 4 600 m, où de brèves sorties du couloir de 2 800 m, surtout par le bas, remettent le tour à zéro |
 | 174 | Entraînement | **Horloge de rappel continue et petits combats rappelés jusqu'à `6v6` (choix de Benoît du 17 décembre).** `curriculum.json` : `"rehearsal_clock": "run"` (option de PPOStudio, PR 12) : les blocs de 10 mises à jour se comptent depuis le début du run, le cycle des rappels ne repart plus de zéro à chaque promotion. De `4v3` à `6v6-consolidation`, `2v1-free`, `1v1-fighter`, `2v1-fighter` et `2v2-objective` ont un bloc chacun (le stade courant garde 39 à 50 % des blocs au lieu de 45 à 59). `train_segment.sh` : avec `start_stage`, `checkpoints/rappel/protected.json` suit les poids transférés, la règle de rétention reste active ; nouvelle entrée `start_model` (`BEST` par défaut, ou `LATEST`). Récompenses, seuils, autres stades, `sp-3v3` et `sp-6v6` inchangés. Il faut un PPOStudio qui a cette option : un plus ancien ignorerait la clé | Run 49995482284 (reprise à `4v4` depuis la mise à jour 1599), segment 1 : 87 mises à jour sans aucun rappel de `2v0` à `4v0` (relevé de Benoît dans `metrics.jsonl`, `4v4` promu à 1640) : le cycle repartait de zéro à chaque promotion et les rappels de poids 1 tombaient aux blocs 5, 7 et 9 du stade. `2v0` 58 %, `3v0` 31 %, `4v0` à `6v0` 0 % au rappel, et rien n'arrêtait le run : le transfert avait effacé `protected.json`. Même cause la nuit (run 49806765125) : 101 mises à jour et 9 promotions sans patrouille, puis `1v0` à 51 sur 100. Segment 2 : patrouille revenue à 96-100 % dès ses rappels, puis arrêt par la règle de rétention sur `2v1-fighter` (72 sur 100), qu'aucun stade après `2v2` ne rejouait ; `2v1-free` 42 %, `2v2-objective` 50 %, `1v1-fighter` 69 %. Son BEST (mise à jour 1650, `7a3c788ba888`) ne tient plus `3v0` ni `4v0` (23 et 20 sur 26) que son LATEST 1816 (`da5baf929772`) tient : la reprise part du LATEST (`start_model`) |
-| 175 | Entraînement | **Blocs de rappel de 2 mises à jour au lieu de 10 (demande de Benoît du 17 décembre).** `curriculum.json` : `block_updates` 10 → 2 (tous les stades, `sp-3v3` et `sp-6v6` compris) ; horloge `run`, pondérations, récompenses, observation, réseau, hyperparamètres et pilote inchangés. Mêmes parts par stade, cycle cinq fois plus court : en `4v4-consolidation`, 52 mises à jour au lieu de 260 (stade 46 %, patrouille 24 %, petits combats 13 %, `4v4`, `4v3` et `3v3-zones` 16 %). À chaque changement de stade actif, `ppokit-run` abandonne les épisodes en cours et repart sous le nouveau stade : chaque mise à jour s'entraîne sur un seul stade, au prix d'un épisode de patrouille sur quatre environ coupé. Reprise à `4v4-consolidation` depuis le BEST 1650 du run 49995482284 (`start_model` BEST, réseau et optimiseur), dont Benoît a mesuré en local sur 100 graines les neuf stades protégés au-dessus de 75 % | Runs 50053535016 et 50093331737 (n° 174, blocs de 10, reprise du LATEST 1816) : la patrouille rejouée vers 1830-1900 revient à 100 %, puis retombe en 150 mises à jour (`2v0` 62 sur 100, `4v0` 56 à l'update 2054) ; `2v1-fighter` reste à 60 sur 100 après son bloc de 1970, `1v1-fighter` tombe à 19 % au rappel. Ce qui se perd au combat (100 graines, updates 1511, 1599, 1816, 1917) : aller chercher un Rouge apparu à 25 km ou plus, au-delà des 15 km de l'observation (`2v1-fighter` 51, 44, 29 puis 19 sur 54 ; `2v1-free` 49, 38, 4, 3 sur 54), alors qu'à moins de 25 km le copilote gagne toujours (41 à 45 sur 46) ; dans ces nuls les Bleus restent à plus de 20 km et descendent vers 1 550 m |
+| 175 | Entraînement | **Blocs de rappel de 2 mises à jour au lieu de 10 (demande de Benoît du 17 décembre).** `curriculum.json` : `block_updates` 10 → 2 (tous les stades, `sp-3v3` et `sp-6v6` compris) ; horloge `run`, pondérations, récompenses, observation, réseau, hyperparamètres et pilote inchangés. Mêmes parts par stade, cycle cinq fois plus court : en `4v4-consolidation`, 52 mises à jour au lieu de 260 (stade 46 %, patrouille 24 %, petits combats 13 %, `4v4`, `4v3` et `3v3-zones` 16 %). À chaque changement de stade actif, `ppokit-run` abandonne les épisodes en cours et repart sous le nouveau stade : chaque mise à jour s'entraîne sur un seul stade, au prix d'un épisode de patrouille sur quatre environ coupé. Reprise à `4v4-consolidation` depuis le BEST 1650 du run 49995482284 (`start_model` BEST, réseau et optimiseur), dont Benoît a mesuré en local sur 100 graines les neuf stades protégés au-dessus de 75 % | Runs 50053535016 et 50093331737 (n° 174, blocs de 10, reprise du LATEST 1816) : la patrouille rejouée vers 1830-1900 revient à 100 %, puis retombe en 150 mises à jour (`2v0` 62 sur 100, `4v0` 56 à l'update 2054) ; `2v1-fighter` reste à 60 sur 100 après son bloc de 1970, `1v1-fighter` tombe à 19 % au rappel. Ce qui se perd au combat (100 graines, updates 1511, 1599, 1816, 1917) : aller chercher un Rouge apparu à 25 km ou plus, que le copilote voit pourtant à toute distance (15 km n'est que l'échelle au-delà de laquelle la distance observée est compressée, n° 169) : `2v1-fighter` 51, 44, 29 puis 19 sur 54, `2v1-free` 49, 38, 4, 3 sur 54, alors qu'à moins de 25 km le copilote gagne toujours (41 à 45 sur 46) ; dans ces nuls les Bleus restent à plus de 20 km et descendent vers 1 550 m |
 | 176 | Entraînement | **Rappels de `2v0`, `3v0` et `4v0` triplés après `4v0-confirmation` (choix de Benoît du 17 décembre).** De `4v3` à `6v6-consolidation`, `rehearsal_weights` de `2v0`, `3v0` et `4v0` 1 → 3, comme `1v0` (n° 173) ; blocs de 2, horloge `run`, autres pondérations, récompenses, observation, réseau, hyperparamètres et pilote inchangés, `sp-3v3` et `sp-6v6` aussi. Le stade courant garde 31 à 43 % des mises à jour au lieu de 39 à 50 ; en `4v4-consolidation`, cycle de 64 mises à jour : stade 38 %, chaque patrouille 9 à 10 % et au plus 27 mises à jour sans rappel, chaque autre rappel 3 % et au plus 63. Reprise à `4v4-consolidation` depuis le BEST 1650 du run 49995482284 (`start_model` BEST) | Run 50135938544 (n° 175, blocs de 2, transfert de l'update 1650 vérifié dans le journal) : parts réelles des rappels identiques à la simulation (stade 46 %, `1v0` 12, `4v4` 9, les autres 3 à 4,5), puis arrêt par la règle de rétention à l'update 1783 : `2v0` 64 sur 100, `3v0` 66, `4v0` 22, alors que `1v0` (trois blocs par cycle, au plus 23 mises à jour sans rappel) tient 26/26. `2v0` et `3v0` venaient d'être rappelés (1780 et 1782) : deux mises à jour sur 52 ne rattrapent pas ce que les 50 autres défont. Combats mieux tenus qu'avec des blocs de 10 : `2v1-fighter` 79 sur 100 (60 à l'update 2054 du run 50093331737), `1v1-fighter` 69 % (19 %), `4v3` 86 sur 100, `2v2` protégé ; validation de `4v4-consolidation` plate, 58 à 69 % |
 | 177 | Entraînement | **Rappels de patrouille rééquilibrés en `4v4-consolidation` (correction de Benoît du 18 décembre), à la place du n° 176.** `rehearsal_weights` de `4v4-consolidation` : `2v0`, `3v0` et `4v0` 1 → 2, le stade 12 → 9 ; `1v0` 3 et les autres inchangés, total 26, cycle de 52 mises à jour (blocs de 2). Les autres stades reprennent leurs poids d'avant le n° 176. Récompenses, observation, réseau, hyperparamètres, pilote et seuils inchangés. Part du stade 35 %, `1v0` 11,5 %, `2v0`, `3v0`, `4v0` et `4v4` 7,7 % chacun (au plus 33 mises à jour sans rappel), chaque petit combat 3,8 % (au plus 51). Sur 133 mises à jour : 12 de chaque patrouille à plusieurs au lieu de 6, 6 et 4. Reprise à `4v4-consolidation` depuis le BEST 1650 du run 49995482284, segments d'environ un cycle (48 min) pour contrôler la patrouille à chaque cycle | Rejeu de Benoît, 100 scénarios identiques de `4v0`, BEST 1650 puis LATEST 1783 du run 50135938544 : leader du groupe de trois 79 puis 25 %, avion seul 96 puis 89 %, mission 76 puis 22 %. Dans 68 des 69 échecs du leader avec tous les avions vivants, une sortie du couloir en virage fait perdre le tour en cours (`AdvanceLap`, `Game/racetrack.cpp` : hors du couloir, `gatesCrossed` revient à 0). Hypothèse : le combat appris dérange la navigation à plusieurs plus que les rappels ne la rattrapent ; le maintien de `1v0` ne suffit pas |
+| 178 | Modèle | **BEST 1790 du run 50182042875 versionné comme modèle de base (choix de Benoît du 18 décembre).** `projects/Cloudbreak/checkpoints` : `best/` et `latest/` = politique, réseau et optimiseur de l'update 1790 (BEST choisi en `4v4-consolidation`), manifeste du BEST ; qualification `qualification/best-1790-reference-300.json` ; suite `eval/reference.json` (300 graines 1650001…, celles de la référence 1650). Aucun changement de jeu, de récompense, d'observation, de réseau, de curriculum ni du moteur. Voir « Modèle de base : BEST 1790 » | 300 graines × 18 scénarios, PPOStudio 2a6a42e : 89,2 % (17 sur 18 à 75 % ou plus) contre 82,1 % (15) pour le BEST 1650 ; patrouille 98 à 100 %, `1v1-fighter` 56,0 → 79,7, `2v1-free` 60,0 → 83,3, `2v1-fighter` 83,3 → 97,0 (McNemar p < 0,001) ; combats d'équipe inchangés ; `2v2-objective` 70,0. LATEST 1802 88,8 %, LATEST 1925 de la reprise 85,4 % |
 
 ## Carte des modules (état M8)
 
