@@ -3,7 +3,7 @@
 Jeu vidéo 3D arcade d'avions, sur une dynamique JSBSim, entièrement piloté par PPOKit
 (`ppokit-run`, `ppokit-studio`, `ppokit-viewer`). Une équipe de Bleus apprise en MAPPO
 affronte des Rouges scriptés, puis, au dernier bloc du curriculum, le BEST bleu figé
-(self-play), de 2v0 jusqu'à 4v4. C'est uniquement de la simulation de jeu, pour apprendre
+(self-play). Le curriculum complet va de 1v0 à 6v6. C'est uniquement de la simulation de jeu, pour apprendre
 PPO et MAPPO : aucun matériel réel, aucune donnée réelle.
 
 Le cahier des charges est le prompt `claude/cloudbreak-prompt.md` du projet (version du
@@ -38,14 +38,18 @@ dont chaque fichier JSON est lu comme un manifeste de BEST.
 **PPOStudio.** Le run 50182042875 a construit PPOStudio `main` au commit
 `2a6a42e906a9990f1b75379c383f0e3bac0451e9` (job `prepare` 154757219694 du 18 décembre à
 0 h 20, cache vide, `-DPPO_PPOSTUDIO_SOURCE_REF=HEAD`), et la qualification a été jouée avec le
-même commit. `main` a avancé depuis (44ea4a0, puis 658b226 le 18 décembre) : un run qui
-reconstruit PPOStudio prendra ce `main`-là.
+même commit. La configuration CMake actuelle fixe PPOStudio à `v0.4.0` par défaut.
 
-**Reprendre l'entraînement.** Workflow `Cloudbreak Training`, `mode` `train`, `curriculum`
-`strategique`, `start_stage` au stade voulu (par exemple `4v4-consolidation`), `start_model`
-`BEST`, sans `resume_run_id` : la CI transfère `checkpoints/best/training.ppokit` (réseau et
-optimiseur de l'update 1790). Sans `start_stage`, le curriculum stratégique repart d'un
-copilote neuf et garde celui-ci comme référence.
+**Repartir de zéro.** Workflow `Cloudbreak Training`, `mode=train`, `project=Cloudbreak`,
+`curriculum=complet`, `from_scratch=true`, sans `resume_run_id`, `stage` ni `start_stage`.
+Le premier segment supprime les checkpoints de la copie du copilote et commence en `1v0`.
+Le pilote de bas niveau reste figé. Les segments suivants reprennent le dernier état du run.
+Le mode `strategique` s'arrête après `6v6-consolidation`, avant le self-play.
+
+**Changer de plan.** Les critères de patrouille font partie de l'empreinte du curriculum.
+Pour réutiliser un ancien modèle, `start_stage` (par exemple `4v0-confirmation`) et
+`start_model=BEST` transfèrent le réseau et l'optimiseur sur le nouveau plan. Une reprise
+exacte conserve le plan initial. Les poids versionnés ne sont jamais modifiés par le script.
 
 **Qualification sur 300 graines.** Suite `eval/reference.json` : graines 1650001 à 1650300,
 une par épisode, politique déterministe, jamais utilisées par les autres suites (validation
@@ -306,6 +310,7 @@ l'option la plus simple et réversible).
 | 176 | Entraînement | **Rappels de `2v0`, `3v0` et `4v0` triplés après `4v0-confirmation` (choix de Benoît du 17 décembre).** De `4v3` à `6v6-consolidation`, `rehearsal_weights` de `2v0`, `3v0` et `4v0` 1 → 3, comme `1v0` (n° 173) ; blocs de 2, horloge `run`, autres pondérations, récompenses, observation, réseau, hyperparamètres et pilote inchangés, `sp-3v3` et `sp-6v6` aussi. Le stade courant garde 31 à 43 % des mises à jour au lieu de 39 à 50 ; en `4v4-consolidation`, cycle de 64 mises à jour : stade 38 %, chaque patrouille 9 à 10 % et au plus 27 mises à jour sans rappel, chaque autre rappel 3 % et au plus 63. Reprise à `4v4-consolidation` depuis le BEST 1650 du run 49995482284 (`start_model` BEST) | Run 50135938544 (n° 175, blocs de 2, transfert de l'update 1650 vérifié dans le journal) : parts réelles des rappels identiques à la simulation (stade 46 %, `1v0` 12, `4v4` 9, les autres 3 à 4,5), puis arrêt par la règle de rétention à l'update 1783 : `2v0` 64 sur 100, `3v0` 66, `4v0` 22, alors que `1v0` (trois blocs par cycle, au plus 23 mises à jour sans rappel) tient 26/26. `2v0` et `3v0` venaient d'être rappelés (1780 et 1782) : deux mises à jour sur 52 ne rattrapent pas ce que les 50 autres défont. Combats mieux tenus qu'avec des blocs de 10 : `2v1-fighter` 79 sur 100 (60 à l'update 2054 du run 50093331737), `1v1-fighter` 69 % (19 %), `4v3` 86 sur 100, `2v2` protégé ; validation de `4v4-consolidation` plate, 58 à 69 % |
 | 177 | Entraînement | **Rappels de patrouille rééquilibrés en `4v4-consolidation` (correction de Benoît du 18 décembre), à la place du n° 176.** `rehearsal_weights` de `4v4-consolidation` : `2v0`, `3v0` et `4v0` 1 → 2, le stade 12 → 9 ; `1v0` 3 et les autres inchangés, total 26, cycle de 52 mises à jour (blocs de 2). Les autres stades reprennent leurs poids d'avant le n° 176. Récompenses, observation, réseau, hyperparamètres, pilote et seuils inchangés. Part du stade 35 %, `1v0` 11,5 %, `2v0`, `3v0`, `4v0` et `4v4` 7,7 % chacun (au plus 33 mises à jour sans rappel), chaque petit combat 3,8 % (au plus 51). Sur 133 mises à jour : 12 de chaque patrouille à plusieurs au lieu de 6, 6 et 4. Reprise à `4v4-consolidation` depuis le BEST 1650 du run 49995482284, segments d'environ un cycle (48 min) pour contrôler la patrouille à chaque cycle | Rejeu de Benoît, 100 scénarios identiques de `4v0`, BEST 1650 puis LATEST 1783 du run 50135938544 : leader du groupe de trois 79 puis 25 %, avion seul 96 puis 89 %, mission 76 puis 22 %. Dans 68 des 69 échecs du leader avec tous les avions vivants, une sortie du couloir en virage fait perdre le tour en cours (`AdvanceLap`, `Game/racetrack.cpp` : hors du couloir, `gatesCrossed` revient à 0). Hypothèse : le combat appris dérange la navigation à plusieurs plus que les rappels ne la rattrapent ; le maintien de `1v0` ne suffit pas |
 | 178 | Modèle | **BEST 1790 du run 50182042875 versionné comme modèle de base (choix de Benoît du 18 décembre).** `projects/Cloudbreak/checkpoints` : `best/` et `latest/` = politique, réseau et optimiseur de l'update 1790 (BEST choisi en `4v4-consolidation`), manifeste du BEST ; qualification `qualification/best-1790-reference-300.json` ; suite `eval/reference.json` (300 graines 1650001…, celles de la référence 1650). Aucun changement de jeu, de récompense, d'observation, de réseau, de curriculum ni du moteur. Voir « Modèle de base : BEST 1790 » | 300 graines × 18 scénarios, PPOStudio 2a6a42e : 89,2 % (17 sur 18 à 75 % ou plus) contre 82,1 % (15) pour le BEST 1650 ; patrouille 98 à 100 %, `1v1-fighter` 56,0 → 79,7, `2v1-free` 60,0 → 83,3, `2v1-fighter` 83,3 → 97,0 (McNemar p < 0,001) ; combats d'équipe inchangés ; `2v2-objective` 70,0. LATEST 1802 88,8 %, LATEST 1925 de la reprise 85,4 % |
+| 179 | Qualification | Patrouille réussie sans perte en confirmation 4v0, 5v0 et 6v0. Duels aller-retour sur un même tirage et contrôle des promotions par test des signes. | Les tours du leader gardent leur récompense. Les duels du modèle 1790 face à lui-même donnent 50 % en 3v3 et 6v6. |
 
 ## Carte des modules (état M8)
 
@@ -387,16 +392,9 @@ cmake --install build/release --component projects
 build/release/_deps/ppostudio-src/bin/ppokit-run play --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 4v0 --episodes 1
 ```
 
-`play` joue le BEST du projet, sinon son LATEST. **Le copilote commité sait patrouiller, pas
-encore combattre** : son BEST et son LATEST sont la mise à jour 1566 (mêmes octets, SHA-256
-`f776e5569376…`, contrat `cloudbreak@5`, consignes volées par le pilote entraîné
-`95a34e1226ad…`), qui a passé `2v0`, `3v0` et `4v0` (24 sur 26 à la validation de `4v0`).
-Sur 100 graines jamais vues (930001 à 930100, 300 s), la mission réussit à 99 % en `1v0`,
-98 % en `2v0`, 97 % en `3v0`, 93 % en `4v0` et 94 % en `5v0`, jamais entraîné. Il n'a jamais
-vu un Rouge : `--curriculum-stage` accepte chacun des 29 stages (`sp-3v3` oppose ce BEST à
-lui-même), mais le combat reste à apprendre. Sa génération n'est pas versionnée (n° 147) :
-`train` reprend ce LATEST au premier stage. Pour voir l'épisode, voir « Voir un épisode, voir
-un replay ».
+`play` joue le BEST du projet, sinon son LATEST. Les deux politiques versionnées sont
+identiques (update 1790, contrat `cloudbreak@6`). Les qualifications historiques de ce
+modèle précèdent le critère de patrouille sans perte.
 
 ## Prise en main
 
@@ -404,14 +402,14 @@ un replay ».
 cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_CLOUDBREAK=ON
 cmake --build build/release --target cloudbreak_environment cloudbreak_visualiser
 cmake --install build/release --component projects
-build/release/_deps/ppostudio-src/bin/ppokit-run train --project Examples/Cloudbreak/projects/Cloudbreak
+FROM_SCRATCH=true CURRICULUM=complet bash tools/cloudbreak/train_segment.sh
 build/release/_deps/ppostudio-src/bin/ppokit-run play  --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 3v0
 ```
 
 `train` reprend le LATEST du projet (`--fresh` repart de zéro) ; `eval` joue la suite
 `validation` et écrit son rapport dans `checkpoints/`.
 
-`train` suit `curriculum.json` (29 stages, de la patrouille `1v0` au self-play `sp-3v3`) et
+`train` suit `curriculum.json` (30 stages, de la patrouille `1v0` au self-play `sp-6v6`) et
 écrit le LATEST dans `checkpoints/latest/` ; `--threads auto|N` règle la collecte. `play` et
 `eval` jouent le stage où en est l'entraînement, ou celui nommé par `--curriculum-stage`.
 Sous Windows, les mêmes commandes avec le build bureau (`build/release`), ou depuis
@@ -459,7 +457,7 @@ travaille sur une copie du projet et ne pousse rien. Ses entrées :
 | `stage` | `train` : dernier stage à franchir (vide : tout le curriculum) ; `smoke` : le stage (vide : le dernier) |
 | `environments` | environnements de collecte (0 : ceux de `training.json`) |
 | `curriculum` | `complet` (défaut) : `curriculum.json` jusqu'à `stage` ; `strategique` : le curriculum stratégique du copilote, de `1v0` à `6v6-consolidation`, en `train` ou `confirm_only`, depuis un copilote neuf sauf `resume_run_id` (un autre `stage` est refusé) |
-| `threshold` | copilote : seuil de promotion de tous les stages `success.rate`, en pourcentage (75 par défaut, de 1 à 100), comme `threshold_percent` de BlueDefense. Il fait partie du plan : une reprise doit garder le même, sinon le moteur la refuse |
+| `threshold` | copilote : seuil de promotion des stades `success.rate` et `patrol_intact.rate`, en pourcentage (75 par défaut, de 1 à 100), comme `threshold_percent` de BlueDefense. Il fait partie du plan : une reprise doit garder le même, sinon le moteur la refuse |
 
 L'artefact `cloudbreak-training-<projet>` contient `<projet>/checkpoints/` (`latest/`, `best/` et
 `best/stages/`, rapports, `metrics.jsonl`, `curriculum-status.json` pour le stage atteint,
@@ -499,7 +497,7 @@ sur 28 stades, sans jamais plus de Rouges que de Bleus au départ, ni renfort :
 | H cinq avions | `5v0`, `5v4`, `5v5`, `5v5-consolidation` (300 mises à jour) | aucun Rouge en `5v0`, puis répartis |
 | I six avions | `6v0`, `6v5`, `6v6`, `6v6-consolidation` (300 mises à jour) | aucun Rouge en `6v0`, puis répartis |
 
-`sp-3v3` reste le dernier stade du curriculum `complet`. La phase A mélange tôt les deux
+Le curriculum `complet` enchaîne ensuite `sp-3v3` puis `sp-6v6`. La phase A mélange tôt les deux
 missions (n° 154) : `1v1` s'apprend avec un bloc de `1v0` sur deux, puis `2v0`, `3v0` et `4v0`
 avec trois blocs de `1v1` sur huit à dix. Rappels de chaque stade de combat suivant,
 en blocs de 2 mises à jour (10 jusqu'au n° 175) sur 20 : `1v0` à `4v0` un bloc chacun, le stade de combat
@@ -533,9 +531,22 @@ autre rappel au plus tard 51.
 
 Sans ces clés, un payload garde ses épisodes et l'ordre de ses tirages.
 
+**Qualification de la patrouille.** En début de curriculum, le succès des leaders suffit.
+En `4v0-confirmation`, `5v0` et `6v0`, la promotion nécessite `patrol_intact.rate` à 75 %
+par défaut (20 épisodes sur 26). Les tours doivent être validés et toute l'équipe encore
+en vol **dans le même épisode**. Un temps écoulé sans perte échoue. Le calcul du tour et
+les récompenses du leader sont inchangés. Le BEST classe toujours les politiques selon
+`eval/validation.json`. Sa présence seule ne garantit aucune promotion de stade.
+
+Les rappels suivent ce même critère. Une fois la confirmation acquise, elle remplace le
+rappel 4v0 initial. Une protection obtenue avec l'ancien critère doit être regagnée.
+`boundary_floor`, `boundary_ceiling`, `boundary_wall` et `boundary_invalid` répartissent
+les pertes aux limites. `boundary_leader` compte le sous-ensemble des leaders au moment
+de la perte, avant leur remplacement.
+
 Chaque segment du copilote (`train` et `confirm_only`) finit par ses **rappels** : la suite
 `rappel` (26 graines dès 940001, sans gate ni BEST) jouée par le LATEST et le BEST de `1v0` à
-`6v0` et à chaque stade de combat franchi, en tableau dans le résumé ; ceux du pilote (n° 170)
+`6v0` et à chaque stade de combat scripté franchi, en tableau dans le résumé ; ceux du pilote (n° 170)
 à chacune de ses étapes franchies. Règle de
 rétention (n° 155) : un stade déjà promu devient protégé la première fois que le LATEST y
 fait 24 sur 26 ; avant, et pour un stade encore à apprendre, son rappel est seulement
@@ -584,28 +595,37 @@ ctest --test-dir build/release -R "Cloudbreak_stage_smoke|Cloudbreak_train_smoke
 `ppokit-run train --project <copie> --fresh --curriculum-stage <stage> --one-curriculum-stage --updates 2`,
 suivi de `ppokit-run train --project <copie> --resume --updates 1`.
 
-### Self-play (bloc F)
+### Self-play
 
-Dans un stage `sp-*`, les Rouges sont une politique figée de l'équipe apprise : le BEST du
-projet, vérifié contre son manifeste, sinon le LATEST figé au moment où le stage est
-appliqué. Le jeu est alors le même pour les deux camps, à un demi-tour près : même avion,
-même arme, un objectif par camp, des zones symétriques.
+En entraînement, le candidat joue Bleu contre un adversaire figé. La priorité va au BEST
+vérifié, puis à la politique initiale conservée lors d'un transfert direct en self-play
+par `train_segment.sh`, enfin au LATEST. Le SHA-256 est enregistré dans l'état des
+environnements. Sans politique disponible, les adversaires sont scriptés.
 
-- L'adversaire ne change qu'à l'application d'un stage, pour tous les environnements au même
-  update. Son empreinte (SHA-256) est dans l'état sauvé de chaque environnement.
-- La suite `validation` alterne un match contre le figé et un match contre les Rouges
-  scriptés du stage. Un nouveau BEST demande sa gate `duel.mean >= 0.56` (score =
-  (victoires + 0,5 × nuls) / matchs), toujours tenue hors self-play (n° 149).
-- Le BEST promu porte `selfplay_generation` = génération de l'adversaire battu + 1, et
-  devient l'adversaire. Après trois générations gagnées dans le stage, le curriculum passe au
-  suivant.
-- Un fichier qui n'est pas une politique du contrat du projet est refusé avec la raison de
-  la bibliothèque réseau ; l'adversaire précédent reste en place.
+La validation déterministe de 26 épisodes utilise neuf paires et huit matchs scriptés.
+Chaque paire reprend le même monde initial en échangeant les politiques. Les scores du
+candidat valent 1 pour une victoire, 0,5 pour un nul et 0 pour une défaite. Une paire au
+total de 1 est neutre. Les indicateurs de l'équipe évaluée suivent le candidat, repéré
+par `candidate_red` au retour. Le monde affiché conserve les couleurs physiques.
 
+Pour remplacer le BEST, il faut à la fois `duel.mean >= 0.56` et `duel_p.mean <= 0.05`.
+Ce dernier indicateur est la probabilité unilatérale du test exact des signes sur les
+paires décisives, renseignée en fin de campagne. Neuf paires décisives exigent au moins
+huit gagnantes. Une politique identique donne 50 % et p = 1. Les matchs scriptés restent
+séparés. La progression exige trois générations acquises en `sp-3v3` et huit en `sp-6v6`.
+
+Les validations répétées sur les mêmes graines servent à la sélection. Pour vérifier
+la généralisation, comparer le candidat à des politiques archivées sur la suite
+`confirmation` (100 épisodes par adversaire, 33 paires et 34 matchs scriptés).
+Depuis la racine du dépôt, après installation des projets sous Linux, lancer
+
+```bash
+REPORTS=build/duels-01 bash tools/cloudbreak/compare_selfplay.sh sp-6v6 candidat.ppokit ancien.ppokit autre.ppokit
 ```
-ppokit-run play --project <projet> --curriculum-stage sp-3v3     # le LATEST contre lui-même tant qu'il n'y a pas de BEST
-cloudbreak_benchmark --project <projet> --blue 9 --red 9 --opponent frozen
-```
+
+Le dossier de sortie doit être neuf. Il contient les rapports par SHA-256 et `results.tsv`.
+Le code 3 indique au moins une comparaison non confirmée. Un doublon de fichier ou un
+adversaire identique au candidat est refusé (code 2). Aucune politique n'est publiée.
 
 ### Mesures (conteneur Linux à 2 cœurs, Release)
 

@@ -6,6 +6,7 @@
  *        of a file that is not a policy of the project's contract.
  */
 #include "check.hpp"
+#include "../Environment/paired_duels.hpp"
 #include "frozen_policy_pilot.hpp"
 #include "test_state.hpp"
 
@@ -138,6 +139,11 @@ void OpponentFiles()
     Check(ReadBytes(frozen.file) == "first policy", "training rewrites the LATEST, not the frozen copy");
 
     std::string const secondDigest = ppokit::artifacts::Sha256OfFile(project.Latest());
+    fs::path const initial = project.Checkpoints() / "initial_opponent" / "policy.ppokit";
+    WriteBytes(initial, "first policy");
+    OpponentSource const transferred = *FindOpponent(project.Path());
+    Check(!transferred.best && transferred.file == initial && transferred.generation == 0,
+        "an initial opponent stays fixed across publications until a BEST replaces it");
     WriteBest(project, "best policy", "", 2.0);
     std::string const bestDigest = ppokit::artifacts::Sha256OfFile(project.Best());
     WriteBest(project, "best policy", bestDigest, 2.0);
@@ -248,6 +254,45 @@ bool SameGoals(GameState const& firstState, Side firstSide, TeamCommands const& 
     return true;
 }
 
+/** @brief Split pairs and scripts cannot manufacture a promotion, even with a side bias. */
+void PairedEvaluation()
+{
+    Check(PairedSignProbability(0, 0) == 1.0, "no decisive pairs give no evidence");
+    Check(Near(PairedSignProbability(5, 0), 1.0 / 32.0), "five positive pairs beat the one-sided 5% gate");
+    Check(Near(PairedSignProbability(7, 2), 46.0 / 512.0), "seven of nine are insufficient");
+    Check(Near(PairedSignProbability(8, 1), 10.0 / 512.0), "eight of nine are sufficient");
+    Check(Near(PairedSignProbability(1, 2), 0.875), "the lower tail uses the inclusive threshold");
+    PairedDuels campaign;
+    campaign.Start(0, 1, 123);
+    campaign.Finish(1.0);
+    Check(campaign.Duel() && campaign.Probability() == 1.0, "a one-game replay cannot qualify");
+    for (std::uint32_t index = 0; index < 26; ++index)
+    {
+        campaign.Start(index, 26, 100 + index);
+        bool const returning = index % 3 == 1;
+        Check(campaign.Duel() == (index % 3 != 2) && campaign.ReturnLeg() == returning,
+            "a pair followed by a script, with a complete final pair");
+        Check(campaign.Draw() == (returning ? 99 : 100) + index, "both legs share the first draw");
+        Check(campaign.Last() == (index == 25), "one campaign statistic at the end");
+        campaign.Finish(returning ? 0.0 : 1.0);
+    }
+    Check(campaign.Probability() == 1.0, "winning as Blue only is a split pair");
+    for (std::uint32_t index = 0; index < 16; ++index)
+    {
+        campaign.Start(index, 16, index);
+        campaign.Finish(campaign.Duel() ? 1.0 : 0.0);
+    }
+    Check(!campaign.Duel() && Near(campaign.Probability(), 1.0 / 32.0),
+        "a trailing singleton and scripted losses are excluded");
+    campaign.Start(0, 2, 42);
+    campaign.Finish(0.5);
+    campaign.Start(1, 2, 43);
+    campaign.Finish(0.5);
+    Check(campaign.Probability() == 1.0, "a new campaign forgets earlier successes");
+    campaign.Start(4, 5, 44);
+    Check(!campaign.ReturnLeg() && campaign.Probability() == 1.0, "a broken campaign cannot qualify");
+}
+
 /** @brief A policy trained at a self-play stage flies the Reds: saved state, report, decisions, change, refusal. */
 void TrainedOpponent()
 {
@@ -261,9 +306,9 @@ void TrainedOpponent()
         training["ppo"]["epochs"] = 1;
         training["ppo"]["environments"] = 2;
     });
-    // Two evaluation episodes: one against the frozen opponent, one against the scripted Reds.
+    // One paired duel and one scripted game.
     project.Edit("eval/validation.json", [](Json& suite) {
-        suite["seeds"]["count"] = 2;
+        suite["seeds"]["count"] = 3;
         suite.erase("during_training");
     });
     // Both updates below train the self-play stage and their environments must stay at it: its
@@ -348,6 +393,15 @@ void TrainedOpponent()
     Check(partial[1].goal.airspeed == 0.125 && !partial[1].fire, "the slot of a lost Red is left as it was");
     Check(partial[0].goal.airspeed > 0.0 && partial[2].goal.airspeed > 0.0, "the living Reds are still commanded");
 
+    // With no BEST the frozen opponent is this same LATEST. The two legs must cancel.
+    Check(RunPpokit("eval --suite validation --model LATEST --curriculum-stage " + std::string(SelfplayStage)
+            + at) == 3, "the promotion suite rejects an identical opponent");
+    Json const identity = EvaluationAggregates(project);
+    Check(identity.at("duel.mean") == 0.5 && identity.at("duel_p.mean") == 1.0,
+        "an identical policy cannot improve on itself");
+    Check(Near(identity.at("candidate_red.rate").get<double>(), 1.0 / 3.0),
+        "only the second game evaluates the Red camp");
+
     // A promoted BEST becomes the opponent, with its generation.
     WriteBest(project, first, firstDigest, 2.0);
     Check(pilot.Adopt() && pilot.Opponent().best && pilot.Opponent().digest == firstDigest && pilot.Opponent().generation == 2,
@@ -364,7 +418,7 @@ void TrainedOpponent()
     Json const aggregates = EvaluationAggregates(project);
     double const duel = aggregates.at("duel.mean").get<double>();
     double const scripted = aggregates.at("scripted_success.mean").get<double>();
-    Check(duel == 0.0 || duel == 0.5 || duel == 1.0, "the match against the frozen opponent is a win, a draw or a loss");
+    Check(duel >= 0.0 && duel <= 1.0 && std::round(4.0 * duel) == 4.0 * duel, "a pair scores in quarter points");
     Check(scripted == 0.0 || scripted == 1.0, "the match against the scripted Reds counts for their gate");
     Check(aggregates.at(GenerationAggregate).get<double>() == 3.0, "the evaluation reports the opponent's generation, plus 1");
     Check(aggregates.at("selfplay_stage_generation.mean").get<double>() == 2.0,
@@ -400,6 +454,7 @@ void TrainedOpponent()
 int main()
 {
     return ppo::shared::testing::Run("CloudbreakSelfplayTests", [] {
+        PairedEvaluation();
         OpponentFiles();
         Commands();
         TrainedOpponent();

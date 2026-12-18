@@ -378,6 +378,38 @@
     "missile_hits": {
       "kind": "number",
       "label": "Enemies destroyed by its missiles"
+    },
+    "duel_p": {
+      "kind": "number",
+      "label": "Paired sign test p-value at campaign end (0 outside self-play)"
+    },
+    "candidate_red": {
+      "kind": "flag",
+      "label": "Candidate playing Red in the return leg"
+    },
+    "boundary_floor": {
+      "kind": "number",
+      "label": "Losses below the floor"
+    },
+    "boundary_ceiling": {
+      "kind": "number",
+      "label": "Losses above the ceiling"
+    },
+    "boundary_wall": {
+      "kind": "number",
+      "label": "Losses beyond horizontal limits"
+    },
+    "boundary_invalid": {
+      "kind": "number",
+      "label": "Losses from invalid flight states"
+    },
+    "boundary_leader": {
+      "kind": "number",
+      "label": "Leaders among boundary losses"
+    },
+    "patrol_intact": {
+      "kind": "flag",
+      "label": "Patrol completed without loss"
     }
   }
 }

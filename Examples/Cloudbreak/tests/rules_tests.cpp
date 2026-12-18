@@ -89,6 +89,8 @@ void LeaderSuccession()
         "a loss is recorded with its cause");
     PromoteLeaders(team);
     Check(team.patrols[0].leader == 0 && team.units[0].role == Role::Leader, "the smallest living slot takes over");
+    Check(team.units[1].roleAtLoss == Role::Leader && team.units[1].role == Role::Wingman,
+        "the boundary loss retains the original role after succession");
     Check(team.units[2].role == Role::Wingman, "the other wingman stays a wingman");
     Check(team.patrols[0].laps == 0 && team.patrols[0].lap.gatesCrossed == 0,
         "no lap is kept for a lost leader: the new leader starts from nothing");
@@ -230,6 +232,11 @@ void LapsAndMission()
     DecideOutcome(state, Patrols());
     Check(state.outcome == Outcome::MissionSuccess, "the outcome is a mission success");
 
+    Check(!PatrolCompletedIntact(state), "the leader keeps its success but a lost wingman prevents qualification");
+    counting.mission = Mission::Patrol;
+    DecideOutcome(counting, Patrols());
+    Check(PatrolCompletedIntact(counting), "a complete lap without a loss qualifies even for a lone leader");
+
     // Two patrols: both leaders must validate; a patrol entirely lost no longer counts.
     GameState two = StateWithTeam(*Settings, Side::Blue, 4);
     Team& pair = two.TeamOf(Side::Blue);
@@ -237,6 +244,11 @@ void LapsAndMission()
     Check(!PatrolMissionAccomplished(pair, Patrols()), "the second patrol has not flown its lap");
     DecideOutcome(two, Patrols());
     Check(two.outcome == Outcome::Running, "the episode goes on");
+    two.mission = Mission::Patrol;
+    two.seconds = two.limitSeconds;
+    DecideOutcome(two, Patrols());
+    Check(two.outcome == Outcome::TimeLimit && !PatrolCompletedIntact(two),
+        "surviving without all required laps does not qualify");
     LoseUnit(pair, 3, LossCause::Boundary);
     PromoteLeaders(pair);
     Check(PatrolMissionAccomplished(pair, Patrols()), "a patrol without any aircraft left is not waited for");

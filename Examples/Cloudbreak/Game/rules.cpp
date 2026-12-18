@@ -212,6 +212,7 @@ void LoseUnit(Team& team, std::size_t slot, LossCause cause) noexcept
     }
     unit.alive = false;
     unit.loss = cause;
+    unit.roleAtLoss = unit.role;
     unit.events.lost = true;
     ++team.lossesThisStep;
 }
@@ -305,6 +306,13 @@ void TrackLaps(Team& team, PatrolSettings const& settings) noexcept
             ++patrol.laps;
         }
     }
+}
+
+bool PatrolCompletedIntact(GameState const& state) noexcept
+{
+    Team const& blue = state.TeamOf(Side::Blue);
+    return state.mission == Mission::Patrol && state.outcome == Outcome::MissionSuccess
+        && LivingCount(blue) == blue.count;
 }
 
 bool PatrolMissionAccomplished(Team const& team, PatrolSettings const& settings) noexcept

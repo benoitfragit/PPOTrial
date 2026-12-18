@@ -120,7 +120,7 @@ target_link_libraries(CloudbreakFrozenPilot PUBLIC CloudbreakObservation Cloudbr
 
 # The environment DLL of the copilots: the only assembler of the game, the observation, the
 # rewards, the pilot and the PPOKit adaptation. ppokit-run owns MAPPO, evaluation and inference.
-add_library(cloudbreak_environment SHARED Environment/environment.cpp
+add_library(cloudbreak_environment SHARED Environment/environment.cpp Environment/paired_duels.hpp
     Environment/world_writer.hpp Environment/world_writer.cpp World/world_ports.hpp)
 target_include_directories(cloudbreak_environment PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/World")
 target_link_libraries(cloudbreak_environment PRIVATE CloudbreakObservation CloudbreakRewards CloudbreakPilots
@@ -281,13 +281,12 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     math(EXPR cloudbreak_last_stage "${cloudbreak_stage_count} - 1")
     foreach(index RANGE ${cloudbreak_last_stage})
         string(JSON cloudbreak_stage GET "${cloudbreak_curriculum}" stages ${index} name)
-        # A self-play stage evaluates two episodes: one against the frozen opponent, one
-        # against its scripted Reds, so that both gates of the suite have a match.
+        # The self-play smoke exercises both legs and the scripted check.
         string(JSON cloudbreak_opponent ERROR_VARIABLE cloudbreak_no_opponent
             GET "${cloudbreak_curriculum}" stages ${index} payload opponent)
         set(cloudbreak_episodes 1)
         if (cloudbreak_opponent STREQUAL "frozen")
-            set(cloudbreak_episodes 2)
+            set(cloudbreak_episodes 3)
         endif()
         add_test(NAME Cloudbreak_stage_smoke_${cloudbreak_stage}
             COMMAND ${CMAKE_COMMAND} -DRUN=$<TARGET_FILE:ppokit-run> -DPROJECT=${CLOUDBREAK_PROJECT}

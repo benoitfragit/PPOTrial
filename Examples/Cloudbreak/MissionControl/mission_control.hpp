@@ -69,7 +69,7 @@ public:
     virtual void Command(GameState const& state, int substep, TeamCommands& commands) = 0;
 };
 
-/** @brief What a macro step gave each blue slot: the discounted sums of its weighted reward and channels. */
+/** @brief What a macro step gave each controlled slot: the discounted sums of its weighted reward and channels. */
 struct MacroStepRewards final
 {
     std::array<double, TeamCapacity> reward{};
@@ -85,14 +85,15 @@ public:
 };
 
 /**
- * @brief Flies one copilot decision of the blue team: `pilotSteps` steps of the game, or
+ * @brief Flies one copilot decision of the controlled team: `pilotSteps` steps of the game, or
  *        fewer when the episode ends.
- * @param blue The blue commands of the decision: goals and missile launches.
+ * @param side Camp controlled by the policy. Only a return leg evaluates from Red.
+ * @param commands The commands of the decision: goals and missile launches.
  * @param weights The weights of the channels.
  * @param before Scratch state of the step before (no allocation).
  */
-void FlyMacroStep(Game& game, TeamCommands blue, GoalPilot& pilot, OpponentPilot& red, StepWatcher* watcher,
+void FlyMacroStep(Game& game, TeamCommands commands, GoalPilot& pilot, OpponentPilot& opponent, StepWatcher* watcher,
     MissionControlSettings const& settings, RewardSettings const& rewards, std::array<double, ChannelCount> const& weights,
-    GameState& before, MacroStepRewards& result);
+    GameState& before, MacroStepRewards& result, Side side = Side::Blue);
 
 } // namespace ppo::examples::cloudbreak

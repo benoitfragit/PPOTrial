@@ -3,9 +3,11 @@
   "suite": "validation",
   "seeds": { "first": 910001, "count": 26 },
   "episodes": 1,
+  "environment_scope": "campaign",
   "policy": "deterministic",
   "gates": {
-    "duel.mean": ">= 0.56"
+    "duel.mean": ">= 0.56",
+    "duel_p.mean": "<= 0.05"
   },
   "during_training": { "every_updates": 10 },
   "best": [

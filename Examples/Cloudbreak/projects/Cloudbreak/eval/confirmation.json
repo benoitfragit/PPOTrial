@@ -6,5 +6,6 @@
     "count": 100
   },
   "episodes": 1,
+  "environment_scope": "campaign",
   "policy": "deterministic"
 }

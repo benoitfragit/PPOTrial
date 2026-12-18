@@ -94,29 +94,36 @@ GoalAction ActionOfGoal(FlightGoal const& goal, shared::aircraft3d::AircraftStat
     return action;
 }
 
-void FlyMacroStep(Game& game, TeamCommands blue, GoalPilot& pilot, OpponentPilot& red, StepWatcher* watcher,
+void FlyMacroStep(Game& game, TeamCommands commands, GoalPilot& pilot, OpponentPilot& opponent, StepWatcher* watcher,
     MissionControlSettings const& settings, RewardSettings const& rewards, std::array<double, ChannelCount> const& weights,
-    GameState& before, MacroStepRewards& result)
+    GameState& before, MacroStepRewards& result, Side side)
 {
     result = MacroStepRewards{};
-    std::size_t const blues = game.State().TeamOf(Side::Blue).count;
+    std::size_t const agents = game.State().TeamOf(side).count;
     double discount = 1.0;
     for (int substep = 0; substep < settings.pilotSteps && game.State().outcome == Outcome::Running; ++substep)
     {
         // The snapshot before the step: rewards compare it with the state after the step.
         before = game.State();
-        TeamCommands reds{};
-        red.Command(before, substep, reds);
+        TeamCommands other{};
+        opponent.Command(before, substep, other);
         // The pilot flies the held goals from the current flight, at the rate of the game.
-        pilot.Fly(before, Side::Blue, blue);
-        game.Step(blue, reds);
+        pilot.Fly(before, side, commands);
+        if (side == Side::Blue)
+        {
+            game.Step(commands, other);
+        }
+        else
+        {
+            game.Step(other, commands);
+        }
         if (watcher != nullptr)
         {
             watcher->Stepped(game.State());
         }
-        for (std::size_t slot = 0; slot < blues; ++slot)
+        for (std::size_t slot = 0; slot < agents; ++slot)
         {
-            RewardContext const context{before, game.State(), Side::Blue, slot, game.Settings(), rewards};
+            RewardContext const context{before, game.State(), side, slot, game.Settings(), rewards};
             ChannelValues const raw = AllChannels(context);
             result.reward[slot] += discount * WeightedReward(raw, weights, rewards);
             for (std::size_t channel = 0; channel < ChannelCount; ++channel)

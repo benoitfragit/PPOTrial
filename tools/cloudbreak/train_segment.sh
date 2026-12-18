@@ -34,7 +34,7 @@
 #                     strategique: the copilot's strategic curriculum, 1v0 to 6v6-consolidation
 #                     (train or confirm_only). Its first segment without restored checkpoints
 #                     starts a new copilot (as from_scratch): the repository's one is not resumed.
-#   THRESHOLD         promotion threshold of every success.rate stage, in percent (1 to 100;
+#   THRESHOLD         promotion threshold for success and intact patrols, in percent (1 to 100;
 #                     empty: those of curriculum.json). Part of the plan: a resumed run keeps it.
 #
 # Checkpoints of an earlier segment or run are taken from WORK/restored/<name>/checkpoints
@@ -200,6 +200,13 @@ prepare_copy() {
     local start_dir
     start_dir="$(echo "$START_MODEL" | tr '[:upper:]' '[:lower:]')"
     [ -f "$copy/checkpoints/$start_dir/training.ppokit" ] || fail "start_stage needs a $START_MODEL training checkpoint to start from"
+    # Preserve the selected actor separately for a direct self-play transfer. The
+    # learner publishes a different LATEST before its very first validation.
+    local initial="$WORK/initial-opponent.ppokit"
+    rm -f "$initial"
+    if jq -e --arg stage "$START_STAGE" 'any(.stages[]; .name == $stage and .payload.opponent == "frozen")' "$copy/curriculum.json" > /dev/null; then
+      cp "$copy/checkpoints/$start_dir/policy.ppokit" "$initial"
+    fi
     mv "$copy/checkpoints/$start_dir/training.ppokit" "$start_training"
     # What the retention rule protects is a fact about the network, not about the former
     # curriculum: it goes with the transferred weights.
@@ -208,6 +215,10 @@ prepare_copy() {
       mv "$copy/checkpoints/rappel/protected.json" "$start_protected"
     fi
     rm -rf "$copy/checkpoints"
+    if [ -f "$initial" ]; then
+      mkdir -p "$copy/checkpoints/initial_opponent"
+      mv "$initial" "$copy/checkpoints/initial_opponent/policy.ppokit"
+    fi
     if [ -f "$start_protected" ]; then
       mkdir -p "$copy/checkpoints/rappel"
       mv "$start_protected" "$copy/checkpoints/rappel/protected.json"
@@ -222,10 +233,10 @@ prepare_copy() {
     edits="$edits | .ppo.rollout_steps = $SMOKE_ROLLOUT_STEPS | .ppo.minibatch = $SMOKE_MINIBATCH"
   fi
   jq "$edits" "$PROJECT/training.json" > "$copy/training.json"
-  # One threshold for every success.rate promotion, as BlueDefense's threshold_percent; the
+  # One threshold for success and intact patrols, as BlueDefense's threshold_percent; the
   # other promotions (a self-play generation, an update budget) keep theirs.
   if [ -n "$THRESHOLD" ]; then
-    jq --argjson threshold "$THRESHOLD" '.stages |= map(if .promotion.source == "evaluation" and .promotion.metric == "success.rate"
+    jq --argjson threshold "$THRESHOLD" '.stages |= map(if .promotion.source == "evaluation" and (.promotion.metric == "success.rate" or .promotion.metric == "patrol_intact.rate")
       then .promotion.threshold = ($threshold / 100) else . end)' "$PROJECT/curriculum.json" > "$copy/curriculum.json"
   fi
   # A project that names a sibling project by a relative path: the copy names it by its path
@@ -414,11 +425,11 @@ describe_trend() {
     | "| \(.update) | \(.episodes) | \(.episode_return_mean * 100 | round / 100) | \(.ppo.explained_variance * 100 | round / 100) | \(.ppo.approx_kl * 1e4 | round / 1e4) | \(.ppo.clip_fraction * 100 | round / 100) | \(.ppo.action_std_mean // 0 | . * 1000 | round / 1000) | \([.rewards | to_entries[] | select((.value.episode_mean | fabs) > 0.005) | "\(.key) \(.value.episode_mean * 100 | round / 100)"] | join(", ")) |"' \
     "$journal" || true
   echo
-  echo "| update | laps | lost at the arena limits | flight held | length |"
-  echo "|---:|---:|---:|---:|---:|"
+  echo "| update | patrol completed intact | laps | lost at the arena limits | flight held | length |"
+  echo "|---:|---:|---:|---:|---:|---:|"
   jq -r --argjson from "$segment_start_update" 'select(.event == "evaluation" and .suite == "validation" and .update > $from)
     | .metrics as $m
-    | "| \(.update) | \($m["laps.mean"] // "n/a") | \($m["losses_boundary.mean"] // $m["lost_floor.rate"] // "n/a") | \($m["flight_held.rate"] // "n/a") | \($m.mean_length // 0 | round) |"' \
+    | "| \(.update) | \($m["patrol_intact.rate"] // "n/a") | \($m["laps.mean"] // "n/a") | \($m["losses_boundary.mean"] // $m["lost_floor.rate"] // "n/a") | \($m["flight_held.rate"] // "n/a") | \($m.mean_length // 0 | round) |"' \
     "$journal" || true
 }
 
@@ -446,7 +457,8 @@ describe_evaluations() {
 # SHA-256 of a model's policy, empty without one.
 policy_sha() {
   local file="$copy/checkpoints/$1/policy.ppokit"
-  [ -f "$file" ] && sha256sum "$file" | cut -d' ' -f1
+  [ -f "$file" ] || return 0
+  sha256sum "$file" | cut -d' ' -f1
 }
 
 # Plays a suite with a model at a stage; keeps its report as checkpoints/rappel/<model>-<suite>-<stage>.json.
@@ -466,25 +478,41 @@ recall() {
   echo "$kept"
 }
 
+# Recall the skill required by the curriculum. The pilot and consolidation stages
+# retain their previous success measure. Missing patrol metrics must fail visibly.
+recall_metric() {
+  jq -er --arg stage "$1" '.stages[] | select(.name == $stage)
+    | if .promotion.metric == "patrol_intact.rate" then .promotion.metric else "success.rate" end' "$copy/curriculum.json"
+}
+
 # One line of the recall table from a kept report.
 recall_row() {
-  local report="$1" model="$2" stage="$3" suite="$4"
-  jq -r --arg model "$model" --arg stage "$stage" --arg suite "$suite" '.aggregates as $m
-    | "| \($stage) | \($model) | \($suite) | \($m["success.rate"] * (.episodes | length) | round)/\(.episodes | length) | \($m["success.rate"] * 100 | round)% | \($m["laps.mean"] // "n/a" | if type == "number" then . * 100 | round / 100 else . end) | \($m["losses_boundary.mean"] // (1 - ($m["flight_held.rate"] // 1)) | . * 100 | round / 100) | \($m["losses_collision.mean"] // 0 | . * 100 | round / 100) | \(.policy_sha256[0:12]) |"' "$report"
+  local report="$1" model="$2" stage="$3" suite="$4" metric
+  metric="$(recall_metric "$stage")"
+  jq -er --arg model "$model" --arg stage "$stage" --arg suite "$suite" --arg metric "$metric" '
+    def percent: if type == "number" then ((. * 100 | round | tostring) + "%") else "n/a" end;
+    def rounded: if type == "number" then . * 100 | round / 100 else "n/a" end;
+    .aggregates as $m | (.episodes | length) as $n |
+    [$stage, $model, $suite, $metric, "\($m[$metric] * $n | round)/\($n)",
+     ($m["success.rate"] | percent), ($m["flight_held.rate"] | percent), ($m["laps.mean"] | rounded),
+     ($m["losses_boundary.mean"] | rounded), ($m["boundary_floor.mean"] | rounded),
+     ($m["losses_collision.mean"] | rounded), .policy_sha256[0:12]] | "| " + join(" | ") + " |"' "$report"
 }
 
-# Successes of a kept report.
 recall_successes() {
-  jq -r '.aggregates["success.rate"] * (.episodes | length) | round' "$1"
+  local metric
+  metric="$(recall_metric "$2")"
+  jq -er --arg metric "$metric" '.aggregates[$metric] * (.episodes | length) | round' "$1"
 }
 
-# The combat stages passed: those before the stage reached, patrols excluded.
+# The scripted combat stages passed. A self-play score against a moving incumbent
+# must never enter the fixed-scenario retention threshold.
 passed_combat_stages() {
   local status_file="$copy/checkpoints/curriculum-status.json"
   [ -f "$status_file" ] || return 0
   jq -r --slurpfile status "$status_file" '.stages as $stages
     | ([$stages[].name] | index($status[0].stage)) as $reached
-    | $stages[0:$reached][] | select(.payload.mission == "combat") | .name' "$copy/curriculum.json"
+    | $stages[0:$reached][] | select(.payload.mission == "combat" and .payload.opponent != "frozen") | .name' "$copy/curriculum.json"
 }
 
 # Every stage passed: those before the stage reached.
@@ -501,11 +529,24 @@ gives_missions() {
   jq -e 'any(.stages[]; .payload.mission != null)' "$1" > /dev/null
 }
 
+# Once the four-aircraft confirmation has passed it supersedes the introductory
+# patrol on the same layout. Its protection must be earned on the stricter criterion.
+patrol_stages() {
+  local stage
+  for stage in "${PATROL_STAGES[@]}"; do
+    if [ "$stage" = "4v0" ] && stage_passed "4v0-confirmation"; then
+      echo "4v0-confirmation"
+    else
+      echo "$stage"
+    fi
+  done
+}
+
 # The stages the recalls play: for the copilot (a curriculum of missions) its patrol stages
 # and the combat stages it passed, for the pilot every stage it passed.
 recalled_stages() {
   if gives_missions "$copy/curriculum.json"; then
-    printf '%s\n' "${PATROL_STAGES[@]}"
+    patrol_stages
     passed_combat_stages
   else
     passed_stages
@@ -527,7 +568,7 @@ stage_passed() {
   local status_file="$copy/checkpoints/curriculum-status.json"
   [ -f "$status_file" ] || return 1
   jq -e --arg stage "$1" --slurpfile status "$status_file" '[.stages[].name] as $names
-    | ($names | index($stage)) < ($names | index($status[0].stage))' "$copy/curriculum.json" > /dev/null
+    | ($names | index($stage)) as $i | $i != null and $i < ($names | index($status[0].stage))' "$copy/curriculum.json" > /dev/null
 }
 
 # Whether a stage is protected by the retention rule (checkpoints/rappel/protected.json): a
@@ -535,7 +576,8 @@ stage_passed() {
 # however well it was played before its turn.
 is_protected() {
   local file="$copy/checkpoints/rappel/protected.json"
-  stage_passed "$1" && [ -f "$file" ] && jq -e --arg stage "$1" 'has($stage)' "$file" > /dev/null
+  stage_passed "$1" && [ -f "$file" ] && jq -e --arg stage "$1" --arg metric "$(recall_metric "$1")" \
+    'has($stage) and ((.[$stage].metric // "success.rate") == $metric)' "$file" > /dev/null
 }
 
 # Protects a stage: the update and the recall successes that qualified it are kept.
@@ -545,7 +587,7 @@ protect() {
   [ -f "$file" ] || echo '{}' > "$file"
   local kept
   kept="$(jq --arg stage "$stage" --argjson successes "$successes" --argjson update "$(last_update)" \
-    '.[$stage] = {update: $update, successes: $successes}' "$file")"
+    --arg metric "$(recall_metric "$stage")" '.[$stage] = {update: $update, successes: $successes, metric: $metric}' "$file")"
   echo "$kept" > "$file"
 }
 
@@ -569,15 +611,15 @@ run_recalls() {
   echo
   echo "#### Recalls (suite rappel, seeds 940001.., independent of the promotions)"
   echo
-  echo "| stage | model | suite | successes | success | laps | lost at the limits | collisions | policy SHA-256 |"
-  echo "|---|---|---|---:|---:|---:|---:|---:|---|"
+  echo "| stage | model | suite | criterion | passed | success | flight intact | laps | boundary losses | below floor | collisions | policy SHA-256 |"
+  echo "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|"
   local model stage report successes
   local fallen=() newly=() best_fallen=() stopped=() unprotected=()
   for model in "${models[@]}"; do
     for stage in "${stages[@]}"; do
       report="$(recall rappel "$model" "$stage")"
       recall_row "$report" "$model" "$stage" rappel
-      successes="$(recall_successes "$report")"
+      successes="$(recall_successes "$report" "$stage")"
       if [ "$model" = "BEST" ]; then
         if is_protected "$stage" && [ "$successes" -lt "$RETENTION_KEEP" ]; then
           best_fallen+=("$stage ($successes/26)")
@@ -598,7 +640,7 @@ run_recalls() {
   for stage in "${fallen[@]}"; do
     report="$(recall confirmation LATEST "$stage")"
     recall_row "$report" LATEST "$stage" confirmation
-    successes="$(recall_successes "$report")"
+    successes="$(recall_successes "$report" "$stage")"
     if [ "$successes" -lt "$confirmed" ]; then
       stopped+=("$stage ($successes/100)")
     fi
@@ -641,13 +683,14 @@ run_final() {
   if [ -n "$best_sha" ] && [ "$best_sha" != "$latest_sha" ]; then
     models+=(BEST)
   fi
-  local stages=("${PATROL_STAGES[@]}")
+  local stages=()
+  mapfile -t stages < <(patrol_stages)
   mapfile -t -O "${#stages[@]}" stages < <(passed_combat_stages)
   echo
   echo "#### Final qualification (suite final, 100 seeds 950001.. never used to promote), ${models[*]}, every stage"
   echo
-  echo "| stage | model | suite | successes | success | laps | lost at the limits | collisions | policy SHA-256 |"
-  echo "|---|---|---|---:|---:|---:|---:|---:|---|"
+  echo "| stage | model | suite | criterion | passed | success | flight intact | laps | boundary losses | below floor | collisions | policy SHA-256 |"
+  echo "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|"
   local model stage report
   for model in "${models[@]}"; do
     for stage in "${stages[@]}"; do

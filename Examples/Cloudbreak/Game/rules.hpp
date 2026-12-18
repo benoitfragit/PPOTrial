@@ -74,6 +74,9 @@ void ResolveArenaLimits(GameState& state) noexcept;
  */
 void TrackLaps(Team& team, PatrolSettings const& settings) noexcept;
 
+/** @brief Qualification only. Completing the leaders' laps and keeping every aircraft must coincide. */
+bool PatrolCompletedIntact(GameState const& state) noexcept;
+
 /** @brief Whether every patrol that still has a leader has validated the laps required. */
 bool PatrolMissionAccomplished(Team const& team, PatrolSettings const& settings) noexcept;
 

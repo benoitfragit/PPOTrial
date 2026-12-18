@@ -121,6 +121,13 @@ std::optional<OpponentSource> FindOpponent(fs::path const& project)
         }
         return OpponentSource{best / PolicyFile, true, record->digest, record->generation};
     }
+    // A transfer straight into self-play has no incumbent. Its first opponent must
+    // survive LATEST publications, otherwise evaluation always compares a policy to itself.
+    fs::path const initial = files.Checkpoints() / "initial_opponent" / PolicyFile;
+    if (fs::is_regular_file(initial))
+    {
+        return OpponentSource{initial, false, {}, 0};
+    }
     fs::path const latest = files.TrainingPolicy();
     if (fs::is_regular_file(latest))
     {

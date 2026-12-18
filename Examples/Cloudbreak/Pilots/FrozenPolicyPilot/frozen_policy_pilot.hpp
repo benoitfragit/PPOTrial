@@ -4,8 +4,8 @@
  * @details The pilot observes the game from its own camp (the observation of a Red is the
  * observation of a Blue in the half-turned game) and answers with the same commands a
  * learned Blue gives. Its policy is the project's BEST, checked against its manifest; a
- * project without a BEST lends its LATEST. Either is copied first under
- * checkpoints/opponent/<SHA-256>.ppokit: training rewrites the LATEST and promotes other
+ * project without a BEST lends the initial opponent of a transfer or its LATEST. The copy under
+ * checkpoints/opponent/<SHA-256>.ppokit is frozen. Training rewrites the LATEST and promotes other
  * BEST, nobody rewrites that copy, and its SHA-256 names the opponent in the environment's
  * saved state. The policy must be of the project's contract: the network library refuses
  * any other. The opponent decides deterministically (the inference API of PPOKit).
@@ -45,15 +45,15 @@ void ReadCommands(float const* actions, GameState const& state, Side side, GameS
 struct OpponentSource final
 {
     std::filesystem::path file;
-    /** @brief True for the project's BEST, false for its LATEST. */
+    /** @brief True for the project's BEST, false for the initial opponent or LATEST. */
     bool best = false;
-    /** @brief SHA-256 the BEST's manifest records for it; empty for a LATEST. */
+    /** @brief SHA-256 the BEST's manifest records for it; empty without a BEST. */
     std::string recordedDigest;
-    /** @brief Self-play generation the BEST reached when it was promoted; 0 for a LATEST. */
+    /** @brief Self-play generation the BEST reached when it was promoted; 0 without a BEST. */
     int generation = 0;
 };
 
-/** @brief The opponent a project offers now: its BEST, else its LATEST, else nothing. */
+/** @brief The opponent a project offers now: BEST, initial transfer opponent, LATEST, or nothing. */
 std::optional<OpponentSource> FindOpponent(std::filesystem::path const& project);
 
 /** @brief A frozen copy of an opponent: checkpoints/opponent/<SHA-256>.ppokit. */

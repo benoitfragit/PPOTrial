@@ -2,18 +2,17 @@
  * @file Examples/Cloudbreak/Environment/environment.cpp
  * @brief The Cloudbreak environment DLL for ppokit-run: the only place that assembles the
  *        game, the observation, the rewards and the adaptation to PPOKit.
- * @details Rows of agents are the blue slots 0..8; the first `blue` of the stage are the
- * episode's Blues, and a lost Blue stops being available until the episode ends. The Reds
- * live in the environment: they are not PPOKit agents.
+ * @details Rows follow the candidate's slots. It plays Blue except in the return leg of
+ * a paired evaluation, where the candidate plays Red and the frozen team plays Blue.
  *
  * - Reds: scripted pilots, or in a self-play stage (payload "opponent": "frozen") a frozen
  *   policy of the learned team (its goals flown by the camp's pilot, as the Blues' are): the
- *   project's BEST, else its LATEST as it is when the stage
+ *   project's BEST, else its initial transfer opponent or LATEST when the stage
  *   is applied. The opponent only changes when ppokit-run applies a stage, which it does for
  *   all the environments at the same update and between two episodes. A training episode of
  *   a self-play stage meets the frozen opponent (the scripted Reds come back with the
- *   rehearsed stages); an evaluation alternates frozen and scripted matches, so one suite
- *   holds both gates. A self-play stage without any policy file plays its scripted Reds.
+ *   rehearsed stages); an evaluation pairs both camps on the same initial world,
+ *   then plays the scripted Reds. A self-play stage without any policy file plays its scripted Reds.
  *
  * - Stages: ppokit-run owns the curriculum; the environment applies the payload it is given
  *   (apply_curriculum_stage) between two episodes. Without one it plays the default stage of
@@ -44,6 +43,7 @@
 #include "goal_pilot.hpp"
 #include "mission_control.hpp"
 #include "observation.hpp"
+#include "paired_duels.hpp"
 #include "rewards.hpp"
 #include "rules.hpp"
 #include "scripted_pilot.hpp"
@@ -98,6 +98,14 @@ enum class Metric : std::size_t
     RedType,
     Missiles,
     MissileHits,
+    DuelProbability,
+    CandidateRed,
+    BoundaryFloor,
+    BoundaryCeiling,
+    BoundaryWall,
+    BoundaryInvalid,
+    BoundaryLeader,
+    PatrolIntact,
     Count
 };
 
@@ -136,8 +144,8 @@ public:
           redPilot_(settings_),
           frozenPilot_(project, CLOUDBREAK_PROGRAM_REGISTRY),
           scriptedReds_(redPilot_),
-          frozenReds_(frozenPilot_, pilot_, observer_, mission_),
-          shotCounter_(episode_),
+          frozenOpponent_(frozenPilot_, pilot_, observer_, mission_, campaign_),
+          shotCounter_(episode_, campaign_),
           rewards_(LoadRewardSettings(project)),
           seed_(static_cast<std::uint32_t>(seed)),
           random_(seed_),
@@ -149,20 +157,27 @@ public:
 
     void Reset(float* observations, std::uint8_t* available, float* world)
     {
+        campaign_ = PairedDuels{};
         StartEpisode(random_, frozenPilot_.Loaded());
         WriteTeam(observations, available, world);
     }
 
-    /**
-     * @brief The same seed and place in the campaign start the same episode. In a self-play
-     *        stage the matches alternate along the campaign: the frozen opponent at the even
-     *        places, the stage's scripted Reds at the odd ones.
-     */
-    void ResetEvaluation(std::uint32_t seed, std::uint32_t episode, std::uint32_t /*episodes*/, float* observations,
+    /** @brief Pair the self-play legs within one campaign. Scripted stages retain the original draws. */
+    void ResetEvaluation(std::uint32_t seed, std::uint32_t episode, std::uint32_t episodes, float* observations,
         std::uint8_t* available, float* world)
     {
-        std::mt19937 random(seed * EvaluationSeedSpread + episode);
-        StartEpisode(random, frozenPilot_.Loaded() && episode % 2 == 0);
+        std::uint32_t draw = seed * EvaluationSeedSpread + episode;
+        if (frozenPilot_.Loaded())
+        {
+            campaign_.Start(episode, episodes, draw);
+            draw = campaign_.Draw();
+        }
+        else
+        {
+            campaign_ = PairedDuels{};
+        }
+        std::mt19937 random(draw);
+        StartEpisode(random, campaign_.Duel());
         WriteTeam(observations, available, world);
     }
 
@@ -171,10 +186,15 @@ public:
     {
         // The state of the decision: every copilot decides on it, the Reds' too.
         before_ = game_.State();
-        TeamCommands blue{};
-        ReadCommands(actions, before_, Side::Blue, *settings_, mission_, blue);
-        OpponentPilot& reds = before_.frozenOpponent ? static_cast<OpponentPilot&>(frozenReds_) : scriptedReds_;
-        FlyMacroStep(game_, blue, pilot_, reds, &shotCounter_, mission_, rewards_, weights_, stepBefore_, macro_);
+        TeamCommands commands{};
+        ReadCommands(actions, before_, CandidateSide(), *settings_, mission_, commands);
+        OpponentPilot& opponent = before_.frozenOpponent ? static_cast<OpponentPilot&>(frozenOpponent_) : scriptedReds_;
+        FlyMacroStep(game_, commands, pilot_, opponent, &shotCounter_, mission_, rewards_, weights_,
+            stepBefore_, macro_, CandidateSide());
+        if (game_.State().outcome != Outcome::Running && campaign_.Active())
+        {
+            campaign_.Finish(DuelScore());
+        }
         WriteRewards(rewards, rewardChannels);
         WriteTeam(observations, available, world);
         switch (game_.State().outcome)
@@ -192,22 +212,28 @@ public:
         return ppokit::runtime::StepEnd::Running;
     }
 
-    /** @brief Results of the episode that just ended, in task.json order; NaN where a metric does not apply. */
+    /** @brief Candidate-relative metrics. The historical blue/red keys mean candidate/opponent. */
     void EpisodeMetrics(double* metrics) const
     {
         GameState const& state = game_.State();
-        Team const& blue = state.TeamOf(Side::Blue);
-        Team const& red = state.TeamOf(Side::Red);
+        Team const& controlled = state.TeamOf(CandidateSide());
+        Team const& rival = state.TeamOf(OpponentSide());
         std::fill(metrics, metrics + MetricCount, std::numeric_limits<double>::quiet_NaN());
         auto const set = [metrics](Metric metric, double value) { metrics[static_cast<std::size_t>(metric)] = value; };
-        std::size_t const living = LivingCount(blue);
-        bool const flightHeld = living == blue.count;
-        bool const won = state.outcome == Outcome::MissionSuccess || state.outcome == Outcome::Victory;
+        std::size_t const living = LivingCount(controlled);
+        bool const flightHeld = living == controlled.count;
+        double const score = DuelScore();
+        bool const won = score == DuelWin;
         bool const success = state.mission == Mission::Fly ? flightHeld : won;
         set(Metric::Success, success ? 1.0 : 0.0);
+        if (state.mission == Mission::Patrol)
+        {
+            set(Metric::PatrolIntact, PatrolCompletedIntact(state) ? 1.0 : 0.0);
+        }
         set(Metric::Victory, won ? 1.0 : 0.0);
         set(Metric::Draw, state.outcome == Outcome::TimeLimit ? 1.0 : 0.0);
-        set(Metric::Defeat, state.outcome == Outcome::Defeat ? 1.0 : 0.0);
+        set(Metric::Defeat, score == DuelLoss ? 1.0 : 0.0);
+        set(Metric::CandidateRed, campaign_.ReturnLeg() ? 1.0 : 0.0);
         set(Metric::FlightHeld, flightHeld ? 1.0 : 0.0);
         // One suite holds the gates of every stage. Outside self-play the duel's gate holds
         // and the generation is 0; in a self-play stage a match counts for the gate of its
@@ -219,55 +245,94 @@ public:
         }
         if (state.frozenOpponent)
         {
-            set(Metric::Duel, won ? DuelWin : (state.outcome == Outcome::TimeLimit ? DuelDraw : DuelLoss));
+            set(Metric::Duel, score);
         }
         else if (!selfplay)
         {
             set(Metric::Duel, DuelWin);
         }
+        // The probability is one campaign statistic. All preceding episodes leave it NaN.
+        if (!selfplay)
+        {
+            set(Metric::DuelProbability, 0.0);
+        }
+        else if (campaign_.Last())
+        {
+            set(Metric::DuelProbability, campaign_.Probability());
+        }
         set(Metric::SelfplayGeneration, selfplay ? static_cast<double>(OpponentGeneration() + 1) : 0.0);
         set(Metric::SelfplayStageGeneration, selfplay ? static_cast<double>(OpponentGeneration() - StageStartGeneration()) : 0.0);
-        set(Metric::BlueSurvival, static_cast<double>(living) / static_cast<double>(blue.count));
+        set(Metric::BlueSurvival, static_cast<double>(living) / static_cast<double>(controlled.count));
         double shot = 0.0;
         double zone = 0.0;
         double collisions = 0.0;
-        double boundaries = 0.0;
+        double floors = 0.0;
+        double ceilings = 0.0;
+        double walls = 0.0;
+        double invalid = 0.0;
+        double leaders = 0.0;
         double laps = 0.0;
-        for (std::size_t slot = 0; slot < blue.count; ++slot)
+        for (std::size_t slot = 0; slot < controlled.count; ++slot)
         {
-            shot += blue.units[slot].loss == LossCause::Shot ? 1.0 : 0.0;
-            zone += blue.units[slot].loss == LossCause::Zone ? 1.0 : 0.0;
-            collisions += blue.units[slot].loss == LossCause::Collision ? 1.0 : 0.0;
-            boundaries += blue.units[slot].loss == LossCause::Boundary ? 1.0 : 0.0;
+            shot += controlled.units[slot].loss == LossCause::Shot ? 1.0 : 0.0;
+            zone += controlled.units[slot].loss == LossCause::Zone ? 1.0 : 0.0;
+            collisions += controlled.units[slot].loss == LossCause::Collision ? 1.0 : 0.0;
+            Unit const& unit = controlled.units[slot];
+            if (unit.loss == LossCause::Boundary)
+            {
+                // Classify once, even at a corner. The last flight state is frozen after loss.
+                leaders += unit.roleAtLoss == Role::Leader ? 1.0 : 0.0;
+                if (!unit.flight.finite)
+                {
+                    ++invalid;
+                }
+                else if (unit.flight.altitude < state.arena.floor)
+                {
+                    ++floors;
+                }
+                else if (unit.flight.altitude > state.arena.ceiling)
+                {
+                    ++ceilings;
+                }
+                else
+                {
+                    ++walls;
+                }
+            }
         }
-        for (Patrol const& patrol : blue.patrols)
+        for (Patrol const& patrol : controlled.patrols)
         {
             laps += patrol.laps;
         }
         set(Metric::LossesCollision, collisions);
-        set(Metric::LossesBoundary, boundaries);
+        set(Metric::LossesBoundary, floors + ceilings + walls + invalid);
+        set(Metric::BoundaryFloor, floors);
+        set(Metric::BoundaryCeiling, ceilings);
+        set(Metric::BoundaryWall, walls);
+        set(Metric::BoundaryInvalid, invalid);
+        set(Metric::BoundaryLeader, leaders);
         if (state.zoneCount > 0)
         {
             set(Metric::LossesZone, zone);
         }
-        Objective const& mine = state.objectives[TeamIndex(Side::Blue)];
+        Objective const& mine = state.objectives[TeamIndex(CandidateSide())];
         if (mine.present)
         {
             set(Metric::ObjectiveSurvived, ppo::shared::world3d::Alive(mine.target) ? 1.0 : 0.0);
         }
-        Objective const& theirs = state.objectives[TeamIndex(Side::Red)];
+        Objective const& theirs = state.objectives[TeamIndex(OpponentSide())];
         if (theirs.present)
         {
             set(Metric::EnemyObjectiveDestroyed, ppo::shared::world3d::Alive(theirs.target) ? 0.0 : 1.0);
         }
         set(Metric::Laps, laps);
-        set(Metric::BlueCount, static_cast<double>(blue.count));
-        set(Metric::RedCount, static_cast<double>(red.count));
-        if (red.count > 0)
+        set(Metric::BlueCount, static_cast<double>(controlled.count));
+        set(Metric::RedCount, static_cast<double>(rival.count));
+        if (rival.count > 0)
         {
             // What only exists against Reds: the fight's counts, and who the Reds were.
             // The Reds lost, not those missing: a Red still pending was not neutralized.
-            set(Metric::RedNeutralization, static_cast<double>(LostCount(red)) / static_cast<double>(red.count));
+            set(Metric::RedNeutralization, static_cast<double>(LostCount(rival)) / static_cast<double>(rival.count));
             set(Metric::HitsDealt, static_cast<double>(episode_.hitsDealt));
             set(Metric::HitsTaken, static_cast<double>(episode_.hitsTaken));
             set(Metric::LossesShot, shot);
@@ -275,14 +340,14 @@ public:
             set(Metric::MissileHits, static_cast<double>(episode_.missileHits));
             // The type of the Reds when they all share it; a mix has no single type.
             bool sameType = true;
-            for (std::size_t slot = 1; slot < red.count; ++slot)
+            for (std::size_t slot = 1; slot < rival.count; ++slot)
             {
-                sameType = sameType && red.units[slot].redType == red.units[0].redType;
+                sameType = sameType && rival.units[slot].redType == rival.units[0].redType;
             }
             // The Reds of a frozen opponent fly the learned team's aircraft: they have no red type.
-            if (sameType && red.units[0].redType >= 0)
+            if (sameType && rival.units[0].redType >= 0)
             {
-                set(Metric::RedType, static_cast<double>(red.units[0].redType));
+                set(Metric::RedType, static_cast<double>(rival.units[0].redType));
             }
         }
     }
@@ -362,6 +427,21 @@ public:
     }
 
 private:
+    Side CandidateSide() const noexcept { return campaign_.ReturnLeg() ? Side::Red : Side::Blue; }
+    Side OpponentSide() const noexcept { return campaign_.ReturnLeg() ? Side::Blue : Side::Red; }
+
+    /** @brief Outcomes are always stored from Blue's point of view, including simultaneous losses. */
+    double DuelScore() const noexcept
+    {
+        Outcome const result = game_.State().outcome;
+        if (result == Outcome::TimeLimit)
+        {
+            return DuelDraw;
+        }
+        bool const blueWon = result == Outcome::Victory || result == Outcome::MissionSuccess;
+        return blueWon != campaign_.ReturnLeg() ? DuelWin : DuelLoss;
+    }
+
     /** @brief The pilot that flies the goals: "reference", or the SHA-256 of the neural pilot's policy. */
     std::string PilotIdentity() const { return pilot_.Neural() ? pilot_.Digest() : std::string(ReferencePilotName); }
 
@@ -393,22 +473,23 @@ private:
      * @brief The frozen opponent is a copilot of the learned team: it decides at the first step
      *        of a decision, and the camp's pilot flies its goals at every step.
      */
-    class FrozenReds final : public OpponentPilot
+    class FrozenTeam final : public OpponentPilot
     {
     public:
-        FrozenReds(FrozenPolicyPilot& policy, GoalPilot& pilot, Observer const& observer,
-            MissionControlSettings const& mission) noexcept
-            : policy_(policy), pilot_(pilot), observer_(observer), mission_(mission)
+        FrozenTeam(FrozenPolicyPilot& policy, GoalPilot& pilot, Observer const& observer,
+            MissionControlSettings const& mission, PairedDuels const& campaign) noexcept
+            : policy_(policy), pilot_(pilot), observer_(observer), mission_(mission), campaign_(campaign)
         {
         }
         void Command(GameState const& state, int substep, TeamCommands& commands) override
         {
+            Side const side = campaign_.ReturnLeg() ? Side::Blue : Side::Red;
             if (substep == 0)
             {
                 held_ = TeamCommands{};
-                policy_.Decide(state, Side::Red, observer_, mission_, held_);
+                policy_.Decide(state, side, observer_, mission_, held_);
             }
-            pilot_.Fly(state, Side::Red, held_);
+            pilot_.Fly(state, side, held_);
             commands = held_;
         }
 
@@ -417,21 +498,22 @@ private:
         GoalPilot& pilot_;
         Observer const& observer_;
         MissionControlSettings const& mission_;
+        PairedDuels const& campaign_;
         /** @brief The commands of the current decision. */
         TeamCommands held_{};
     };
 
-    /** @brief Adds each step's launches and hits of the blue team to the episode's counts. */
+    /** @brief Adds each step's launches and hits of the candidate to the episode's counts. */
     class ShotCounter final : public StepWatcher
     {
     public:
-        explicit ShotCounter(EpisodeCounts& counts) noexcept : counts_(counts) {}
+        ShotCounter(EpisodeCounts& counts, PairedDuels const& campaign) noexcept : counts_(counts), campaign_(campaign) {}
         void Stepped(GameState const& state) override
         {
-            Team const& blue = state.TeamOf(Side::Blue);
-            for (std::size_t slot = 0; slot < blue.count; ++slot)
+            Team const& controlled = state.TeamOf(campaign_.ReturnLeg() ? Side::Red : Side::Blue);
+            for (std::size_t slot = 0; slot < controlled.count; ++slot)
             {
-                UnitStepEvents const& events = blue.units[slot].events;
+                UnitStepEvents const& events = controlled.units[slot].events;
                 counts_.hitsDealt += events.hitsDealt;
                 counts_.hitsTaken += events.hitsTaken;
                 counts_.missiles += events.launched ? 1 : 0;
@@ -441,6 +523,7 @@ private:
 
     private:
         EpisodeCounts& counts_;
+        PairedDuels const& campaign_;
     };
 
     /**
@@ -486,28 +569,28 @@ private:
         episode_ = EpisodeCounts{};
     }
 
-    /** @brief Each blue row's reward and weighted channels for the decision just flown. */
+    /** @brief Each controlled row's reward and weighted channels for the decision just flown. */
     void WriteRewards(double* rewards, double* rewardChannels) const noexcept
     {
         std::fill(rewards, rewards + Agents, 0.0);
         std::fill(rewardChannels, rewardChannels + Agents * Channels, 0.0);
-        std::size_t const blues = before_.TeamOf(Side::Blue).count;
-        for (std::size_t slot = 0; slot < blues; ++slot)
+        std::size_t const agents = before_.TeamOf(CandidateSide()).count;
+        for (std::size_t slot = 0; slot < agents; ++slot)
         {
             rewards[slot] = macro_.reward[slot];
             std::copy(macro_.channels[slot].begin(), macro_.channels[slot].end(), rewardChannels + slot * Channels);
         }
     }
 
-    /** @brief Observations and availability of the blue rows, and the world rows for the observers. */
+    /** @brief Observations and availability of the controlled rows, and the world rows for the observers. */
     void WriteTeam(float* observations, std::uint8_t* available, float* world) const noexcept
     {
         GameState const& state = game_.State();
-        Team const& blue = state.TeamOf(Side::Blue);
+        Team const& controlled = state.TeamOf(CandidateSide());
         for (std::size_t slot = 0; slot < Agents; ++slot)
         {
-            observer_.Observe(state, Side::Blue, slot, observations + slot * ObservationValues);
-            available[slot] = slot < blue.count && blue.units[slot].alive ? 1 : 0;
+            observer_.Observe(state, CandidateSide(), slot, observations + slot * ObservationValues);
+            available[slot] = slot < controlled.count && controlled.units[slot].alive ? 1 : 0;
         }
         if (world != nullptr)
         {
@@ -525,12 +608,13 @@ private:
     ScriptedPilot redPilot_;
     /** @brief The frozen opponent of a self-play stage; not loaded outside one. */
     FrozenPolicyPilot frozenPilot_;
+    PairedDuels campaign_{};
+    EpisodeCounts episode_{};
     ScriptedReds scriptedReds_;
-    FrozenReds frozenReds_;
+    FrozenTeam frozenOpponent_;
     ShotCounter shotCounter_;
     /** @brief For each self-play stage applied so far, the opponent's generation at its start. */
     std::map<std::string, int> stageStartGenerations_;
-    EpisodeCounts episode_{};
     RewardSettings rewards_;
     /** @brief State of the decision in progress, and before the step of the game in progress. */
     GameState before_{};

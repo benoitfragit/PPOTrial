@@ -156,6 +156,8 @@ struct Unit final
     /** @brief Still in the game; a lost aircraft never comes back during the episode. */
     bool alive = false;
     LossCause loss = LossCause::None;
+    /** @brief Role at loss, before succession can relabel a lost leader as a wingman. */
+    Role roleAtLoss = Role::Wingman;
     /** @brief Measured flight state (the last one before a loss). */
     shared::aircraft3d::AircraftState flight{};
     /** @brief Filtered controls applied to the flight model. */
