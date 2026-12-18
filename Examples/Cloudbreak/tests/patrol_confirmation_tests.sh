@@ -32,3 +32,16 @@ check_report 1v0 null 0
 check_report sp-6v6 null 0
 CONFIRM_ONLY=false
 check_report 6v0 0.75 0
+
+# Segment boundaries exclude earlier updates. A short rehearsal still appears.
+segment_start_update=10
+cat > "$copy/checkpoints/metrics.jsonl" <<'JSON'
+{"event":"update","update":10,"stage":"1v0","rewards":{"FormationKeeping":{"active_share":0}}}
+{"event":"update","update":11,"stage":"5v0-entry","rewards":{"FormationKeeping":{"active_share":0.6}}}
+{"event":"update","update":12,"stage":"5v0-entry","rewards":{"FormationKeeping":{"active_share":0.5}}}
+{"event":"evaluation","update":12,"stage":"5v0"}
+{"event":"update","update":13,"stage":"1v0","rewards":{"FormationKeeping":{"active_share":0}}}
+JSON
+summary="$(describe_training_stages)"
+grep -Fxq '| 5v0-entry | 2 | 2 |' <<< "$summary"
+grep -Fxq '| 1v0 | 1 | 0 |' <<< "$summary"

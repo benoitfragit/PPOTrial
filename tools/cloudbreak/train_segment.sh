@@ -389,6 +389,7 @@ describe_run() {
   grep -E "^SHA-256|^evaluation 'validation'|^Replay of" "$evaluation_log" || true
   describe_report
   describe_channels
+  describe_training_stages
   describe_trend
   describe_evaluations
 }
@@ -436,6 +437,18 @@ describe_channels() {
   jq -s -r '[.[] | select(.event == "update")] | last // empty | .rewards | to_entries[]
     | "| \(.key) | \(.value.step_mean * 1e4 | round / 1e4) | \(.value.weighted_step_mean * 1e4 | round / 1e4) | \(.value.episode_mean * 1000 | round / 1000) |"' \
     "$journal" || true
+}
+
+# The active rehearsal can differ from the stage being evaluated. Count every
+# update in this segment, including blocks shorter than the trend sampling period.
+describe_training_stages() {
+  local journal="$copy/checkpoints/metrics.jsonl"
+  [ -f "$journal" ] || return 0
+  jq -sr --argjson from "$segment_start_update" '
+    [.[] | select(.event == "update" and .update > $from and .rewards.FormationKeeping != null)]
+    | select(length > 0) | group_by(.stage)
+    | "", "| stage trained | updates | updates with nonzero FormationKeeping |", "|---|---:|---:|",
+      (.[] | "| \(.[0].stage // "n/a") | \(length) | \(map(select(.rewards.FormationKeeping.active_share > 0)) | length) |")' "$journal"
 }
 
 # The training of this segment, one line every 20 updates: what PPO did (return, critic,

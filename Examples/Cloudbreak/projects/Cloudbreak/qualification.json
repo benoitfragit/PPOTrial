@@ -22,6 +22,7 @@
     "4v3": {"reference": "ace", "success": 0.692, "qualified": false},
     "4v4": {"reference": "ace", "success": 0.5, "qualified": false},
     "4v4-consolidation": {"reference": "ace", "success": 0.5, "qualified": false},
+    "5v0-entry": {"reference": null, "qualified": false},
     "5v0": {"reference": "sentinel", "success": 1.0, "qualified": false},
     "5v4": {"reference": "ace", "success": 0.808, "qualified": false},
     "5v5": {"reference": "ace", "success": 0.615, "qualified": false},

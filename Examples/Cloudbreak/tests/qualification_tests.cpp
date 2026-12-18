@@ -12,6 +12,7 @@
 #include "rewards.hpp"
 
 #include "check.hpp"
+#include "ppokit/runtime/curriculum.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -80,6 +81,43 @@ void CopilotGatesAreReachable()
         return measured && promotion.at("threshold").get<double>() <= entry.at("success").get<double>();
     });
     Check(qualified >= 1, "the copilot's first stages are qualified");
+}
+
+/** @brief Both patrols have wingmen for the first time at five Blues. The first
+ *         block must expose them to the task regardless of the run rehearsal clock.
+ */
+void FiveBlueEntry()
+{
+    auto const plan = ppokit::runtime::LoadOrchestrationPlan(Copilot / "curriculum.json");
+    ppokit::runtime::CurriculumEngine engine(plan);
+    auto const entry = engine.StageIndex("5v0-entry");
+    auto const gate = engine.StageIndex("5v0");
+    Check(entry && gate && *entry + 1 == *gate && *entry > 0
+            && plan.stages[*entry - 1].name == "4v4-consolidation",
+        "the introduction precedes the five-aircraft gate");
+    Check(engine.Payload(*entry) == engine.Payload(*gate) && !plan.stages[*gate].rehearsalWeights.empty(),
+        "the gate keeps the same task and restores rehearsals");
+    // Include a segment restart inside the block and starts that would draw a solo rehearsal.
+    for (std::uint64_t start : {0ULL, 1ULL, 1790ULL, 1791ULL})
+    {
+        engine.Restore(*entry, 0, 0, start, start);
+        Check(engine.ActiveStage() == *entry, "the first update collects five-aircraft patrols");
+        Check(!engine.RecordEvaluation("validation", {{"patrol_intact.rate", 1.0}}, true).changed,
+            "an early validation cannot skip the introduction");
+        for (std::uint64_t step = 1; step < plan.blockUpdates; ++step)
+        {
+            engine.RecordUpdate(start + step);
+            engine.RestoreJson(engine.StateJson());
+            Check(engine.ActiveStage() == *entry, "a resumed block stays on the patrol");
+        }
+        engine.RecordUpdate(start + plan.blockUpdates);
+        Check(engine.Stage() == *gate, "one block grants access only to the actual gate");
+        Check(!engine.RecordEvaluation("validation", {{"success.rate", 1.0}, {"patrol_intact.rate", 19.0 / 26.0}}, true).changed,
+            "successful leaders cannot bypass the intact-patrol gate");
+        Check(engine.RecordEvaluation("validation", {{"patrol_intact.rate", 20.0 / 26.0}}, true).changed
+                && engine.StageName() == "5v4",
+            "the original intact-patrol criterion still promotes to 5v4");
+    }
 }
 
 /**
@@ -152,6 +190,7 @@ int main()
 {
     return ppo::shared::testing::Run("CloudbreakQualificationTests", [] {
         CopilotGatesAreReachable();
+        FiveBlueEntry();
         PilotGatesAreReachable();
         DiscountsAgree();
         TrainedPilotIsKept();

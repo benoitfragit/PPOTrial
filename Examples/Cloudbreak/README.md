@@ -312,6 +312,7 @@ l'option la plus simple et réversible).
 | 178 | Modèle | **BEST 1790 du run 50182042875 versionné comme modèle de base (choix de Benoît du 18 décembre).** `projects/Cloudbreak/checkpoints` : `best/` et `latest/` = politique, réseau et optimiseur de l'update 1790 (BEST choisi en `4v4-consolidation`), manifeste du BEST ; qualification `qualification/best-1790-reference-300.json` ; suite `eval/reference.json` (300 graines 1650001…, celles de la référence 1650). Aucun changement de jeu, de récompense, d'observation, de réseau, de curriculum ni du moteur. Voir « Modèle de base : BEST 1790 » | 300 graines × 18 scénarios, PPOStudio 2a6a42e : 89,2 % (17 sur 18 à 75 % ou plus) contre 82,1 % (15) pour le BEST 1650 ; patrouille 98 à 100 %, `1v1-fighter` 56,0 → 79,7, `2v1-free` 60,0 → 83,3, `2v1-fighter` 83,3 → 97,0 (McNemar p < 0,001) ; combats d'équipe inchangés ; `2v2-objective` 70,0. LATEST 1802 88,8 %, LATEST 1925 de la reprise 85,4 % |
 | 179 | Qualification | Patrouille réussie sans perte en confirmation 4v0, 5v0 et 6v0. Duels aller-retour sur un même tirage et contrôle des promotions par test des signes. | Les tours du leader gardent leur récompense. Les duels du modèle 1790 face à lui-même donnent 50 % en 3v3 et 6v6. |
 | 180 | Diagnostic de patrouille | Mesurer la distance à la place assignée, la proximité et les demandes de descente sous la bande. Le résumé affiche le critère de promotion séparément des gates de la suite. | En 6v0 sur 64 graines, le 1790 termine 42 missions, dont 20 sans perte. Sur 160 785 décisions d’ailiers, 134 se situent dans le rayon de 700 m. |
+| 181 | Curriculum | Un bloc de deux mises à jour en `5v0-entry` précède la validation `5v0`. La CI distingue le stade évalué des rappels réellement entraînés. | À cinq avions, les deux patrouilles ont pour la première fois chacune des ailiers. L’horloge globale pouvait faire commencer cette étape par un bloc entier de vol solo ou de combat à un seul Bleu. |
 
 ## Carte des modules (état M8)
 
@@ -484,7 +485,7 @@ Avant la fusion, le label `cloudbreak-smoke` posé sur la PR lance le mode `smok
 
 `curriculum=strategique` entraîne un copilote neuf (pilote entraîné `@3` de
 `config/mission_control.json` figé, n° 172 ; Rouges scriptés)
-sur 28 stades, sans jamais plus de Rouges que de Bleus au départ, ni renfort :
+sur 29 stades, sans jamais plus de Rouges que de Bleus au départ, ni renfort :
 
 | Phase | Stades | Départ des Rouges |
 |---|---|---|
@@ -495,7 +496,7 @@ sur 28 stades, sans jamais plus de Rouges que de Bleus au départ, ni renfort :
 | E objectif | `2v2-objective`, `3v2`, `3v3`, `3v3-zones` | répartis |
 | F confirmation | `4v0-confirmation` | aucun Rouge |
 | G | `4v3`, `4v4`, `4v4-consolidation` (300 mises à jour) | répartis |
-| H cinq avions | `5v0`, `5v4`, `5v5`, `5v5-consolidation` (300 mises à jour) | aucun Rouge en `5v0`, puis répartis |
+| H cinq avions | `5v0-entry` (2 mises à jour), `5v0`, `5v4`, `5v5`, `5v5-consolidation` (300 mises à jour) | aucun Rouge pendant les deux patrouilles, puis répartis |
 | I six avions | `6v0`, `6v5`, `6v6`, `6v6-consolidation` (300 mises à jour) | aucun Rouge en `6v0`, puis répartis |
 
 Le curriculum `complet` enchaîne ensuite `sp-3v3` puis `sp-6v6`. La phase A mélange tôt les deux
@@ -531,6 +532,21 @@ autre rappel au plus tard 51.
   tourne d'un quart de tour tiré : les Rouges viennent du nord, de l'est, du sud ou de l'ouest.
 
 Sans ces clés, un payload garde ses épisodes et l'ordre de ses tirages.
+
+**Entrée en patrouille à cinq.** Après `4v4-consolidation`, `5v0-entry` consacre
+un bloc entier à la patrouille, sans rappel, quels que soient le numéro de mise à jour
+et la position dans le cycle. La mission et les départs sont ceux de `5v0`. Ce bloc
+donne accès au stade `5v0` qui conserve ses rappels et son critère de promotion.
+Le passage à `5v4` exige toujours une évaluation indépendante réussie. La validation
+suit le calendrier habituel, sans campagne supplémentaire imposée à la fin du bloc.
+
+Un entraînement neuf passe automatiquement par cette entrée. Le plan ayant changé,
+pour transférer un modèle de l’ancien plan, utiliser `start_stage=5v0-entry` et
+`start_model=BEST` ou `LATEST`. Choisir directement `5v0` saute le bloc initial.
+Une reprise à plan identique conserve la progression du bloc. Le tableau
+`stage trained` du segment compte les mises à jour par stade réellement joué et
+celles où `FormationKeeping` a été non nul au moins une fois. Ce compteur mesure
+l’exposition au signal. La tenue de formation se vérifie en évaluation.
 
 **Qualification de la patrouille.** En début de curriculum, le succès des leaders suffit.
 En `4v0-confirmation`, `5v0` et `6v0`, la promotion nécessite `patrol_intact.rate` à 75 %

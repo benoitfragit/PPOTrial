@@ -124,6 +124,11 @@
       "rehearsal_weights": { "1v0": 3, "2v0": 2, "3v0": 2, "4v0": 2, "4v4": 2, "3v3-zones": 1, "4v3": 1, "2v1-free": 1, "1v1-fighter": 1, "2v1-fighter": 1, "2v2-objective": 1, "4v4-consolidation": 9 }
     },
     {
+      "name": "5v0-entry",
+      "payload": { "blue": 5, "mission": "patrol", "arena_km": 70, "max_seconds": 400 },
+      "promotion": { "source": "updates", "updates": 2 }
+    },
+    {
       "name": "5v0",
       "payload": { "blue": 5, "mission": "patrol", "arena_km": 70, "max_seconds": 400 },
       "promotion": { "source": "evaluation", "suite": "validation", "metric": "patrol_intact.rate", "threshold": 0.75 },
