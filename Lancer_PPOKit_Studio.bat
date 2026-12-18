@@ -2,7 +2,7 @@
 rem ppokit-studio (PPOStudio): open, create, train and run PPOKit projects.
 rem Without argument: the start screen (open a folder, new project, recent projects).
 rem A project folder as argument opens it directly.
-rem By default ppokit-studio is built from PPOStudio HEAD through FetchContent. The verified
+rem By default ppokit-studio is built from the pinned PPOStudio tag through FetchContent. The verified
 rem PPOStudio 0.2.1 binary package remains a fallback for an explicitly empty source ref.
 rem Each project finds its DLLs beside its project.json (cmake --install, component projects).
 setlocal

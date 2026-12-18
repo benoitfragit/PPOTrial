@@ -2,7 +2,7 @@
 
 PPOTrial est un ensemble de démonstrateurs de reinforcement learning en C++17,
 entraînés et exécutés avec PPOKit (`ppokit-run`, `ppokit-viewer`, `ppokit-studio`),
-construit depuis le **HEAD de PPOStudio** par `FetchContent` :
+compilé avec la version de PPOStudio fixée dans [cmake/PPOStudio.cmake](cmake/PPOStudio.cmake).
 
 - **RLMission** : démonstrateur PPO 2D pour un agent individuel.
 - **Blue MAPPO** : démonstrateur MA-PPO 2D pour une équipe de 1 à 9 Bleus face à
@@ -21,11 +21,19 @@ ppokit-run play  --project Examples/BlueDefense/projects/BluePatrol --realtime
 ppokit-run eval  --project Examples/Airspace/projects/RLMission
 ```
 
-La configuration récupère et construit par défaut le HEAD de
-`benoitfragit/PPOStudio`. `-DPPO_PPOSTUDIO_SOURCE_REF=v0.2.1` épingle la version 0.2.1
-depuis ses sources ; une valeur explicitement vide utilise en secours son archive binaire
-vérifiée par SHA-256. `-DPPO_PPOSTUDIO_DIR=<dossier>` sélectionne à la place un PPOStudio
-déjà installé. Le projet est le point d'entrée :
+Avec CMake 3.24 ou plus récent, `find_package(PPOStudio CONFIG REQUIRED)`
+utilise `FetchContent` pour compiler le tag de PPOStudio choisi par le projet.
+La CI utilise la même valeur. Sur un ancien build qui a mémorisé `HEAD`,
+ajoutez `-U PPO_PPOSTUDIO_SOURCE_REF` à la commande de configuration pour
+reprendre la version du projet. Pour tester une autre version, utilisez
+`-DPPO_PPOSTUDIO_SOURCE_REF=<tag>`. La version source doit générer le contrat
+de tâche via `ppokit_bind_task_contract` sans configuration de chemins privés.
+Chaque environnement fournit sa cible et son `task.json` au SDK.
+
+Une référence vide sélectionne l’archive binaire 0.2.1 vérifiée par SHA-256.
+Pour utiliser un SDK déjà installé, précisez à la fois
+`-DPPO_PPOSTUDIO_SOURCE_REF=` et `-DPPO_PPOSTUDIO_DIR=<dossier>`.
+Le projet est le point d'entrée :
 `project.json` nomme ses DLL, et
 `cmake --install <build> --component projects` les installe à côté de lui (DLL
 d'environnement, Visualiseur et `ppokit_graph_network` de PPOStudio, ignorées par git).
