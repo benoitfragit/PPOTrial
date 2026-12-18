@@ -183,6 +183,11 @@ target_compile_definitions(cloudbreak_benchmark PRIVATE CLOUDBREAK_JSBSIM_DATA_R
 find_package(Threads REQUIRED)
 target_link_libraries(cloudbreak_benchmark PRIVATE Threads::Threads)
 
+# Offline sensitivity of the copilot on a verified patrol X-ray.
+add_executable(cloudbreak_wingman_audit Tools/cloudbreak_wingman_audit.cpp)
+target_link_libraries(cloudbreak_wingman_audit PRIVATE CloudbreakMissionControl CloudbreakTaskLayout
+    PPOKit::Network PPOKit::Schema PPOKit::Artifacts PPOKit::View)
+
 # Qualification before training: what reference and faulty copilots earn on a stage of the
 # copilots' curriculum, and reference and faulty pilots on a stage of the pilot's.
 add_executable(cloudbreak_reward_audit Tools/cloudbreak_reward_audit.cpp)
@@ -276,6 +281,13 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
         CLOUDBREAK_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
     set_tests_properties(CloudbreakSelfplayTests PROPERTIES TIMEOUT 600)
     ppo_requires_installed_projects(CloudbreakSelfplayTests)
+    if (EXISTS "${CLOUDBREAK_PROJECT}/checkpoints/latest/policy.ppokit")
+        add_test(NAME CloudbreakWingmanAuditTests
+            COMMAND ${CMAKE_COMMAND} -DRUN=$<TARGET_FILE:ppokit-run> -DAUDIT=$<TARGET_FILE:cloudbreak_wingman_audit>
+                -DPROJECT=${CLOUDBREAK_PROJECT} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/wingman_audit
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/wingman_audit.cmake)
+        ppo_requires_installed_projects(CloudbreakWingmanAuditTests)
+    endif()
     # ppokit-run trains, resumes, evaluates and plays the project; one or two collection
     # threads give the same checkpoints.
     add_test(NAME Cloudbreak_train_smoke

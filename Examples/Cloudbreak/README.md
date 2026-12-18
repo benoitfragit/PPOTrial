@@ -313,6 +313,7 @@ l'option la plus simple et réversible).
 | 179 | Qualification | Patrouille réussie sans perte en confirmation 4v0, 5v0 et 6v0. Duels aller-retour sur un même tirage et contrôle des promotions par test des signes. | Les tours du leader gardent leur récompense. Les duels du modèle 1790 face à lui-même donnent 50 % en 3v3 et 6v6. |
 | 180 | Diagnostic de patrouille | Mesurer la distance à la place assignée, la proximité et les demandes de descente sous la bande. Le résumé affiche le critère de promotion séparément des gates de la suite. | En 6v0 sur 64 graines, le 1790 termine 42 missions, dont 20 sans perte. Sur 160 785 décisions d’ailiers, 134 se situent dans le rayon de 700 m. |
 | 181 | Curriculum | Un bloc de deux mises à jour en `5v0-entry` précède la validation `5v0`. La CI distingue le stade évalué des rappels réellement entraînés. | À cinq avions, les deux patrouilles ont pour la première fois chacune des ailiers. L’horloge globale pouvait faire commencer cette étape par un bloc entier de vol solo ou de combat à un seul Bleu. |
+| 182 | Audit hors ligne | Rejouer les décisions de patrouille sur les observations d’origine et comparer les consignes de pente à entrées identiques. | Un changement de trajectoire modifie les situations rencontrées et rend les taux de descente bruts difficiles à comparer. |
 
 ## Carte des modules (état M8)
 
@@ -584,6 +585,38 @@ par décision sur plusieurs épisodes, pondérer ces deux moyennes par `wingman_
 La part de descentes demandées à basse altitude se calcule en divisant le total des
 demandes par le total des décisions sous la bande et sous la place. Ces mesures
 laissent les récompenses, observations et critères de promotion inchangés.
+
+**Diagnostic des consignes de pente.** Depuis la racine, après compilation Release
+et installation des projets, utiliser une copie pour conserver les rapports du projet.
+Le binaire `ppokit-run` doit être dans le PATH. Exemple sous Linux avec 12 graines en 6v0.
+
+```bash
+work="$(mktemp -d)"
+cp -R Examples/Cloudbreak/projects/Cloudbreak Examples/Cloudbreak/projects/CloudbreakPilot "$work/"
+project="$work/Cloudbreak"
+policy="$project/checkpoints/latest/policy.ppokit"
+jq '.suite="probe" | .seeds={first:4810001,count:12}' "$project/eval/reference.json" > "$project/eval/probe.json"
+ppokit-run eval --project "$project" --suite probe --policy "$policy" --curriculum-stage 6v0 --replay --xray
+audit=build/release/Examples/Cloudbreak/cloudbreak_wingman_audit
+"$audit" "$project" "$policy" "$project/checkpoints/evaluation_probe.xray" > "$work/angles.json"
+```
+
+Le quatrième argument facultatif est le fichier `policy.ppokit` d’un candidat
+compatible avec le même graphe. La référence doit reproduire les actions des
+avions vivants. L’outil vérifie son SHA-256 et refuse les traces non vérifiées,
+les réseaux récurrents et les adversaires présents. Conserver la configuration
+d’origine de l’avion, des consignes et de la bande d’altitude avec la trace.
+
+Pour chaque ailier vivant sous la bande et sous sa place, l’outil remet à zéro
+un groupe de composantes à la fois sur sa seule ligne. Il mesure en degrés
+la pente demandée après saturation, avec les masques de la décision initiale.
+`slot_up` concerne l’écart vertical à la place, `slot_horizontal` ses deux
+composantes horizontales. Les deux groupes `track_*` concernent l’hippodrome.
+`mean_delta_deg` mesure la consigne originale moins la consigne après mise à zéro.
+`mean_abs_delta_deg` donne la moyenne des écarts absolus. Ces moyennes valent
+`null` en l’absence de décisions éligibles. Les entrées modifiées peuvent être
+physiquement incohérentes. Pour mesurer les pertes, la formation et la réussite,
+évaluer séparément chaque modèle en vol complet sur les mêmes graines.
 
 Pour entraîner un copilote neuf avec le pilote figé après installation Release,
 lancer depuis la racine du dépôt dans un répertoire de travail neuf. Le script
