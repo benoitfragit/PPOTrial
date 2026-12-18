@@ -311,6 +311,7 @@ l'option la plus simple et réversible).
 | 177 | Entraînement | **Rappels de patrouille rééquilibrés en `4v4-consolidation` (correction de Benoît du 18 décembre), à la place du n° 176.** `rehearsal_weights` de `4v4-consolidation` : `2v0`, `3v0` et `4v0` 1 → 2, le stade 12 → 9 ; `1v0` 3 et les autres inchangés, total 26, cycle de 52 mises à jour (blocs de 2). Les autres stades reprennent leurs poids d'avant le n° 176. Récompenses, observation, réseau, hyperparamètres, pilote et seuils inchangés. Part du stade 35 %, `1v0` 11,5 %, `2v0`, `3v0`, `4v0` et `4v4` 7,7 % chacun (au plus 33 mises à jour sans rappel), chaque petit combat 3,8 % (au plus 51). Sur 133 mises à jour : 12 de chaque patrouille à plusieurs au lieu de 6, 6 et 4. Reprise à `4v4-consolidation` depuis le BEST 1650 du run 49995482284, segments d'environ un cycle (48 min) pour contrôler la patrouille à chaque cycle | Rejeu de Benoît, 100 scénarios identiques de `4v0`, BEST 1650 puis LATEST 1783 du run 50135938544 : leader du groupe de trois 79 puis 25 %, avion seul 96 puis 89 %, mission 76 puis 22 %. Dans 68 des 69 échecs du leader avec tous les avions vivants, une sortie du couloir en virage fait perdre le tour en cours (`AdvanceLap`, `Game/racetrack.cpp` : hors du couloir, `gatesCrossed` revient à 0). Hypothèse : le combat appris dérange la navigation à plusieurs plus que les rappels ne la rattrapent ; le maintien de `1v0` ne suffit pas |
 | 178 | Modèle | **BEST 1790 du run 50182042875 versionné comme modèle de base (choix de Benoît du 18 décembre).** `projects/Cloudbreak/checkpoints` : `best/` et `latest/` = politique, réseau et optimiseur de l'update 1790 (BEST choisi en `4v4-consolidation`), manifeste du BEST ; qualification `qualification/best-1790-reference-300.json` ; suite `eval/reference.json` (300 graines 1650001…, celles de la référence 1650). Aucun changement de jeu, de récompense, d'observation, de réseau, de curriculum ni du moteur. Voir « Modèle de base : BEST 1790 » | 300 graines × 18 scénarios, PPOStudio 2a6a42e : 89,2 % (17 sur 18 à 75 % ou plus) contre 82,1 % (15) pour le BEST 1650 ; patrouille 98 à 100 %, `1v1-fighter` 56,0 → 79,7, `2v1-free` 60,0 → 83,3, `2v1-fighter` 83,3 → 97,0 (McNemar p < 0,001) ; combats d'équipe inchangés ; `2v2-objective` 70,0. LATEST 1802 88,8 %, LATEST 1925 de la reprise 85,4 % |
 | 179 | Qualification | Patrouille réussie sans perte en confirmation 4v0, 5v0 et 6v0. Duels aller-retour sur un même tirage et contrôle des promotions par test des signes. | Les tours du leader gardent leur récompense. Les duels du modèle 1790 face à lui-même donnent 50 % en 3v3 et 6v6. |
+| 180 | Diagnostic de patrouille | Mesurer la distance à la place assignée, la proximité et les demandes de descente sous la bande. Le résumé affiche le critère de promotion séparément des gates de la suite. | En 6v0 sur 64 graines, le 1790 termine 42 missions, dont 20 sans perte. Sur 160 785 décisions d’ailiers, 134 se situent dans le rayon de 700 m. |
 
 ## Carte des modules (état M8)
 
@@ -543,6 +544,38 @@ rappel 4v0 initial. Une protection obtenue avec l'ancien critère doit être reg
 `boundary_floor`, `boundary_ceiling`, `boundary_wall` et `boundary_invalid` répartissent
 les pertes aux limites. `boundary_leader` compte le sous-ensemble des leaders au moment
 de la perte, avant leur remplacement.
+
+**Tenue de formation.** En évaluation de patrouille, avant chaque décision de vol
+de 0,5 s, chaque ailier vivant avec une place assignée par `WedgePlace` fournit un
+échantillon. Les leaders, le vol solo et les combats n’alimentent pas ces statistiques.
+Les résultats sans échantillon sont indisponibles. Le résumé CI affiche séparément le
+critère du stade et les conditions de la suite de validation. En mode `confirm_only`,
+si le stade évalué exige `patrol_intact.rate`, un taux absent ou inférieur au seuil
+entraîne un code de sortie 3 même si les gates de duel sont satisfaites. Pendant
+l’apprentissage, le curriculum garde la main sur le passage au stade suivant.
+
+| Champ par épisode | Mesure |
+|---|---|
+| `wingman_decisions` | Nombre d’échantillons |
+| `wingman_distance_m` | Distance 3D moyenne à la place mobile |
+| `wingman_near_slot` | Fraction à une distance inférieure ou égale à `formation_scale_m` (700 m) |
+| `wingman_low_below_slot` | Nombre d’échantillons sous le minimum de la bande d’altitude (2 000 m) et sous la place |
+| `wingman_descent_requested` | Parmi ces échantillons, nombre de nouvelles consignes de pente négative |
+| `wingman_descending` | Parmi ces échantillons, nombre de vitesses verticales locales négatives avant exécution de la nouvelle consigne |
+
+Le résumé donne la moyenne des distances et fractions par épisode. Pour agréger
+par décision sur plusieurs épisodes, pondérer ces deux moyennes par `wingman_decisions`.
+La part de descentes demandées à basse altitude se calcule en divisant le total des
+demandes par le total des décisions sous la bande et sous la place. Ces mesures
+laissent les récompenses, observations et critères de promotion inchangés.
+
+Pour entraîner un copilote neuf avec le pilote figé après installation Release,
+lancer depuis la racine du dépôt dans un répertoire de travail neuf. Le script
+retire les checkpoints du copilote de la copie et conserve le pilote versionné.
+
+```bash
+WORK="$(mktemp -d)" FROM_SCRATCH=true CURRICULUM=complet bash tools/cloudbreak/train_segment.sh
+```
 
 Chaque segment du copilote (`train` et `confirm_only`) finit par ses **rappels** : la suite
 `rappel` (26 graines dès 940001, sans gate ni BEST) jouée par le LATEST et le BEST de `1v0` à

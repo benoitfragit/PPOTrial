@@ -410,6 +410,30 @@
     "patrol_intact": {
       "kind": "flag",
       "label": "Patrol completed without loss"
+    },
+    "wingman_decisions": {
+      "kind": "number",
+      "label": "Live patrol wingman decisions with a slot"
+    },
+    "wingman_distance_m": {
+      "kind": "number",
+      "label": "Mean wingman distance to assigned slot (m)"
+    },
+    "wingman_near_slot": {
+      "kind": "number",
+      "label": "Fraction of wingman decisions within formation_scale_m"
+    },
+    "wingman_low_below_slot": {
+      "kind": "number",
+      "label": "Wingman decisions below both the altitude band and the slot"
+    },
+    "wingman_descent_requested": {
+      "kind": "number",
+      "label": "Of those low decisions, goals requesting descent"
+    },
+    "wingman_descending": {
+      "kind": "number",
+      "label": "Of those low decisions, aircraft descending at decision time"
     }
   }
 }

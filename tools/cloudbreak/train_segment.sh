@@ -19,7 +19,7 @@
 #   MAX_MINUTES       training budget of the whole run, in minutes (default 300)
 #   SEGMENT_MINUTES   budget of one segment, in minutes (default 300)
 #   FROM_SCRATCH      true: the first segment ignores the copy's checkpoint (--fresh)
-#   CONFIRM_ONLY      true: no training, the validation suite is the verdict; the copilot's final
+#   CONFIRM_ONLY      true: no training, validate the suite and any intact-patrol criterion; the final
 #                     suite (100 seeds) qualifies the LATEST and the BEST at every stage passed
 #   STAGE             train: last stage of the curriculum to pass (empty: all of it);
 #                     smoke: the stage to exercise (empty: the last one of curriculum.json)
@@ -349,6 +349,29 @@ evaluate() {
   echo "$status"
 }
 
+# Outside self-play the validation suite's duel gates pass unconditionally.
+# Use the evaluated stage's own patrol threshold, including any run override.
+patrol_criterion() {
+  local report="$copy/checkpoints/evaluation_validation.json"
+  [ -f "$report" ] || return 0
+  jq -c --slurpfile plan "$copy/curriculum.json" '
+    (.effective_environment_state | fromjson? | .stage) as $stage |
+    .aggregates as $metrics |
+    $plan[0].stages[] | select(.name == $stage and .promotion.metric == "patrol_intact.rate") |
+    .promotion as $p | $metrics[$p.metric] as $value |
+    {stage: $stage, value: $value, threshold: $p.threshold,
+     met: (($value | type) == "number" and $value >= $p.threshold)}' "$report"
+}
+
+# A failed confirmation rejects the checkpoint. During training the curriculum
+# itself holds the stage until it passes, without interrupting collection.
+check_patrol_confirmation() {
+  if [ "$CONFIRM_ONLY" = "true" ] && [ -n "$patrol_result" ] && ! jq -e '.met' <<< "$patrol_result" > /dev/null; then
+    echo "::error::the LATEST did not confirm the intact-patrol criterion at the evaluated stage"
+    return "$NOT_PASSED"
+  fi
+}
+
 describe_run() {
   local status_file="$copy/checkpoints/curriculum-status.json"
   echo "### $name $MODE, segment $SEGMENT (curriculum $CURRICULUM${THRESHOLD:+, threshold $THRESHOLD %})"
@@ -388,6 +411,9 @@ describe_report() {
   [ -f "$report" ] || return 0
   echo
   jq -r '"Validation of update \(.update): policy SHA-256 \(.policy_sha256), stage evaluated \((.effective_environment_state | fromjson? | .stage) // "?"), pilot \((.effective_environment_state | fromjson? | .pilot) // "n/a"), \(.episodes | length) episodes (seeds \(.seeds[0])..\(.seeds[-1])), gates passed: \(.passed)"' "$report" || true
+  if [ -n "$patrol_result" ]; then
+    jq -r '"Patrol criterion at \(.stage): patrol_intact.rate = \(.value // "unavailable"), required >= \(.threshold), met: \(.met)."' <<< "$patrol_result"
+  fi
   echo
   echo "| gate | value | threshold | passed |"
   echo "|---|---:|---:|---|"
@@ -485,6 +511,12 @@ recall_metric() {
     | if .promotion.metric == "patrol_intact.rate" then .promotion.metric else "success.rate" end' "$copy/curriculum.json"
 }
 
+# Formation columns apply only to patrols with live wingmen.
+recall_header() {
+  echo "| stage | model | suite | criterion | passed | success | flight intact | laps | boundary losses | below floor | collisions | slot km | near slot | descent requested when low | policy SHA-256 |"
+  echo "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|"
+}
+
 # One line of the recall table from a kept report.
 recall_row() {
   local report="$1" model="$2" stage="$3" suite="$4" metric
@@ -496,7 +528,12 @@ recall_row() {
     [$stage, $model, $suite, $metric, "\($m[$metric] * $n | round)/\($n)",
      ($m["success.rate"] | percent), ($m["flight_held.rate"] | percent), ($m["laps.mean"] | rounded),
      ($m["losses_boundary.mean"] | rounded), ($m["boundary_floor.mean"] | rounded),
-     ($m["losses_collision.mean"] | rounded), .policy_sha256[0:12]] | "| " + join(" | ") + " |"' "$report"
+     ($m["losses_collision.mean"] | rounded),
+     ($m["wingman_distance_m.mean"] | if type == "number" then . / 1000 | rounded else "n/a" end),
+     ($m["wingman_near_slot.mean"] | if type == "number" then (. * 100 | rounded | tostring) + "%" else "n/a" end),
+     (if $m["wingman_low_below_slot.mean"] > 0 and $m["wingman_descent_requested.mean"] != null
+      then $m["wingman_descent_requested.mean"] / $m["wingman_low_below_slot.mean"] | percent else "n/a" end),
+     .policy_sha256[0:12]] | "| " + join(" | ") + " |"' "$report"
 }
 
 recall_successes() {
@@ -611,8 +648,7 @@ run_recalls() {
   echo
   echo "#### Recalls (suite rappel, seeds 940001.., independent of the promotions)"
   echo
-  echo "| stage | model | suite | criterion | passed | success | flight intact | laps | boundary losses | below floor | collisions | policy SHA-256 |"
-  echo "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|"
+  recall_header
   local model stage report successes
   local fallen=() newly=() best_fallen=() stopped=() unprotected=()
   for model in "${models[@]}"; do
@@ -689,8 +725,7 @@ run_final() {
   echo
   echo "#### Final qualification (suite final, 100 seeds 950001.. never used to promote), ${models[*]}, every stage"
   echo
-  echo "| stage | model | suite | criterion | passed | success | flight intact | laps | boundary losses | below floor | collisions | policy SHA-256 |"
-  echo "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|"
+  recall_header
   local model stage report
   for model in "${models[@]}"; do
     for stage in "${stages[@]}"; do
@@ -699,6 +734,9 @@ run_final() {
     done
   done
 }
+
+# Allow the regression test to exercise the report checks without running a job.
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return 0; fi
 
 check_request
 prepare_copy
@@ -722,6 +760,7 @@ if run_is_finished; then
   finished=true
 fi
 evaluation="$(evaluate)"
+patrol_result="$(patrol_criterion)"
 describe_run | summarize
 # Recalls write to the summary; the retention rule may end the chain of segments.
 recalls="$WORK/recalls.md"
@@ -748,3 +787,4 @@ if [ "$evaluation" -eq "$NOT_PASSED" ]; then
     exit "$NOT_PASSED"
   fi
 fi
+check_patrol_confirmation

@@ -121,6 +121,7 @@ target_link_libraries(CloudbreakFrozenPilot PUBLIC CloudbreakObservation Cloudbr
 # The environment DLL of the copilots: the only assembler of the game, the observation, the
 # rewards, the pilot and the PPOKit adaptation. ppokit-run owns MAPPO, evaluation and inference.
 add_library(cloudbreak_environment SHARED Environment/environment.cpp Environment/paired_duels.hpp
+    Environment/patrol_metrics.hpp
     Environment/world_writer.hpp Environment/world_writer.cpp World/world_ports.hpp)
 target_include_directories(cloudbreak_environment PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/World")
 target_link_libraries(cloudbreak_environment PRIVATE CloudbreakObservation CloudbreakRewards CloudbreakPilots
@@ -220,6 +221,14 @@ endfunction()
 
 if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     enable_testing()
+    if (UNIX)
+        find_program(CLOUDBREAK_BASH bash)
+        find_program(CLOUDBREAK_JQ jq)
+        if (CLOUDBREAK_BASH AND CLOUDBREAK_JQ)
+            add_test(NAME CloudbreakPatrolConfirmationTests
+                COMMAND "${CLOUDBREAK_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/patrol_confirmation_tests.sh")
+        endif()
+    endif()
     cloudbreak_add_test(CloudbreakSettingsTests settings_tests.cpp CloudbreakGame)
     cloudbreak_add_test(CloudbreakRacetrackTests racetrack_tests.cpp CloudbreakGame)
     cloudbreak_add_test(CloudbreakRulesTests rules_tests.cpp CloudbreakGame)

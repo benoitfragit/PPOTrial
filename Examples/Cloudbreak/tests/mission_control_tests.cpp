@@ -3,6 +3,7 @@
  * @brief The copilot's interface: goal actions, the macro step of a decision and its rewards.
  */
 #include "mission_control.hpp"
+#include "../Environment/patrol_metrics.hpp"
 
 #include "check.hpp"
 #include "flight_laws.hpp"
@@ -40,6 +41,38 @@ public:
     void Stepped(GameState const& /*state*/) override { ++steps; }
     int steps = 0;
 };
+
+/** @brief Distinguish a dive requested below the slot from a climb not yet achieved. */
+void PatrolDecisions()
+{
+    PatrolMetrics metrics;
+    TeamCommands commands{};
+    auto const& patrol = Settings->arena.patrol;
+    metrics.Observe(StateWithTeam(*Settings, Side::Blue, 1), commands, patrol, Rewards);
+    metrics.Observe(CombatState(*Settings, 3, 1), commands, patrol, Rewards);
+    Check(metrics.decisions == 0, "no formation samples for a lone leader or combat");
+    GameState state = StateWithTeam(*Settings, Side::Blue, 6);
+    Team& team = state.TeamOf(Side::Blue);
+    team.units[1].flight.position = *WedgePlace(team, 1, patrol);
+    team.units[2].flight.altitude = Rewards.altitudeBand.minimum - 1.0;
+    team.units[2].flight.position.z = team.units[2].flight.altitude;
+    team.units[2].flight.localVelocity.z = -5.0;
+    commands[2].goal.climbAngle = 0.1;
+    LoseUnit(team, 4, LossCause::Boundary);
+    LoseUnit(team, 5, LossCause::Boundary);
+    metrics.Observe(state, commands, patrol, Rewards);
+    Check(metrics.decisions == 2 && metrics.nearSlot == 1 && metrics.distanceSum > Rewards.formationScale,
+        "only live wingmen count and a wingman in place contributes zero distance");
+    Check(metrics.lowBelowSlot == 1 && metrics.descending == 1 && metrics.descentRequested == 0,
+        "a climb request is distinct from the current vertical velocity");
+    commands[2].goal.climbAngle = -0.1;
+    team.units[2].flight.localVelocity.z = 5.0;
+    metrics.Observe(state, commands, patrol, Rewards);
+    team.units[0].flight.position.z = team.units[2].flight.position.z - 1.0;
+    metrics.Observe(state, commands, patrol, Rewards);
+    Check(metrics.lowBelowSlot == 2 && metrics.descending == 1 && metrics.descentRequested == 1,
+        "a descent towards a lower slot is excluded from the low-below-slot counts");
+}
 
 /** @brief An action asks a goal relative to the current flight; the inverse gives the action back. */
 void GoalActionsAskGoals()
@@ -182,6 +215,7 @@ void SettingsAreChecked()
 int main()
 {
     return ppo::shared::testing::Run("CloudbreakMissionControlTests", [] {
+        PatrolDecisions();
         GoalActionsAskGoals();
         MacroStepFliesTheGoals();
         MacroStepDiscountsTheSteps();

@@ -44,6 +44,7 @@
 #include "mission_control.hpp"
 #include "observation.hpp"
 #include "paired_duels.hpp"
+#include "patrol_metrics.hpp"
 #include "rewards.hpp"
 #include "rules.hpp"
 #include "scripted_pilot.hpp"
@@ -106,6 +107,12 @@ enum class Metric : std::size_t
     BoundaryInvalid,
     BoundaryLeader,
     PatrolIntact,
+    WingmanDecisions,
+    WingmanDistance,
+    WingmanNearSlot,
+    WingmanLowBelowSlot,
+    WingmanDescentRequested,
+    WingmanDescending,
     Count
 };
 
@@ -158,6 +165,7 @@ public:
     void Reset(float* observations, std::uint8_t* available, float* world)
     {
         campaign_ = PairedDuels{};
+        measuringPatrol_ = false;
         StartEpisode(random_, frozenPilot_.Loaded());
         WriteTeam(observations, available, world);
     }
@@ -177,6 +185,7 @@ public:
             campaign_ = PairedDuels{};
         }
         std::mt19937 random(draw);
+        measuringPatrol_ = game_.Stage().mission == Mission::Patrol;
         StartEpisode(random, campaign_.Duel());
         WriteTeam(observations, available, world);
     }
@@ -188,6 +197,10 @@ public:
         before_ = game_.State();
         TeamCommands commands{};
         ReadCommands(actions, before_, CandidateSide(), *settings_, mission_, commands);
+        if (measuringPatrol_)
+        {
+            episode_.patrol.Observe(before_, commands, settings_->arena.patrol, rewards_);
+        }
         OpponentPilot& opponent = before_.frozenOpponent ? static_cast<OpponentPilot&>(frozenOpponent_) : scriptedReds_;
         FlyMacroStep(game_, commands, pilot_, opponent, &shotCounter_, mission_, rewards_, weights_,
             stepBefore_, macro_, CandidateSide());
@@ -229,6 +242,17 @@ public:
         if (state.mission == Mission::Patrol)
         {
             set(Metric::PatrolIntact, PatrolCompletedIntact(state) ? 1.0 : 0.0);
+            PatrolMetrics const& patrol = episode_.patrol;
+            if (measuringPatrol_ && patrol.decisions != 0)
+            {
+                double const samples = static_cast<double>(patrol.decisions);
+                set(Metric::WingmanDecisions, samples);
+                set(Metric::WingmanDistance, patrol.distanceSum / samples);
+                set(Metric::WingmanNearSlot, static_cast<double>(patrol.nearSlot) / samples);
+                set(Metric::WingmanLowBelowSlot, static_cast<double>(patrol.lowBelowSlot));
+                set(Metric::WingmanDescentRequested, static_cast<double>(patrol.descentRequested));
+                set(Metric::WingmanDescending, static_cast<double>(patrol.descending));
+            }
         }
         set(Metric::Victory, won ? 1.0 : 0.0);
         set(Metric::Draw, state.outcome == Outcome::TimeLimit ? 1.0 : 0.0);
@@ -445,9 +469,10 @@ private:
     /** @brief The pilot that flies the goals: "reference", or the SHA-256 of the neural pilot's policy. */
     std::string PilotIdentity() const { return pilot_.Neural() ? pilot_.Digest() : std::string(ReferencePilotName); }
 
-    /** @brief What the learned team did with its missiles during the episode, for the metrics. */
+    /** @brief Per-episode measurements, cleared at every reset. */
     struct EpisodeCounts final
     {
+        PatrolMetrics patrol{};
         int hitsDealt = 0;
         int hitsTaken = 0;
         /** @brief Missiles launched, and enemies they destroyed. */
@@ -610,6 +635,7 @@ private:
     FrozenPolicyPilot frozenPilot_;
     PairedDuels campaign_{};
     EpisodeCounts episode_{};
+    bool measuringPatrol_ = false;
     ScriptedReds scriptedReds_;
     FrozenTeam frozenOpponent_;
     ShotCounter shotCounter_;
