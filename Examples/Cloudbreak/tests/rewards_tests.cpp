@@ -113,7 +113,7 @@ void PatrolTrackingAndLap()
     double const stride = Rewards.airspeedBand.maximum * step;
     Patrol const& patrol = onTrack.TeamOf(Side::Blue).patrols[0];
     Vec3 const from = onTrack.TeamOf(Side::Blue).units[0].flight.position;
-    Vec3 const aimed = PointOnTrack(patrol.track, 500.0 + Rewards.patrolLookahead);
+    Vec3 const aimed = PointOnTrack(patrol.track, 500.0 + Settings->arena.patrol.lookahead);
     // One step along the racetrack at 350 m/s: the metres flown are closed on the point ahead.
     double const flown = 350.0 * step;
     GameState along = onTrack;
@@ -204,10 +204,33 @@ void FormationKeeping()
     back.TeamOf(Side::Blue).units[1].flight.velocity = {0.0, -200.0, 0.0};
     Check(Near(Value(Channel::FormationKeeping, inPlace, back, Side::Blue, 1), 0.5 * step, 1e-9),
         "in place but flying the other way: the nearness only");
-    GameState const contested = CombatState(*Settings, 3, 1);
-    Check(Near(Value(Channel::FormationKeeping, contested, contested, Side::Blue, 1), 0.0)
-            && Near(Value(Channel::FormationKeeping, inPlace, contested, Side::Blue, 1), 0.0),
-        "with a living enemy the wedge pays nothing: each aircraft fights as it sees fit");
+    // In a fight a wingman keeps a share of the wedge (BlueDefense's cooperation weight).
+    GameState contested = inPlace;
+    contested.mission = Mission::Combat;
+    PlaceTeam(contested, *Settings, Side::Red, 2);
+    Team& reds = contested.TeamOf(Side::Red);
+    Vec3 const wingman = contested.TeamOf(Side::Blue).units[1].flight.position;
+    double const lock = Settings->blue.missile.lockRange;
+    auto placeReds = [&](double distance, double spread) {
+        reds.units[0].flight.position = wingman + Vec3{distance, 0.0, 0.0};
+        reds.units[1].flight.position = wingman + Vec3{distance, spread, 0.0};
+    };
+    placeReds(3.0 * lock, 0.0);
+    Check(Near(Value(Channel::FormationKeeping, contested, contested, Side::Blue, 1), step, 1e-9),
+        "enemies beyond twice the lock range: the whole wedge");
+    placeReds(0.5 * lock, 0.0);
+    Check(Near(Value(Channel::FormationKeeping, contested, contested, Side::Blue, 1), 0.25 * step, 1e-9),
+        "enemies together within the lock range: a quarter of the wedge");
+    placeReds(0.5 * lock, lock);
+    Check(Near(Value(Channel::FormationKeeping, contested, contested, Side::Blue, 1), 0.0625 * step, 1e-9),
+        "enemies spread a lock range apart: the wedge relaxed further");
+    placeReds(1.5 * lock, 0.0);
+    Check(Near(Value(Channel::FormationKeeping, contested, contested, Side::Blue, 1), 0.625 * step, 1e-9),
+        "half engaged: the weight is linear in between");
+    Check(Near(Value(Channel::FormationKeeping, inPlace, contested, Side::Blue, 1), 0.0),
+        "the step that sees an enemy appear pays no wedge");
+    Check(Near(Value(Channel::PatrolTracking, contested, contested, Side::Blue, 0), 0.0),
+        "in a fight the leader's racetrack pays nothing");
     // The leader lost: the wingman who takes over has no place to hold any more.
     GameState promoted = inPlace;
     LoseUnit(promoted.TeamOf(Side::Blue), 0, LossCause::Boundary);
@@ -216,7 +239,7 @@ void FormationKeeping()
     GameState advanced = promoted;
     Unit& successor = advanced.TeamOf(Side::Blue).units[1];
     TrackProjection const place = ProjectOnTrack(advanced.TeamOf(Side::Blue).patrols[0].track, successor.flight.position);
-    successor.flight.position = PointOnTrack(advanced.TeamOf(Side::Blue).patrols[0].track, place.arc + 0.5 * Rewards.patrolLookahead);
+    successor.flight.position = PointOnTrack(advanced.TeamOf(Side::Blue).patrols[0].track, place.arc + 0.5 * Settings->arena.patrol.lookahead);
     Check(Value(Channel::PatrolTracking, promoted, advanced, Side::Blue, 1) > 0.0, "it is paid by the racetrack instead");
 }
 

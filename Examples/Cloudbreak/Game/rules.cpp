@@ -203,6 +203,108 @@ std::optional<Vec3> WedgePlace(Team const& team, std::size_t slot, PatrolSetting
         lead.position.y - settings.wedgeBack * sine + side * cosine, lead.position.z};
 }
 
+double HeadingRate(shared::aircraft3d::AircraftState const& flight) noexcept
+{
+    double const cosinePitch = std::cos(flight.attitude.pitch);
+    if (std::abs(cosinePitch) < 1e-3)
+    {
+        return 0.0;
+    }
+    double const roll = flight.attitude.roll;
+    return (flight.pitchRate * std::sin(roll) + flight.yawRate * std::cos(roll)) / cosinePitch;
+}
+
+namespace {
+
+/** @brief The leader of a wingman's patrol, when WedgePlace gives the wingman a place. */
+shared::aircraft3d::AircraftState const& LeaderFlight(Team const& team, std::size_t slot) noexcept
+{
+    return team.units[static_cast<std::size_t>(team.patrols[team.units[slot].patrol].leader)].flight;
+}
+
+/** @brief Horizontal offset of a place from its leader, in the leader's heading frame (forward, right). */
+struct WedgeOffset final
+{
+    double forward{};
+    double right{};
+};
+
+WedgeOffset OffsetFromLeader(Vec3 place, shared::aircraft3d::AircraftState const& lead) noexcept
+{
+    double const cosine = std::cos(lead.attitude.heading);
+    double const sine = std::sin(lead.attitude.heading);
+    double const north = place.x - lead.position.x;
+    double const east = place.y - lead.position.y;
+    return {north * cosine + east * sine, -north * sine + east * cosine};
+}
+
+} // namespace
+
+std::optional<Vec3> WedgePlaceVelocity(Team const& team, std::size_t slot, PatrolSettings const& settings) noexcept
+{
+    std::optional<Vec3> const place = WedgePlace(team, slot, settings);
+    if (!place)
+    {
+        return std::nullopt;
+    }
+    shared::aircraft3d::AircraftState const& lead = LeaderFlight(team, slot);
+    double const rate = HeadingRate(lead);
+    double const north = place->x - lead.position.x;
+    double const east = place->y - lead.position.y;
+    // The offset turns with the heading: d(offset)/dt = rate * (up x offset) = rate * (-east, north).
+    return Vec3{lead.velocity.x - rate * east, lead.velocity.y + rate * north, lead.velocity.z};
+}
+
+std::optional<Vec3> AnticipatedWedgePlace(Team const& team, std::size_t slot, PatrolSettings const& settings) noexcept
+{
+    std::optional<Vec3> const place = WedgePlace(team, slot, settings);
+    if (!place)
+    {
+        return std::nullopt;
+    }
+    shared::aircraft3d::AircraftState const& lead = LeaderFlight(team, slot);
+    WedgeOffset const offset = OffsetFromLeader(*place, lead);
+    double const heading = lead.attitude.heading;
+    double const speed = std::hypot(lead.velocity.x, lead.velocity.y);
+    double const rate = HeadingRate(lead);
+    // Time the leader takes to fly the look-ahead; a leader nearly at rest keeps the straight carry.
+    double const time = speed > 1.0 ? settings.lookahead / speed : 0.0;
+    double const turned = rate * time;
+    // The leader's displacement in its heading frame: along a circle of radius speed / rate, or straight.
+    double forward = settings.lookahead;
+    double right = 0.0;
+    if (std::abs(turned) > 1e-6)
+    {
+        double const radius = speed / rate;
+        forward = radius * std::sin(turned);
+        right = radius * (1.0 - std::cos(turned));
+    }
+    double const cosine = std::cos(heading);
+    double const sine = std::sin(heading);
+    Vec3 const leader{lead.position.x + forward * cosine - right * sine, lead.position.y + forward * sine + right * cosine,
+        lead.position.z + lead.velocity.z * time};
+    // The wedge turned with the leader's new heading, level.
+    double const futureCosine = std::cos(heading + turned);
+    double const futureSine = std::sin(heading + turned);
+    return Vec3{leader.x + offset.forward * futureCosine - offset.right * futureSine,
+        leader.y + offset.forward * futureSine + offset.right * futureCosine, leader.z};
+}
+
+std::optional<Vec3> PatrolGuidancePoint(Team const& team, std::size_t slot, PatrolSettings const& settings) noexcept
+{
+    if (slot >= team.count || !team.units[slot].alive)
+    {
+        return std::nullopt;
+    }
+    Unit const& unit = team.units[slot];
+    Patrol const& patrol = team.patrols[unit.patrol];
+    if (patrol.leader == static_cast<int>(slot))
+    {
+        return TrackGuidancePoint(patrol.track, unit.flight.position, settings.lookahead);
+    }
+    return AnticipatedWedgePlace(team, slot, settings);
+}
+
 void LoseUnit(Team& team, std::size_t slot, LossCause cause) noexcept
 {
     Unit& unit = team.units[slot];

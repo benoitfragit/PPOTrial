@@ -216,6 +216,22 @@ void WritePatrol(Viewer const& viewer, GameSettings const& settings, FeatureWrit
             RangedVector(viewer.ToFrame(*place - viewer.unit.flight.position), scales.wedgeOffset));
         writer.Set<Layout::Patrol>(Layout::Patrol::Feature::SlotValid, 1.0);
     }
+    // The point the unit is paid to fly towards (PatrolTracking, FormationKeeping): ahead on the
+    // racetrack for a leader, its wedge place carried ahead for a wingman. Without it the
+    // nearest point and the tangent alone do not tell where the lap turns.
+    std::optional<Vec3> const guidance = PatrolGuidancePoint(viewer.team, viewer.slot, rules);
+    if (guidance)
+    {
+        writer.SetVector<Layout::Patrol>(Layout::Patrol::Feature::GuidanceForward,
+            RangedVector(viewer.ToFrame(*guidance - viewer.unit.flight.position), scales.trackOffset));
+    }
+    // How a wingman's place moves relative to it: zero when it holds its place in a turn too.
+    std::optional<Vec3> const placeVelocity = WedgePlaceVelocity(viewer.team, viewer.slot, rules);
+    if (placeVelocity)
+    {
+        writer.SetVector<Layout::Patrol>(Layout::Patrol::Feature::PlaceVelocityForward,
+            ScaledVector(viewer.ToFrame(*placeVelocity - viewer.unit.flight.velocity), scales.relativeVelocity));
+    }
     WriteOtherPatrols(viewer, writer);
 }
 

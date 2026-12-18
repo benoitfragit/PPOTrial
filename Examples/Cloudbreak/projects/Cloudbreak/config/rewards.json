@@ -14,7 +14,6 @@
     "airspeed_scale_mps": 105,
     "altitude_scale_m": 1400
   },
-  "patrol_lookahead_m": 4725,
   "formation_scale_m": 700,
   "engagement_scale_m": 3500,
   "energy_scale_m": 3500,

@@ -303,11 +303,11 @@ double PatrolProgress(RewardContext const& context) noexcept
     // The racetrack of a patrol does not change during an episode: the point is the one aimed at before the step.
     Patrol const& patrol = team.patrols[unit.patrol];
     TrackProjection const projection = ProjectOnTrack(patrol.track, unitBefore.flight.position);
-    double const ahead = std::fmod(projection.arc + context.rewards.patrolLookahead, LapLength(patrol.track));
+    Vec3 const aimed = TrackGuidancePoint(patrol.track, unitBefore.flight.position, context.game.arena.patrol.lookahead);
     double const step = context.game.arena.timing.DecisionStep();
     double const stride = context.rewards.airspeedBand.maximum * step;
     double const gate = std::clamp(1.0 - projection.distance / context.game.arena.patrol.lap.corridorHalfWidth, 0.0, 1.0);
-    double const along = SignedProgress(unitBefore.flight.position, unit.flight.position, PointOnTrack(patrol.track, ahead), stride);
+    double const along = SignedProgress(unitBefore.flight.position, unit.flight.position, aimed, stride);
     double const closed = projection.distance - ProjectOnTrack(patrol.track, unit.flight.position).distance;
     double const back = std::clamp(closed / stride, -1.0, 1.0);
     return (gate * along + (1.0 - gate) * back) * step;
@@ -332,13 +332,12 @@ double FormationPlace(RewardContext const& context) noexcept
         return 0.0;
     }
     std::optional<Vec3> const place = WedgePlace(team, context.slot, context.game.arena.patrol);
-    if (!place)
+    std::optional<Vec3> const anticipated = AnticipatedWedgePlace(team, context.slot, context.game.arena.patrol);
+    if (!place || !anticipated)
     {
         return 0.0;
     }
-    double const heading = team.units[static_cast<std::size_t>(team.patrols[unit.patrol].leader)].flight.attitude.heading;
-    Vec3 const ahead{std::cos(heading), std::sin(heading), 0.0};
-    Vec3 const line = *place + ahead * context.rewards.patrolLookahead - unit.flight.position;
+    Vec3 const line = *anticipated - unit.flight.position;
     double const length = shared::math3d::Norm(line) * shared::math3d::Norm(unit.flight.velocity);
     double direction = 0.0;
     if (length > 0.0)
@@ -348,6 +347,77 @@ double FormationPlace(RewardContext const& context) noexcept
     double const scale = context.rewards.formationScale;
     double const nearness = scale / (scale + shared::math3d::Distance(unit.flight.position, *place));
     return 0.5 * (direction + nearness) * context.game.arena.timing.DecisionStep();
+}
+
+/**
+ * @brief Share of FormationKeeping a wingman keeps while enemies are alive, in [0.25, 1]:
+ *        BlueDefense's cooperation weight (1 - 0.75 e)^(1 + e d). The engagement e grows
+ *        from 0 with the nearest living enemy at twice the range to 1 at the range; the
+ *        dispersion d is the largest distance between two living enemies over the range. The
+ *        range is the lock range of the wingman's missile: the distance at which the fight
+ *        starts. A single enemy keeps a quarter of the wedge at close range; enemies spread
+ *        apart relax it further. Pending enemies, not alive yet, count for nothing.
+ */
+double CooperationWeight(RewardContext const& context) noexcept
+{
+    GameState const& state = context.after;
+    Team const& team = state.TeamOf(context.side);
+    Team const& enemies = state.TeamOf(shared::world3d::Opponent(context.side));
+    double const range = LoadoutOf(context.game, team.units[context.slot]).missile.lockRange;
+    double nearest = std::numeric_limits<double>::infinity();
+    double spread = 0.0;
+    for (std::size_t enemy = 0; enemy < enemies.count; ++enemy)
+    {
+        if (!enemies.units[enemy].alive)
+        {
+            continue;
+        }
+        Vec3 const position = enemies.units[enemy].flight.position;
+        for (std::size_t blue = 0; blue < team.count; ++blue)
+        {
+            if (team.units[blue].alive)
+            {
+                nearest = std::min(nearest, shared::math3d::Distance(position, team.units[blue].flight.position));
+            }
+        }
+        for (std::size_t other = enemy + 1; other < enemies.count; ++other)
+        {
+            if (enemies.units[other].alive)
+            {
+                spread = std::max(spread, shared::math3d::Distance(position, enemies.units[other].flight.position));
+            }
+        }
+    }
+    if (!(range > 0.0) || !std::isfinite(nearest))
+    {
+        return 1.0;
+    }
+    double const engagement = std::clamp((2.0 * range - nearest) / range, 0.0, 1.0);
+    double const dispersion = std::clamp(spread / range, 0.0, 1.0);
+    return std::pow(1.0 - 0.75 * engagement, 1.0 + engagement * dispersion);
+}
+
+/**
+ * @brief FormationKeeping: FormationPlace while the patrol pays; in a fight, for a wingman,
+ *        FormationPlace scaled by CooperationWeight (the step that sees an enemy appear or
+ *        fall excepted, as for the patrol). The leader's racetrack pays nothing in a fight.
+ */
+double FormationKeeping(RewardContext const& context) noexcept
+{
+    if (PatrolRewarded(context))
+    {
+        return FormationPlace(context);
+    }
+    if (context.after.mission == Mission::Fly)
+    {
+        return 0.0;
+    }
+    Side const enemy = shared::world3d::Opponent(context.side);
+    if (LivingCount(context.before.TeamOf(enemy)) == 0 || LivingCount(context.after.TeamOf(enemy)) == 0)
+    {
+        return 0.0;
+    }
+    return FormationPlace(context) * CooperationWeight(context);
 }
 
 // ---- Events ---------------------------------------------------------------------------
@@ -553,7 +623,6 @@ RewardSettings LoadRewardSettings(std::filesystem::path const& project)
     settings.airspeedScale = band.Number("airspeed_scale_mps", 1.0, 1000.0);
     settings.altitudeScale = band.Number("altitude_scale_m", 1.0, 20000.0);
     band.Finish();
-    settings.patrolLookahead = root.Number("patrol_lookahead_m", 10.0, 100000.0);
     settings.formationScale = root.Number("formation_scale_m", 1.0, 10000.0);
     settings.engagementScale = root.Number("engagement_scale_m", 1.0, 100000.0);
     settings.energyScale = root.Number("energy_scale_m", 1.0, 100000.0);
@@ -593,7 +662,7 @@ double ChannelValue(Channel channel, RewardContext const& context) noexcept
     case Channel::OwnLoss: return OwnLoss(context);
     case Channel::OutOfArena: return OutOfArena(context);
     case Channel::PatrolTracking: return PatrolRewarded(context) ? PatrolProgress(context) : 0.0;
-    case Channel::FormationKeeping: return PatrolRewarded(context) ? FormationPlace(context) : 0.0;
+    case Channel::FormationKeeping: return FormationKeeping(context);
     case Channel::SpeedAltitudeBand:
     case Channel::EnergyAdvantage: return Shaping(channel, context);
     // The distance closed, from anywhere in the arena, and the launch position gained.

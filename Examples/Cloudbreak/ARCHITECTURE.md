@@ -125,14 +125,17 @@ missile étant la seule arme (décision 145 du README). Le potentiel `Engagement
 vaut au plus 0 : la fin d'un épisode réussi ne coûte rien et la mise en forme reste
 invariante (Σ γ^t F = γ^T Φ_T − Φ_0). `LapCompleted` ne paie pas en mission de vol libre.
 `PatrolTracking` n'est pas un potentiel : c'est le progrès signé de BlueDefense (décision 152),
-payé chaque seconde au leader en patrouille, les mètres dont il s'est rapproché du point de
-l'hippodrome situé `patrol_lookahead_m` (2,7 km) plus loin sur le tour que sa position d'avant
-le pas, sur la foulée d'un pas au sommet de la bande de vitesse, entre −1 et 1
-(poids 0,5). Ce progrès n'est payé que dans le couloir qui valide le tour (décision 157) :
+payé chaque seconde au leader en patrouille, les mètres dont il s'est rapproché de son point de
+guidage (`TrackGuidancePoint` : l'hippodrome `patrol.lookahead_m` plus loin sur le tour que sa
+projection d'avant le pas, 4,7 km), sur la foulée d'un pas au sommet de la bande de vitesse,
+entre −1 et 1 (poids 0,5). Ce progrès n'est payé que dans le couloir qui valide le tour (décision 157) :
 il est pondéré par 1 − distance à l'hippodrome / demi-largeur du couloir, et le reste paie
 les mètres regagnés sur l'hippodrome ; tourner hors du couloir ne rapporte rien. `FormationKeeping` garde le terme de direction pour un ailier : chaque seconde, la
-moitié pour voler vers sa place de wedge (portée 2,7 km en avant le long du cap du leader), la
-moitié pour en être proche (`formation_scale_m` / (échelle + distance)), poids 0,1. Un
+moitié pour voler vers sa place anticipée (`AnticipatedWedgePlace` : où sera sa place quand le
+leader aura volé `lookahead_m` sur l'arc de son virage), la moitié pour être proche de sa place
+(`formation_scale_m` / (échelle + distance)), poids 0,1 ; en combat, multiplié par le poids de
+coopération de BlueDefense (décision 179). Le point payé est celui que le copilote observe
+(`guidance_*`, `PatrolGuidancePoint`), avec la vitesse de sa place (`place_velocity_*`). Un
 potentiel seul ne donnait aucun objectif par seconde.
 
 **La limite de temps termine l'épisode (décision 142).** Le copilote observe l'horloge et

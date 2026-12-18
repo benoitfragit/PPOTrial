@@ -9,98 +9,15 @@ PPO et MAPPO : aucun matériel réel, aucune donnée réelle.
 Le cahier des charges est le prompt `claude/cloudbreak-prompt.md` du projet (version du
 3 décembre 2026, relevée sur `master` au commit `309810d`).
 
-## Modèle de base : BEST 1790 (décision 178)
+## Copilote : réentraîné de zéro sous `cloudbreak@8` (décision 179)
 
-Le copilote versionné sur cette branche est le BEST de l'update 1790 du run
-[50182042875](https://github.com/benoitfragit/PPOTrial/actions/runs/50182042875) (artefact
-17190922728), choisi pendant `4v4-consolidation` (validation à cette update, 140 mises à jour
-de stade sur 300). Ce run a repris le BEST 1650 du run 49995482284 (branche
-`reference/cloudbreak-best-1650`), réseau et optimiseur, avec le curriculum de la décision 177
-de ce commit parent (`b3f4e7d`) : rien d'autre n'a changé entre les deux modèles. C'est le
-copilote MAPPO du `jet`, arène de 70 km, à 2 Hz (`decision_hz` 10, `pilot_steps` 5), qui
-commande le pilote figé `@3` (`CloudbreakPilot/checkpoints/latest/policy.ppokit`, SHA-256
-`da1f760adec366a42f59a82d93f59ab2f033e84a372f5bf41c7eab49f5c875c4`). Fichiers versionnés
-dans `projects/Cloudbreak/checkpoints` :
-
-| Fichier | SHA-256 |
-|---|---|
-| `best/policy.ppokit` et `latest/policy.ppokit` | `627d7181a758ea4dbae8317e9d459a57576e4688b1f5fc75653780011daa35c0` |
-| `best/training.ppokit` et `latest/training.ppokit` (réseau et états de l'optimiseur, update 1790) | `11a89be99d84614fc8bcf3e9b5c747fd2a944070bb87b4c004f881209bd1c617` |
-| `best/validation.json` (manifeste du BEST, celui de l'artefact) | `4ad3701da2d67bbe46b6599b479ece2ec59d241836f25c0e3822d443d85e13ac` |
-
-LATEST est le BEST lui-même. Le test `PPOKitPublishedModels_Cloudbreak` charge les deux
-modèles, et une reprise suivie d'une sauvegarde redonne exactement le contenu versionné. La
-liste des stades protégés par la règle de rétention n'est pas versionnée : elle se reconstruit
-au premier rappel. `qualification/best-1790-reference-300.json` garde la qualification
-ci-dessous et la comparaison graine à graine au BEST 1650 ; il est hors de `checkpoints/best`,
-dont chaque fichier JSON est lu comme un manifeste de BEST.
-
-**PPOStudio.** Le run 50182042875 a construit PPOStudio `main` au commit
-`2a6a42e906a9990f1b75379c383f0e3bac0451e9` (job `prepare` 154757219694 du 18 décembre à
-0 h 20, cache vide, `-DPPO_PPOSTUDIO_SOURCE_REF=HEAD`), et la qualification a été jouée avec le
-même commit. `main` a avancé depuis (44ea4a0, puis 658b226 le 18 décembre) : un run qui
-reconstruit PPOStudio prendra ce `main`-là.
-
-**Reprendre l'entraînement.** Workflow `Cloudbreak Training`, `mode` `train`, `curriculum`
-`strategique`, `start_stage` au stade voulu (par exemple `4v4-consolidation`), `start_model`
-`BEST`, sans `resume_run_id` : la CI transfère `checkpoints/best/training.ppokit` (réseau et
-optimiseur de l'update 1790). Sans `start_stage`, le curriculum stratégique repart d'un
-copilote neuf et garde celui-ci comme référence.
-
-**Qualification sur 300 graines.** Suite `eval/reference.json` : graines 1650001 à 1650300,
-une par épisode, politique déterministe, jamais utilisées par les autres suites (validation
-910001…, rappel 940001…, final 950001…, confirmation 960001…) ni par l'entraînement ; ce sont
-les mêmes que pour le BEST 1650, si bien que chaque épisode part du même état pour les deux
-modèles. Chaque scénario est une campagne de 300 épisodes jouée par un seul `ppokit-run eval`
-(le générateur d'un épisode part de sa graine et de son rang dans la campagne), réseau et
-pilote figés, aucune mise à jour :
-
-```bash
-ppokit-run eval --project . --suite reference --policy checkpoints/best/policy.ppokit --curriculum-stage <scénario>
-```
-
-Réussite au sens du jeu (`success`) ; défaite et timeout sont les métriques `defeat` et `draw`
-(400 s atteintes) ; IC de Wilson à 95 %. La dernière colonne compare au BEST 1650 sur les mêmes
-graines : graines réussies par 1790 seulement, par 1650 seulement, et p du test exact de
-McNemar sur ces graines discordantes.
-
-| Scénario | Réussites / 300 | % | IC 95 % | Défaites | Timeouts | Seuil 75 % | BEST 1650 | Graines gagnées / perdues (p) |
-|---|---:|---:|---|---:|---:|---|---:|---:|
-| `1v0` | 296 | 98,7 | 96,6-99,5 | 0 | 4 | oui | 254 | +42 / −0 (< 0,001) |
-| `2v0` | 300 | 100,0 | 98,7-100,0 | 0 | 0 | oui | 295 | +5 / −0 (0,06) |
-| `3v0` | 300 | 100,0 | 98,7-100,0 | 0 | 0 | oui | 281 | +19 / −0 (< 0,001) |
-| `4v0` | 294 | 98,0 | 95,7-99,1 | 0 | 6 | oui | 228 | +71 / −5 (< 0,001) |
-| `1v1` | 295 | 98,3 | 96,2-99,3 | 0 | 5 | oui | 267 | +31 / −3 (< 0,001) |
-| `1v1-free` | 296 | 98,7 | 96,6-99,5 | 2 | 2 | oui | 287 | +9 / −0 (0,004) |
-| `1v1-fighter` | 239 | 79,7 | 74,8-83,8 | 44 | 17 | oui (borne basse < 75) | 168 | +86 / −15 (< 0,001) |
-| `2v1` | 297 | 99,0 | 97,1-99,7 | 0 | 3 | oui | 297 | +2 / −2 (1) |
-| `2v1-free` | 250 | 83,3 | 78,7-87,1 | 0 | 50 | oui | 180 | +81 / −11 (< 0,001) |
-| `2v1-fighter` | 291 | 97,0 | 94,4-98,4 | 3 | 6 | oui | 250 | +49 / −8 (< 0,001) |
-| `2v2-rookie` | 264 | 88,0 | 83,8-91,2 | 16 | 20 | oui | 246 | +41 / −23 (0,03) |
-| `2v2` | 251 | 83,7 | 79,1-87,4 | 49 | 0 | oui | 237 | +39 / −25 (0,10) |
-| `2v2-objective` | 210 | 70,0 | 64,6-74,9 | 90 | 0 | **non** | 214 | +35 / −39 (0,73) |
-| `3v2` | 267 | 89,0 | 85,0-92,1 | 33 | 0 | oui | 267 | +16 / −16 (1) |
-| `3v3` | 226 | 75,3 | 70,2-79,9 | 74 | 0 | oui (borne basse < 75) | 227 | +34 / −35 (1) |
-| `3v3-zones` | 232 | 77,3 | 72,3-81,7 | 68 | 0 | oui (borne basse < 75) | 226 | +34 / −28 (0,53) |
-| `4v3` | 268 | 89,3 | 85,3-92,3 | 32 | 0 | oui | 267 | +24 / −23 (1) |
-| `4v4` | 239 | 79,7 | 74,8-83,8 | 61 | 0 | oui (borne basse < 75) | 245 | +27 / −33 (0,52) |
-
-Total : 4 815 réussites sur 5 400 (89,2 %) contre 4 436 (82,1 %) pour le BEST 1650 ; 17
-scénarios sur 18 à 75 % ou plus (13 avec la borne basse au-dessus), contre 15. La patrouille
-(`1v0` à `4v0`) et les combats contre un Rouge seul (`1v1`, `1v1-free`, `1v1-fighter`,
-`2v1-free`, `2v1-fighter`) progressent nettement ; les combats d'équipe (`2v2` à `4v4`) ne
-bougent pas au-delà du bruit. Seul échec : `2v2-objective` (70,0 %, 90 défaites), comme le BEST
-1650.
-
-**Pourquoi celui-là.** Mesurés sur les mêmes 300 graines, les modèles suivants du même run et
-de sa reprise (run 50221307658) font moins bien : LATEST 1802, 88,8 % (16 scénarios sur 18) ;
-LATEST 1925 de la reprise, 85,4 % (13 sur 18), avec des reculs significatifs sur `1v0` (91,0),
-`2v1-free` (67,3), `2v1-fighter` (91,7) et `2v2` (69,7), sans progrès en `4v4` (76,0). Prolonger
-`4v4-consolidation` au-delà dégrade le modèle. Le LATEST 1967 de la reprise, devenu BEST de ce
-run sur la validation de `5v5`, n'a pas été qualifié sur 300 graines ; ses rappels sur 26 graines
-sont en dessous (`3v3` 14, `1v1-fighter` 16, `2v2-objective` 18). Contre un Rouge seul, ce qui
-varie d'un modèle à l'autre se joue presque entièrement sur les Rouges apparus à 25 km ou plus :
-dans les nuls, les Bleus s'en approchent d'environ 7 km puis restent à 13-18 km sans refermer.
+Le contrat `cloudbreak@8` ajoute six entrées à l'observation (366 → 372 valeurs, décision
+179) : un copilote `cloudbreak@6` ne se charge plus, et ce dépôt ne
+versionne aucun copilote tant que le nouveau n'est pas entraîné et qualifié. Le BEST 1790 de
+la décision 178 reste sur la branche `cloudbreak-copilote-1790` (commit `0f21f66`) avec sa
+qualification ; il sert de référence d'évaluation, jamais de poids de départ. Le pilote figé
+`@3` ne change pas (`CloudbreakPilot/checkpoints/latest/policy.ppokit`, SHA-256
+`da1f760adec366a42f59a82d93f59ab2f033e84a372f5bf41c7eab49f5c875c4`).
 
 ## Avancement
 
@@ -306,6 +223,7 @@ l'option la plus simple et réversible).
 | 176 | Entraînement | **Rappels de `2v0`, `3v0` et `4v0` triplés après `4v0-confirmation` (choix de Benoît du 17 décembre).** De `4v3` à `6v6-consolidation`, `rehearsal_weights` de `2v0`, `3v0` et `4v0` 1 → 3, comme `1v0` (n° 173) ; blocs de 2, horloge `run`, autres pondérations, récompenses, observation, réseau, hyperparamètres et pilote inchangés, `sp-3v3` et `sp-6v6` aussi. Le stade courant garde 31 à 43 % des mises à jour au lieu de 39 à 50 ; en `4v4-consolidation`, cycle de 64 mises à jour : stade 38 %, chaque patrouille 9 à 10 % et au plus 27 mises à jour sans rappel, chaque autre rappel 3 % et au plus 63. Reprise à `4v4-consolidation` depuis le BEST 1650 du run 49995482284 (`start_model` BEST) | Run 50135938544 (n° 175, blocs de 2, transfert de l'update 1650 vérifié dans le journal) : parts réelles des rappels identiques à la simulation (stade 46 %, `1v0` 12, `4v4` 9, les autres 3 à 4,5), puis arrêt par la règle de rétention à l'update 1783 : `2v0` 64 sur 100, `3v0` 66, `4v0` 22, alors que `1v0` (trois blocs par cycle, au plus 23 mises à jour sans rappel) tient 26/26. `2v0` et `3v0` venaient d'être rappelés (1780 et 1782) : deux mises à jour sur 52 ne rattrapent pas ce que les 50 autres défont. Combats mieux tenus qu'avec des blocs de 10 : `2v1-fighter` 79 sur 100 (60 à l'update 2054 du run 50093331737), `1v1-fighter` 69 % (19 %), `4v3` 86 sur 100, `2v2` protégé ; validation de `4v4-consolidation` plate, 58 à 69 % |
 | 177 | Entraînement | **Rappels de patrouille rééquilibrés en `4v4-consolidation` (correction de Benoît du 18 décembre), à la place du n° 176.** `rehearsal_weights` de `4v4-consolidation` : `2v0`, `3v0` et `4v0` 1 → 2, le stade 12 → 9 ; `1v0` 3 et les autres inchangés, total 26, cycle de 52 mises à jour (blocs de 2). Les autres stades reprennent leurs poids d'avant le n° 176. Récompenses, observation, réseau, hyperparamètres, pilote et seuils inchangés. Part du stade 35 %, `1v0` 11,5 %, `2v0`, `3v0`, `4v0` et `4v4` 7,7 % chacun (au plus 33 mises à jour sans rappel), chaque petit combat 3,8 % (au plus 51). Sur 133 mises à jour : 12 de chaque patrouille à plusieurs au lieu de 6, 6 et 4. Reprise à `4v4-consolidation` depuis le BEST 1650 du run 49995482284, segments d'environ un cycle (48 min) pour contrôler la patrouille à chaque cycle | Rejeu de Benoît, 100 scénarios identiques de `4v0`, BEST 1650 puis LATEST 1783 du run 50135938544 : leader du groupe de trois 79 puis 25 %, avion seul 96 puis 89 %, mission 76 puis 22 %. Dans 68 des 69 échecs du leader avec tous les avions vivants, une sortie du couloir en virage fait perdre le tour en cours (`AdvanceLap`, `Game/racetrack.cpp` : hors du couloir, `gatesCrossed` revient à 0). Hypothèse : le combat appris dérange la navigation à plusieurs plus que les rappels ne la rattrapent ; le maintien de `1v0` ne suffit pas |
 | 178 | Modèle | **BEST 1790 du run 50182042875 versionné comme modèle de base (choix de Benoît du 18 décembre).** `projects/Cloudbreak/checkpoints` : `best/` et `latest/` = politique, réseau et optimiseur de l'update 1790 (BEST choisi en `4v4-consolidation`), manifeste du BEST ; qualification `qualification/best-1790-reference-300.json` ; suite `eval/reference.json` (300 graines 1650001…, celles de la référence 1650). Aucun changement de jeu, de récompense, d'observation, de réseau, de curriculum ni du moteur. Voir « Modèle de base : BEST 1790 » | 300 graines × 18 scénarios, PPOStudio 2a6a42e : 89,2 % (17 sur 18 à 75 % ou plus) contre 82,1 % (15) pour le BEST 1650 ; patrouille 98 à 100 %, `1v1-fighter` 56,0 → 79,7, `2v1-free` 60,0 → 83,3, `2v1-fighter` 83,3 → 97,0 (McNemar p < 0,001) ; combats d'équipe inchangés ; `2v2-objective` 70,0. LATEST 1802 88,8 %, LATEST 1925 de la reprise 85,4 % |
+| 179 | Observation et récompenses | **Guidage de patrouille aligné sur BlueDefense (prompt de Benoît du 18 décembre), contrat `cloudbreak@8`, copilote réentraîné de zéro.** (B) Le point que la patrouille est payée à rejoindre devient observable : `guidance_forward/right/up`, dans le repère de cap, à l'échelle `track_offset_m` : pour le leader, le point de l'hippodrome à `lookahead_m` au-delà de sa projection (`TrackGuidancePoint`) ; pour un ailier, sa place anticipée (`AnticipatedWedgePlace`). Une seule fonction pour l'observation et pour `PatrolTracking` / `FormationKeeping` (`PatrolGuidancePoint`), et une seule source pour la distance : `patrol.lookahead_m` d'`arena.json` (4 725 m, sorti de `rewards.json`). (C) La place anticipée suit le virage : position de la place quand le leader aura volé `lookahead_m` en gardant vitesse horizontale, taux de cap et montée, sur l'arc de son virage, le wedge tourné avec lui et horizontal ; taux de cap par les angles d'Euler, (q sin φ + r cos φ) / cos θ, pas le lacet corps (`HeadingRate`). Nouvelle entrée `place_velocity_forward/right/up` : vitesse de la place (vitesse du leader + taux de cap × écart) moins celle de l'ailier, à l'échelle `relative_velocity_mps`, nulle pour un leader. (D) En combat, un ailier garde une part de `FormationKeeping` : poids de coopération de BlueDefense (1 − 0,75 e)^(1 + e d), e de 0 (Rouge vivant le plus proche à deux portées) à 1 (à une portée), d = plus grand écart entre deux Rouges vivants sur la portée, portée = verrouillage du missile de l'ailier (18 km) ; le leader n'est pas payé pour l'hippodrome en combat ; l'apparition ou la chute d'un Rouge ne paie rien au pas où elle a lieu. Aucun canal, poids, seuil, hyperparamètre ni pilote changé ; critique `own`/`team_mean`/`team_max` 178 → 184. Copilote 1790 retiré du dépôt (non chargeable en `@8`) | Constats avant changement (observateur et récompenses natifs, jet à 300 m/s) : deux leaders dans la même pose, 750 m avant le virage d'une ligne droite de 10 km et 4 750 m avant celui d'une ligne droite de 18 km, voyaient 0 entrée sur 366 différente alors que leur point est à 17,1° à droite et droit devant ; `PatrolTracking` classe « tout droit » et « 17° à droite » à l'inverse sur les deux pistes (0,0630 / 0,0659 par pas). Un ailier 1 000 m devant sa place touchait 0,706 par seconde en gardant la vitesse, en ralentissant (seul moyen de revenir) ou en accélérant. Tests : `PatrolGuidance` (observation), `WedgeKinematics` (règles), coopération en combat (récompenses) ; valeurs des récompenses de patrouille inchangées en vol rectiligne. Essais locaux 1v0 en cours ; entraînement CI de zéro |
 
 ## Carte des modules (état M8)
 

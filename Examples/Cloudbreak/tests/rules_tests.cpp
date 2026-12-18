@@ -10,6 +10,8 @@
 #include "check.hpp"
 #include "test_state.hpp"
 
+#include <cmath>
+
 namespace {
 
 using namespace ppo::examples::cloudbreak;
@@ -266,12 +268,77 @@ void Outcomes()
 
 } // namespace
 
+/**
+ * @brief Kinematics of the wedge place (cloudbreak@8): the heading rate from the body rates,
+ *        the place's velocity in a turn, and the place anticipated on the arc of the turn.
+ */
+void WedgeKinematics()
+{
+    using ppo::shared::math3d::Pi;
+    GameState state = StateWithTeam(*Settings, Side::Blue, 2);
+    Team& team = state.TeamOf(Side::Blue);
+    Unit& leader = team.units[0];
+    double const speed = 300.0;
+    leader.flight.velocity = {speed, 0.0, 0.0};
+    leader.flight.attitude = {0.0, 0.0, 0.0};
+    // Level, wings level: the heading rate is the body yaw rate.
+    leader.flight.yawRate = 0.05;
+    Check(Near(HeadingRate(leader.flight), 0.05, 1e-12), "wings level, the heading turns at the body yaw rate");
+    // Banked 60 degrees in a level coordinated turn: the heading rate is q sin(roll) + r cos(roll).
+    double const rate = 0.0536;
+    leader.flight.attitude.roll = Pi / 3.0;
+    leader.flight.pitchRate = rate * std::sin(Pi / 3.0);
+    leader.flight.yawRate = rate * std::cos(Pi / 3.0);
+    Check(Near(HeadingRate(leader.flight), rate, 1e-12), "in a banked turn the heading rate is not the body yaw rate");
+    Check(std::abs(leader.flight.yawRate - rate) > 0.02, "the body yaw rate alone would be half of it");
+    // The place moves with the leader plus the rotation of its offset.
+    Vec3 const place = *WedgePlace(team, 1, Patrols());
+    Vec3 const velocity = *WedgePlaceVelocity(team, 1, Patrols());
+    Vec3 const offset = place - leader.flight.position;
+    Check(Near(velocity.x, speed - rate * offset.y, 1e-9) && Near(velocity.y, rate * offset.x, 1e-9) && Near(velocity.z, 0.0),
+        "the place's velocity is the leader's plus rate x offset");
+    // A numerical check: the place a short time later, the leader turned, matches the velocity.
+    double const dt = 1e-3;
+    GameState later = state;
+    Unit& moved = later.TeamOf(Side::Blue).units[0];
+    moved.flight.attitude.heading += rate * dt;
+    moved.flight.position.x += speed * dt;
+    Vec3 const placeLater = *WedgePlace(later.TeamOf(Side::Blue), 1, Patrols());
+    Check(Near((placeLater.x - place.x) / dt, velocity.x, 0.05) && Near((placeLater.y - place.y) / dt, velocity.y, 0.05),
+        "the velocity is the derivative of WedgePlace");
+    // Anticipated: on the arc of the leader's turn, the wedge turned with it.
+    double const lookahead = Patrols().lookahead;
+    double const time = lookahead / speed;
+    double const turned = rate * time;
+    double const radius = speed / rate;
+    GameState future = state;
+    Unit& ahead = future.TeamOf(Side::Blue).units[0];
+    ahead.flight.position = {leader.flight.position.x + radius * std::sin(turned), leader.flight.position.y + radius * (1.0 - std::cos(turned)),
+        leader.flight.position.z};
+    ahead.flight.attitude.heading = turned;
+    Vec3 const expected = *WedgePlace(future.TeamOf(Side::Blue), 1, Patrols());
+    Check(ppo::shared::math3d::Distance(*AnticipatedWedgePlace(team, 1, Patrols()), expected) < 1e-6,
+        "the anticipated place is the place of the leader that flew the look-ahead on its turn");
+    // Straight and level: the place carried the look-ahead along the heading (cloudbreak@7).
+    leader.flight.pitchRate = 0.0;
+    leader.flight.yawRate = 0.0;
+    Vec3 const straight = *AnticipatedWedgePlace(team, 1, Patrols());
+    Check(Near(straight.x, place.x + lookahead, 1e-6) && Near(straight.y, place.y, 1e-6) && Near(straight.z, place.z, 1e-9),
+        "on a straight level leg the anticipated place is carried the look-ahead along the heading");
+    // Climbing: the place anticipated at the height the leader will have, the wedge still level.
+    leader.flight.velocity.z = 20.0;
+    Check(Near(AnticipatedWedgePlace(team, 1, Patrols())->z, place.z + 20.0 * time, 1e-9), "a climbing leader's place is anticipated higher");
+    Check(Near(WedgePlaceVelocity(team, 1, Patrols())->z, 20.0, 1e-12), "the place climbs with the leader");
+    Check(!WedgePlaceVelocity(team, 0, Patrols()) && !AnticipatedWedgePlace(team, 0, Patrols()), "a leader has no place");
+}
+
 int main()
 {
     return ppo::shared::testing::Run("CloudbreakRulesTests", [] {
         PatrolComposition();
         LeaderSuccession();
         Wedge();
+        WedgeKinematics();
         FireAvailability();
         CollisionsAndLimits();
         LapsAndMission();

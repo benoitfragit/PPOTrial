@@ -73,7 +73,8 @@
     "wedge": {
       "back_m": 928,
       "side_m": 700
-    }
+    },
+    "lookahead_m": 4725
   },
   "lidar": {
     "azimuth_rays": 16,

@@ -489,11 +489,83 @@ void Lidar()
 
 } // namespace
 
+/**
+ * @brief The patrol's guidance point: the one PatrolTracking and FormationKeeping pay, in the
+ *        heading frame. Two leaders in the same pose, 750 m before the turn of a 10 km leg and
+ *        4 750 m before the turn of an 18 km leg (radius 5 600 m), observed everything alike
+ *        under cloudbreak@6 while their point is 17 degrees right and dead ahead.
+ */
+void PatrolGuidance()
+{
+    Observer const observer(Settings);
+    double const lookahead = Settings->arena.patrol.lookahead;
+    auto leaderBeforeTurn = [](double straight, double before) {
+        GameState state = StateWithTeam(*Settings, Side::Blue, 1);
+        Racetrack& track = state.TeamOf(Side::Blue).patrols[0].track;
+        track.straight = straight;
+        track.turnRadius = 5600.0;
+        Unit& leader = state.TeamOf(Side::Blue).units[0];
+        leader.flight.position = PointOnTrack(track, straight - before);
+        leader.flight.altitude = leader.flight.position.z;
+        leader.flight.attitude.heading = track.heading;
+        return state;
+    };
+    auto guidance = [](std::vector<float> const& observation) {
+        using Guidance = Layout::Patrol::Feature;
+        return Vec3{Feature<Layout::Patrol>(observation, Guidance::GuidanceForward),
+            Feature<Layout::Patrol>(observation, Guidance::GuidanceRight), Feature<Layout::Patrol>(observation, Guidance::GuidanceUp)};
+    };
+    GameState const shortLeg = leaderBeforeTurn(10000.0, 750.0);
+    GameState const longLeg = leaderBeforeTurn(18000.0, 4750.0);
+    Check(ppo::shared::math3d::Distance(shortLeg.TeamOf(Side::Blue).units[0].flight.position,
+              longLeg.TeamOf(Side::Blue).units[0].flight.position) < 1e-6,
+        "the two leaders fly the same pose");
+    Vec3 const turning = guidance(ObservationOf(observer, shortLeg, Side::Blue, 0));
+    Vec3 const straightOn = guidance(ObservationOf(observer, longLeg, Side::Blue, 0));
+    double const bearing = std::atan2(turning.y, turning.x) * 180.0 / Pi;
+    Check(Near(bearing, 17.1, 0.1), "before the turn of the short leg the point is 17 degrees right");
+    Check(Near(straightOn.y, 0.0, 1e-6) && Near(straightOn.z, 0.0, 1e-6)
+            && Near(straightOn.x, lookahead / Settings->arena.observation.trackOffset, 1e-5),
+        "on the long leg it is dead ahead, at the look-ahead distance over the track scale");
+    // The point is the one the reward aims at.
+    Team const& team = shortLeg.TeamOf(Side::Blue);
+    Vec3 const aimed = *PatrolGuidancePoint(team, 0, Settings->arena.patrol);
+    Vec3 const expected = TrackGuidancePoint(team.patrols[0].track, team.units[0].flight.position, lookahead);
+    Check(ppo::shared::math3d::Distance(aimed, expected) < 1e-9, "the leader's guidance point is TrackGuidancePoint");
+    // Above the track the point keeps the track's height: the leader sees it below.
+    GameState above = longLeg;
+    above.TeamOf(Side::Blue).units[0].flight.position.z += 1000.0;
+    Check(guidance(ObservationOf(observer, above, Side::Blue, 0)).z < 0.0, "a leader above its racetrack sees its point below");
+
+    // A wingman aims at its wedge place carried the look-ahead along the leader's heading.
+    GameState wedge = StateWithTeam(*Settings, Side::Blue, 2);
+    Team& pair = wedge.TeamOf(Side::Blue);
+    pair.units[1].flight.position = *WedgePlace(pair, 1, Settings->arena.patrol);
+    pair.units[1].flight.altitude = pair.units[1].flight.position.z;
+    Vec3 const inPlace = guidance(ObservationOf(observer, wedge, Side::Blue, 1));
+    Check(Near(inPlace.x, lookahead / Settings->arena.observation.trackOffset, 1e-5) && Near(inPlace.y, 0.0, 1e-6),
+        "a wingman in place, flying its leader's heading, sees its point dead ahead");
+    GameState ahead = wedge;
+    ahead.TeamOf(Side::Blue).units[1].flight.position.x += 1000.0;
+    Check(guidance(ObservationOf(observer, ahead, Side::Blue, 1)).x < inPlace.x, "a wingman ahead of its place sees its point nearer");
+    // The leader lost: the wingman who takes over aims at the racetrack, from its own projection.
+    GameState orphan = wedge;
+    LoseUnit(orphan.TeamOf(Side::Blue), 0, LossCause::Boundary);
+    PromoteLeaders(orphan.TeamOf(Side::Blue));
+    Team const& survivors = orphan.TeamOf(Side::Blue);
+    Vec3 const promoted = *PatrolGuidancePoint(survivors, 1, Settings->arena.patrol);
+    Check(ppo::shared::math3d::Distance(promoted,
+              TrackGuidancePoint(survivors.patrols[0].track, survivors.units[1].flight.position, lookahead)) < 1e-9,
+        "the wingman promoted leader aims at its racetrack");
+    Check(!PatrolGuidancePoint(survivors, 0, Settings->arena.patrol), "a lost unit has no guidance");
+}
+
 int main()
 {
     return ppo::shared::testing::Run("CloudbreakObservationTests", [] {
         OwnFlight();
         HeadingFrameAndPatrol();
+        PatrolGuidance();
         Masks();
         CampSymmetry();
         EnemiesAndGun();

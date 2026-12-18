@@ -63,6 +63,13 @@ TrackProjection ProjectOnTrack(Racetrack const& track, Vec3 point) noexcept;
 /** @brief Point of the track at an arc length (wrapped into the lap), world frame. */
 Vec3 PointOnTrack(Racetrack const& track, double arc) noexcept;
 
+/**
+ * @brief The point a leader at `position` aims at: on the track, `lookahead` metres along the
+ *        lap beyond the projection of `position` (wrapped at the end of the lap), at the
+ *        track's height. Off the track, the projection brings the point back towards it.
+ */
+Vec3 TrackGuidancePoint(Racetrack const& track, Vec3 position, double lookahead) noexcept;
+
 /** @brief Gates of a lap and width of the corridor a crossing must be in. */
 struct LapRules final
 {

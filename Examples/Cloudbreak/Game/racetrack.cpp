@@ -143,6 +143,12 @@ Vec3 PointOnTrack(Racetrack const& track, double arc) noexcept
         track.center.y + along * axes.alongEast + right * axes.rightEast, track.center.z};
 }
 
+Vec3 TrackGuidancePoint(Racetrack const& track, Vec3 position, double lookahead) noexcept
+{
+    // PointOnTrack wraps the arc into the lap: the point of the last metres of a lap lies on the next.
+    return PointOnTrack(track, ProjectOnTrack(track, position).arc + lookahead);
+}
+
 bool AdvanceLap(LapProgress& progress, Racetrack const& track, TrackProjection const& sample,
     LapRules const& rules) noexcept
 {
