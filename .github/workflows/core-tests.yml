@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_PPOSTUDIO_SOURCE_REF=HEAD -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_WORLD=ON
+        run: cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_WORLD=ON
       - name: Build
         run: cmake --build build/release --config Release
       - name: Test

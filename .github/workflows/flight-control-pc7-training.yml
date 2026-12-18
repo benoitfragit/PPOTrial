@@ -87,15 +87,18 @@ jobs:
       - name: Configure Release headless runtime
         run: >-
           cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
-          -DPPO_PPOSTUDIO_SOURCE_REF=HEAD
           -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON
           -DPPO_BUILD_CHECKPOINT_TESTS=OFF -DPPO_BUILD_FLIGHT_CONTROL=ON
 
       - name: Build the FlightControl3D libraries and simulator tests
         run: >-
           cmake --build build/release --config Release
-          --target flight_environment flight_visualiser
+          --target ppokit-run ppokit_graph_network ppokit-new ppokit-artifact ppokit-codegen
+          flight_environment flight_visualiser
           FlightControl_simulator_tests --parallel 2
+
+      - name: Install PPOStudio programs
+        run: cmake --install build/release --config Release --component programs --prefix build/release/ppostudio-runtime
 
       # The project is the entry point: its DLLs go beside its project.json (copied with it).
       - name: Install the project DLLs
@@ -143,7 +146,7 @@ jobs:
         run: |
           set -o pipefail
           status=0
-          build/release/_deps/ppostudio-src/bin/ppokit-run train --project build/flight-pc7-training/PC7 \
+          build/release/ppostudio-runtime/bin/ppokit-run train --project build/flight-pc7-training/PC7 \
             --updates "$MAX_ADDITIONAL_UPDATES" --until-passed validation \
             --evaluate-every "$ADDITIONAL_UPDATES" --max-seconds 16800 \
             | tee build/flight-pc7-training/training.log || status=$?
