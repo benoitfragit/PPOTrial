@@ -237,22 +237,22 @@ void WritePatrol(Viewer const& viewer, GameSettings const& settings, FeatureWrit
 }
 
 /**
- * @brief BlueDefense engagement pressure, enabled only for the camp defending an objective.
- * @return The greater of the nearest contact and the worst individual threat, in [0, 1].
+ * @brief Risk to the defended objective, independent of the distance between aircraft.
+ * @param objective Ground objective of the observing camp.
+ * @param enemies Opposing team, including any pending or lost units.
+ * @param radius Horizontal threat radius in metres.
+ * @return Maximum individual risk in [0, 1], zero without a standing objective or living enemy.
  */
-double TeamPressure(Viewer const& viewer, Team const& enemies, GameSettings const& settings) noexcept
+double TeamPressure(Objective const& objective, Team const& enemies, double radius) noexcept
 {
-    Objective const& objective = viewer.state.objectives[TeamIndex(viewer.side)];
     if (!objective.present || !shared::world3d::Alive(objective.target))
     {
         return 0.0;
     }
-    double const range = LoadoutOf(settings, viewer.unit).missile.lockRange;
-    double pressure = EngagementProximity(viewer.team, enemies, range);
+    double pressure = 0.0;
     for (std::size_t slot = 0; slot < enemies.count && pressure < 1.0; ++slot)
     {
-        pressure = std::max(pressure,
-            ObjectiveThreatRisk(enemies.units[slot], objective, settings.arena.objective.threatRadius));
+        pressure = std::max(pressure, ObjectiveThreatRisk(enemies.units[slot], objective, radius));
     }
     return pressure;
 }
@@ -269,7 +269,9 @@ void WriteClockAndTeam(Viewer const& viewer, GameSettings const& settings, Featu
     Team const& enemies = viewer.state.TeamOf(shared::world3d::Opponent(viewer.side));
     writer.Set<Layout::Team>(Layout::Team::Feature::EnemiesAlive,
         static_cast<double>(LivingCount(enemies)) / static_cast<double>(Layout::Enemies::Capacity));
-    writer.Set<Layout::Team>(Layout::Team::Feature::Pressure, TeamPressure(viewer, enemies, settings));
+    Objective const& objective = viewer.state.objectives[TeamIndex(viewer.side)];
+    writer.Set<Layout::Team>(Layout::Team::Feature::Pressure,
+        TeamPressure(objective, enemies, settings.arena.objective.threatRadius));
 }
 
 /** @brief The living teammates, one entity each, in slot order; lost ones are left masked. */

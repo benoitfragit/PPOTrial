@@ -430,12 +430,15 @@ void PressureRequiresObjective()
 {
     Observer const observer(Settings);
     GameState state = CombatState(*Settings, 1, 1);
+    Objective& redObjective = state.objectives[TeamIndex(Side::Red)];
+    redObjective = {true, MakeObjective(Settings->arena.objective, state.arena, Side::Red)};
+    Unit& blue = state.TeamOf(Side::Blue).units[0];
+    blue.flight.position = redObjective.target.position + Vec3{0.0, 0.0, 3000.0};
     Unit& red = state.TeamOf(Side::Red).units[0];
-    red.flight.position = state.TeamOf(Side::Blue).units[0].flight.position + Vec3{1000.0, 0.0, 0.0};
-    state.objectives[TeamIndex(Side::Red)] = {true, MakeObjective(Settings->arena.objective, state.arena, Side::Red)};
+    red.flight.position = blue.flight.position + Vec3{1000.0, 0.0, 0.0};
     Check(ObservedPressure(observer, state, Side::Blue, 0) == 0.0F, "an enemy objective alone gives no pressure");
-    Check(ObservedPressure(observer, state, Side::Red, 0) == 1.0F, "close contact gives full pressure to the defending camp");
-    state.objectives[TeamIndex(Side::Red)].target.hitPoints = 0;
+    Check(ObservedPressure(observer, state, Side::Red, 0) == 1.0F, "an intruder over the defended objective gives full pressure");
+    redObjective.target.hitPoints = 0;
     Check(ObservedPressure(observer, state, Side::Red, 0) == 0.0F, "a destroyed objective gives no pressure");
     state.objectives[TeamIndex(Side::Blue)] = {true, MakeObjective(Settings->arena.objective, state.arena, Side::Blue)};
     red = Unit{};
@@ -443,7 +446,7 @@ void PressureRequiresObjective()
     Check(ObservedPressure(observer, state, Side::Blue, 0) == 0.0F, "a pending enemy exerts no pressure");
 }
 
-/** @brief The shared maximum includes horizontal risk to the objective and 3D proximity to any living teammate. */
+/** @brief Only the most threatening enemy sets pressure, even during a close fight far from the objective. */
 void TeamPressure()
 {
     Observer const observer(Settings);
@@ -453,11 +456,10 @@ void TeamPressure()
     own = {true, MakeObjective(Settings->arena.objective, state.arena, Side::Blue)};
     Team& blues = state.TeamOf(Side::Blue);
     Team& reds = state.TeamOf(Side::Red);
-    blues.units[0].flight.position = {31000.0, 21000.0, 3000.0};
-    blues.units[1].flight.position = {25000.0, 0.0, 3000.0};
-    double const range = Settings->blue.missile.lockRange;
     double const radius = Settings->arena.objective.threatRadius;
-    reds.units[0].flight = FlyingUnit({25000.0 - 1.5 * range, 0.0, 7000.0}, 0.0).flight;
+    // The wingman is just 1 km from a receding enemy, far outside the objective's threat area.
+    blues.units[1].flight.position = {25000.0, 0.0, 3000.0};
+    reds.units[0].flight = FlyingUnit({26000.0, 0.0, 3000.0}, 0.0, 350.0).flight;
     // At 1.5 radii the approach risk is 0.75, higher than the time risk at 200 m/s.
     Vec3 const approaching = own.target.position + Vec3{1.5 * radius, 0.0, 3000.0};
     reds.units[1].flight = FlyingUnit(approaching, Pi, 200.0).flight;
@@ -471,14 +473,16 @@ void TeamPressure()
     Check(Near(ObservedPressure(observer, state, Side::Blue, 0), timeRisk, 1e-6),
         "a shorter time to intrusion can outweigh proximity to the objective");
     LoseUnit(reds, 0, LossCause::Shot);
-    double const proximity = 2.0 - std::hypot(1.5 * range, 4000.0) / range;
-    Check(Near(ObservedPressure(observer, state, Side::Blue, 0), proximity, 1e-6),
-        "the leader sees the wingman's closer contact after the greater threat disappears");
-    GameState isolated = state;
-    LoseUnit(isolated.TeamOf(Side::Blue), 1, LossCause::Boundary);
-    isolated.TeamOf(Side::Red).units[1].flight = FlyingUnit({10000.0, -10000.0, 3000.0}, 0.0).flight;
-    Check(ObservedPressure(observer, isolated, Side::Blue, 0) == 0.0F,
-        "a distant receding enemy near a lost wingman contributes neither proximity nor objective risk");
+    Check(ObservedPressure(observer, state, Side::Blue, 1) == 0.0F,
+        "an aircraft within lock range poses no threat when distant and receding from the objective");
+    // Same geometry, different radial speeds. A jet 28 km out reaches the 14 km perimeter in 40 s.
+    Vec3 const distant = own.target.position + Vec3{2.0 * radius, 0.0, 3000.0};
+    reds.units[1].flight = FlyingUnit(distant, Pi, 350.0).flight;
+    Check(Near(ObservedPressure(observer, state, Side::Blue, 0), 2.0 / 3.0, 1e-6),
+        "time to the perimeter uses the jet's horizontal closing speed");
+    reds.units[1].flight = FlyingUnit(distant, 0.0, 350.0).flight;
+    Check(Near(ObservedPressure(observer, state, Side::Blue, 0), 0.075, 1e-6),
+        "a receding jet has only the attenuated distance risk");
     LoseUnit(reds, 1, LossCause::Shot);
     Check(ObservedPressure(observer, state, Side::Blue, 0) == 0.0F, "no living enemy means zero pressure");
 }

@@ -28,12 +28,13 @@ moteur, deux projets ordinaires.
 (individu, moyenne et maximum de l'équipe) et deux fractions, soit 557 valeurs.
 
 Sans objectif propre en vie ou sans ennemi vivant, la pression vaut exactement zéro.
-Sinon, elle prend le maximum de deux mesures bornées entre 0 et 1.
-
-- La proximité de la paire allié-ennemi vivante la plus proche utilise la distance 3D.
-  Elle vaut 1 à portée de verrouillage et décroît linéairement jusqu'à 0 au double de la portée.
-- Le risque maximal pour l'objectif utilise la distance horizontale et le temps avant
-  intrusion de chaque ennemi vivant (`Game/threat.cpp`).
+Sinon, elle donne le risque maximal que les ennemis vivants font courir à cet objectif
+(`ObjectiveThreatRisk` dans `Game/threat.cpp`). Ce risque vaut 1 dans le rayon de menace.
+Au-delà, il tient compte de la distance horizontale et du temps avant intrusion estimé
+à partir de la vitesse de rapprochement. À 28 km de la base, un jet qui s'en rapproche
+à 350 m/s atteint le périmètre de 14 km en 40 s. Son risque vaut alors 0,67.
+La proximité entre avions continue de moduler la tenue de formation indépendamment de
+`team.pressure`.
 
 `ThreatContainment` récompense la baisse du **risque moyen** entre deux états où l'objectif
 est en vie. Sans objectif propre, cette récompense, `ObjectiveSurvival` et le supplément
