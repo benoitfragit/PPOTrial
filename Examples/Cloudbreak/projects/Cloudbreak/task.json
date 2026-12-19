@@ -265,7 +265,7 @@
     },
     "ThreatContainment": {
       "label": "Threat containment",
-      "weight": 0.05
+      "weight": 10
     },
     "ObjectiveSurvival": {
       "label": "Objective survival",

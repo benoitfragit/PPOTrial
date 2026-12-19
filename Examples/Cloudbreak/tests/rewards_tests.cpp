@@ -954,21 +954,23 @@ void ObjectiveAndZoneChannels()
     before.objectives[TeamIndex(Side::Blue)] = {true, MakeObjective(Settings->arena.objective, before.arena, Side::Blue)};
     ppo::shared::world3d::GroundObjective const objective = before.objectives[TeamIndex(Side::Blue)].target;
     double const radius = Settings->arena.objective.threatRadius;
-    // No Red within the threat radius: nothing.
-    Check(Near(Value(Channel::ThreatContainment, before, before, Side::Blue, 0), 0.0), "no enemy near my objective: no cost");
+    // BlueDefense: the drop of the objective threat level over the step, to the whole team.
+    Check(Near(Value(Channel::ThreatContainment, before, before, Side::Blue, 0), 0.0), "an unchanged threat pays nothing");
     GameState threatened = before;
     threatened.TeamOf(Side::Red).units[1].flight.position = {objective.position.x + 0.25 * radius, objective.position.y, 900.0};
-    Check(Near(Value(Channel::ThreatContainment, before, threatened, Side::Blue, 0), -0.75 * Step, 1e-9)
-            && Near(Value(Channel::ThreatContainment, before, threatened, Side::Blue, 1), -0.75 * Step, 1e-9),
-        "an enemy a quarter of the radius from my objective costs 0.75 per second, to the whole team");
-    threatened.TeamOf(Side::Red).units[0].flight.position = {objective.position.x, objective.position.y, 700.0};
-    Check(Near(Value(Channel::ThreatContainment, before, threatened, Side::Blue, 0), -Step, 1e-9),
-        "the deepest enemy counts, at most 1 per second");
+    double const closer = Value(Channel::ThreatContainment, before, threatened, Side::Blue, 0);
+    Check(closer < 0.0 && Near(Value(Channel::ThreatContainment, before, threatened, Side::Blue, 1), closer, 1e-12),
+        "an enemy coming within the threat radius of my objective costs, to the whole team");
+    Check(Near(Value(Channel::ThreatContainment, threatened, before, Side::Blue, 0), -closer, 1e-12),
+        "pushing it back out pays as much: a difference of threat levels");
     Check(Near(Value(Channel::ThreatContainment, before, threatened, Side::Red, 0), 0.0), "the Reds have no objective to contain a threat to");
     GameState lost = threatened;
-    LoseUnit(lost.TeamOf(Side::Red), 0, LossCause::Shot);
     LoseUnit(lost.TeamOf(Side::Red), 1, LossCause::Shot);
-    Check(Near(Value(Channel::ThreatContainment, before, lost, Side::Blue, 0), 0.0), "a lost enemy is no threat");
+    double const count = static_cast<double>(threatened.TeamOf(Side::Red).count);
+    Check(Near(Value(Channel::ThreatContainment, threatened, lost, Side::Blue, 0), 1.0 / count, 1e-12),
+        "putting out an enemy within the radius pays its full risk over the enemies of the episode");
+    Check(Near(Value(Channel::RedNeutralization, threatened, lost, Side::Blue, 0), 2.0 / count, 1e-12),
+        "an enemy put out within the radius is worth 1 + its risk to the objective");
 
     GameState destroyed = before;
     destroyed.objectives[TeamIndex(Side::Blue)].target.hitPoints = 0;

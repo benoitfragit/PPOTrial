@@ -495,15 +495,83 @@ double ObjectiveSurvival(RewardContext const& context) noexcept
     return destroyedNow ? -1.0 : 0.0;
 }
 
-/** @brief Enemies put out of the game during the step over the enemies of the episode, to the whole team. */
-double RedNeutralization(RewardContext const& context) noexcept
+/**
+ * @brief BlueDefense ObjectiveThreatRisk transposed: danger an enemy brings to the team's
+ *        objective, in [0, 1]: 1 within the threat radius; outside, the largest of its
+ *        proximity (activation risk 0.25 at 2.5 radii rising to 1 at the radius, x0.15 when it
+ *        is not closing) and its time to intrusion (1 now, 0 at 120 s or more).
+ */
+double ObjectiveThreatRisk(Unit const& enemy, Objective const& objective, double radius) noexcept
 {
-    Team const& enemies = context.after.TeamOf(shared::world3d::Opponent(context.side));
+    if (!enemy.alive || !objective.present || !shared::world3d::Alive(objective.target))
+    {
+        return 0.0;
+    }
+    Vec3 toObjective = objective.target.position - enemy.flight.position;
+    toObjective.z = 0.0;
+    double const distance = shared::math3d::Norm(toObjective);
+    if (distance <= radius)
+    {
+        return 1.0;
+    }
+    Vec3 velocity = enemy.flight.velocity;
+    velocity.z = 0.0;
+    double const closing = shared::math3d::Dot(velocity, toObjective) / distance;
+    double const activation = 2.5 * radius;
+    double distanceRisk = 0.0;
+    if (distance < activation)
+    {
+        distanceRisk = 0.25 + 0.75 * (1.0 - (distance - radius) / (activation - radius));
+    }
+    double const approach = closing > 0.0 ? 1.0 : 0.15;
+    double timeRisk = 0.0;
+    if (closing > 1.0)
+    {
+        timeRisk = 1.0 - std::clamp((distance - radius) / closing / 120.0, 0.0, 1.0);
+    }
+    return std::clamp(std::max(distanceRisk * approach, timeRisk), 0.0, 1.0);
+}
+
+/** @brief Mean ObjectiveThreatRisk of the enemies over the enemies of the episode (lost ones count 0). */
+double ObjectiveThreatLevel(GameState const& state, Side side, double radius) noexcept
+{
+    Objective const& objective = state.objectives[TeamIndex(side)];
+    Team const& enemies = state.TeamOf(shared::world3d::Opponent(side));
     if (enemies.count == 0)
     {
         return 0.0;
     }
-    return static_cast<double>(enemies.lossesThisStep) / static_cast<double>(enemies.count);
+    double risk = 0.0;
+    for (std::size_t slot = 0; slot < enemies.count; ++slot)
+    {
+        risk += ObjectiveThreatRisk(enemies.units[slot], objective, radius);
+    }
+    return risk / static_cast<double>(enemies.count);
+}
+
+/**
+ * @brief Enemies put out of the game during the step over the enemies of the episode, to the
+ *        whole team, each worth 1 + the danger it brought to the objective (BlueDefense).
+ */
+double RedNeutralization(RewardContext const& context) noexcept
+{
+    Team const& before = context.before.TeamOf(shared::world3d::Opponent(context.side));
+    Team const& after = context.after.TeamOf(shared::world3d::Opponent(context.side));
+    if (after.count == 0)
+    {
+        return 0.0;
+    }
+    Objective const& objective = context.before.objectives[TeamIndex(context.side)];
+    double const radius = context.game.arena.objective.threatRadius;
+    double credit = 0.0;
+    for (std::size_t slot = 0; slot < after.count; ++slot)
+    {
+        if (before.units[slot].alive && !after.units[slot].alive)
+        {
+            credit += 1.0 + ObjectiveThreatRisk(before.units[slot], objective, radius);
+        }
+    }
+    return credit / static_cast<double>(after.count);
 }
 
 /** @brief -1 at the time limit when the stage had a mission and it is not accomplished. */
@@ -516,8 +584,8 @@ double Timeout(RewardContext const& context) noexcept
 // ---- Running costs --------------------------------------------------------------------
 
 /**
- * @brief -(how deep the deepest living enemy is within the threat radius of the team's
- *        objective) per second: 0 on the edge of the radius or without objective, 1 above it.
+ * @brief BlueDefense: drop of the objective threat level over the step, in [-1, 1]: positive
+ *        when the enemies are pushed back or put out of the game, negative when they close in.
  */
 double ThreatContainment(RewardContext const& context) noexcept
 {
@@ -526,20 +594,10 @@ double ThreatContainment(RewardContext const& context) noexcept
     {
         return 0.0;
     }
-    Team const& enemies = context.after.TeamOf(shared::world3d::Opponent(context.side));
     double const radius = context.game.arena.objective.threatRadius;
-    double deepest = 0.0;
-    for (std::size_t slot = 0; slot < enemies.count; ++slot)
-    {
-        if (!enemies.units[slot].alive)
-        {
-            continue;
-        }
-        double const distance =
-            shared::math3d::HorizontalNorm(enemies.units[slot].flight.position - objective.target.position);
-        deepest = std::max(deepest, 1.0 - distance / radius);
-    }
-    return -deepest * context.game.arena.timing.DecisionStep();
+    return std::clamp(ObjectiveThreatLevel(context.before, context.side, radius)
+            - ObjectiveThreatLevel(context.after, context.side, radius),
+        -1.0, 1.0);
 }
 
 /** @brief -(depth of the unit in the hostile zone it is deepest in) per second; 0 outside every zone hostile to it. */
