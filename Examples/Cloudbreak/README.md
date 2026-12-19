@@ -12,14 +12,16 @@ Le cahier des charges est le prompt `claude/cloudbreak-prompt.md` du projet (ver
 ## Copilote : réentraîné de zéro sous `cloudbreak@8` (décision 179)
 
 Le contrat `cloudbreak@8` ajoute six entrées à l'observation (366 → 372 valeurs, décision
-179) : un copilote `cloudbreak@6` ne se charge plus. Le copilote versionné est le BEST 710 du
-run 50312013382, entraîné de zéro sous `@8` (décision 180) : `checkpoints/best/` et
-`checkpoints/latest/` (politique `2cd1f1cd6f3f…`, réseau et optimiseur de l'update 710),
-qualifié sur les 300 graines de référence (`qualification/best-710-reference-300.json`) :
-85,8 %, 14 scénarios sur 18 à 75 % ou plus. Le BEST 1790 de la décision 178 (89,2 %, 17 sur
-18, `cloudbreak@6`) reste sur la branche `cloudbreak-copilote-1790` (commit `0f21f66`) comme
-référence d'évaluation, jamais comme poids de départ. Le pilote figé `@3` ne change pas
-(`CloudbreakPilot/checkpoints/latest/policy.ppokit`, SHA-256
+179) : un copilote `cloudbreak@6` ne se charge plus. Le copilote versionné est le LATEST 810
+du run 50440598100 (décision 183) : le BEST 710 du run de zéro 50312013382 (décision 180),
+consolidé 100 updates en `3v3-consolidation` avec les rappels de toutes les étapes passées
+(décision 181). `checkpoints/best/` et `checkpoints/latest/` = politique `f320493b4952…`,
+réseau et optimiseur de l'update 810. Qualifié sur les 300 graines de référence, 15 scénarios
+jusqu'à 3v3 (`qualification/latest-810-reference-300.json`) : 87,1 %, 12 sur 15 à 75 % ou
+plus (BEST 710 : 86,0 %, BEST 1790 : 89,2 % sur les mêmes scénarios). Le BEST 1790 de la
+décision 178 (`cloudbreak@6`) reste sur la branche `cloudbreak-copilote-1790` (commit
+`0f21f66`) comme référence d'évaluation, jamais comme poids de départ. Le pilote figé `@3` ne
+change pas (`CloudbreakPilot/checkpoints/latest/policy.ppokit`, SHA-256
 `da1f760adec366a42f59a82d93f59ab2f033e84a372f5bf41c7eab49f5c875c4`).
 
 ## Avancement
@@ -230,6 +232,7 @@ l'option la plus simple et réversible).
 | 180 | Modèle | **BEST 710 du run 50312013382 versionné (demande de Benoît du 19 décembre).** `checkpoints/best/` et `latest/` = politique, réseau et optimiseur de l'update 710 (BEST du run, 30 updates après la promotion en `4v4-consolidation`), manifeste du BEST ; qualification `qualification/best-710-reference-300.json`. Aucun autre changement | Run de zéro (fe560f9, stratégique, seuil 75) : `1v0` à l'update 190, `2v0` à 450, `4v4` à 680 ; arrêté à 868 par la règle de rétention (`1v1-fighter` 66/100). 300 graines × 18 scénarios contre BEST 1790 (mêmes graines, McNemar) : 85,8 % contre 89,2 % ; patrouille 99,7 à 100 % (`4v0` 100 contre 98, p 0,03), `2v1-free` 88,7 contre 83,3 (p 0,08), `2v2-objective` 70,0 égal ; plus bas : `1v1` 94,0, `2v1-fighter` 88,7, `2v2-rookie` 78,3, `2v2` 76,3, `3v2` 81,7, `3v3` 70,0, `3v3-zones` 68,7, `4v4` 71,3. LATEST 868 : 80,6 % (dérive de consolidation) |
 | 181 | Curriculum | **Entraînement limité à 3v3, une seule patrouille, consolidation qui rappelle tout (choix de Benoît du 19 décembre).** `4v0` (patrouilles 3 + 1) passe après la nouvelle étape `3v3-consolidation` et sort des rappels de `2v1` à `3v3-zones` ; `3v3-consolidation` (charge de `3v3-zones`, 100 updates) rappelle les 15 étapes passées (poids 1 chacune, 5 pour elle-même). Les étapes au-delà restent dans `curriculum.json` (le jeu sait faire 4v4 à 6v6) ; un run s'arrête à 3v3 par `stage = 3v3-consolidation`. `qualification.json` : entrée `3v3-consolidation`, `4v0` non qualifiée (après des étapes non qualifiées). Aucun changement de jeu, de récompense, d'observation, de réseau ni de PPO | Consolidation `4v4` du run 50312013382 (710 → 868, 300 graines) : les étapes non rappelées baissent toutes (`1v1` 94,0 → 82,7, `2v1` 98,7 → 93,0, p < 0,001), les rappelées tiennent sauf les plus maigres (`1v1-fighter` 78,7 → 67,3 avec 8 updates de rappel sur 188) ; `4v4` sans gain net (35 graines gagnées, 38 perdues). En 4v4, l'avion seul de la patrouille 3 + 1 est perdu dans 43 % (710) et 50 % (868) des épisodes, contre 22 % et 20 % pour un ailier du dièdre et 25-27 % pour le leader. Pas de perte de plasticité de l'acteur (tronc ni mort ni saturé, gradient et KL constants) ; critique tanh saturé à 78 % |
 | 182 | Jeu | **Les Bleus volent une seule patrouille, comme BlueDefense (choix de Benoît du 19 décembre).** `BluePatrolSize` = toute l'équipe (`Team::patrolSize`, posé par `Game` ; une copie figée qui joue les Rouges aussi) : un leader tiré parmi tous, un hippodrome, les ailiers en rangs de deux derrière lui (rang r : rangée r / 2 + 1, à gauche pour r pair, à droite pour r impair, recul et écart multipliés par la rangée). Les Rouges scriptés gardent leurs patrouilles de trois. Le critique de l'équipe (`team_mean`/`team_max`) est donc celui de la patrouille, comme dans BlueDefense. Contrat inchangé (`cloudbreak@8`) | Jusqu'à trois Bleus rien ne change : BEST 710 sur les 300 graines de référence, `3v3` et `2v1-fighter` identiques épisode par épisode (300/300). En 4v4 (BEST 710, 300 graines, patrouilles 3 + 1), l'avion seul était perdu dans 43 % des épisodes, contre 22 % pour un ailier du dièdre. Tests : composition (une patrouille bleue, patrouilles rouges de trois), places du dièdre à cinq, tirage des hippodromes ; borne des entrées portée à 3 (distances au-delà de l'échelle compressées en 1 + ln) |
+| 183 | Modèle | **LATEST 810 du run 50440598100 versionné (accord de Benoît du 19 décembre).** BEST 710 transféré à `3v3-consolidation`, 100 updates, curriculum terminé sans arrêt de rétention. `checkpoints/best/` et `latest/` = update 810 (le BEST du run, update 730, est moins bon : validation sur 26 graines trop bruitée pour choisir) ; manifeste du BEST écrit pour l'update 810 (évaluation de validation et état de l'environnement de l'update 810 du run) ; qualification `qualification/latest-810-reference-300.json` | 300 graines × 15 scénarios jusqu'à 3v3, appariés avec le BEST 710 : 87,1 % contre 86,0 % (la consolidation 4v4 avait fait perdre 5 points) ; `1v1` 94,0 → 97,7 (p 0,03), `1v1-free` 98,0, `1v1-fighter` 83,0, `2v1-free` 93,0 ; combats d'équipe inchangés (`2v2` 78,0, `2v2-objective` 68,0, `3v2` 81,7, `3v3` 70,3, `3v3-zones` 69,0, 5 à 8 points sous le BEST 1790 sauf `2v2-objective`) |
 
 ## Carte des modules (état M8)
 
