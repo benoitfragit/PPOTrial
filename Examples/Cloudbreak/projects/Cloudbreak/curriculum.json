@@ -96,7 +96,7 @@
     {
       "name": "3v3-consolidation",
       "payload": { "blue": 3, "red": 3, "mission": "combat", "opponent": "scripted", "red_types": { "escort": 1, "fighter": 1, "striker": 1 }, "objective": true, "hostile_zones": 2, "arena_km": 70, "max_seconds": 400, "red_start": { "merge": 1, "around": 1 }, "rotate_layout": true, "red_arrival": { "delayed_share": 0.5, "window_s": [13, 80] } },
-      "promotion": { "source": "updates", "updates": 100 },
+      "promotion": { "source": "updates", "updates": 300 },
       "rehearsal_weights": { "1v0": 1, "1v1": 1, "2v0": 1, "3v0": 1, "2v1": 1, "1v1-free": 1, "2v1-free": 1, "1v1-fighter": 1, "2v1-fighter": 1, "2v2-rookie": 1, "2v2": 1, "2v2-objective": 1, "3v2": 1, "3v3": 1, "3v3-zones": 1, "3v3-consolidation": 5 }
     },
     {
