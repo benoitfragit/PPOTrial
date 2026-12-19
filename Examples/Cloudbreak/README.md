@@ -9,22 +9,18 @@ PPO et MAPPO : aucun matériel réel, aucune donnée réelle.
 Le cahier des charges est le prompt `claude/cloudbreak-prompt.md` du projet (version du
 3 décembre 2026, relevée sur `master` au commit `309810d`).
 
-## Copilote : réentraîné de zéro sous `cloudbreak@8` (décision 179)
+## Copilote MAPPO sous `cloudbreak@9`
 
-Le contrat `cloudbreak@8` ajoute six entrées à l'observation (366 → 372 valeurs, décision
-179) : un copilote `cloudbreak@6` ne se charge plus. Le copilote versionné est le LATEST 810
-du run 50440598100 (décision 183) : le BEST 710 du run de zéro 50312013382 (décision 180),
-consolidé 100 updates en `3v3-consolidation` avec les rappels de toutes les étapes passées
-(décision 181). `checkpoints/best/` = politique `f320493b4952…`, réseau et optimiseur de
-l'update 810. `checkpoints/latest/` (décision 185) = point de départ de la consolidation au
-critique normalisé : acteur et optimiseur de l'acteur de l'update 810, critique neuf appris
-61 updates avec `value_normalization: running` (politique `4551a9508a55…`). Qualifié sur les 300 graines de référence, 15 scénarios
-jusqu'à 3v3 (`qualification/latest-810-reference-300.json`) : 87,1 %, 12 sur 15 à 75 % ou
-plus (BEST 710 : 86,0 %, BEST 1790 : 89,2 % sur les mêmes scénarios). Le BEST 1790 de la
-décision 178 (`cloudbreak@6`) reste sur la branche `cloudbreak-copilote-1790` (commit
-`0f21f66`) comme référence d'évaluation, jamais comme poids de départ. Le pilote figé `@3` ne
-change pas (`CloudbreakPilot/checkpoints/latest/policy.ppokit`, SHA-256
+Le copilote repart de zéro avec `team.pressure` (décision 186). Le contrat d'observation
+change pour l'acteur et le critique. Les anciens BEST 810 et LATEST 61 sous `cloudbreak@8`
+restent accessibles avec leur code au commit `9fbba69`. Le pilote PPO `cloudbreak-pilot@3`
+reste figé (`CloudbreakPilot/checkpoints/latest/policy.ppokit`, SHA-256
 `da1f760adec366a42f59a82d93f59ab2f033e84a372f5bf41c7eab49f5c875c4`).
+
+Pour entraîner jusqu'à la consolidation 3v3 avec le workflow Cloudbreak Training, choisir
+`project=Cloudbreak`, `mode=train`, `from_scratch=true`, `curriculum=complet`,
+`stage=3v3-consolidation`, `segment_minutes=30` et `max_minutes=300`. Seul le premier
+segment repart de zéro. Les suivants reprennent le dernier checkpoint du même run.
 
 ## Avancement
 
@@ -237,6 +233,7 @@ l'option la plus simple et réversible).
 | 183 | Modèle | **LATEST 810 du run 50440598100 versionné (accord de Benoît du 19 décembre).** BEST 710 transféré à `3v3-consolidation`, 100 updates, curriculum terminé sans arrêt de rétention. `checkpoints/best/` et `latest/` = update 810 (le BEST du run, update 730, est moins bon : validation sur 26 graines trop bruitée pour choisir) ; manifeste du BEST écrit pour l'update 810 (évaluation de validation et état de l'environnement de l'update 810 du run) ; qualification `qualification/latest-810-reference-300.json` | 300 graines × 15 scénarios jusqu'à 3v3, appariés avec le BEST 710 : 87,1 % contre 86,0 % (la consolidation 4v4 avait fait perdre 5 points) ; `1v1` 94,0 → 97,7 (p 0,03), `1v1-free` 98,0, `1v1-fighter` 83,0, `2v1-free` 93,0 ; combats d'équipe inchangés (`2v2` 78,0, `2v2-objective` 68,0, `3v2` 81,7, `3v3` 70,3, `3v3-zones` 69,0, 5 à 8 points sous le BEST 1790 sauf `2v2-objective`) |
 | 184 | Curriculum | **`3v3-consolidation` passe de 100 à 300 updates (accord de Benoît du 19 décembre).** Mêmes rappels (les 15 étapes passées). Raison : les rappels complets tiennent les acquis (710 → 810 sans oubli sur 300 graines), et le copilote `@8` a moins de la moitié de l'entraînement de 1790 ; ses échecs en équipe sont surtout des nuls (`2v2` 21, `2v2-rookie` 43 sur 300, contre 0 et 20 pour 1790) | Run de reprise depuis le LATEST 810 versionné (à mesurer : qualification 300 graines à la fin) |
 | 185 | Entraînement | **Critique à cible normalisée (`value_normalization: running` dans `training.json`, accord de Benoît du 19 décembre).** Cause mesurée du plafond et de l'oubli en consolidation : le tronc tanh du critique sature à mesure qu'il apprend des retours bruts de ±20 (35 % à l'update 100 du run de zéro, 62 % à 200, 75 % à 810 ; un critique tanh neuf repasse de 0 à 30 % en 50 updates), la variance expliquée tombe (0,94 → 0,60) et les avantages deviennent du bruit (marche aléatoire de l'acteur). La normalisation de PPOStudio (moments cumulés des cibles, sans PopArt) garde les cibles vers ±1. `checkpoints/latest/` = acteur et optimiseur de l'acteur de l'update 810 greffés sur un critique neuf (checkpoint neuf d'une update, puis `ppokit-run transfer`), 10 updates de chauffe du critique (LR de l'acteur 1e-7) puis 50 updates de `3v3-consolidation`. `checkpoints/best/` reste l'update 810 (politique inchangée ; son `training.ppokit` reçoit des statistiques de valeur vides, l'identité, pour se recharger à l'identique sous `running` : empreinte `1e98eafd0020…` dans le manifeste) | Essai local, 300 graines appariées avec le 810 : `2v2` 78,0 → 82,7 % (nuls 21 → 8, p 0,10), `3v3` 70,3 → 73,7 % (p 0,26) ; saturation du critique 3 % à l'update 60 (30 % sans normalisation). Témoins sans effet : critique neuf tanh seul, ReLU seul ; ReLU + normalisation : 84-88 % de neurones éteints. Run CI de consolidation 300 updates depuis ce LATEST (qualification 300 graines à la fin) |
+| 186 | Copilote et jeu | Le contrat `cloudbreak@9` ajoute la pression globale de défense au groupe `team`. Le `striker` scripté privilégie l'objectif ennemi verrouillable. Les autres privilégient un avion. | Le risque maximal doit être accessible avant l'agrégation des pistes. Un objectif mieux aligné ne doit pas détourner le tir d'un chasseur qui peut verrouiller un avion. |
 
 ## Carte des modules (état M8)
 
@@ -299,50 +296,37 @@ sol. Repère avion : (avant, droite, haut). Le copilote observe dans le repère 
 demi-tour autour de l'axe vertical passant par l'origine ; un Rouge observe exactement ce
 qu'observe un Bleu dans le jeu retourné (testé valeur par valeur).
 
-Contrat `cloudbreak@5` : 366 valeurs d'observation par avion (vol 7, soi 8 dont la consigne
-en cours et le missile, patrouille 16, horloge 1, équipe 2, équipiers 8 × 10, ennemis 10 × 11,
-objectifs 2 × 7, lidar 8 × 16), 4 actions (consigne cap, pente, vitesse en gaussien ;
-`missile` en Bernoulli, active seulement si `missile_available`), 18 canaux de reward. Le
-missile, seule arme des deux camps, est une règle de jeu arcade (décision 145). Aucun mode
-engagé (décision 138) : chaque avion tire à sa guise. Le pilote : voir `ARCHITECTURE.md`. Tout existe
-dès le premier stage ; ce qu'un stage n'a pas est masqué.
+Le contrat `cloudbreak@9` fournit 373 valeurs par avion (vol 7, soi 8, patrouille 22,
+horloge 1, équipe 3, équipiers 8 × 10, ennemis 10 × 11, objectifs 2 × 7, lidar 8 × 16).
+Il conserve les quatre actions et les 18 canaux de récompense. L'objectif à défendre
+reste dans le groupe `objectives`. La pression de l'équipe est décrite dans `ARCHITECTURE.md`.
+
+Le verrouillage respecte la portée et le cône du capteur. Le `striker` scripté privilégie
+l'objectif ennemi encore debout. Les autres appareils, y compris en self-play, privilégient
+l'avion ennemi verrouillable le mieux aligné. Ils peuvent encore tirer au sol si aucun
+avion ennemi ne peut être verrouillé.
 
 ## Tester sans entraîner
 
-Cloner, construire, jouer un 4v0 :
-
-```
-git clone https://github.com/benoitfragit/PPOTrial && cd PPOTrial
-cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_CLOUDBREAK=ON && cmake --build build/release --target cloudbreak_environment cloudbreak_visualiser
-cmake --install build/release --component projects
-build/release/_deps/ppostudio-src/bin/ppokit-run play --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 4v0 --episodes 1
-```
-
-`play` joue le BEST du projet, sinon son LATEST. **Le copilote commité sait patrouiller, pas
-encore combattre** : son BEST et son LATEST sont la mise à jour 1566 (mêmes octets, SHA-256
-`f776e5569376…`, contrat `cloudbreak@5`, consignes volées par le pilote entraîné
-`95a34e1226ad…`), qui a passé `2v0`, `3v0` et `4v0` (24 sur 26 à la validation de `4v0`).
-Sur 100 graines jamais vues (930001 à 930100, 300 s), la mission réussit à 99 % en `1v0`,
-98 % en `2v0`, 97 % en `3v0`, 93 % en `4v0` et 94 % en `5v0`, jamais entraîné. Il n'a jamais
-vu un Rouge : `--curriculum-stage` accepte chacun des 29 stages (`sp-3v3` oppose ce BEST à
-lui-même), mais le combat reste à apprendre. Sa génération n'est pas versionnée (n° 147) :
-`train` reprend ce LATEST au premier stage. Pour voir l'épisode, voir « Voir un épisode, voir
-un replay ».
+Après compilation et installation, `ctest --test-dir build/release -R
+'^Cloudbreak(Observation|Rewards|Missile)Tests$' --output-on-failure` vérifie les règles
+sans checkpoint du copilote. Pour jouer, `play` exige un BEST ou un LATEST compatible
+avec `cloudbreak@9`.
 
 ## Prise en main
 
 ```
 cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_CLOUDBREAK=ON
-cmake --build build/release --target cloudbreak_environment cloudbreak_visualiser
+cmake --build build/release
 cmake --install build/release --component projects
-build/release/_deps/ppostudio-src/bin/ppokit-run train --project Examples/Cloudbreak/projects/Cloudbreak
-build/release/_deps/ppostudio-src/bin/ppokit-run play  --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 3v0
+build/release/_deps/ppostudio_source-build/ppokit-run train --project Examples/Cloudbreak/projects/Cloudbreak
+build/release/_deps/ppostudio_source-build/ppokit-run play  --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 3v0
 ```
 
 `train` reprend le LATEST du projet (`--fresh` repart de zéro) ; `eval` joue la suite
 `validation` et écrit son rapport dans `checkpoints/`.
 
-`train` suit `curriculum.json` (29 stages, de la patrouille `1v0` au self-play `sp-3v3`) et
+`train` suit `curriculum.json` (31 stages, de la patrouille `1v0` au self-play `sp-6v6`) et
 écrit le LATEST dans `checkpoints/latest/` ; `--threads auto|N` règle la collecte. `play` et
 `eval` jouent le stage où en est l'entraînement, ou celui nommé par `--curriculum-stage`.
 Sous Windows, les mêmes commandes avec le build bureau (`build/release`), ou depuis

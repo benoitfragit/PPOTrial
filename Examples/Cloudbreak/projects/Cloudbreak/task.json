@@ -1,7 +1,7 @@
 {
   "schema": "ppokit.task/1",
   "name": "cloudbreak",
-  "contract": "cloudbreak@8",
+  "contract": "cloudbreak@9",
   "namespace": "ppo::examples::cloudbreak::task",
   "agents": {
     "min": 1,
@@ -65,7 +65,8 @@
     "team": {
       "fields": [
         "mates_alive",
-        "enemies_alive"
+        "enemies_alive",
+        "pressure"
       ]
     },
     "mates": {
@@ -126,13 +127,13 @@
   },
   "critic": {
     "own": {
-      "size": 184
+      "size": 185
     },
     "team_mean": {
-      "size": 184
+      "size": 185
     },
     "team_max": {
-      "size": 184
+      "size": 185
     },
     "living_fraction": {
       "size": 1

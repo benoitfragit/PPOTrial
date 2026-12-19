@@ -57,7 +57,8 @@ add_library(CloudbreakGame STATIC
     Game/rules.hpp Game/rules.cpp
     Game/settings.hpp Game/settings.cpp
     Game/stage.hpp Game/stage.cpp
-    Game/state.hpp)
+    Game/state.hpp
+    Game/threat.hpp Game/threat.cpp)
 target_compile_features(CloudbreakGame PUBLIC cxx_std_17)
 target_include_directories(CloudbreakGame PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Game")
 target_link_libraries(CloudbreakGame PUBLIC SharedMath3D SharedWorld3D SharedAircraft3D SharedSensors3D SharedBallistics SharedCombat

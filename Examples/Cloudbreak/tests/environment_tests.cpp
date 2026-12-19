@@ -27,6 +27,13 @@ using ppo::shared::testing::Check;
 using ppo::shared::testing::Near;
 using ppokit::runtime::StepEnd;
 
+// cloudbreak@9 appends pressure to the actor's own features, before the entity sets.
+using TeamInput = Layout::Observation::Team;
+static_assert(TeamInput::Offset + static_cast<std::size_t>(TeamInput::Feature::Pressure) == 40);
+static_assert(Layout::Observation::Size == 373);
+static_assert(Layout::Critic::Own::Size == 185 && Layout::Critic::TeamMean::Size == 185
+    && Layout::Critic::TeamMax::Size == 185 && Layout::Critic::Size == 557);
+
 /** @brief A lone patrol of five seconds: nothing but the time limit can end it. */
 constexpr char ShortPatrol[] = R"({"blue": 1, "mission": "patrol", "arena_km": 70, "max_seconds": 5})";
 constexpr double ShortPatrolSeconds = 5.0;
@@ -57,6 +64,7 @@ void TimeLimitTerminatesTheEpisode()
     auto const library = ppokit::environment::EnvironmentLibrary::Open(CLOUDBREAK_ENVIRONMENT_LIBRARY);
     ppokit::environment::Environment environment(library, RepositoryProject(), 1);
     PpokitEnvironmentInfo const& info = environment.Info();
+    Check(info.observationSize == Layout::Observation::Size, "the environment exports the actor observation size");
     environment.ApplyCurriculumStage("short-patrol", ShortPatrol);
     std::vector<float> observations(info.agentCapacity * info.observationSize);
     std::vector<float> world(info.agentCapacity * info.worldSize);

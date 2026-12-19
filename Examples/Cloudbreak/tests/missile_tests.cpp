@@ -221,10 +221,47 @@ void EscapeByDistance()
     Check(std::abs(static_cast<double>(steps) * PhysicsStep - Dart.lifetime) < 2.0 * PhysicsStep, "the missile ended at its lifetime");
 }
 
-/**
- * @brief The enemy's ground objective is a target like an aircraft: locked when it is nearest
- *        to the nose, destroyed by one missile, which counts as a hit on the objective.
- */
+/** @brief Only a scripted striker prefers the ground when both kinds of targets are available. */
+void ObjectiveLockPriority()
+{
+    GameState state = Duel(5000.0, Pi);
+    Unit& blue = state.TeamOf(Side::Blue).units[0];
+    Unit& red = state.TeamOf(Side::Red).units[0];
+    red.missiles = 1;
+    Objective& objective = state.objectives[TeamIndex(Side::Blue)];
+    objective = {true, MakeObjective(Settings->arena.objective, state.arena, Side::Blue)};
+    objective.target.position = {0.0, 0.0, 0.0};
+    // Both targets are in reach. The aircraft is straight ahead of the level striker.
+    red.redType = RedTypeIndex(*Settings, "striker");
+    Check(LockTarget(state, Side::Red, 0, *Settings) == MissileObjectiveTarget,
+        "a striker prefers the objective even with an aircraft on the nose");
+    GameState strike = state;
+    Check(ReadyToLaunch(strike, Side::Red, 0, *Settings) && LaunchMissile(strike, Side::Red, 0, *Settings)
+            && strike.missiles[0].target == MissileObjectiveTarget, "a striker launches at the objective");
+    objective.target.position.x = -15000.0;
+    Check(LockTarget(state, Side::Red, 0, *Settings) == 0, "a striker cannot lock an objective beyond range");
+    objective.target.position.x = 6000.0;
+    Check(LockTarget(state, Side::Red, 0, *Settings) == 0, "a striker cannot lock an objective behind it");
+
+    // Now the objective is on the nose and the aircraft is off-axis, still in the cone.
+    objective.target.position.x = 0.0;
+    red.flight.attitude.pitch = ppo::shared::math3d::ElevationOf(objective.target.position - red.flight.position);
+    for (int const type : {-1, RedTypeIndex(*Settings, "fighter"), RedTypeIndex(*Settings, "escort")})
+    {
+        red.redType = type;
+        GameState hunt = state;
+        Check(LockTarget(hunt, Side::Red, 0, *Settings) == 0 && ReadyToLaunch(hunt, Side::Red, 0, *Settings)
+                && LaunchMissile(hunt, Side::Red, 0, *Settings) && hunt.missiles[0].target == 0,
+            "self-play and scripted hunters retain the aircraft lock through launch");
+    }
+    blue.flight.position.x = 8000.0;
+    Check(LockTarget(state, Side::Red, 0, *Settings) == MissileObjectiveTarget,
+        "a hunter can lock the objective when the aircraft leaves the cone");
+    objective.target.hitPoints = 0;
+    Check(LockTarget(state, Side::Red, 0, *Settings) == NoMissileTarget, "no fallback to a destroyed objective");
+}
+
+/** @brief Without an aircraft lock the enemy objective can be destroyed by a single missile. */
 void ObjectiveTarget()
 {
     GameState state = Duel(8000.0, 0.0, Pi);
@@ -321,6 +358,7 @@ int main()
         ProximityFuse();
         EscapeByTurning();
         EscapeByDistance();
+        ObjectiveLockPriority();
         ObjectiveTarget();
         TargetGoneAndWarning();
         AssistedStage();

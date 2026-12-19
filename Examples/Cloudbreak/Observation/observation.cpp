@@ -11,6 +11,7 @@
 #include "cloudbreak_layout.hpp"
 #include "obsnorm.hpp"
 #include "rules.hpp"
+#include "threat.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -235,7 +236,28 @@ void WritePatrol(Viewer const& viewer, GameSettings const& settings, FeatureWrit
     WriteOtherPatrols(viewer, writer);
 }
 
-void WriteClockAndTeam(Viewer const& viewer, FeatureWriter const& writer) noexcept
+/**
+ * @brief BlueDefense engagement pressure, enabled only for the camp defending an objective.
+ * @return The greater of the nearest contact and the worst individual threat, in [0, 1].
+ */
+double TeamPressure(Viewer const& viewer, Team const& enemies, GameSettings const& settings) noexcept
+{
+    Objective const& objective = viewer.state.objectives[TeamIndex(viewer.side)];
+    if (!objective.present || !shared::world3d::Alive(objective.target))
+    {
+        return 0.0;
+    }
+    double const range = LoadoutOf(settings, viewer.unit).missile.lockRange;
+    double pressure = EngagementProximity(viewer.team, enemies, range);
+    for (std::size_t slot = 0; slot < enemies.count && pressure < 1.0; ++slot)
+    {
+        pressure = std::max(pressure,
+            ObjectiveThreatRisk(enemies.units[slot], objective, settings.arena.objective.threatRadius));
+    }
+    return pressure;
+}
+
+void WriteClockAndTeam(Viewer const& viewer, GameSettings const& settings, FeatureWriter const& writer) noexcept
 {
     if (viewer.state.limitSeconds > 0.0)
     {
@@ -247,6 +269,7 @@ void WriteClockAndTeam(Viewer const& viewer, FeatureWriter const& writer) noexce
     Team const& enemies = viewer.state.TeamOf(shared::world3d::Opponent(viewer.side));
     writer.Set<Layout::Team>(Layout::Team::Feature::EnemiesAlive,
         static_cast<double>(LivingCount(enemies)) / static_cast<double>(Layout::Enemies::Capacity));
+    writer.Set<Layout::Team>(Layout::Team::Feature::Pressure, TeamPressure(viewer, enemies, settings));
 }
 
 /** @brief The living teammates, one entity each, in slot order; lost ones are left masked. */
@@ -442,7 +465,7 @@ void Observer::Observe(GameState const& state, Side side, std::size_t slot, floa
     WriteFlight(viewer, loadout.aircraft, writer);
     WriteSelf(viewer, loadout, *settings_, writer);
     WritePatrol(viewer, *settings_, writer);
-    WriteClockAndTeam(viewer, writer);
+    WriteClockAndTeam(viewer, *settings_, writer);
     WriteMates(viewer, settings_->arena.observation, observation);
     WriteEnemies(viewer, *settings_, observation);
     WriteObjectives(viewer, *settings_, observation);

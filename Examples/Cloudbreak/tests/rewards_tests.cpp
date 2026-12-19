@@ -947,6 +947,34 @@ void CombatSeenByBothCamps()
     Check(Near(Value(Channel::MissionOutcome, before, defeat, Side::Red, 0), -1.0), "a blue victory is a red defeat");
 }
 
+/** @brief A missing or destroyed objective leaves only the ordinary team credit for an elimination. */
+void NoObjectiveProtection()
+{
+    GameState before = Dogfight();
+    before.objectives[TeamIndex(Side::Red)] = {true, MakeObjective(Settings->arena.objective, before.arena, Side::Red)};
+    Objective const absent{false, MakeObjective(Settings->arena.objective, before.arena, Side::Blue)};
+    Objective destroyed = absent;
+    destroyed.present = true;
+    destroyed.target.hitPoints = 0;
+    before.TeamOf(Side::Red).units[0].flight.position = absent.target.position + Vec3{0.0, 0.0, 3000.0};
+    // Keep a valid location in both cases to expose any use of an inactive objective.
+    for (Objective const& inactive : {absent, destroyed})
+    {
+        before.objectives[TeamIndex(Side::Blue)] = inactive;
+        GameState after = before;
+        LoseUnit(after.TeamOf(Side::Red), 0, LossCause::Shot);
+        for (std::size_t slot = 0; slot < before.TeamOf(Side::Blue).count; ++slot)
+        {
+            Check(Value(Channel::ThreatContainment, before, after, Side::Blue, slot) == 0.0,
+                "eliminating an enemy without a live objective pays no containment");
+            Check(Value(Channel::ObjectiveSurvival, before, after, Side::Blue, slot) == 0.0,
+                "an objective already absent or destroyed has no survival event");
+            Check(Near(Value(Channel::RedNeutralization, before, after, Side::Blue, slot), 0.5),
+                "one elimination out of two keeps its base credit without a threat bonus");
+        }
+    }
+}
+
 /** @brief The objective and the zones: a threat near my objective, its destruction, strikes, time in a hostile zone. */
 void ObjectiveAndZoneChannels()
 {
@@ -1071,6 +1099,7 @@ int main()
         EnergyAdvantageTelescopes();
         CombatCoherence();
         CombatSeenByBothCamps();
+        NoObjectiveProtection();
         ObjectiveAndZoneChannels();
         ClampAndDiscount();
     });

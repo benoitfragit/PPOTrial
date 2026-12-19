@@ -8,6 +8,7 @@
 #include "config_reader.hpp"
 #include "obsnorm.hpp"
 #include "rules.hpp"
+#include "threat.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -364,7 +365,11 @@ double CooperationWeight(RewardContext const& context) noexcept
     Team const& team = state.TeamOf(context.side);
     Team const& enemies = state.TeamOf(shared::world3d::Opponent(context.side));
     double const range = LoadoutOf(context.game, team.units[context.slot]).missile.lockRange;
-    double nearest = std::numeric_limits<double>::infinity();
+    double const engagement = EngagementProximity(team, enemies, range);
+    if (engagement == 0.0)
+    {
+        return 1.0;
+    }
     double spread = 0.0;
     for (std::size_t enemy = 0; enemy < enemies.count; ++enemy)
     {
@@ -373,13 +378,6 @@ double CooperationWeight(RewardContext const& context) noexcept
             continue;
         }
         Vec3 const position = enemies.units[enemy].flight.position;
-        for (std::size_t blue = 0; blue < team.count; ++blue)
-        {
-            if (team.units[blue].alive)
-            {
-                nearest = std::min(nearest, shared::math3d::Distance(position, team.units[blue].flight.position));
-            }
-        }
         for (std::size_t other = enemy + 1; other < enemies.count; ++other)
         {
             if (enemies.units[other].alive)
@@ -388,11 +386,6 @@ double CooperationWeight(RewardContext const& context) noexcept
             }
         }
     }
-    if (!(range > 0.0) || !std::isfinite(nearest))
-    {
-        return 1.0;
-    }
-    double const engagement = std::clamp((2.0 * range - nearest) / range, 0.0, 1.0);
     double const dispersion = std::clamp(spread / range, 0.0, 1.0);
     return std::pow(1.0 - 0.75 * engagement, 1.0 + engagement * dispersion);
 }
@@ -491,45 +484,9 @@ double ObjectiveSurvival(RewardContext const& context) noexcept
 {
     Objective const& before = context.before.objectives[TeamIndex(context.side)];
     Objective const& after = context.after.objectives[TeamIndex(context.side)];
-    bool const destroyedNow = after.present && shared::world3d::Alive(before.target) && !shared::world3d::Alive(after.target);
+    bool const destroyedNow = before.present && after.present
+        && shared::world3d::Alive(before.target) && !shared::world3d::Alive(after.target);
     return destroyedNow ? -1.0 : 0.0;
-}
-
-/**
- * @brief BlueDefense ObjectiveThreatRisk transposed: danger an enemy brings to the team's
- *        objective, in [0, 1]: 1 within the threat radius; outside, the largest of its
- *        proximity (activation risk 0.25 at 2.5 radii rising to 1 at the radius, x0.15 when it
- *        is not closing) and its time to intrusion (1 now, 0 at 120 s or more).
- */
-double ObjectiveThreatRisk(Unit const& enemy, Objective const& objective, double radius) noexcept
-{
-    if (!enemy.alive || !objective.present || !shared::world3d::Alive(objective.target))
-    {
-        return 0.0;
-    }
-    Vec3 toObjective = objective.target.position - enemy.flight.position;
-    toObjective.z = 0.0;
-    double const distance = shared::math3d::Norm(toObjective);
-    if (distance <= radius)
-    {
-        return 1.0;
-    }
-    Vec3 velocity = enemy.flight.velocity;
-    velocity.z = 0.0;
-    double const closing = shared::math3d::Dot(velocity, toObjective) / distance;
-    double const activation = 2.5 * radius;
-    double distanceRisk = 0.0;
-    if (distance < activation)
-    {
-        distanceRisk = 0.25 + 0.75 * (1.0 - (distance - radius) / (activation - radius));
-    }
-    double const approach = closing > 0.0 ? 1.0 : 0.15;
-    double timeRisk = 0.0;
-    if (closing > 1.0)
-    {
-        timeRisk = 1.0 - std::clamp((distance - radius) / closing / 120.0, 0.0, 1.0);
-    }
-    return std::clamp(std::max(distanceRisk * approach, timeRisk), 0.0, 1.0);
 }
 
 /** @brief Mean ObjectiveThreatRisk of the enemies over the enemies of the episode (lost ones count 0). */
@@ -589,8 +546,9 @@ double Timeout(RewardContext const& context) noexcept
  */
 double ThreatContainment(RewardContext const& context) noexcept
 {
-    Objective const& objective = context.after.objectives[TeamIndex(context.side)];
-    if (!objective.present || !shared::world3d::Alive(objective.target))
+    Objective const& before = context.before.objectives[TeamIndex(context.side)];
+    Objective const& after = context.after.objectives[TeamIndex(context.side)];
+    if (!before.present || !after.present || !shared::world3d::Alive(before.target) || !shared::world3d::Alive(after.target))
     {
         return 0.0;
     }

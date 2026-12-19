@@ -11,15 +11,34 @@ Ce document décrit l'architecture depuis la refonte du 6 décembre 2026 (README
 | Algorithme | PPO mono-agent | MAPPO (critique centralisé de PPOKit) |
 | Projet | `projects/CloudbreakPilot` | `projects/Cloudbreak` |
 | DLL | `cloudbreak_pilot_environment` | `cloudbreak_environment` |
-| Contrat | `cloudbreak-pilot@3` | `cloudbreak@6` |
-| Fréquence | 10 Hz (pas de décision du jeu) | 5 Hz (`pilot_steps` = 2 pas du pilote) |
-| γ (`training.json`) | 0,997 (λ 0,97) | 0,998001 = 0,999² |
+| Contrat | `cloudbreak-pilot@3` | `cloudbreak@9` |
+| Fréquence | 10 Hz (pas de décision du jeu) | 2 Hz (`pilot_steps` = 5 pas du pilote) |
+| γ (`training.json`) | 0,999 (λ 0,98) | 0,995009990005 = 0,999⁵ |
 | Code | `FlightControl/` | `MissionControl/`, `Environment/`, `Rewards/`, `Observation/` |
 
 Les deux projets ont leurs réseaux, leurs réglages et leurs checkpoints. Aucun gradient ne
 passe de l'un à l'autre : pendant l'entraînement du copilote, le pilote est **figé** (le
 pilote de référence, ou une politique chargée en inférence). PPOKit n'a pas changé : un seul
 moteur, deux projets ordinaires.
+
+## Pression sur l'objectif défendu
+
+`team.pressure` occupe l'indice 40 des 373 entrées du copilote. L'acteur la reçoit dans
+`own`, avant les requêtes d'attention. Le critique reçoit trois vecteurs de 185 valeurs
+(individu, moyenne et maximum de l'équipe) et deux fractions, soit 557 valeurs.
+
+Sans objectif propre en vie ou sans ennemi vivant, la pression vaut exactement zéro.
+Sinon, elle prend le maximum de deux mesures bornées entre 0 et 1.
+
+- La proximité de la paire allié-ennemi vivante la plus proche utilise la distance 3D.
+  Elle vaut 1 à portée de verrouillage et décroît linéairement jusqu'à 0 au double de la portée.
+- Le risque maximal pour l'objectif utilise la distance horizontale et le temps avant
+  intrusion de chaque ennemi vivant (`Game/threat.cpp`).
+
+`ThreatContainment` récompense la baisse du **risque moyen** entre deux états où l'objectif
+est en vie. Sans objectif propre, cette récompense, `ObjectiveSurvival` et le supplément
+de menace de `RedNeutralization` valent zéro. Le crédit de base des éliminations reste
+acquis. La destruction de l'objectif conserve sa pénalité au pas de la perte.
 
 ## L'interface : `FlightGoal`
 

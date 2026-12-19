@@ -13,6 +13,7 @@
 #include "test_state.hpp"
 
 #include <cmath>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -164,6 +165,7 @@ void Masks()
     Observer const observer(Settings);
     GameState lone = StateWithTeam(*Settings, Side::Blue, 1);
     std::vector<float> alone = ObservationOf(observer, lone, Side::Blue, 0);
+    Check(Feature<Layout::Team>(alone, Layout::Team::Feature::Pressure) == 0.0F, "a lone patrol has no pressure");
     for (std::size_t entity = 0; entity < Layout::Mates::Capacity; ++entity)
     {
         Check(MateFeature(alone, entity, Layout::Mates::Feature::Present) == 0.0F, "P = 1: every teammate is masked");
@@ -417,6 +419,70 @@ void ObjectivesAndZones()
         "a Red at the same place does not see a zone that is not hostile to it");
 }
 
+/** @brief The pressure seen by one living member of the team. */
+float ObservedPressure(Observer const& observer, GameState const& state, Side side, std::size_t slot)
+{
+    return Feature<Layout::Team>(ObservationOf(observer, state, side, slot), Layout::Team::Feature::Pressure);
+}
+
+/** @brief Close contact alone gives no pressure without a living objective of the viewer's camp. */
+void PressureRequiresObjective()
+{
+    Observer const observer(Settings);
+    GameState state = CombatState(*Settings, 1, 1);
+    Unit& red = state.TeamOf(Side::Red).units[0];
+    red.flight.position = state.TeamOf(Side::Blue).units[0].flight.position + Vec3{1000.0, 0.0, 0.0};
+    state.objectives[TeamIndex(Side::Red)] = {true, MakeObjective(Settings->arena.objective, state.arena, Side::Red)};
+    Check(ObservedPressure(observer, state, Side::Blue, 0) == 0.0F, "an enemy objective alone gives no pressure");
+    Check(ObservedPressure(observer, state, Side::Red, 0) == 1.0F, "close contact gives full pressure to the defending camp");
+    state.objectives[TeamIndex(Side::Red)].target.hitPoints = 0;
+    Check(ObservedPressure(observer, state, Side::Red, 0) == 0.0F, "a destroyed objective gives no pressure");
+    state.objectives[TeamIndex(Side::Blue)] = {true, MakeObjective(Settings->arena.objective, state.arena, Side::Blue)};
+    red = Unit{};
+    red.pending = true;
+    Check(ObservedPressure(observer, state, Side::Blue, 0) == 0.0F, "a pending enemy exerts no pressure");
+}
+
+/** @brief The shared maximum includes horizontal risk to the objective and 3D proximity to any living teammate. */
+void TeamPressure()
+{
+    Observer const observer(Settings);
+    GameState state = CombatState(*Settings, 2, 2);
+    state.arena = MakeArena(Settings->arena, 70000.0);
+    Objective& own = state.objectives[TeamIndex(Side::Blue)];
+    own = {true, MakeObjective(Settings->arena.objective, state.arena, Side::Blue)};
+    Team& blues = state.TeamOf(Side::Blue);
+    Team& reds = state.TeamOf(Side::Red);
+    blues.units[0].flight.position = {31000.0, 21000.0, 3000.0};
+    blues.units[1].flight.position = {25000.0, 0.0, 3000.0};
+    double const range = Settings->blue.missile.lockRange;
+    double const radius = Settings->arena.objective.threatRadius;
+    reds.units[0].flight = FlyingUnit({25000.0 - 1.5 * range, 0.0, 7000.0}, 0.0).flight;
+    // At 1.5 radii the approach risk is 0.75, higher than the time risk at 200 m/s.
+    Vec3 const approaching = own.target.position + Vec3{1.5 * radius, 0.0, 3000.0};
+    reds.units[1].flight = FlyingUnit(approaching, Pi, 200.0).flight;
+    Check(Near(ObservedPressure(observer, state, Side::Blue, 0), 0.75, 1e-6)
+            && Near(ObservedPressure(observer, state, Side::Blue, 1), 0.75, 1e-6),
+        "both teammates see the greatest individual risk, independent of the attacker's altitude");
+    std::swap(reds.units[0].flight, reds.units[1].flight);
+    Check(Near(ObservedPressure(observer, state, Side::Blue, 0), 0.75, 1e-6), "enemy ordering leaves pressure unchanged");
+    reds.units[0].flight = FlyingUnit(approaching, Pi, 350.0).flight;
+    double const timeRisk = 1.0 - (0.5 * radius / 350.0) / 120.0;
+    Check(Near(ObservedPressure(observer, state, Side::Blue, 0), timeRisk, 1e-6),
+        "a shorter time to intrusion can outweigh proximity to the objective");
+    LoseUnit(reds, 0, LossCause::Shot);
+    double const proximity = 2.0 - std::hypot(1.5 * range, 4000.0) / range;
+    Check(Near(ObservedPressure(observer, state, Side::Blue, 0), proximity, 1e-6),
+        "the leader sees the wingman's closer contact after the greater threat disappears");
+    GameState isolated = state;
+    LoseUnit(isolated.TeamOf(Side::Blue), 1, LossCause::Boundary);
+    isolated.TeamOf(Side::Red).units[1].flight = FlyingUnit({10000.0, -10000.0, 3000.0}, 0.0).flight;
+    Check(ObservedPressure(observer, isolated, Side::Blue, 0) == 0.0F,
+        "a distant receding enemy near a lost wingman contributes neither proximity nor objective risk");
+    LoseUnit(reds, 1, LossCause::Shot);
+    Check(ObservedPressure(observer, state, Side::Blue, 0) == 0.0F, "no living enemy means zero pressure");
+}
+
 /** @brief A combat seen by a Red is what a Blue sees in the game with the camps exchanged. */
 void CombatSymmetry()
 {
@@ -574,6 +640,8 @@ int main()
         EnemiesAndGun();
         Missiles();
         ObjectivesAndZones();
+        PressureRequiresObjective();
+        TeamPressure();
         CombatSymmetry();
         Lidar();
     });

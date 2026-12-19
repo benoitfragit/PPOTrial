@@ -190,12 +190,15 @@ int LockTarget(GameState const& state, Side side, std::size_t slot, GameSettings
             chosen = static_cast<int>(enemy);
         }
     }
-    // The enemy camp's ground objective is a candidate like any aircraft.
+    // A scripted striker prefers the ground objective. All other launchers keep an
+    // aircraft lock even if the objective is closer to the nose.
     if (shared::world3d::GroundObjective const* const objective = StandingObjective(state, shared::world3d::Opponent(side)))
     {
+        bool const striker = unit.redType >= 0
+            && settings.redTypes[static_cast<std::size_t>(unit.redType)].behaviour.tactic == Tactic::Striker;
         Vec3 const line = objective->position - unit.flight.position;
-        double const angle = AngleBetween(nose, line);
-        if (Norm(line) <= type.lockRange && angle <= type.seekerCone && angle < smallestAngle)
+        bool const lockable = Norm(line) <= type.lockRange && AngleBetween(nose, line) <= type.seekerCone;
+        if (lockable && (striker || chosen == NoMissileTarget))
         {
             chosen = MissileObjectiveTarget;
         }
