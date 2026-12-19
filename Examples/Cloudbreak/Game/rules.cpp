@@ -20,15 +20,15 @@ struct SlotRange final
     std::size_t last{};
 };
 
-SlotRange SlotsOf(std::size_t patrol, std::size_t count) noexcept
+SlotRange SlotsOf(std::size_t patrol, Team const& team) noexcept
 {
-    return {patrol * PatrolSize, std::min(count, (patrol + 1) * PatrolSize)};
+    return {patrol * team.patrolSize, std::min(team.count, (patrol + 1) * team.patrolSize)};
 }
 
 /** @brief Living unit of smallest slot in a patrol, or -1. */
 int FirstLiving(Team const& team, std::size_t patrol) noexcept
 {
-    SlotRange const slots = SlotsOf(patrol, team.count);
+    SlotRange const slots = SlotsOf(patrol, team);
     for (std::size_t slot = slots.first; slot < slots.last; ++slot)
     {
         if (team.units[slot].alive)
@@ -46,7 +46,7 @@ void SetLeader(Team& team, std::size_t patrol, int slot) noexcept
     state.leader = slot;
     state.lap = LapProgress{};
     state.laps = 0;
-    SlotRange const slots = SlotsOf(patrol, team.count);
+    SlotRange const slots = SlotsOf(patrol, team);
     for (std::size_t member = slots.first; member < slots.last; ++member)
     {
         team.units[member].role = static_cast<int>(member) == slot ? Role::Leader : Role::Wingman;
@@ -106,7 +106,7 @@ std::size_t LostCount(Team const& team) noexcept
 void FormPatrols(Team& team, std::array<Racetrack, MaximumPatrols> const& racetracks,
     std::array<double, MaximumPatrols> const& leaderDraws) noexcept
 {
-    std::size_t const patrols = PatrolCount(team.count);
+    std::size_t const patrols = (team.count + team.patrolSize - 1) / team.patrolSize;
     for (std::size_t patrol = 0; patrol < MaximumPatrols; ++patrol)
     {
         team.patrols[patrol] = Patrol{};
@@ -114,7 +114,7 @@ void FormPatrols(Team& team, std::array<Racetrack, MaximumPatrols> const& racetr
         {
             continue;
         }
-        SlotRange const slots = SlotsOf(patrol, team.count);
+        SlotRange const slots = SlotsOf(patrol, team);
         for (std::size_t slot = slots.first; slot < slots.last; ++slot)
         {
             team.units[slot].patrol = static_cast<std::uint8_t>(patrol);
@@ -184,8 +184,8 @@ std::optional<Vec3> WedgePlace(Team const& team, std::size_t slot, PatrolSetting
     {
         return std::nullopt;
     }
-    // Rank among the patrol's living wingmen: the first holds the left place, the second the right.
-    SlotRange const slots = SlotsOf(patrol, team.count);
+    // Rank among the patrol's living wingmen, by slot.
+    SlotRange const slots = SlotsOf(patrol, team);
     std::size_t rank = 0;
     for (std::size_t member = slots.first; member < slot; ++member)
     {
@@ -194,13 +194,17 @@ std::optional<Vec3> WedgePlace(Team const& team, std::size_t slot, PatrolSetting
             ++rank;
         }
     }
-    double const side = rank == 0 ? -settings.wedgeSide : settings.wedgeSide;
+    // Rows of two behind the leader, as BlueDefense's wedge: ranks 0 and 1 hold the first row
+    // (left, right), ranks 2 and 3 the second, twice as far back and aside, and so on.
+    double const row = static_cast<double>(rank / 2 + 1);
+    double const side = (rank % 2 == 0 ? -1.0 : 1.0) * row * settings.wedgeSide;
+    double const back = row * settings.wedgeBack;
     shared::aircraft3d::AircraftState const& lead = team.units[static_cast<std::size_t>(leader)].flight;
     // The wedge is level and follows the leader's heading, not its roll or pitch.
     double const cosine = std::cos(lead.attitude.heading);
     double const sine = std::sin(lead.attitude.heading);
-    return Vec3{lead.position.x - settings.wedgeBack * cosine - side * sine,
-        lead.position.y - settings.wedgeBack * sine + side * cosine, lead.position.z};
+    return Vec3{lead.position.x - back * cosine - side * sine,
+        lead.position.y - back * sine + side * cosine, lead.position.z};
 }
 
 double HeadingRate(shared::aircraft3d::AircraftState const& flight) noexcept

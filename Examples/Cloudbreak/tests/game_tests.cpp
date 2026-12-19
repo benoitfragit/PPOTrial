@@ -433,8 +433,7 @@ void EpisodeStart()
                 "starts keep the minimum separation");
         }
     }
-    Check(blue.patrols[0].present && blue.patrols[1].present && blue.patrols[2].present && !blue.patrols[3].present,
-        "nine Blues form three patrols");
+    Check(blue.patrols[0].present && !blue.patrols[1].present, "nine Blues form one patrol");
     Check(state.TeamOf(Side::Red).count == 0, "there is no Red");
 }
 
@@ -473,11 +472,11 @@ void RacetracksDrawn()
         game.Reset(random);
         GameState const& state = game.State();
         Team const& blue = state.TeamOf(Side::Blue);
+        // Four Blues fly one patrol, on one placement of the settings.
         int const first = placementOf(blue.patrols[0].track);
-        int const second = placementOf(blue.patrols[1].track);
-        Check(first >= 0 && second >= 0 && first != second, "two patrols fly two different placements of the settings");
+        Check(first >= 0 && blue.patrols[0].present && !blue.patrols[1].present, "four Blues fly one patrol on a placement of the settings");
         ++onPlacement[static_cast<std::size_t>(first)];
-        for (std::size_t index = 0; index < 2; ++index)
+        for (std::size_t index = 0; index < 1; ++index)
         {
             Racetrack const& track = blue.patrols[index].track;
             Check(track.straight >= patrol.drawnStraight.minimum && track.straight <= patrol.drawnStraight.maximum
@@ -514,7 +513,8 @@ void RacetracksDrawn()
     game.Configure(Stage(4, "fly", 60.0));
     game.Reset(random);
     GameState const& flying = game.State();
-    for (std::size_t index = 0; index < 2; ++index)
+    // One blue patrol: it flies racetrack 0.
+    for (std::size_t index = 0; index < 1; ++index)
     {
         Racetrack const& track = flying.TeamOf(Side::Blue).patrols[index].track;
         Racetrack const configured = MakeRacetrack(patrol, flying.arena, Side::Blue, index);

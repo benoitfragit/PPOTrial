@@ -16,8 +16,14 @@ inline constexpr std::size_t MaximumBlues = 9;
 inline constexpr std::size_t MaximumReds = 10;
 /** @brief Slots of a team's storage, whatever its camp. */
 inline constexpr std::size_t TeamCapacity = MaximumReds;
-/** @brief Aircraft of a patrol: one leader and up to two wingmen. */
+/** @brief Aircraft of a red patrol: one leader and up to two wingmen. */
 inline constexpr std::size_t PatrolSize = 3;
+/**
+ * @brief Aircraft of a blue patrol: the whole team, as in BlueDefense (one leader, every other
+ *        Blue holds a place of the wedge behind it, one racetrack, decision 182). Up to three
+ *        Blues this is the patrol of PatrolSize.
+ */
+inline constexpr std::size_t BluePatrolSize = MaximumBlues;
 /** @brief Patrols of the largest team: ceil(TeamCapacity / PatrolSize). */
 inline constexpr std::size_t MaximumPatrols = (TeamCapacity + PatrolSize - 1) / PatrolSize;
 /** @brief Hostile zones a stage can place, and zones of a game once each has its image for the other camp. */

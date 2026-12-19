@@ -522,6 +522,8 @@ void Game::StartTeam(std::mt19937& random, Side side, std::size_t count, bool ty
         racetrack.center = TurnedPoint(racetrack.center, state_.layoutTurns);
         racetrack.heading = TurnedHeading(racetrack.heading, state_.layoutTurns);
     }
+    // The learned team flies one patrol; so does a frozen copy of it playing the Reds.
+    team.patrolSize = side == Side::Blue || state_.frozenOpponent ? BluePatrolSize : PatrolSize;
     FormPatrols(team, racetracks, leaderDraws);
     if (delayed)
     {

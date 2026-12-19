@@ -39,7 +39,7 @@ void FlyLeaderAlongTrack(GameState& state, double startArc, double distance)
     }
 }
 
-/** @brief Patrols follow the slots; the last one may hold one or two aircraft; one leader each. */
+/** @brief The Blues fly one patrol (BluePatrolSize); scripted Reds form patrols of three by slots, the last of one or two; one leader each. */
 void PatrolComposition()
 {
     for (std::size_t const count : {std::size_t{1}, std::size_t{2}, std::size_t{4}, std::size_t{9}, std::size_t{10}})
@@ -47,23 +47,23 @@ void PatrolComposition()
         Side const side = count == 10 ? Side::Red : Side::Blue;
         GameState const state = StateWithTeam(*Settings, side, count);
         Team const& team = state.TeamOf(side);
-        std::size_t const expected = (count + 2) / 3;
+        std::size_t const expected = side == Side::Blue ? 1 : (count + 2) / 3;
         std::size_t leaders = 0;
         for (std::size_t patrol = 0; patrol < MaximumPatrols; ++patrol)
         {
-            Check(team.patrols[patrol].present == (patrol < expected), "ceil(N / 3) patrols are formed");
+            Check(team.patrols[patrol].present == (patrol < expected), "one blue patrol, ceil(N / 3) red patrols");
         }
         for (std::size_t slot = 0; slot < count; ++slot)
         {
-            Check(team.units[slot].patrol == slot / 3, "patrol p holds slots 3p, 3p+1, 3p+2");
+            Check(team.units[slot].patrol == (side == Side::Blue ? 0 : slot / 3), "the Blues hold patrol 0; red patrol p holds slots 3p, 3p+1, 3p+2");
             leaders += team.units[slot].role == Role::Leader ? 1 : 0;
         }
         Check(leaders == expected, "each patrol has exactly one leader");
     }
-    // The draw picks the leader among the members of the patrol.
-    GameState state = StateWithTeam(*Settings, Side::Blue, 5);
-    Team& team = state.TeamOf(Side::Blue);
-    std::array<Racetrack, MaximumPatrols> racetracks = ConfiguredRacetracks(Patrols(), state.arena, Side::Blue);
+    // The draw picks the leader among the members of the patrol (scripted Reds: patrols of three).
+    GameState state = StateWithTeam(*Settings, Side::Red, 5);
+    Team& team = state.TeamOf(Side::Red);
+    std::array<Racetrack, MaximumPatrols> racetracks = ConfiguredRacetracks(Patrols(), state.arena, Side::Red);
     FormPatrols(team, racetracks, {0.99, 0.6, 0.0, 0.0});
     Check(team.patrols[0].leader == 2, "a draw near 1 picks the last member of a full patrol");
     Check(team.patrols[1].leader == 4, "a draw of 0.6 picks the second member of a patrol of two");
@@ -75,6 +75,23 @@ void PatrolComposition()
     Check(Near(team.patrols[0].track.center.z, Patrols().tracks[2].altitude)
             && Near(team.patrols[1].track.center.z, Patrols().tracks[1].altitude),
         "patrol p flies racetracks[p]");
+    // Five Blues: one leader, four wingmen in two rows of the wedge.
+    GameState blues = StateWithTeam(*Settings, Side::Blue, 5);
+    Team& blue = blues.TeamOf(Side::Blue);
+    FormPatrols(blue, ConfiguredRacetracks(Patrols(), blues.arena, Side::Blue), {0.0, 0.0, 0.0, 0.0});
+    Check(blue.patrols[0].leader == 0 && !blue.patrols[1].present, "five Blues fly one patrol led by its first member");
+    Vec3 const lead = blue.units[0].flight.position;
+    double const back = Patrols().wedgeBack;
+    double const aside = Patrols().wedgeSide;
+    // The leader heads north (x): left is -y, right is +y.
+    std::array<Vec3, 4> const expected{Vec3{lead.x - back, lead.y - aside, lead.z}, Vec3{lead.x - back, lead.y + aside, lead.z},
+        Vec3{lead.x - 2.0 * back, lead.y - 2.0 * aside, lead.z}, Vec3{lead.x - 2.0 * back, lead.y + 2.0 * aside, lead.z}};
+    for (std::size_t slot = 1; slot < 5; ++slot)
+    {
+        std::optional<Vec3> const place = WedgePlace(blue, slot, Patrols());
+        Check(place && Near(place->x, expected[slot - 1].x, 1e-6) && Near(place->y, expected[slot - 1].y, 1e-6),
+            "wingman rank r holds row r / 2 + 1 of the wedge, left for even r, right for odd r");
+    }
 }
 
 /** @brief A lost leader is replaced by the living wingman of smallest slot, with a new lap. */
@@ -232,9 +249,12 @@ void LapsAndMission()
     DecideOutcome(state, Patrols());
     Check(state.outcome == Outcome::MissionSuccess, "the outcome is a mission success");
 
-    // Two patrols: both leaders must validate; a patrol entirely lost no longer counts.
+    // Two patrols (patrols of three, as the scripted Reds form): both leaders must validate;
+    // a patrol entirely lost no longer counts.
     GameState two = StateWithTeam(*Settings, Side::Blue, 4);
     Team& pair = two.TeamOf(Side::Blue);
+    pair.patrolSize = PatrolSize;
+    FormPatrols(pair, ConfiguredRacetracks(Patrols(), two.arena, Side::Blue), std::array<double, MaximumPatrols>{});
     FlyLeaderAlongTrack(two, 0.0, 2.0 * LapLength(pair.patrols[0].track));
     Check(!PatrolMissionAccomplished(pair, Patrols()), "the second patrol has not flown its lap");
     DecideOutcome(two, Patrols());

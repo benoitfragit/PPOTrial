@@ -60,6 +60,7 @@ inline void PlaceTeam(GameState& state, GameSettings const& settings, Side side,
     Team& team = state.TeamOf(side);
     team = Team{};
     team.count = count;
+    team.patrolSize = side == Side::Blue ? BluePatrolSize : PatrolSize;
     for (std::size_t slot = 0; slot < count; ++slot)
     {
         Vec3 const blueLayout{-8000.0, -5300.0 + 1300.0 * static_cast<double>(slot), 3000.0};

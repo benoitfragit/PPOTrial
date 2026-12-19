@@ -167,7 +167,7 @@ struct Unit final
     FlightGoal goal{};
     int hitPoints = 0;
     int maximumHitPoints = 0;
-    /** @brief Patrol of the unit (slot / PatrolSize). */
+    /** @brief Patrol of the unit (slot / Team::patrolSize). */
     std::uint8_t patrol = 0;
     Role role = Role::Wingman;
     UnitStepEvents events{};
@@ -234,6 +234,8 @@ struct Team final
 {
     /** @brief Aircraft of this episode: slots 0 .. count - 1. */
     std::size_t count = 0;
+    /** @brief Aircraft of one of its patrols: BluePatrolSize for the Blues and a frozen copy of them, PatrolSize for scripted Reds (Game sets it). */
+    std::size_t patrolSize = PatrolSize;
     std::array<Unit, TeamCapacity> units{};
     std::array<Patrol, MaximumPatrols> patrols{};
     /** @brief Aircraft of the team lost during the last step. */

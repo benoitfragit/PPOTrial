@@ -198,7 +198,10 @@ void Masks()
     {
         for (float const value : ObservationOf(observer, full, Side::Blue, slot))
         {
-            Check(std::isfinite(value) && std::abs(value) <= 2.0F, "every observed value is finite and bounded");
+            // Distances beyond their scale are log-compressed (1 + ln(d / scale)): in this line
+            // layout the last wingmen of the nine-aircraft wedge are about 10 km from their places
+            // (wedge scale 2275 m), about 2.5; nothing reaches 3.
+            Check(std::isfinite(value) && std::abs(value) <= 3.0F, "every observed value is finite and bounded");
         }
     }
 }
