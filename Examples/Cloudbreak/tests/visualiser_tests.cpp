@@ -184,6 +184,10 @@ void CopyProject(fs::path const& folder, int port)
         training["ppo"]["epochs"] = 1;
         training["ppo"]["environments"] = 1;
     });
+    // Short episodes: the test needs frames, not a whole 400 s patrol (Debug is several times slower).
+    edit("curriculum.json", [](Json& curriculum) {
+        curriculum["stages"][0]["payload"]["max_seconds"] = 30;
+    });
     edit("eval/validation.json", [](Json& suite) {
         suite["seeds"]["count"] = 1;
         suite.erase("during_training");
