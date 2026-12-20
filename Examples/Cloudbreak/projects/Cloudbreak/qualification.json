@@ -13,7 +13,6 @@
     "2v1-fighter": {"reference": "ace", "success": 0.962, "qualified": true},
     "2v2-rookie": {"reference": "ace", "success": 0.923, "qualified": true},
     "2v2": {"reference": "ace", "success": 0.577, "qualified": false},
-    "2v2-objective": {"reference": "ace", "success": 0.538, "qualified": false},
     "3v2": {"reference": "ace", "success": 0.808, "qualified": false},
     "3v3": {"reference": "ace", "success": 0.385, "qualified": false},
     "3v3-zones": {"reference": "ace", "success": 0.385, "qualified": false},
