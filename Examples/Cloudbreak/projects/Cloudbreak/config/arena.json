@@ -20,7 +20,12 @@
       3800
     ],
     "heading_spread_deg": 30,
-    "minimum_separation_m": 1925
+    "minimum_separation_m": 1925,
+    "around_distance_m": [
+      25000,
+      40000
+    ],
+    "objective_clearance_m": 28000
   },
   "control": {
     "filter_seconds": 0.2,

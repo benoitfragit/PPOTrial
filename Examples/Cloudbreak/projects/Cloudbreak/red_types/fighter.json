@@ -6,6 +6,7 @@
     "tactic": "fighter",
     "coordination": "none",
     "cruise_speed_mps": 350,
+    "attack_bank_rad": 1.0472,
     "pursuit_range_m": 23275
   }
 }

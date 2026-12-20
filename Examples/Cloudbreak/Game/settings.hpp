@@ -272,6 +272,10 @@ struct StartSettings final
     double headingSpread{};
     /** @brief Smallest distance between two starts, in metres. */
     double minimumSeparation{};
+    /** @brief Distance of a Red's "around" start from the Blue it is drawn about, in metres. */
+    shared::obsnorm::Domain aroundDistance{};
+    /** @brief Least horizontal distance of any start from the opposing camp's ground objective, when there is one, in metres. */
+    double objectiveClearance{};
 };
 
 /** @brief How a pilot's action becomes flight controls. */

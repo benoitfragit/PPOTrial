@@ -386,7 +386,9 @@ void LoneBlue()
     GameState const& state = game.State();
     double const distance = ppo::shared::math3d::Distance(state.TeamOf(Side::Blue).units[0].flight.position,
         state.TeamOf(Side::Red).units[0].flight.position);
-    Check(LivingCount(state.TeamOf(Side::Red)) == 1 && distance > 2700.0 && distance < 15200.0,
+    // Drawn at around_distance_m, then both fly for 10 s at most 350 m/s each.
+    ppo::shared::obsnorm::Domain const around = Settings->arena.start.aroundDistance;
+    Check(LivingCount(state.TeamOf(Side::Red)) == 1 && distance > around.minimum - 7000.0 && distance < around.maximum + 7000.0,
         "the Red arrives around the Blue of this instant: " + std::to_string(distance) + " m");
 }
 

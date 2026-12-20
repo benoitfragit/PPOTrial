@@ -52,9 +52,6 @@ constexpr std::array<EngagementCase, 13> EngagementCases{{
     {0.0, 0.0, EngagementStep}, {0.0, 0.0, -EngagementStep}}};
 /** @brief Spread drawn around the bearing and the heading of a case, in radians (15 degrees). */
 constexpr double EngagementSpread = 15.0 * shared::math3d::Pi / 180.0;
-/** @brief Distance of the Red from its Blue, in metres. */
-constexpr double EngagementNearest = 7000.0;
-constexpr double EngagementFarthest = 18700.0;
 /** @brief Largest height of the Red above or below its Blue, in metres. */
 constexpr double EngagementHeight = 1000.0;
 /** @brief Least distance kept between a start and the walls, the floor or the ceiling, in metres. */
@@ -312,6 +309,16 @@ bool Game::ClearOfEnemies(Side side, Vec3 position) const noexcept
     return true;
 }
 
+bool Game::ClearOfObjective(Side side, Vec3 position) const noexcept
+{
+    Objective const& objective = state_.objectives[TeamIndex(side == Side::Blue ? Side::Red : Side::Blue)];
+    if (!objective.present)
+    {
+        return true;
+    }
+    return shared::math3d::HorizontalNorm(position - objective.target.position) >= settings_->arena.start.objectiveClearance;
+}
+
 shared::aircraft3d::StartCondition Game::DrawStart(std::mt19937& random, Side side, std::size_t slot) const
 {
     // The stage's own start box (CampStart) replaces arena.json's; the separation is the arena's.
@@ -336,7 +343,8 @@ shared::aircraft3d::StartCondition Game::DrawStart(std::mt19937& random, Side si
         condition.position = TurnedPoint(shared::world3d::PlaceForSide(blueLayout, side), state_.layoutTurns);
         condition.heading = TurnedHeading(shared::world3d::HeadingForSide(
             UniformDraw(random, -start.headingSpread, start.headingSpread), side), state_.layoutTurns);
-        if (Separated(side, slot, condition.position) && ClearOfEnemies(side, condition.position))
+        if (Separated(side, slot, condition.position) && ClearOfEnemies(side, condition.position)
+            && ClearOfObjective(side, condition.position))
         {
             return condition;
         }
@@ -355,7 +363,7 @@ shared::aircraft3d::StartCondition Game::DrawStartAround(std::mt19937& random, U
     std::uniform_int_distribution<std::size_t> pick(0, EngagementCases.size() - 1);
     EngagementCase const& drawn = EngagementCases[pick(random)];
     double const bearing = blue.flight.attitude.heading + drawn.bearing + UniformDraw(random, -EngagementSpread, EngagementSpread);
-    double const distance = UniformDraw(random, EngagementNearest, EngagementFarthest);
+    double const distance = UniformDraw(random, settings_->arena.start.aroundDistance.minimum, settings_->arena.start.aroundDistance.maximum);
     double const height = drawn.height + UniformDraw(random, -EngagementHeight, EngagementHeight);
     shared::aircraft3d::StartCondition condition{};
     Vec3 const position = StartPlaceOf(blue.flight) + Vec3{std::cos(bearing) * distance, std::sin(bearing) * distance, height};
@@ -402,12 +410,13 @@ shared::aircraft3d::StartCondition Game::DrawSpreadAround(std::mt19937& random, 
         auto const pickedCase = static_cast<std::size_t>(UniformDraw(random, 0.0, static_cast<double>(HorizontalCases)));
         EngagementCase const& drawn = EngagementCases[std::min(pickedCase, HorizontalCases - 1)];
         double const bearing = blue.flight.attitude.heading + drawn.bearing + UniformDraw(random, -EngagementSpread, EngagementSpread);
-        double const distance = UniformDraw(random, EngagementNearest, EngagementFarthest);
+        double const distance = UniformDraw(random, settings_->arena.start.aroundDistance.minimum, settings_->arena.start.aroundDistance.maximum);
         double const height = family + UniformDraw(random, -EngagementHeight, EngagementHeight);
         double const heading = blue.flight.attitude.heading + drawn.heading + UniformDraw(random, -EngagementSpread, EngagementSpread);
         Vec3 const position = StartPlaceOf(blue.flight) + Vec3{std::cos(bearing) * distance, std::sin(bearing) * distance, height};
         // Drawn again rather than moved in: a clamp would pile the starts up along the walls.
-        if (InsideMargins(state_.arena, position) && Separated(Side::Red, slot, position))
+        if (InsideMargins(state_.arena, position) && Separated(Side::Red, slot, position)
+            && ClearOfObjective(Side::Red, position))
         {
             shared::aircraft3d::StartCondition condition{};
             condition.position = position;

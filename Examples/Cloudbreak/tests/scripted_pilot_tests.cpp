@@ -375,10 +375,10 @@ void Episodes()
         Check(!place || ppo::shared::math3d::Distance(*place, sentinels.units[slot].flight.position) < 7000.0,
             "its wingmen stay with their leader");
     }
-    // Fighters: over a few episodes they launch at a Blue that flies around without evading, and hit it.
+    // Fighters (60 deg attack bank): over six episodes they launch at a Blue that flies around without evading, and hit it.
     int fired = 0;
     int hits = 0;
-    for (std::uint32_t seed = 1; seed <= 3; ++seed)
+    for (std::uint32_t seed = 1; seed <= 6; ++seed)
     {
         GameState const fight = FlyEpisode("fighter", 1, seed, shots);
         Unit const& blue = fight.TeamOf(Side::Blue).units[0];

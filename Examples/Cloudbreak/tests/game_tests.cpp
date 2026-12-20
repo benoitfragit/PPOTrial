@@ -289,6 +289,7 @@ void StartAround()
     int above = 0;
     int below = 0;
     bool inside = true;
+    ppo::shared::obsnorm::Domain const around = Settings->arena.start.aroundDistance;
     for (int episode = 0; episode < 200; ++episode)
     {
         game.Reset(random);
@@ -296,7 +297,12 @@ void StartAround()
         Unit const& red = game.State().TeamOf(Side::Red).units[0];
         ppo::shared::math3d::Vec3 const offset = red.flight.position - blue.flight.position;
         double const ground = std::hypot(offset.x, offset.y);
-        inside = inside && ground > 4725.0 && ground < 19050.0 && std::abs(offset.z) <= 3000.0 + 1e-6;
+        // A start moved in by a wall sits on the margin, and may be nearer than drawn.
+        GameState const& drawnState = game.State();
+        bool const movedIn = std::abs(red.flight.position.x) >= drawnState.arena.halfNorth - 801.0
+            || std::abs(red.flight.position.y) >= drawnState.arena.halfEast - 801.0;
+        inside = inside && (movedIn || ground > around.minimum - 1.0) && ground < around.maximum + 350.0
+            && std::abs(offset.z) <= 3000.0 + 1e-6;
         above += offset.z > 1200.0 ? 1 : 0;
         below += offset.z < -1200.0 ? 1 : 0;
         // Bearing of the Red off the Blue's nose, and the Red's heading off the Blue's, in [-pi, pi].
@@ -309,7 +315,7 @@ void StartAround()
         crossing += bearing < quarter && heading > quarter && heading < 3.0 * quarter ? 1 : 0;
         chased += bearing > 3.0 * quarter && heading < quarter ? 1 : 0;
     }
-    Check(inside, "the Red starts 7 to 18.7 km from the Blue, at most 3 km above or below");
+    Check(inside, "the Red starts at around_distance_m from the Blue (closer only when a wall moves it in), at most 3 km above or below");
     // Thirteen cases drawn alike: about 15 episodes each out of 200.
     Check(headOn > 5 && chasing > 5 && chased > 5 && crossing > 10 && above > 5 && below > 5,
         "head-on, ahead, crossing, behind the Blue, above and below are all drawn");

@@ -204,6 +204,8 @@ StartSettings ReadStart(ConfigNode start, double floor, double ceiling)
     result.altitude = start.Range("altitude_m", floor, ceiling);
     result.headingSpread = start.Number("heading_spread_deg", 0.0, 180.0) * DegreesToRadians;
     result.minimumSeparation = start.Number("minimum_separation_m", 50.0, 5000.0);
+    result.aroundDistance = start.Range("around_distance_m", 1000.0, 100000.0);
+    result.objectiveClearance = start.Number("objective_clearance_m", 0.0, 100000.0);
     start.Finish();
     return result;
 }
