@@ -415,8 +415,15 @@ shared::aircraft3d::StartCondition Game::DrawSpreadAround(std::mt19937& random, 
         double const heading = blue.flight.attitude.heading + drawn.heading + UniformDraw(random, -EngagementSpread, EngagementSpread);
         Vec3 const position = StartPlaceOf(blue.flight) + Vec3{std::cos(bearing) * distance, std::sin(bearing) * distance, height};
         // Drawn again rather than moved in: a clamp would pile the starts up along the walls.
+        // Drawn about one Blue, it must also keep that distance from every other living Blue.
+        bool farFromBlues = true;
+        for (std::size_t other = 0; other < livingCount; ++other)
+        {
+            farFromBlues = farFromBlues && shared::math3d::Distance(StartPlaceOf(blues.units[living[other]].flight), position)
+                >= settings_->arena.start.aroundDistance.minimum;
+        }
         if (InsideMargins(state_.arena, position) && Separated(Side::Red, slot, position)
-            && ClearOfObjective(Side::Red, position))
+            && ClearOfObjective(Side::Red, position) && farFromBlues)
         {
             shared::aircraft3d::StartCondition condition{};
             condition.position = position;
