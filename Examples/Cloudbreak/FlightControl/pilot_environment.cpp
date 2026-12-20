@@ -56,7 +56,6 @@ enum class Metric : std::size_t
 
 constexpr std::size_t Channels = Layout::Reward::Count;
 constexpr char TrainingStateSchema[] = "cloudbreak.pilot_training_state/1";
-constexpr std::uint32_t EvaluationSeedSpread = 0x9e3779b9U;
 /** @brief Stage of a run without curriculum: every axis, the hardest goals. */
 constexpr char DefaultStage[] = R"({"axes": {"heading": true, "climb": true, "airspeed": true},
     "hold_s": [4, 10], "heading_change_deg": 120, "climb_deg": 12, "airspeed_mps": [75, 135],
@@ -89,7 +88,7 @@ public:
     void ResetEvaluation(std::uint32_t seed, std::uint32_t episode, std::uint32_t /*episodes*/, float* observation,
         float* /*world*/)
     {
-        evaluation_.seed(seed * EvaluationSeedSpread + episode);
+        evaluation_.seed(EvaluationSeed(seed, episode));
         course_.Reset(evaluation_);
         Observe(observation);
     }

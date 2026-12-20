@@ -55,13 +55,49 @@ bool FireAvailable(GameState const& state, Side side, std::size_t slot) noexcept
  */
 std::optional<Vec3> WedgePlace(Team const& team, std::size_t slot, PatrolSettings const& settings) noexcept;
 
+/**
+ * @brief Rate of change of the heading (Euler angle), in radians per second, from the body
+ *        rates: (q sin(roll) + r cos(roll)) / cos(pitch). Not the body yaw rate r, which is
+ *        only part of it in a banked turn. Zero when the pitch is within 1e-3 of vertical.
+ */
+double HeadingRate(shared::aircraft3d::AircraftState const& flight) noexcept;
+
+/**
+ * @brief Velocity of a wingman's wedge place (world frame): its leader's velocity plus the
+ *        rotation of the place's horizontal offset at the leader's heading rate (HeadingRate);
+ *        the place keeps the leader's height, so its climb is the leader's. Nothing when
+ *        WedgePlace gives nothing.
+ */
+std::optional<Vec3> WedgePlaceVelocity(Team const& team, std::size_t slot, PatrolSettings const& settings) noexcept;
+
+/**
+ * @brief The point a wingman aims at: where its wedge place will be after the time its
+ *        leader takes to fly settings.lookahead metres (horizontal speed), the leader keeping
+ *        its speed, heading rate and climb: on the arc of its turn, the wedge offset turned
+ *        with its heading, level. On a straight level leg, the place carried settings.lookahead
+ *        along the leader's heading. Nothing when WedgePlace gives nothing.
+ */
+std::optional<Vec3> AnticipatedWedgePlace(Team const& team, std::size_t slot, PatrolSettings const& settings) noexcept;
+
+/**
+ * @brief The point a living unit of a patrol aims at: TrackGuidancePoint of its racetrack for
+ *        the leader, AnticipatedWedgePlace for a wingman. Nothing for a lost unit or a patrol
+ *        without a living leader. The same point is observed (PatrolGuidance) and paid
+ *        (PatrolTracking, FormationKeeping).
+ */
+std::optional<Vec3> PatrolGuidancePoint(Team const& team, std::size_t slot, PatrolSettings const& settings) noexcept;
+
 /** @brief Marks a living unit lost for `cause` at this step. */
 void LoseUnit(Team& team, std::size_t slot, LossCause cause) noexcept;
 
 /** @brief Two living aircraft closer than `distance` are both lost, whatever their camps. */
 void ResolveCollisions(GameState& state, double distance) noexcept;
 
-/** @brief A living aircraft outside the arena, or whose flight state is not finite, is lost. */
+/**
+ * @brief A living aircraft outside the arena, or whose flight state is not finite, is lost:
+ *        past a wall (when the stage has walls), under the floor or over the ceiling, measured
+ *        on its altitude.
+ */
 void ResolveArenaLimits(GameState& state) noexcept;
 
 /**

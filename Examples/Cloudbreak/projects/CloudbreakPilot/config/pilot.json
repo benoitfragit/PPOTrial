@@ -2,28 +2,26 @@
   "schema": "cloudbreak.pilot/1",
   "game": "../Cloudbreak",
   "gamma": 0.999,
-  "arena_km": 40,
   "tolerance": {
     "heading_deg": 5,
     "climb_deg": 2,
-    "airspeed_mps": 5
+    "airspeed_mps": 17.5
   },
   "scale": {
     "climb_deg": 10,
-    "airspeed_mps": 10
+    "airspeed_mps": 35
   },
   "rudder_authority": 0.4,
-  "settle_s": 3,
+  "settle_s": 25,
   "safe_altitude_m": [
-    900,
-    3400
+    1400,
+    7200
   ],
   "feasibility": {
-    "turn_rate_dps": 6,
-    "acceleration_mps2": 0.6
+    "turn_rate_dps": 1.5,
+    "acceleration_mps2": 2.1
   },
   "margin_scale": {
-    "height_m": 1000,
-    "wall_m": 5000
+    "height_m": 2000
   }
 }

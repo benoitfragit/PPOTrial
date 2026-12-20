@@ -37,7 +37,7 @@ constexpr double Pi = shared::math3d::Pi;
 constexpr double HalfPi = 0.5 * Pi;
 constexpr double QuarterPi = 0.25 * Pi;
 /** @brief Height of the Red in the cases above or below the Blue, in metres. */
-constexpr double EngagementStep = 1000.0;
+constexpr double EngagementStep = 2000.0;
 /**
  * @brief The cases, drawn alike: head-on; ahead on the same heading; crossing to the right
  *        and to the left; behind the Blue, on its heading; abeam left and right; oncoming at
@@ -52,13 +52,10 @@ constexpr std::array<EngagementCase, 13> EngagementCases{{
     {0.0, 0.0, EngagementStep}, {0.0, 0.0, -EngagementStep}}};
 /** @brief Spread drawn around the bearing and the heading of a case, in radians (15 degrees). */
 constexpr double EngagementSpread = 15.0 * shared::math3d::Pi / 180.0;
-/** @brief Distance of the Red from its Blue, in metres. */
-constexpr double EngagementNearest = 1500.0;
-constexpr double EngagementFarthest = 4000.0;
 /** @brief Largest height of the Red above or below its Blue, in metres. */
-constexpr double EngagementHeight = 500.0;
+constexpr double EngagementHeight = 1000.0;
 /** @brief Least distance kept between a start and the walls, the floor or the ceiling, in metres. */
-constexpr double EngagementMargin = 300.0;
+constexpr double EngagementMargin = 800.0;
 /**
  * @brief The horizontal engagement cases: the first 11 of EngagementCases. The drawn starts
  *        (StageSettings::redStart) add the height by a vertical family instead.
@@ -83,6 +80,15 @@ Vec3 TurnedPoint(Vec3 point, std::uint8_t turns) noexcept
 double TurnedHeading(double heading, std::uint8_t turns) noexcept
 {
     return shared::math3d::WrapAngle(heading + static_cast<double>(turns) * HalfPi);
+}
+
+/**
+ * @brief Where a unit is, written as a start is (StartCondition): north and east in the world
+ *        plane, and its altitude above sea level.
+ */
+Vec3 StartPlaceOf(shared::aircraft3d::AircraftState const& flight) noexcept
+{
+    return {flight.position.x, flight.position.y, flight.altitude};
 }
 
 /** @brief Whether a start keeps EngagementMargin from the walls, the floor and the ceiling. */
@@ -276,7 +282,7 @@ bool Game::Separated(Side side, std::size_t slot, Vec3 position) const noexcept
             {
                 continue;
             }
-            if (shared::math3d::Distance(team.units[other].flight.position, position) < separation)
+            if (shared::math3d::Distance(StartPlaceOf(team.units[other].flight), position) < separation)
             {
                 return false;
             }
@@ -295,12 +301,22 @@ bool Game::ClearOfEnemies(Side side, Vec3 position) const noexcept
     Team const& enemies = state_.TeamOf(side == Side::Blue ? Side::Red : Side::Blue);
     for (std::size_t other = 0; other < enemies.count; ++other)
     {
-        if (enemies.units[other].alive && shared::math3d::Distance(enemies.units[other].flight.position, position) < clearance)
+        if (enemies.units[other].alive && shared::math3d::Distance(StartPlaceOf(enemies.units[other].flight), position) < clearance)
         {
             return false;
         }
     }
     return true;
+}
+
+bool Game::ClearOfObjective(Side side, Vec3 position) const noexcept
+{
+    Objective const& objective = state_.objectives[TeamIndex(side == Side::Blue ? Side::Red : Side::Blue)];
+    if (!objective.present)
+    {
+        return true;
+    }
+    return shared::math3d::HorizontalNorm(position - objective.target.position) >= settings_->arena.start.objectiveClearance;
 }
 
 shared::aircraft3d::StartCondition Game::DrawStart(std::mt19937& random, Side side, std::size_t slot) const
@@ -327,7 +343,8 @@ shared::aircraft3d::StartCondition Game::DrawStart(std::mt19937& random, Side si
         condition.position = TurnedPoint(shared::world3d::PlaceForSide(blueLayout, side), state_.layoutTurns);
         condition.heading = TurnedHeading(shared::world3d::HeadingForSide(
             UniformDraw(random, -start.headingSpread, start.headingSpread), side), state_.layoutTurns);
-        if (Separated(side, slot, condition.position) && ClearOfEnemies(side, condition.position))
+        if (Separated(side, slot, condition.position) && ClearOfEnemies(side, condition.position)
+            && ClearOfObjective(side, condition.position))
         {
             return condition;
         }
@@ -346,10 +363,10 @@ shared::aircraft3d::StartCondition Game::DrawStartAround(std::mt19937& random, U
     std::uniform_int_distribution<std::size_t> pick(0, EngagementCases.size() - 1);
     EngagementCase const& drawn = EngagementCases[pick(random)];
     double const bearing = blue.flight.attitude.heading + drawn.bearing + UniformDraw(random, -EngagementSpread, EngagementSpread);
-    double const distance = UniformDraw(random, EngagementNearest, EngagementFarthest);
+    double const distance = UniformDraw(random, settings_->arena.start.aroundDistance.minimum, settings_->arena.start.aroundDistance.maximum);
     double const height = drawn.height + UniformDraw(random, -EngagementHeight, EngagementHeight);
     shared::aircraft3d::StartCondition condition{};
-    Vec3 const position = blue.flight.position + Vec3{std::cos(bearing) * distance, std::sin(bearing) * distance, height};
+    Vec3 const position = StartPlaceOf(blue.flight) + Vec3{std::cos(bearing) * distance, std::sin(bearing) * distance, height};
     // Kept inside the arena: near a wall the Red is moved in, never dropped.
     condition.position = {
         std::clamp(position.x, -state_.arena.halfNorth + EngagementMargin, state_.arena.halfNorth - EngagementMargin),
@@ -393,12 +410,13 @@ shared::aircraft3d::StartCondition Game::DrawSpreadAround(std::mt19937& random, 
         auto const pickedCase = static_cast<std::size_t>(UniformDraw(random, 0.0, static_cast<double>(HorizontalCases)));
         EngagementCase const& drawn = EngagementCases[std::min(pickedCase, HorizontalCases - 1)];
         double const bearing = blue.flight.attitude.heading + drawn.bearing + UniformDraw(random, -EngagementSpread, EngagementSpread);
-        double const distance = UniformDraw(random, EngagementNearest, EngagementFarthest);
+        double const distance = UniformDraw(random, settings_->arena.start.aroundDistance.minimum, settings_->arena.start.aroundDistance.maximum);
         double const height = family + UniformDraw(random, -EngagementHeight, EngagementHeight);
         double const heading = blue.flight.attitude.heading + drawn.heading + UniformDraw(random, -EngagementSpread, EngagementSpread);
-        Vec3 const position = blue.flight.position + Vec3{std::cos(bearing) * distance, std::sin(bearing) * distance, height};
+        Vec3 const position = StartPlaceOf(blue.flight) + Vec3{std::cos(bearing) * distance, std::sin(bearing) * distance, height};
         // Drawn again rather than moved in: a clamp would pile the starts up along the walls.
-        if (InsideMargins(state_.arena, position) && Separated(Side::Red, slot, position))
+        if (InsideMargins(state_.arena, position) && Separated(Side::Red, slot, position)
+            && ClearOfObjective(Side::Red, position))
         {
             shared::aircraft3d::StartCondition condition{};
             condition.position = position;
@@ -513,6 +531,8 @@ void Game::StartTeam(std::mt19937& random, Side side, std::size_t count, bool ty
         racetrack.center = TurnedPoint(racetrack.center, state_.layoutTurns);
         racetrack.heading = TurnedHeading(racetrack.heading, state_.layoutTurns);
     }
+    // The learned team flies one patrol; so does a frozen copy of it playing the Reds.
+    team.patrolSize = side == Side::Blue || state_.frozenOpponent ? BluePatrolSize : PatrolSize;
     FormPatrols(team, racetracks, leaderDraws);
     if (delayed)
     {
@@ -549,6 +569,7 @@ void Game::Reset(std::mt19937& random, bool frozenReds)
 {
     state_ = GameState{};
     state_.arena = MakeArena(settings_->arena, stage_.arenaSide);
+    state_.arena.walls = stage_.walls;
     state_.mission = stage_.mission;
     state_.assistedGuns = stage_.gunAssist;
     state_.assistedMissiles = stage_.missileAssist;
@@ -666,7 +687,7 @@ void Game::AdvancePhysics()
                 continue;
             }
             AircraftType const& type = LoadoutOf(*settings_, unit).aircraft;
-            FilterControls(unit.controls, ControlsOfAction(unit.action, type, arena.control, unit.flight.position.z), gain);
+            FilterControls(unit.controls, ControlsOfAction(unit.action, type, arena.control, unit.flight.altitude), gain);
             unit.flight = flying_[TeamIndex(side)][slot]->Advance(unit.controls);
         }
     }

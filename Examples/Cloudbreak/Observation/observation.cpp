@@ -11,6 +11,7 @@
 #include "cloudbreak_layout.hpp"
 #include "obsnorm.hpp"
 #include "rules.hpp"
+#include "threat.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -25,7 +26,7 @@ using shared::obsnorm::Domain;
 
 /** @brief Climb-angle error (radians) and airspeed error (m/s) of the goal observed as 1, softly saturated beyond. */
 constexpr double GoalClimbScale = 0.35;
-constexpr double GoalAirspeedScale = 30.0;
+constexpr double GoalAirspeedScale = 60.0;
 
 /** @brief Writes the named features of one observation, group by group. */
 class FeatureWriter final
@@ -63,6 +64,32 @@ double Scaled(double value, double scale) noexcept
 Vec3 ScaledVector(Vec3 value, double scale) noexcept
 {
     return {Scaled(value.x, scale), Scaled(value.y, scale), Scaled(value.z, scale)};
+}
+
+/**
+ * @brief A range in scales, compressed without ever saturating: unchanged up to 1, then
+ *        1 + ln(range), continuous in value and slope at 1. Two far ranges stay distinct.
+ */
+double CompressedRange(double range) noexcept
+{
+    return range <= 1.0 ? range : 1.0 + std::log(range);
+}
+
+/**
+ * @brief The place of something relative to the viewer: its direction kept exactly, its
+ *        distance in scales compressed by CompressedRange.
+ * @details Scaling each axis apart would bend the bearing of a far object towards the
+ * diagonals and make far distances alike; the norm is compressed instead.
+ */
+Vec3 RangedVector(Vec3 offset, double scale) noexcept
+{
+    double const distance = shared::math3d::Norm(offset);
+    if (distance <= 0.0)
+    {
+        return {0.0, 0.0, 0.0};
+    }
+    double const factor = CompressedRange(distance / scale) / distance;
+    return {offset.x * factor, offset.y * factor, offset.z * factor};
 }
 
 double DamageShare(Unit const& unit) noexcept
@@ -105,7 +132,7 @@ void WriteFlight(Viewer const& viewer, AircraftType const& type, FeatureWriter c
     shared::aircraft3d::AircraftState const& flight = viewer.unit.flight;
     FlightDomains const& domains = type.domains;
     writer.Set<Layout::Flight>(Layout::Flight::Feature::Airspeed, shared::obsnorm::Observe(flight.airspeed, domains.airspeed));
-    writer.Set<Layout::Flight>(Layout::Flight::Feature::Altitude, shared::obsnorm::Observe(flight.position.z, domains.altitude));
+    writer.Set<Layout::Flight>(Layout::Flight::Feature::Altitude, shared::obsnorm::Observe(flight.altitude, domains.altitude));
     // The copilot gives goals and never flies: its flight is speed, height, climb, heading and place.
     writer.Set<Layout::Flight>(Layout::Flight::Feature::ClimbAngle, shared::obsnorm::SoftSaturate(ClimbAngle(flight) / GoalClimbScale));
     // Heading and place in the arena are absolute: expressed in the viewer's camp layout.
@@ -180,20 +207,57 @@ void WritePatrol(Viewer const& viewer, GameSettings const& settings, FeatureWrit
         static_cast<double>(viewer.unit.patrol) / static_cast<double>(PatrolCount(MaximumBlues) - 1));
     TrackProjection const projection = ProjectOnTrack(patrol.track, viewer.unit.flight.position);
     writer.SetVector<Layout::Patrol>(Layout::Patrol::Feature::TrackOffsetForward,
-        ScaledVector(viewer.ToFrame(projection.nearest - viewer.unit.flight.position), scales.trackOffset));
+        RangedVector(viewer.ToFrame(projection.nearest - viewer.unit.flight.position), scales.trackOffset));
     writer.SetVector<Layout::Patrol>(Layout::Patrol::Feature::TrackTangentForward, viewer.ToFrame(projection.tangent));
     writer.Set<Layout::Patrol>(Layout::Patrol::Feature::LapProgress, LapShare(patrol.lap, rules.lap));
     std::optional<Vec3> const place = WedgePlace(viewer.team, viewer.slot, rules);
     if (place)
     {
         writer.SetVector<Layout::Patrol>(Layout::Patrol::Feature::SlotOffsetForward,
-            ScaledVector(viewer.ToFrame(*place - viewer.unit.flight.position), scales.wedgeOffset));
+            RangedVector(viewer.ToFrame(*place - viewer.unit.flight.position), scales.wedgeOffset));
         writer.Set<Layout::Patrol>(Layout::Patrol::Feature::SlotValid, 1.0);
+    }
+    // The point the unit is paid to fly towards (PatrolTracking, FormationKeeping): ahead on the
+    // racetrack for a leader, its wedge place carried ahead for a wingman. Without it the
+    // nearest point and the tangent alone do not tell where the lap turns.
+    std::optional<Vec3> const guidance = PatrolGuidancePoint(viewer.team, viewer.slot, rules);
+    if (guidance)
+    {
+        writer.SetVector<Layout::Patrol>(Layout::Patrol::Feature::GuidanceForward,
+            RangedVector(viewer.ToFrame(*guidance - viewer.unit.flight.position), scales.trackOffset));
+    }
+    // How a wingman's place moves relative to it: zero when it holds its place in a turn too.
+    std::optional<Vec3> const placeVelocity = WedgePlaceVelocity(viewer.team, viewer.slot, rules);
+    if (placeVelocity)
+    {
+        writer.SetVector<Layout::Patrol>(Layout::Patrol::Feature::PlaceVelocityForward,
+            ScaledVector(viewer.ToFrame(*placeVelocity - viewer.unit.flight.velocity), scales.relativeVelocity));
     }
     WriteOtherPatrols(viewer, writer);
 }
 
-void WriteClockAndTeam(Viewer const& viewer, FeatureWriter const& writer) noexcept
+/**
+ * @brief Risk to the defended objective, independent of the distance between aircraft.
+ * @param objective Ground objective of the observing camp.
+ * @param enemies Opposing team, including any pending or lost units.
+ * @param radius Horizontal threat radius in metres.
+ * @return Maximum individual risk in [0, 1], zero without a standing objective or living enemy.
+ */
+double TeamPressure(Objective const& objective, Team const& enemies, double radius) noexcept
+{
+    if (!objective.present || !shared::world3d::Alive(objective.target))
+    {
+        return 0.0;
+    }
+    double pressure = 0.0;
+    for (std::size_t slot = 0; slot < enemies.count && pressure < 1.0; ++slot)
+    {
+        pressure = std::max(pressure, ObjectiveThreatRisk(enemies.units[slot], objective, radius));
+    }
+    return pressure;
+}
+
+void WriteClockAndTeam(Viewer const& viewer, GameSettings const& settings, FeatureWriter const& writer) noexcept
 {
     if (viewer.state.limitSeconds > 0.0)
     {
@@ -205,6 +269,9 @@ void WriteClockAndTeam(Viewer const& viewer, FeatureWriter const& writer) noexce
     Team const& enemies = viewer.state.TeamOf(shared::world3d::Opponent(viewer.side));
     writer.Set<Layout::Team>(Layout::Team::Feature::EnemiesAlive,
         static_cast<double>(LivingCount(enemies)) / static_cast<double>(Layout::Enemies::Capacity));
+    Objective const& objective = viewer.state.objectives[TeamIndex(viewer.side)];
+    writer.Set<Layout::Team>(Layout::Team::Feature::Pressure,
+        TeamPressure(objective, enemies, settings.arena.objective.threatRadius));
 }
 
 /** @brief The living teammates, one entity each, in slot order; lost ones are left masked. */
@@ -226,7 +293,7 @@ void WriteMates(Viewer const& viewer, ObservationScales const& scales, float* ob
             continue;
         }
         Vec3 const position =
-            ScaledVector(viewer.ToFrame(mate.flight.position - viewer.unit.flight.position), scales.relativePosition);
+            RangedVector(viewer.ToFrame(mate.flight.position - viewer.unit.flight.position), scales.relativePosition);
         Vec3 const velocity =
             ScaledVector(viewer.ToFrame(mate.flight.velocity - viewer.unit.flight.velocity), scales.relativeVelocity);
         auto const set = [features](Feature feature, double value) {
@@ -270,7 +337,7 @@ void WriteEnemies(Viewer const& viewer, GameSettings const& settings, float* obs
         }
         float* const features = observation + Layout::Enemies::Offset + slot * Layout::Enemies::Features;
         Vec3 const position =
-            ScaledVector(viewer.ToFrame(enemy.flight.position - viewer.unit.flight.position), scales.relativePosition);
+            RangedVector(viewer.ToFrame(enemy.flight.position - viewer.unit.flight.position), scales.relativePosition);
         Vec3 const velocity =
             ScaledVector(viewer.ToFrame(enemy.flight.velocity - viewer.unit.flight.velocity), scales.relativeVelocity);
         auto const set = [features](Feature feature, double value) {
@@ -283,7 +350,7 @@ void WriteEnemies(Viewer const& viewer, GameSettings const& settings, float* obs
         set(Feature::VelocityRight, velocity.y);
         set(Feature::VelocityUp, velocity.z);
         set(Feature::Damage, DamageShare(enemy));
-        Vec3 const worldNose = Rotation(enemy.flight.attitude).Forward();
+        Vec3 const worldNose = shared::aircraft3d::WorldNose(enemy.flight);
         Vec3 const line = enemy.flight.position - viewer.unit.flight.position;
         double const distance = shared::math3d::Norm(line);
         // Two aircraft at the same place have no line between them: the aspect is then neutral.
@@ -317,7 +384,7 @@ void WriteObjectives(Viewer const& viewer, GameSettings const& settings, float* 
         }
         float* const features = observation + Layout::Objectives::Offset + entity * Layout::Objectives::Features;
         Vec3 const position =
-            ScaledVector(viewer.ToFrame(objective.target.position - viewer.unit.flight.position), scales.relativePosition);
+            RangedVector(viewer.ToFrame(objective.target.position - viewer.unit.flight.position), scales.relativePosition);
         auto const set = [features](Feature feature, double value) {
             features[static_cast<std::size_t>(feature)] = static_cast<float>(value);
         };
@@ -374,6 +441,11 @@ void Observer::ScanLidar(GameState const& state, Side side, std::size_t slot, fl
     }
     shared::sensors3d::LidarScene scene{};
     scene.arena = state.arena;
+    // The floor and the ceiling are altitudes; the rays are cast from the world plane, where
+    // the aircraft is position.z high: both are moved by the same offset.
+    double const worldOffset = unit.flight.position.z - unit.flight.altitude;
+    scene.arena.floor += worldOffset;
+    scene.arena.ceiling += worldOffset;
     scene.zones = hostile.data();
     scene.zoneCount = hostileCount;
     scene.spheres = mates.data();
@@ -395,7 +467,7 @@ void Observer::Observe(GameState const& state, Side side, std::size_t slot, floa
     WriteFlight(viewer, loadout.aircraft, writer);
     WriteSelf(viewer, loadout, *settings_, writer);
     WritePatrol(viewer, *settings_, writer);
-    WriteClockAndTeam(viewer, writer);
+    WriteClockAndTeam(viewer, *settings_, writer);
     WriteMates(viewer, settings_->arena.observation, observation);
     WriteEnemies(viewer, *settings_, observation);
     WriteObjectives(viewer, *settings_, observation);

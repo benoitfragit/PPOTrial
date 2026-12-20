@@ -125,6 +125,8 @@ private:
     bool Separated(Side side, std::size_t slot, Vec3 position) const noexcept;
     /** @brief Whether a start is at least the stage's enemy clearance (CampStart) from every living enemy. */
     bool ClearOfEnemies(Side side, Vec3 position) const noexcept;
+    /** @brief Whether a start is at least StartSettings::objectiveClearance (horizontally) from the opposing camp's objective, if it has one. */
+    bool ClearOfObjective(Side side, Vec3 position) const noexcept;
     /**
      * @brief Draws a start in the camp's half of the (turned) layout that keeps its separation.
      * @throws std::runtime_error with the spread starts when no draw keeps it (StartAttempts);

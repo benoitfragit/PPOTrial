@@ -19,7 +19,19 @@ using namespace ppo::examples::cloudbreak::tests;
 using ppo::shared::testing::Check;
 using ppo::shared::testing::Near;
 
-std::shared_ptr<GameSettings const> const Settings = ArmedSettings();
+/**
+ * @brief The armed project of the engine's tests, its aircraft with the 15 m hit sphere the
+ *        gun's geometry below was written for.
+ */
+std::shared_ptr<GameSettings const> GunSettings()
+{
+    TemporaryProject const project;
+    ArmProject(project);
+    project.Edit("aircraft/jet.json", [](nlohmann::json& aircraft) { aircraft["hit_radius_m"] = 15; });
+    return std::make_shared<GameSettings const>(LoadGameSettings(project.Path()));
+}
+
+std::shared_ptr<GameSettings const> const Settings = GunSettings();
 double const DecisionStep = Settings->arena.timing.DecisionStep();
 double const PhysicsStep = Settings->arena.timing.physicsStep;
 
@@ -31,8 +43,12 @@ GameState Duel(double ahead, double aside = 0.0)
     blue.flight.position = {0.0, 0.0, 1500.0};
     blue.flight.attitude = {0.0, 0.0, 0.0};
     blue.flight.velocity = {100.0, 0.0, 0.0};
+    blue.flight.airspeed = 100.0;
+    // The gun of the engine's tests is checked at the speeds its range table was made for.
     Unit& red = state.TeamOf(Side::Red).units[0];
     red.flight.position = {ahead, aside, 1500.0};
+    red.flight.velocity = {-100.0, 0.0, 0.0};
+    red.flight.airspeed = 100.0;
     return state;
 }
 

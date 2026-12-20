@@ -163,7 +163,7 @@ void Commands()
     auto const settings = std::make_shared<GameSettings const>(LoadGameSettings(CLOUDBREAK_PROJECT));
     MissionControlSettings const mission = LoadMissionControlSettings(CLOUDBREAK_PROJECT);
     Game game(settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
-    game.Configure(ParseStage("commands", R"({"blue":3,"mission":"patrol","arena_km":15,"max_seconds":60})"));
+    game.Configure(ParseStage("commands", R"({"blue":3,"mission":"patrol","arena_km":70,"max_seconds":60})"));
     std::mt19937 random(5);
     game.Reset(random);
     GameState state = game.State();
@@ -266,6 +266,12 @@ void TrainedOpponent()
         suite["seeds"]["count"] = 2;
         suite.erase("during_training");
     });
+    // Both updates below train the self-play stage and their environments must stay at it: its
+    // rehearsals, placed by block_updates, would hand them another stage after an update.
+    project.Edit("curriculum.json", [](Json& curriculum) {
+        for (Json& stage : curriculum.at("stages"))
+            if (stage.at("name") == SelfplayStage) stage.erase("rehearsal_weights");
+    });
     std::string const at = " --project \"" + project.Path().string() + "\"";
 
     // A fresh run has no policy file when the stage is applied: its Reds are the scripted ones.
@@ -301,7 +307,7 @@ void TrainedOpponent()
     MissionControlSettings const mission = LoadMissionControlSettings(project.Path());
     Game game(settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
     game.Configure(ParseStage(SelfplayStage,
-        R"({"blue":3,"red":3,"mission":"combat","opponent":"frozen","red_types":{"fighter":1},"objective":true,"hostile_zones":2,"arena_km":15,"max_seconds":300})"));
+        R"({"blue":3,"red":3,"mission":"combat","opponent":"frozen","red_types":{"fighter":1},"objective":true,"hostile_zones":2,"arena_km":70,"max_seconds":300})"));
     std::mt19937 random(31);
     game.Reset(random, true);
     GameState const state = game.State();

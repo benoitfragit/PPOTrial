@@ -3,13 +3,11 @@
  * @brief Rules of the missiles: what a launch locks, how a missile flies and what it hits.
  *        Functions of the game state, the same for both camps.
  * @details A missile of the game is an arcade homing round (MissileType), the only weapon of
- * the Cloudbreak project: it locks at launch the target nearest to the launcher's nose within
- * its seeker cone and lock range, a living enemy aircraft or the enemy camp's ground
- * objective, flies at a constant speed and turns towards it by at most its turn rate. It
+ * the Cloudbreak project: it locks a single target at launch (LockTarget), flies at a
+ * constant speed and turns towards it by at most its turn rate. It
  * loses the target for good when the target leaves its seeker cone, and it is gone at the end
  * of its lifetime. It harms only the target it locked, and destroys it. An aircraft has at
- * most one missile of its own in flight. No target is ever assigned by the game: the
- * launcher's nose chooses.
+ * most one missile of its own in flight.
  */
 #pragma once
 
@@ -27,10 +25,10 @@ inline constexpr int NoMissileTarget = -1;
 inline constexpr int MissileObjectiveTarget = static_cast<int>(TeamCapacity);
 
 /**
- * @brief What a missile launched now by the unit would lock: the slot of the living enemy
- *        aircraft, or MissileObjectiveTarget for the enemy's ground objective still standing,
- *        whichever is nearest to its nose within the seeker cone and the lock range; or
- *        NoMissileTarget.
+ * @brief Selects a living enemy within the seeker cone and lock range.
+ * @details A scripted striker prefers the enemy objective. Every other launcher prefers
+ * the aircraft nearest its nose and falls back to the objective if no aircraft qualifies.
+ * @return Aircraft slot, MissileObjectiveTarget for a standing objective, or NoMissileTarget.
  */
 int LockTarget(GameState const& state, Side side, std::size_t slot, GameSettings const& settings) noexcept;
 

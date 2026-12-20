@@ -10,6 +10,8 @@
 #include "check.hpp"
 #include "test_state.hpp"
 
+#include <cmath>
+
 namespace {
 
 using namespace ppo::examples::cloudbreak;
@@ -37,7 +39,7 @@ void FlyLeaderAlongTrack(GameState& state, double startArc, double distance)
     }
 }
 
-/** @brief Patrols follow the slots; the last one may hold one or two aircraft; one leader each. */
+/** @brief The Blues fly one patrol (BluePatrolSize); scripted Reds form patrols of three by slots, the last of one or two; one leader each. */
 void PatrolComposition()
 {
     for (std::size_t const count : {std::size_t{1}, std::size_t{2}, std::size_t{4}, std::size_t{9}, std::size_t{10}})
@@ -45,23 +47,23 @@ void PatrolComposition()
         Side const side = count == 10 ? Side::Red : Side::Blue;
         GameState const state = StateWithTeam(*Settings, side, count);
         Team const& team = state.TeamOf(side);
-        std::size_t const expected = (count + 2) / 3;
+        std::size_t const expected = side == Side::Blue ? 1 : (count + 2) / 3;
         std::size_t leaders = 0;
         for (std::size_t patrol = 0; patrol < MaximumPatrols; ++patrol)
         {
-            Check(team.patrols[patrol].present == (patrol < expected), "ceil(N / 3) patrols are formed");
+            Check(team.patrols[patrol].present == (patrol < expected), "one blue patrol, ceil(N / 3) red patrols");
         }
         for (std::size_t slot = 0; slot < count; ++slot)
         {
-            Check(team.units[slot].patrol == slot / 3, "patrol p holds slots 3p, 3p+1, 3p+2");
+            Check(team.units[slot].patrol == (side == Side::Blue ? 0 : slot / 3), "the Blues hold patrol 0; red patrol p holds slots 3p, 3p+1, 3p+2");
             leaders += team.units[slot].role == Role::Leader ? 1 : 0;
         }
         Check(leaders == expected, "each patrol has exactly one leader");
     }
-    // The draw picks the leader among the members of the patrol.
-    GameState state = StateWithTeam(*Settings, Side::Blue, 5);
-    Team& team = state.TeamOf(Side::Blue);
-    std::array<Racetrack, MaximumPatrols> racetracks = ConfiguredRacetracks(Patrols(), state.arena, Side::Blue);
+    // The draw picks the leader among the members of the patrol (scripted Reds: patrols of three).
+    GameState state = StateWithTeam(*Settings, Side::Red, 5);
+    Team& team = state.TeamOf(Side::Red);
+    std::array<Racetrack, MaximumPatrols> racetracks = ConfiguredRacetracks(Patrols(), state.arena, Side::Red);
     FormPatrols(team, racetracks, {0.99, 0.6, 0.0, 0.0});
     Check(team.patrols[0].leader == 2, "a draw near 1 picks the last member of a full patrol");
     Check(team.patrols[1].leader == 4, "a draw of 0.6 picks the second member of a patrol of two");
@@ -73,6 +75,23 @@ void PatrolComposition()
     Check(Near(team.patrols[0].track.center.z, Patrols().tracks[2].altitude)
             && Near(team.patrols[1].track.center.z, Patrols().tracks[1].altitude),
         "patrol p flies racetracks[p]");
+    // Five Blues: one leader, four wingmen in two rows of the wedge.
+    GameState blues = StateWithTeam(*Settings, Side::Blue, 5);
+    Team& blue = blues.TeamOf(Side::Blue);
+    FormPatrols(blue, ConfiguredRacetracks(Patrols(), blues.arena, Side::Blue), {0.0, 0.0, 0.0, 0.0});
+    Check(blue.patrols[0].leader == 0 && !blue.patrols[1].present, "five Blues fly one patrol led by its first member");
+    Vec3 const lead = blue.units[0].flight.position;
+    double const back = Patrols().wedgeBack;
+    double const aside = Patrols().wedgeSide;
+    // The leader heads north (x): left is -y, right is +y.
+    std::array<Vec3, 4> const expected{Vec3{lead.x - back, lead.y - aside, lead.z}, Vec3{lead.x - back, lead.y + aside, lead.z},
+        Vec3{lead.x - 2.0 * back, lead.y - 2.0 * aside, lead.z}, Vec3{lead.x - 2.0 * back, lead.y + 2.0 * aside, lead.z}};
+    for (std::size_t slot = 1; slot < 5; ++slot)
+    {
+        std::optional<Vec3> const place = WedgePlace(blue, slot, Patrols());
+        Check(place && Near(place->x, expected[slot - 1].x, 1e-6) && Near(place->y, expected[slot - 1].y, 1e-6),
+            "wingman rank r holds row r / 2 + 1 of the wedge, left for even r, right for odd r");
+    }
 }
 
 /** @brief A lost leader is replaced by the living wingman of smallest slot, with a new lap. */
@@ -170,13 +189,33 @@ void CollisionsAndLimits()
     // Limits.
     GameState limits = StateWithTeam(*Settings, Side::Blue, 4);
     Team& blue = limits.TeamOf(Side::Blue);
-    blue.units[0].flight.position.z = limits.arena.floor - 1.0;
+    blue.units[0].flight.altitude = limits.arena.floor - 1.0;
     blue.units[1].flight.position.x = limits.arena.halfNorth + 1.0;
     blue.units[2].flight.finite = false;
     ResolveArenaLimits(limits);
     Check(!blue.units[0].alive && !blue.units[1].alive && !blue.units[2].alive && blue.units[3].alive,
         "under the floor, past a wall or with a failed flight model an aircraft is lost");
     Check(blue.units[0].loss == LossCause::Boundary, "the cause is the boundary");
+    // The floor and the ceiling are altitudes: far from the tangent point the world plane passes
+    // above the ground, and its height no longer says where the floor is.
+    GameState heights = StateWithTeam(*Settings, Side::Blue, 2);
+    Team& high = heights.TeamOf(Side::Blue);
+    high.units[0].flight.altitude = heights.arena.floor - 1.0;
+    high.units[1].flight.position.z = heights.arena.floor - 500.0;
+    ResolveArenaLimits(heights);
+    Check(!high.units[0].alive && high.units[1].alive, "the floor is met in altitude, not in the world plane");
+    // Free flight: no wall, the floor, the ceiling and a failed flight model still lose.
+    GameState open = StateWithTeam(*Settings, Side::Blue, 4);
+    open.arena.walls = false;
+    Team& flying = open.TeamOf(Side::Blue);
+    flying.units[0].flight.position.x = 10.0 * open.arena.halfNorth;
+    flying.units[1].flight.altitude = open.arena.ceiling + 1.0;
+    flying.units[2].flight.finite = false;
+    flying.units[3].flight.position.y = -10.0 * open.arena.halfEast;
+    flying.units[3].flight.altitude = open.arena.floor - 1.0;
+    ResolveArenaLimits(open);
+    Check(flying.units[0].alive && !flying.units[1].alive && !flying.units[2].alive && !flying.units[3].alive,
+        "without walls an aircraft flies anywhere, and is still lost over the ceiling, under the floor or with a failed flight model");
 }
 
 /** @brief The leader validates its lap alone; an engaged patrol validates nothing. */
@@ -210,9 +249,12 @@ void LapsAndMission()
     DecideOutcome(state, Patrols());
     Check(state.outcome == Outcome::MissionSuccess, "the outcome is a mission success");
 
-    // Two patrols: both leaders must validate; a patrol entirely lost no longer counts.
+    // Two patrols (patrols of three, as the scripted Reds form): both leaders must validate;
+    // a patrol entirely lost no longer counts.
     GameState two = StateWithTeam(*Settings, Side::Blue, 4);
     Team& pair = two.TeamOf(Side::Blue);
+    pair.patrolSize = PatrolSize;
+    FormPatrols(pair, ConfiguredRacetracks(Patrols(), two.arena, Side::Blue), std::array<double, MaximumPatrols>{});
     FlyLeaderAlongTrack(two, 0.0, 2.0 * LapLength(pair.patrols[0].track));
     Check(!PatrolMissionAccomplished(pair, Patrols()), "the second patrol has not flown its lap");
     DecideOutcome(two, Patrols());
@@ -246,12 +288,77 @@ void Outcomes()
 
 } // namespace
 
+/**
+ * @brief Kinematics of the wedge place (cloudbreak@8): the heading rate from the body rates,
+ *        the place's velocity in a turn, and the place anticipated on the arc of the turn.
+ */
+void WedgeKinematics()
+{
+    using ppo::shared::math3d::Pi;
+    GameState state = StateWithTeam(*Settings, Side::Blue, 2);
+    Team& team = state.TeamOf(Side::Blue);
+    Unit& leader = team.units[0];
+    double const speed = 300.0;
+    leader.flight.velocity = {speed, 0.0, 0.0};
+    leader.flight.attitude = {0.0, 0.0, 0.0};
+    // Level, wings level: the heading rate is the body yaw rate.
+    leader.flight.yawRate = 0.05;
+    Check(Near(HeadingRate(leader.flight), 0.05, 1e-12), "wings level, the heading turns at the body yaw rate");
+    // Banked 60 degrees in a level coordinated turn: the heading rate is q sin(roll) + r cos(roll).
+    double const rate = 0.0536;
+    leader.flight.attitude.roll = Pi / 3.0;
+    leader.flight.pitchRate = rate * std::sin(Pi / 3.0);
+    leader.flight.yawRate = rate * std::cos(Pi / 3.0);
+    Check(Near(HeadingRate(leader.flight), rate, 1e-12), "in a banked turn the heading rate is not the body yaw rate");
+    Check(std::abs(leader.flight.yawRate - rate) > 0.02, "the body yaw rate alone would be half of it");
+    // The place moves with the leader plus the rotation of its offset.
+    Vec3 const place = *WedgePlace(team, 1, Patrols());
+    Vec3 const velocity = *WedgePlaceVelocity(team, 1, Patrols());
+    Vec3 const offset = place - leader.flight.position;
+    Check(Near(velocity.x, speed - rate * offset.y, 1e-9) && Near(velocity.y, rate * offset.x, 1e-9) && Near(velocity.z, 0.0),
+        "the place's velocity is the leader's plus rate x offset");
+    // A numerical check: the place a short time later, the leader turned, matches the velocity.
+    double const dt = 1e-3;
+    GameState later = state;
+    Unit& moved = later.TeamOf(Side::Blue).units[0];
+    moved.flight.attitude.heading += rate * dt;
+    moved.flight.position.x += speed * dt;
+    Vec3 const placeLater = *WedgePlace(later.TeamOf(Side::Blue), 1, Patrols());
+    Check(Near((placeLater.x - place.x) / dt, velocity.x, 0.05) && Near((placeLater.y - place.y) / dt, velocity.y, 0.05),
+        "the velocity is the derivative of WedgePlace");
+    // Anticipated: on the arc of the leader's turn, the wedge turned with it.
+    double const lookahead = Patrols().lookahead;
+    double const time = lookahead / speed;
+    double const turned = rate * time;
+    double const radius = speed / rate;
+    GameState future = state;
+    Unit& ahead = future.TeamOf(Side::Blue).units[0];
+    ahead.flight.position = {leader.flight.position.x + radius * std::sin(turned), leader.flight.position.y + radius * (1.0 - std::cos(turned)),
+        leader.flight.position.z};
+    ahead.flight.attitude.heading = turned;
+    Vec3 const expected = *WedgePlace(future.TeamOf(Side::Blue), 1, Patrols());
+    Check(ppo::shared::math3d::Distance(*AnticipatedWedgePlace(team, 1, Patrols()), expected) < 1e-6,
+        "the anticipated place is the place of the leader that flew the look-ahead on its turn");
+    // Straight and level: the place carried the look-ahead along the heading (cloudbreak@7).
+    leader.flight.pitchRate = 0.0;
+    leader.flight.yawRate = 0.0;
+    Vec3 const straight = *AnticipatedWedgePlace(team, 1, Patrols());
+    Check(Near(straight.x, place.x + lookahead, 1e-6) && Near(straight.y, place.y, 1e-6) && Near(straight.z, place.z, 1e-9),
+        "on a straight level leg the anticipated place is carried the look-ahead along the heading");
+    // Climbing: the place anticipated at the height the leader will have, the wedge still level.
+    leader.flight.velocity.z = 20.0;
+    Check(Near(AnticipatedWedgePlace(team, 1, Patrols())->z, place.z + 20.0 * time, 1e-9), "a climbing leader's place is anticipated higher");
+    Check(Near(WedgePlaceVelocity(team, 1, Patrols())->z, 20.0, 1e-12), "the place climbs with the leader");
+    Check(!WedgePlaceVelocity(team, 0, Patrols()) && !AnticipatedWedgePlace(team, 0, Patrols()), "a leader has no place");
+}
+
 int main()
 {
     return ppo::shared::testing::Run("CloudbreakRulesTests", [] {
         PatrolComposition();
         LeaderSuccession();
         Wedge();
+        WedgeKinematics();
         FireAvailability();
         CollisionsAndLimits();
         LapsAndMission();

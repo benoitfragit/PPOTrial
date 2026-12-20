@@ -57,10 +57,10 @@ public:
     bool Flies(AircraftType const& type) const noexcept { return type.name == aircraft_; }
 
     /** @brief The control actions of the policy for one aircraft and its goal. */
-    std::array<double, ControlActions> Act(Unit const& unit, FlightGoal const& goal, FlightDomains const& domains,
+    std::array<double, ControlActions> Act(Unit const& unit, FlightGoal const& goal, AircraftType const& type,
         shared::world3d::Arena const& arena)
     {
-        WritePilotObservation(unit, goal, domains, arena, settings_, observation_.data());
+        WritePilotObservation(unit, goal, type.domains, arena, settings_, observation_.data());
         policy_->Act(observation_.data(), action_.data(), true);
         std::array<double, ControlActions> controls{};
         for (std::size_t axis = 0; axis < ControlActions; ++axis)
@@ -71,8 +71,8 @@ public:
             }
             controls[axis] = std::clamp(static_cast<double>(action_[axis]), -1.0, 1.0);
         }
-        // The same rudder authority as on the course the pilot learned on.
-        return PilotControls(controls, settings_);
+        // The same rudder authority and bank limit as on the course the pilot learned on.
+        return PilotControls(controls, settings_, unit.flight, type.laws);
     }
 
 private:
@@ -131,7 +131,7 @@ void GoalPilot::Fly(GameState const& state, Side side, TeamCommands& commands)
         AircraftCommand& command = commands[slot];
         if (neural_ && neural_->Flies(type))
         {
-            command.controls = neural_->Act(unit, command.goal, type.domains, state.arena);
+            command.controls = neural_->Act(unit, command.goal, type, state.arena);
         }
         else
         {

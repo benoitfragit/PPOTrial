@@ -1,7 +1,7 @@
 {
   "schema": "ppokit.task/1",
   "name": "cloudbreak",
-  "contract": "cloudbreak@5",
+  "contract": "cloudbreak@9",
   "namespace": "ppo::examples::cloudbreak::task",
   "agents": {
     "min": 1,
@@ -47,6 +47,12 @@
         "slot_offset_right",
         "slot_offset_up",
         "slot_valid",
+        "guidance_forward",
+        "guidance_right",
+        "guidance_up",
+        "place_velocity_forward",
+        "place_velocity_right",
+        "place_velocity_up",
         "other_patrol_1_present",
         "other_patrol_2_present"
       ]
@@ -59,7 +65,8 @@
     "team": {
       "fields": [
         "mates_alive",
-        "enemies_alive"
+        "enemies_alive",
+        "pressure"
       ]
     },
     "mates": {
@@ -120,13 +127,13 @@
   },
   "critic": {
     "own": {
-      "size": 178
+      "size": 185
     },
     "team_mean": {
-      "size": 178
+      "size": 185
     },
     "team_max": {
-      "size": 178
+      "size": 185
     },
     "living_fraction": {
       "size": 1
@@ -259,7 +266,7 @@
     },
     "ThreatContainment": {
       "label": "Threat containment",
-      "weight": 0.05
+      "weight": 10
     },
     "ObjectiveSurvival": {
       "label": "Objective survival",

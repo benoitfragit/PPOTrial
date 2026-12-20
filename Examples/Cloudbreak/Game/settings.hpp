@@ -272,6 +272,10 @@ struct StartSettings final
     double headingSpread{};
     /** @brief Smallest distance between two starts, in metres. */
     double minimumSeparation{};
+    /** @brief Distance of a Red's "around" start from the Blue it is drawn about, in metres. */
+    shared::obsnorm::Domain aroundDistance{};
+    /** @brief Least horizontal distance of any start from the opposing camp's ground objective, when there is one, in metres. */
+    double objectiveClearance{};
 };
 
 /** @brief How a pilot's action becomes flight controls. */
@@ -311,6 +315,12 @@ struct PatrolSettings final
     /** @brief Place of a wingman behind and beside its leader, in metres. */
     double wedgeBack{};
     double wedgeSide{};
+    /**
+     * @brief Distance ahead of the point a patrol aims at, in metres: along the racetrack for a
+     *        leader, along the leader's heading from the wedge place for a wingman. One source
+     *        for the observation (PatrolGuidance) and the rewards (PatrolTracking, FormationKeeping).
+     */
+    double lookahead{};
 };
 
 /** @brief The lidar every aircraft carries, and the safety sphere it sees around a teammate. */

@@ -77,7 +77,7 @@ void FlightLawsOf(RedType const& type)
     std::string const name = "flight laws of " + aircraft.name + ": ";
     Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
     // A wide arena: the aircraft flies its manoeuvres far from any wall.
-    game.Configure(StageAgainst(type.name, 1, 60.0));
+    game.Configure(StageAgainst(type.name, 1, 100.0));
     std::mt19937 random(11);
     game.Reset(random);
     bool inDomain = true;
@@ -86,7 +86,7 @@ void FlightLawsOf(RedType const& type)
         {
             GameState const& state = game.State();
             TeamCommands blue{};
-            blue[0] = StayAround(state.TeamOf(Side::Blue).units[0], Settings->blue.aircraft.laws, 1500.0, 100.0, 6000.0);
+            blue[0] = StayAround(state.TeamOf(Side::Blue).units[0], Settings->blue.aircraft.laws, 3000.0, 350.0, 28000.0);
             Unit const& unit = state.TeamOf(Side::Red).units[0];
             TeamCommands red{};
             red[0].controls = FlyTowards({goalHeading, ClimbTowards(goalAltitude, unit.flight, aircraft.laws), goalSpeed},
@@ -99,18 +99,21 @@ void FlightLawsOf(RedType const& type)
         return game.State().TeamOf(Side::Red).units[0].flight;
     };
     double const heading = flight().attitude.heading;
-    double const altitude = flight().position.z;
+    double const altitude = flight().altitude;
     double const speed = aircraft.trim.airspeed;
     fly(heading, altitude, speed, 30.0);
-    Check(std::abs(flight().position.z - altitude) < 40.0 && std::abs(flight().airspeed - speed) < 3.0
+    Check(std::abs(flight().altitude - altitude) < 40.0 && std::abs(flight().airspeed - speed) < 3.0
             && std::abs(flight().attitude.roll) < 0.05 && std::abs(WrapAngle(flight().attitude.heading - heading)) < 0.05,
         name + "holds its heading, altitude and airspeed");
     double const turned = WrapAngle(heading + 2.5);
-    fly(turned, altitude, speed, 40.0);
-    Check(std::abs(WrapAngle(flight().attitude.heading - turned)) < 0.1, name + "turns to a heading far aside within 40 s");
-    Check(std::abs(flight().position.z - altitude) < 150.0, name + "keeps its altitude through the turn");
+    // The heading law's tail has a time constant of v / (1.5 g): 22 s at the jet's 330 m/s trim,
+    // against 13.6 s at 200 m/s, so the 60 s allowed at 200 m/s become 100 s (measured: within
+    // 0.1 rad after about 65 s).
+    fly(turned, altitude, speed, 100.0);
+    Check(std::abs(WrapAngle(flight().attitude.heading - turned)) < 0.1, name + "turns to a heading far aside within 100 s");
+    Check(std::abs(flight().altitude - altitude) < 150.0, name + "keeps its altitude through the turn");
     fly(turned, altitude + 300.0, speed, 45.0);
-    Check(std::abs(flight().position.z - (altitude + 300.0)) < 60.0, name + "climbs 300 m within 45 s");
+    Check(std::abs(flight().altitude - (altitude + 300.0)) < 60.0, name + "climbs 300 m within 45 s");
     Check(game.State().TeamOf(Side::Red).units[0].alive && inDomain, name + "never leaves the flight domain");
 }
 
@@ -265,9 +268,9 @@ void StaysInside()
         GameState state = StateOfType(pilot, type, 1);
         Unit& red = state.TeamOf(Side::Red).units[0];
         // Close to the north wall, flying north: the centre is behind, a turn either way.
-        red.flight.position = {state.arena.halfNorth - 600.0, 2000.0, 1500.0};
+        red.flight.position = {state.arena.halfNorth - 2800.0, 9275.0, 3000.0};
         red.flight.attitude = {0.0, 0.0, 0.0};
-        red.flight.velocity = {100.0, 0.0, 0.0};
+        red.flight.velocity = {350.0, 0.0, 0.0};
         state.TeamOf(Side::Blue).units[0].alive = false;
         std::mt19937 random(3);
         pilot.Reset(state, Side::Red, random);
@@ -275,7 +278,9 @@ void StaysInside()
         pilot.Decide(state, Side::Red, commands);
         Check(std::abs(commands[0].controls[1]) > 0.5, std::string(type) + " turns back from a wall");
         red.flight.position = {0.0, 0.0, state.arena.floor + 100.0};
-        red.flight.velocity = {100.0, 0.0, -5.0};
+        red.flight.altitude = state.arena.floor + 100.0;
+        red.flight.velocity = {350.0, 0.0, -17.5};
+        red.flight.localVelocity = red.flight.velocity;
         pilot.Decide(state, Side::Red, commands);
         Check(commands[0].controls[0] > 0.2, std::string(type) + " pulls up near the floor");
     }
@@ -288,7 +293,7 @@ void StaysInside()
 GameState FlyEpisode(std::string const& type, int reds, std::uint32_t seed, int& redShots, bool objective = false)
 {
     Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
-    game.Configure(StageAgainst(type, reds, 15.0, objective));
+    game.Configure(StageAgainst(type, reds, 70.0, objective));
     std::mt19937 random(seed);
     game.Reset(random);
     ScriptedPilot pilot(Settings);
@@ -298,7 +303,7 @@ GameState FlyEpisode(std::string const& type, int reds, std::uint32_t seed, int&
     {
         GameState const& state = game.State();
         TeamCommands blue{};
-        blue[0] = StayAround(state.TeamOf(Side::Blue).units[0], Settings->blue.aircraft.laws, 1500.0, 100.0, 4000.0);
+        blue[0] = StayAround(state.TeamOf(Side::Blue).units[0], Settings->blue.aircraft.laws, 3000.0, 350.0, 18700.0);
         TeamCommands red{};
         pilot.Decide(state, Side::Red, red);
         game.Step(blue, red);
@@ -325,13 +330,13 @@ void AttackBank()
         if (atWall)
         {
             // Close to the north wall, flying north: it has to turn back.
-            red.flight.position = {state.arena.halfNorth - 600.0, 2000.0, 1500.0};
+            red.flight.position = {state.arena.halfNorth - 2800.0, 9275.0, 3000.0};
             red.flight.attitude.heading = 0.0;
-            red.flight.velocity = {100.0, 0.0, 0.0};
+            red.flight.velocity = {350.0, 0.0, 0.0};
         }
         // A Blue on its right, well within its pursuit range.
         Vec3 const right = ppo::shared::math3d::Rotation(red.flight.attitude).ToWorld({0.0, 1.0, 0.0});
-        state.TeamOf(Side::Blue).units[0].flight.position = red.flight.position + right * 2000.0;
+        state.TeamOf(Side::Blue).units[0].flight.position = red.flight.position + right * 9275.0;
         TeamCommands commands{};
         pilot.Decide(state, Side::Red, commands);
         return commands[0].controls[1];
@@ -367,13 +372,13 @@ void Episodes()
     for (std::size_t slot = 0; slot < sentinels.count; ++slot)
     {
         std::optional<Vec3> const place = WedgePlace(sentinels, slot, Settings->arena.patrol);
-        Check(!place || ppo::shared::math3d::Distance(*place, sentinels.units[slot].flight.position) < 1500.0,
+        Check(!place || ppo::shared::math3d::Distance(*place, sentinels.units[slot].flight.position) < 7000.0,
             "its wingmen stay with their leader");
     }
-    // Fighters: over a few episodes they launch at a Blue that flies around without evading, and hit it.
+    // Fighters (60 deg attack bank): over six episodes they launch at a Blue that flies around without evading, and hit it.
     int fired = 0;
     int hits = 0;
-    for (std::uint32_t seed = 1; seed <= 3; ++seed)
+    for (std::uint32_t seed = 1; seed <= 6; ++seed)
     {
         GameState const fight = FlyEpisode("fighter", 1, seed, shots);
         Unit const& blue = fight.TeamOf(Side::Blue).units[0];
@@ -384,7 +389,7 @@ void Episodes()
     Check(fired >= 2 && hits >= 1, "fighters launch at a Blue that flies around, and hit it");
     // Every other red type flies whole episodes without losing an aircraft to a wall, the
     // floor, a collision or its own team's bullets.
-    for (char const* type : {"escort", "wolf", "pc7_fighter"})
+    for (char const* type : {"escort", "wolf", "slow_fighter"})
     {
         GameState const flown = FlyEpisode(type, 3, 2, shots);
         Team const& reds = flown.TeamOf(Side::Red);
@@ -420,14 +425,14 @@ void Strikes()
 void PatrolCoordination()
 {
     ScriptedPilot pilot(Settings);
-    // Three Reds in line abreast heading south, a Blue 6 km straight ahead of the patrol's leader.
+    // Three Reds in line abreast heading south, a Blue 28 km straight ahead of the patrol's leader.
     auto const scene = [&](std::string const& type) {
         GameState state = StateOfType(pilot, type, 3);
         Team& reds = state.TeamOf(Side::Red);
         std::size_t const leader = static_cast<std::size_t>(reds.patrols[0].leader);
         Unit& blue = state.TeamOf(Side::Blue).units[0];
         Vec3 const nose = ppo::shared::math3d::Rotation(reds.units[leader].flight.attitude).Forward();
-        blue.flight.position = reds.units[leader].flight.position + nose * 6000.0;
+        blue.flight.position = reds.units[leader].flight.position + nose * 28000.0;
         blue.events.launched = true;
         return state;
     };

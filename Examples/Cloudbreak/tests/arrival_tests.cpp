@@ -37,7 +37,7 @@ std::shared_ptr<GameSettings const> const Settings = RepositorySettings();
 StageSettings Combat(std::size_t blue, std::size_t red, std::string const& extra, double seconds = 300.0)
 {
     return ParseStage("test", "{\"blue\":" + std::to_string(blue) + ",\"red\":" + std::to_string(red)
-        + R"(,"mission":"combat","opponent":"scripted","red_types":{"fighter":1},"arena_km":15,"max_seconds":)"
+        + R"(,"mission":"combat","opponent":"scripted","red_types":{"fighter":1},"arena_km":70,"max_seconds":)"
         + std::to_string(seconds) + extra + "}");
 }
 
@@ -70,7 +70,7 @@ void Payloads()
     Check(!old.redStartMixed && !old.rotateLayout && old.redArrival.delayedShare == 0.0
             && StagePayload(old).find("red_arrival") == std::string::npos,
         "an old payload has none of the new options, and its text does not grow");
-    RejectsNaming([] { ParseStage("p", R"({"blue":2,"mission":"patrol","red_arrival":{"delayed_share":0.5,"window_s":[10,60]},"arena_km":15,"max_seconds":300})"); },
+    RejectsNaming([] { ParseStage("p", R"({"blue":2,"mission":"patrol","red_arrival":{"delayed_share":0.5,"window_s":[10,60]},"arena_km":70,"max_seconds":300})"); },
         "curriculum stage 'p': red_arrival: places scripted Reds", "a patrol has no Red to delay");
     RejectsNaming([] { Combat(2, 2, R"(,"red_arrival":{"delayed_share":1.5,"window_s":[10,60]})"); },
         "red_arrival.delayed_share: 1.5 is outside", "a share above 1 is refused");
@@ -86,7 +86,7 @@ void Payloads()
         "red_start: draws the start of each Red: it replaces \"start\"", "start and red_start together are refused");
     RejectsNaming([] { Combat(2, 2, R"(,"red_start":{"merge":1,"behind":1})"); },
         "red_start.behind: unknown field", "an unknown start is refused");
-    RejectsNaming([] { ParseStage("sp", R"({"blue":2,"red":2,"mission":"combat","opponent":"frozen","red_types":{"fighter":1},"red_arrival":{"delayed_share":0.5,"window_s":[10,60]},"arena_km":15,"max_seconds":300})"); },
+    RejectsNaming([] { ParseStage("sp", R"({"blue":2,"red":2,"mission":"combat","opponent":"frozen","red_types":{"fighter":1},"red_arrival":{"delayed_share":0.5,"window_s":[10,60]},"arena_km":70,"max_seconds":300})"); },
         "curriculum stage 'sp': red_arrival: places scripted Reds", "a frozen opponent is not delayed");
 }
 
@@ -325,12 +325,12 @@ void SpreadAround()
         lone.Reset(random);
         GameState const& state = lone.State();
         Unit const& red = state.TeamOf(Side::Red).units[0];
-        double const height = red.flight.position.z - state.TeamOf(Side::Blue).units[0].flight.position.z;
-        ++families[height > 500.0 ? 0 : (height < -500.0 ? 2 : 1)];
-        double const margin = 300.0 - 1e-6;
+        double const height = red.flight.altitude - state.TeamOf(Side::Blue).units[0].flight.altitude;
+        ++families[height > 1000.0 ? 0 : (height < -1000.0 ? 2 : 1)];
+        double const margin = 800.0 - 1e-6;
         inside = inside && std::abs(red.flight.position.x) <= state.arena.halfNorth - margin
             && std::abs(red.flight.position.y) <= state.arena.halfEast - margin
-            && red.flight.position.z >= state.arena.floor + margin && red.flight.position.z <= state.arena.ceiling - margin;
+            && red.flight.altitude >= state.arena.floor + margin && red.flight.altitude <= state.arena.ceiling - margin;
     }
     Check(inside, "every around start keeps its margins");
     for (int const family : families)
@@ -386,7 +386,9 @@ void LoneBlue()
     GameState const& state = game.State();
     double const distance = ppo::shared::math3d::Distance(state.TeamOf(Side::Blue).units[0].flight.position,
         state.TeamOf(Side::Red).units[0].flight.position);
-    Check(LivingCount(state.TeamOf(Side::Red)) == 1 && distance > 1000.0 && distance < 5700.0,
+    // Drawn at around_distance_m, then both fly for 10 s at most 350 m/s each.
+    ppo::shared::obsnorm::Domain const around = Settings->arena.start.aroundDistance;
+    Check(LivingCount(state.TeamOf(Side::Red)) == 1 && distance > around.minimum - 7000.0 && distance < around.maximum + 7000.0,
         "the Red arrives around the Blue of this instant: " + std::to_string(distance) + " m");
 }
 
@@ -478,16 +480,16 @@ void PrintSight(char const* name, FirstSight const& sight)
  */
 void CampStarts()
 {
-    constexpr char SelfplayHead[] = R"({"blue":6,"red":6,"mission":"combat","opponent":"frozen","red_types":{"fighter":1},"objective":true,"hostile_zones":2,"arena_km":15,"max_seconds":300)";
-    constexpr char Spread[] = R"(,"rotate_layout":true,"camp_start":{"north_fraction":[-0.85,-0.4],"east_fraction":[-0.85,0.85],"altitude_m":[900,3100],"heading_spread_deg":180,"enemy_clearance_m":6000})";
+    constexpr char SelfplayHead[] = R"({"blue":6,"red":6,"mission":"combat","opponent":"frozen","red_types":{"fighter":1},"objective":true,"hostile_zones":2,"arena_km":70,"max_seconds":400)";
+    constexpr char Spread[] = R"(,"rotate_layout":true,"camp_start":{"north_fraction":[-0.85,-0.4],"east_fraction":[-0.85,0.85],"altitude_m":[1800,6200],"heading_spread_deg":180,"enemy_clearance_m":20000})";
     StageSettings const stage = ParseStage("sp-6v6", std::string(SelfplayHead) + Spread + "}");
     Check(stage.campStart.set && Near(stage.campStart.northMinimum, -0.85) && Near(stage.campStart.eastMaximum, 0.85)
-            && Near(stage.campStart.altitudeMaximum, 3100.0) && Near(stage.campStart.headingSpread, Pi)
-            && Near(stage.campStart.enemyClearance, 6000.0),
+            && Near(stage.campStart.altitudeMaximum, 6200.0) && Near(stage.campStart.headingSpread, Pi)
+            && Near(stage.campStart.enemyClearance, 20000.0),
         "camp_start is read");
     StageSettings const again = ParseStage("sp-6v6", StagePayload(stage));
-    Check(again.campStart.set && Near(again.campStart.headingSpread, Pi) && Near(again.campStart.enemyClearance, 6000.0)
-            && Near(again.campStart.altitudeMinimum, 900.0),
+    Check(again.campStart.set && Near(again.campStart.headingSpread, Pi) && Near(again.campStart.enemyClearance, 20000.0)
+            && Near(again.campStart.altitudeMinimum, 1800.0),
         "camp_start round-trips");
     Check(StagePayload(Combat(2, 2, "")).find("camp_start") == std::string::npos, "a payload without camp_start does not grow");
     RejectsNaming([] { Combat(2, 2, R"(,"camp_start":{"north_fraction":[-0.5,0.2],"east_fraction":[-0.5,0.5],"altitude_m":[1300,1900],"heading_spread_deg":30})"); },
@@ -503,7 +505,7 @@ void CampStarts()
     PrintSight("self-play starts of arena.json (sp-3v3)", before);
     PrintSight("camp_start of sp-6v6", after);
     Check(after.inside, "every start keeps 1 km from the walls and 500 m from the floor and the ceiling");
-    Check(after.closestEnemy >= 6000.0, "no enemy starts within 6 km: out of the 5 km of a missile");
+    Check(after.closestEnemy >= 20000.0, "no enemy starts within 20 km: out of the 18 km of a projectile");
     for (int const sector : after.sectors)
     {
         Check(sector > after.blues / 8, "the nearest enemy is seen ahead, on the left, on the right and behind");

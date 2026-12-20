@@ -16,7 +16,6 @@ namespace ppo::examples::cloudbreak {
 namespace {
 
 using shared::combat::HitSphere;
-using shared::math3d::Rotation;
 
 /** @brief Entries of the targets: every aircraft of both teams, and the objective of each camp. */
 constexpr std::size_t TargetCapacity = 2 * TeamCapacity + 2;
@@ -222,7 +221,7 @@ void OperateGun(GameState& state, Side side, std::size_t slot, bool fireRequeste
         tracer.active = true;
         tracer.side = side;
         tracer.slot = static_cast<std::uint8_t>(slot);
-        shared::math3d::Vec3 const direction = line != nullptr ? *line : Rotation(unit.flight.attitude).Forward();
+        shared::math3d::Vec3 const direction = line != nullptr ? *line : shared::aircraft3d::WorldNose(unit.flight);
         tracer.bullet = shared::ballistics::Launch(unit.flight.position, unit.flight.velocity, direction,
             unit.flight.airDensity, gun);
         unit.events.fired = true;
@@ -275,7 +274,7 @@ bool AssistedFiringLine(GameState const& state, Side side, std::size_t slot, Gam
         return false;
     }
     shared::ballistics::GunSettings const& gun = loadout.weapon.gun;
-    Vec3 const nose = Rotation(unit.flight.attitude).Forward();
+    Vec3 const nose = shared::aircraft3d::WorldNose(unit.flight);
     Team const& enemies = state.TeamOf(shared::world3d::Opponent(side));
     bool led = false;
     for (std::size_t enemySlot = 0; enemySlot < enemies.count; ++enemySlot)

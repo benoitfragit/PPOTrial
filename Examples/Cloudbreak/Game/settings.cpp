@@ -157,10 +157,10 @@ PatrolSettings ReadPatrol(ConfigNode patrol, double floor, double ceiling)
 {
     PatrolSettings result{};
     ConfigNode racetrack = patrol.Object("racetrack");
-    result.straight = racetrack.Number("straight_m", 500.0, 20000.0);
-    result.turnRadius = racetrack.Number("turn_radius_m", 200.0, 5000.0);
-    result.drawnStraight = racetrack.Range("drawn_straight_m", 500.0, 20000.0);
-    result.drawnTurnRadius = racetrack.Range("drawn_turn_radius_m", 200.0, 5000.0);
+    result.straight = racetrack.Number("straight_m", 500.0, 50000.0);
+    result.turnRadius = racetrack.Number("turn_radius_m", 200.0, 20000.0);
+    result.drawnStraight = racetrack.Range("drawn_straight_m", 500.0, 50000.0);
+    result.drawnTurnRadius = racetrack.Range("drawn_turn_radius_m", 200.0, 20000.0);
     result.lap.gates = racetrack.Integer("gates", 4, 64);
     result.lap.corridorHalfWidth = racetrack.Number("corridor_half_width_m", 50.0, 5000.0);
     racetrack.Finish();
@@ -179,6 +179,7 @@ PatrolSettings ReadPatrol(ConfigNode patrol, double floor, double ceiling)
     result.wedgeBack = wedge.Number("back_m", 20.0, 2000.0);
     result.wedgeSide = wedge.Number("side_m", 20.0, 2000.0);
     wedge.Finish();
+    result.lookahead = patrol.Number("lookahead_m", 10.0, 100000.0);
     patrol.Finish();
     return result;
 }
@@ -203,6 +204,8 @@ StartSettings ReadStart(ConfigNode start, double floor, double ceiling)
     result.altitude = start.Range("altitude_m", floor, ceiling);
     result.headingSpread = start.Number("heading_spread_deg", 0.0, 180.0) * DegreesToRadians;
     result.minimumSeparation = start.Number("minimum_separation_m", 50.0, 5000.0);
+    result.aroundDistance = start.Range("around_distance_m", 1000.0, 100000.0);
+    result.objectiveClearance = start.Number("objective_clearance_m", 0.0, 100000.0);
     start.Finish();
     return result;
 }

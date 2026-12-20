@@ -1,0 +1,393 @@
+{
+ "schema": "cloudbreak.reference-qualification/1",
+ "model": {
+  "run": 50312013382,
+  "artifact": 17275188494,
+  "update": 710,
+  "policy_sha256": "2cd1f1cd6f3f14679cdcc5bb15324ab5f2fe233905020554fed45d7f9e6d3fbe",
+  "training_sha256": "5784391bb83ddb3208fedb8c85fd51534d58a4ad0885c9a61172e910b6aeec8f",
+  "pilot_sha256": "da1f760adec366a42f59a82d93f59ab2f033e84a372f5bf41c7eab49f5c875c4",
+  "contract": "cloudbreak@8",
+  "commit": "fe560f9"
+ },
+ "ppostudio": {
+  "training": "v0.4.0",
+  "qualification": "v0.4.0"
+ },
+ "suite": "eval/reference.json",
+ "seeds": [
+  1650001,
+  1650300
+ ],
+ "policy": "deterministic",
+ "measure": "ppokit-run eval --suite reference --policy checkpoints/best/policy.ppokit --curriculum-stage <stage>, one campaign of 300 episodes per stage; defeats = metric defeat, timeouts = metric draw (400 s reached); ci95 = Wilson; reference_1650 = the same 300 episodes played by BEST 1650 (branch reference/cloudbreak-best-1650), paired exact McNemar test on the discordant seeds",
+ "threshold": 0.75,
+ "stages": [
+  {
+   "stage": "1v0",
+   "n": 300,
+   "successes": 300,
+   "rate": 1.0,
+   "ci95": [
+    0.9873570287754538,
+    0.9999999999999998
+   ],
+   "defeats": 0,
+   "timeouts": 0,
+   "threshold_75": true,
+   "ci_low_above_75": true,
+   "best_1790": {
+    "successes": 296,
+    "seeds_gained": 4,
+    "seeds_lost": 0,
+    "mcnemar_p": 0.125
+   }
+  },
+  {
+   "stage": "2v0",
+   "n": 300,
+   "successes": 299,
+   "rate": 0.9966666666666667,
+   "ci95": [
+    0.9813633063054688,
+    0.9994113422781488
+   ],
+   "defeats": 0,
+   "timeouts": 1,
+   "threshold_75": true,
+   "ci_low_above_75": true,
+   "best_1790": {
+    "successes": 300,
+    "seeds_gained": 0,
+    "seeds_lost": 1,
+    "mcnemar_p": 1.0
+   }
+  },
+  {
+   "stage": "3v0",
+   "n": 300,
+   "successes": 300,
+   "rate": 1.0,
+   "ci95": [
+    0.9873570287754538,
+    0.9999999999999998
+   ],
+   "defeats": 0,
+   "timeouts": 0,
+   "threshold_75": true,
+   "ci_low_above_75": true,
+   "best_1790": {
+    "successes": 300,
+    "seeds_gained": 0,
+    "seeds_lost": 0,
+    "mcnemar_p": 1.0
+   }
+  },
+  {
+   "stage": "4v0",
+   "n": 300,
+   "successes": 300,
+   "rate": 1.0,
+   "ci95": [
+    0.9873570287754538,
+    0.9999999999999998
+   ],
+   "defeats": 0,
+   "timeouts": 0,
+   "threshold_75": true,
+   "ci_low_above_75": true,
+   "best_1790": {
+    "successes": 294,
+    "seeds_gained": 6,
+    "seeds_lost": 0,
+    "mcnemar_p": 0.03125
+   }
+  },
+  {
+   "stage": "1v1",
+   "n": 300,
+   "successes": 282,
+   "rate": 0.94,
+   "ci95": [
+    0.9071605548470915,
+    0.9617136304753079
+   ],
+   "defeats": 1,
+   "timeouts": 17,
+   "threshold_75": true,
+   "ci_low_above_75": true,
+   "best_1790": {
+    "successes": 295,
+    "seeds_gained": 4,
+    "seeds_lost": 17,
+    "mcnemar_p": 0.007197380065917969
+   }
+  },
+  {
+   "stage": "1v1-free",
+   "n": 300,
+   "successes": 288,
+   "rate": 0.96,
+   "ci95": [
+    0.9313957879613599,
+    0.9769726785120576
+   ],
+   "defeats": 0,
+   "timeouts": 12,
+   "threshold_75": true,
+   "ci_low_above_75": true,
+   "best_1790": {
+    "successes": 296,
+    "seeds_gained": 4,
+    "seeds_lost": 12,
+    "mcnemar_p": 0.076812744140625
+   }
+  },
+  {
+   "stage": "1v1-fighter",
+   "n": 300,
+   "successes": 236,
+   "rate": 0.7866666666666666,
+   "ci95": [
+    0.7368372921361543,
+    0.8292474043617724
+   ],
+   "defeats": 34,
+   "timeouts": 30,
+   "threshold_75": true,
+   "ci_low_above_75": false,
+   "best_1790": {
+    "successes": 239,
+    "seeds_gained": 37,
+    "seeds_lost": 40,
+    "mcnemar_p": 0.8198929037490487
+   }
+  },
+  {
+   "stage": "2v1",
+   "n": 300,
+   "successes": 296,
+   "rate": 0.9866666666666667,
+   "ci95": [
+    0.9662244697474675,
+    0.9948030382606411
+   ],
+   "defeats": 0,
+   "timeouts": 4,
+   "threshold_75": true,
+   "ci_low_above_75": true,
+   "best_1790": {
+    "successes": 297,
+    "seeds_gained": 3,
+    "seeds_lost": 4,
+    "mcnemar_p": 1.0
+   }
+  },
+  {
+   "stage": "2v1-free",
+   "n": 300,
+   "successes": 266,
+   "rate": 0.8866666666666667,
+   "ci95": [
+    0.8458006041283088,
+    0.9177554981247089
+   ],
+   "defeats": 0,
+   "timeouts": 34,
+   "threshold_75": true,
+   "ci_low_above_75": true,
+   "best_1790": {
+    "successes": 250,
+    "seeds_gained": 44,
+    "seeds_lost": 28,
+    "mcnemar_p": 0.07636915467183139
+   }
+  },
+  {
+   "stage": "2v1-fighter",
+   "n": 300,
+   "successes": 266,
+   "rate": 0.8866666666666667,
+   "ci95": [
+    0.8458006041283088,
+    0.9177554981247089
+   ],
+   "defeats": 2,
+   "timeouts": 32,
+   "threshold_75": true,
+   "ci_low_above_75": true,
+   "best_1790": {
+    "successes": 291,
+    "seeds_gained": 6,
+    "seeds_lost": 31,
+    "mcnemar_p": 4.12575900554657e-05
+   }
+  },
+  {
+   "stage": "2v2-rookie",
+   "n": 300,
+   "successes": 235,
+   "rate": 0.7833333333333333,
+   "ci95": [
+    0.7332901513759227,
+    0.8262121649301679
+   ],
+   "defeats": 14,
+   "timeouts": 51,
+   "threshold_75": true,
+   "ci_low_above_75": false,
+   "best_1790": {
+    "successes": 264,
+    "seeds_gained": 26,
+    "seeds_lost": 55,
+    "mcnemar_p": 0.001688638072721024
+   }
+  },
+  {
+   "stage": "2v2",
+   "n": 300,
+   "successes": 229,
+   "rate": 0.7633333333333333,
+   "ci95": [
+    0.7120967390716028,
+    0.8079112960834695
+   ],
+   "defeats": 44,
+   "timeouts": 27,
+   "threshold_75": true,
+   "ci_low_above_75": false,
+   "best_1790": {
+    "successes": 251,
+    "seeds_gained": 28,
+    "seeds_lost": 50,
+    "mcnemar_p": 0.016853089894602595
+   }
+  },
+  {
+   "stage": "2v2-objective",
+   "n": 300,
+   "successes": 210,
+   "rate": 0.7,
+   "ci95": [
+    0.6458824752950584,
+    0.749060336215123
+   ],
+   "defeats": 75,
+   "timeouts": 15,
+   "threshold_75": false,
+   "ci_low_above_75": false,
+   "best_1790": {
+    "successes": 210,
+    "seeds_gained": 54,
+    "seeds_lost": 54,
+    "mcnemar_p": 1.0
+   }
+  },
+  {
+   "stage": "3v2",
+   "n": 300,
+   "successes": 245,
+   "rate": 0.8166666666666667,
+   "ci95": [
+    0.7689713823226987,
+    0.8563547359017554
+   ],
+   "defeats": 52,
+   "timeouts": 3,
+   "threshold_75": true,
+   "ci_low_above_75": true,
+   "best_1790": {
+    "successes": 267,
+    "seeds_gained": 20,
+    "seeds_lost": 42,
+    "mcnemar_p": 0.007148733833163067
+   }
+  },
+  {
+   "stage": "3v3",
+   "n": 300,
+   "successes": 210,
+   "rate": 0.7,
+   "ci95": [
+    0.6458824752950584,
+    0.749060336215123
+   ],
+   "defeats": 76,
+   "timeouts": 14,
+   "threshold_75": false,
+   "ci_low_above_75": false,
+   "best_1790": {
+    "successes": 226,
+    "seeds_gained": 43,
+    "seeds_lost": 59,
+    "mcnemar_p": 0.13709880575603417
+   }
+  },
+  {
+   "stage": "3v3-zones",
+   "n": 300,
+   "successes": 206,
+   "rate": 0.6866666666666666,
+   "ci95": [
+    0.6320976883026915,
+    0.7365156024401446
+   ],
+   "defeats": 77,
+   "timeouts": 17,
+   "threshold_75": false,
+   "ci_low_above_75": false,
+   "best_1790": {
+    "successes": 232,
+    "seeds_gained": 38,
+    "seeds_lost": 64,
+    "mcnemar_p": 0.0129204519111262
+   }
+  },
+  {
+   "stage": "4v3",
+   "n": 300,
+   "successes": 253,
+   "rate": 0.8433333333333334,
+   "ci95": [
+    0.7978919765479306,
+    0.8800931832112144
+   ],
+   "defeats": 42,
+   "timeouts": 5,
+   "threshold_75": true,
+   "ci_low_above_75": true,
+   "best_1790": {
+    "successes": 268,
+    "seeds_gained": 21,
+    "seeds_lost": 36,
+    "mcnemar_p": 0.0627366803558285
+   }
+  },
+  {
+   "stage": "4v4",
+   "n": 300,
+   "successes": 214,
+   "rate": 0.7133333333333334,
+   "ci95": [
+    0.6597183711272249,
+    0.7615539611503023
+   ],
+   "defeats": 74,
+   "timeouts": 12,
+   "threshold_75": false,
+   "ci_low_above_75": false,
+   "best_1790": {
+    "successes": 239,
+    "seeds_gained": 36,
+    "seeds_lost": 61,
+    "mcnemar_p": 0.014389633007095661
+   }
+  }
+ ],
+ "summary": {
+  "success_rate": 0.8583333333333333,
+  "stages_at_or_above_75": 14,
+  "stages": 18,
+  "best_1790_success_rate": 0.892
+ }
+}

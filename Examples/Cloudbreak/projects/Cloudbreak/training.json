@@ -1,7 +1,7 @@
 {
   "schema": "ppokit.train/1",
   "ppo": {
-    "gamma": 0.998001,
+    "gamma": 0.995009990005,
     "lambda": 0.98,
     "rollout_steps": 16384,
     "environments": 16,
@@ -15,7 +15,8 @@
     "initial_log_std": -2.0,
     "minimum_log_std": -2.0,
     "maximum_log_std": -1.0,
-    "seed": 1
+    "seed": 1,
+    "value_normalization": "running"
   },
   "probes": {
     "every": 10

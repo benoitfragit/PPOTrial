@@ -18,8 +18,8 @@
         "heading_change_deg": 0,
         "climb_deg": 0,
         "airspeed_mps": [
-          100,
-          100
+          350,
+          350
         ],
         "max_seconds": 40,
         "tracking_required": 0.9
@@ -45,10 +45,10 @@
         "heading_change_deg": 0,
         "climb_deg": 0,
         "airspeed_mps": [
-          75,
-          130
+          262,
+          450
         ],
-        "max_seconds": 60,
+        "max_seconds": 150,
         "tracking_required": 0.9
       },
       "promotion": {
@@ -76,8 +76,8 @@
         "heading_change_deg": 0,
         "climb_deg": 6,
         "airspeed_mps": [
-          100,
-          100
+          350,
+          350
         ],
         "max_seconds": 60,
         "tracking_required": 0.85
@@ -94,7 +94,7 @@
       }
     },
     {
-      "name": "heading",
+      "name": "heading-45",
       "payload": {
         "axes": {
           "heading": true,
@@ -102,16 +102,16 @@
           "airspeed": false
         },
         "hold_s": [
-          10,
-          15
+          45,
+          60
         ],
-        "heading_change_deg": 90,
+        "heading_change_deg": 45,
         "climb_deg": 0,
         "airspeed_mps": [
-          100,
-          100
+          350,
+          350
         ],
-        "max_seconds": 60,
+        "max_seconds": 150,
         "tracking_required": 0.6
       },
       "promotion": {
@@ -123,7 +123,303 @@
         "level": 1,
         "speed": 1,
         "climb": 1,
+        "heading-45": 4
+      }
+    },
+    {
+      "name": "heading",
+      "payload": {
+        "axes": {
+          "heading": true,
+          "climb": false,
+          "airspeed": false
+        },
+        "hold_s": [
+          45,
+          60
+        ],
+        "heading_change_deg": 90,
+        "climb_deg": 0,
+        "airspeed_mps": [
+          350,
+          350
+        ],
+        "max_seconds": 210,
+        "tracking_required": 0.6
+      },
+      "promotion": {
+        "source": "evaluation",
+        "suite": "validation",
+        "threshold": 1
+      },
+      "rehearsal_weights": {
+        "level": 1,
+        "speed": 1,
+        "climb": 1,
+        "heading-45": 1,
         "heading": 4
+      }
+    },
+    {
+      "name": "heading-340",
+      "payload": {
+        "axes": {
+          "heading": true,
+          "climb": false,
+          "airspeed": true
+        },
+        "hold_s": [
+          45,
+          60
+        ],
+        "hold_after_settling": true,
+        "heading_change_deg": 90,
+        "climb_deg": 0,
+        "airspeed_mps": [
+          340,
+          340
+        ],
+        "max_seconds": 180,
+        "tracking_required": 0.6
+      },
+      "promotion": {
+        "source": "evaluation",
+        "suite": "validation",
+        "threshold": 1
+      },
+      "rehearsal_weights": {
+        "level": 1,
+        "speed": 4,
+        "climb": 1,
+        "heading-45": 2,
+        "heading": 10,
+        "heading-340": 22
+      }
+    },
+    {
+      "name": "heading-350",
+      "payload": {
+        "axes": {
+          "heading": true,
+          "climb": false,
+          "airspeed": true
+        },
+        "hold_s": [
+          45,
+          60
+        ],
+        "hold_after_settling": true,
+        "heading_change_deg": 90,
+        "climb_deg": 0,
+        "airspeed_mps": [
+          350,
+          350
+        ],
+        "max_seconds": 180,
+        "tracking_required": 0.6
+      },
+      "promotion": {
+        "source": "evaluation",
+        "suite": "validation",
+        "threshold": 1
+      },
+      "rehearsal_weights": {
+        "level": 1,
+        "speed": 4,
+        "climb": 1,
+        "heading-45": 2,
+        "heading": 2,
+        "heading-340": 8,
+        "heading-350": 22
+      }
+    },
+    {
+      "name": "heading-360",
+      "payload": {
+        "axes": {
+          "heading": true,
+          "climb": false,
+          "airspeed": true
+        },
+        "hold_s": [
+          45,
+          60
+        ],
+        "hold_after_settling": true,
+        "heading_change_deg": 90,
+        "climb_deg": 0,
+        "airspeed_mps": [
+          360,
+          360
+        ],
+        "max_seconds": 180,
+        "tracking_required": 0.6
+      },
+      "promotion": {
+        "source": "evaluation",
+        "suite": "validation",
+        "threshold": 1
+      },
+      "rehearsal_weights": {
+        "level": 1,
+        "speed": 4,
+        "climb": 1,
+        "heading-45": 2,
+        "heading": 2,
+        "heading-340": 4,
+        "heading-350": 4,
+        "heading-360": 22
+      }
+    },
+    {
+      "name": "heading-380",
+      "payload": {
+        "axes": {
+          "heading": true,
+          "climb": false,
+          "airspeed": true
+        },
+        "hold_s": [
+          45,
+          60
+        ],
+        "hold_after_settling": true,
+        "heading_change_deg": 90,
+        "climb_deg": 0,
+        "airspeed_mps": [
+          380,
+          380
+        ],
+        "max_seconds": 180,
+        "tracking_required": 0.6
+      },
+      "promotion": {
+        "source": "evaluation",
+        "suite": "validation",
+        "threshold": 1
+      },
+      "rehearsal_weights": {
+        "level": 1,
+        "speed": 4,
+        "climb": 1,
+        "heading-45": 2,
+        "heading": 2,
+        "heading-350": 4,
+        "heading-360": 4,
+        "heading-380": 22
+      }
+    },
+    {
+      "name": "heading-400",
+      "payload": {
+        "axes": {
+          "heading": true,
+          "climb": false,
+          "airspeed": true
+        },
+        "hold_s": [
+          45,
+          60
+        ],
+        "hold_after_settling": true,
+        "heading_change_deg": 90,
+        "climb_deg": 0,
+        "airspeed_mps": [
+          400,
+          400
+        ],
+        "max_seconds": 180,
+        "tracking_required": 0.6
+      },
+      "promotion": {
+        "source": "evaluation",
+        "suite": "validation",
+        "threshold": 1
+      },
+      "rehearsal_weights": {
+        "level": 1,
+        "speed": 4,
+        "climb": 1,
+        "heading-45": 2,
+        "heading": 2,
+        "heading-360": 4,
+        "heading-380": 4,
+        "heading-400": 22
+      }
+    },
+    {
+      "name": "heading-420",
+      "payload": {
+        "axes": {
+          "heading": true,
+          "climb": false,
+          "airspeed": true
+        },
+        "hold_s": [
+          45,
+          60
+        ],
+        "hold_after_settling": true,
+        "heading_change_deg": 90,
+        "climb_deg": 0,
+        "airspeed_mps": [
+          420,
+          420
+        ],
+        "max_seconds": 180,
+        "tracking_required": 0.6
+      },
+      "promotion": {
+        "source": "evaluation",
+        "suite": "validation",
+        "threshold": 1
+      },
+      "rehearsal_weights": {
+        "level": 1,
+        "speed": 4,
+        "climb": 1,
+        "heading-45": 2,
+        "heading": 2,
+        "heading-380": 4,
+        "heading-400": 4,
+        "heading-420": 22
+      }
+    },
+    {
+      "name": "heading-fast",
+      "payload": {
+        "axes": {
+          "heading": true,
+          "climb": false,
+          "airspeed": true
+        },
+        "hold_s": [
+          45,
+          60
+        ],
+        "heading_change_deg": 90,
+        "climb_deg": 0,
+        "airspeed_mps": [
+          360,
+          420
+        ],
+        "max_seconds": 270,
+        "tracking_required": 0.6
+      },
+      "promotion": {
+        "source": "evaluation",
+        "suite": "validation",
+        "threshold": 1
+      },
+      "rehearsal_weights": {
+        "level": 1,
+        "speed": 4,
+        "climb": 1,
+        "heading-45": 2,
+        "heading": 2,
+        "heading-380": 4,
+        "heading-420": 4,
+        "heading-fast": 22
       }
     },
     {
@@ -139,12 +435,12 @@
           12
         ],
         "heading_change_deg": 90,
-        "climb_deg": 6,
+        "climb_deg": 4,
         "airspeed_mps": [
-          85,
-          120
+          298,
+          420
         ],
-        "max_seconds": 90,
+        "max_seconds": 330,
         "tracking_required": 0.45
       },
       "promotion": {
@@ -154,10 +450,14 @@
       },
       "rehearsal_weights": {
         "level": 1,
-        "speed": 1,
+        "speed": 4,
         "climb": 1,
-        "heading": 1,
-        "combined": 4
+        "heading-45": 2,
+        "heading": 2,
+        "heading-350": 2,
+        "heading-400": 2,
+        "heading-fast": 4,
+        "combined": 22
       }
     },
     {
@@ -176,10 +476,10 @@
         "heading_change_deg": 90,
         "climb_deg": 6,
         "airspeed_mps": [
-          85,
-          120
+          298,
+          420
         ],
-        "max_seconds": 90,
+        "max_seconds": 158,
         "tracking_required": 0
       },
       "promotion": {
@@ -189,11 +489,13 @@
       },
       "rehearsal_weights": {
         "level": 1,
-        "speed": 1,
+        "speed": 4,
         "climb": 1,
-        "heading": 1,
-        "combined": 1,
-        "waypoints": 4
+        "heading-45": 2,
+        "heading": 2,
+        "heading-fast": 4,
+        "combined": 4,
+        "waypoints": 22
       }
     },
     {
@@ -211,8 +513,8 @@
         "heading_change_deg": 180,
         "climb_deg": 8,
         "airspeed_mps": [
-          80,
-          125
+          280,
+          438
         ],
         "max_seconds": 120,
         "tracking_required": 0
@@ -224,12 +526,14 @@
       },
       "rehearsal_weights": {
         "level": 1,
-        "speed": 1,
+        "speed": 4,
         "climb": 1,
-        "heading": 1,
-        "combined": 1,
-        "waypoints": 1,
-        "varied": 4
+        "heading-45": 2,
+        "heading": 2,
+        "heading-fast": 2,
+        "combined": 2,
+        "waypoints": 4,
+        "varied": 22
       }
     },
     {
@@ -248,8 +552,8 @@
         "heading_change_deg": 45,
         "climb_deg": 8,
         "airspeed_mps": [
-          80,
-          125
+          280,
+          438
         ],
         "max_seconds": 120,
         "tracking_required": 0
@@ -261,13 +565,14 @@
       },
       "rehearsal_weights": {
         "level": 1,
-        "speed": 1,
+        "speed": 4,
         "climb": 1,
-        "heading": 1,
-        "combined": 1,
-        "waypoints": 1,
-        "varied": 2,
-        "cadence": 4
+        "heading-45": 2,
+        "heading": 2,
+        "heading-fast": 2,
+        "combined": 2,
+        "varied": 4,
+        "cadence": 22
       }
     }
   ]

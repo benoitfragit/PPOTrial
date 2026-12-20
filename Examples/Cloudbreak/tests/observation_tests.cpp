@@ -13,6 +13,7 @@
 #include "test_state.hpp"
 
 #include <cmath>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -52,14 +53,16 @@ void OwnFlight()
     Unit& unit = state.TeamOf(Side::Blue).units[0];
     FlightDomains const& domains = Settings->blue.aircraft.domains;
     unit.flight.airspeed = 0.5 * (domains.airspeed.minimum + domains.airspeed.maximum);
-    unit.flight.position = {3750.0, -7500.0, domains.altitude.maximum};
+    unit.flight.position = {10000.0, -20000.0, domains.altitude.maximum};
+    unit.flight.altitude = domains.altitude.maximum;
     unit.flight.attitude = {0.5, 0.2, Pi / 2.0};
     std::vector<float> observation = ObservationOf(observer, state, Side::Blue, 0);
     Check(Near(Feature<Layout::Flight>(observation, Layout::Flight::Feature::Airspeed), 0.0, 1e-6),
         "the middle of the airspeed domain observes 0");
     Check(Near(Feature<Layout::Flight>(observation, Layout::Flight::Feature::Altitude), 1.0, 1e-6),
         "the top of the altitude domain observes 1");
-    unit.flight.velocity = {0.0, 100.0 * std::cos(0.1), 100.0 * std::sin(0.1)};
+    unit.flight.velocity = {0.0, 200.0 * std::cos(0.1), 200.0 * std::sin(0.1)};
+    unit.flight.localVelocity = unit.flight.velocity;
     Check(Near(Feature<Layout::Flight>(ObservationOf(observer, state, Side::Blue, 0), Layout::Flight::Feature::ClimbAngle),
               ppo::shared::obsnorm::SoftSaturate(0.1 / 0.35), 1e-6),
         "the climb angle of the flight path, over the scale of a goal's climb error");
@@ -119,12 +122,30 @@ void HeadingFrameAndPatrol()
     // Slot 2 is the second living wingman: its place is behind-right of the leader, itself 1000 m east.
     Vec3 const place = *WedgePlace(team, 2, Settings->arena.patrol);
     Vec3 const offset = place - team.units[2].flight.position;
+    // Its direction is exact; its distance is in scales, compressed beyond one scale.
+    double const slotDistance = ppo::shared::math3d::Norm(offset);
+    double const slotRange = slotDistance <= scales.wedgeOffset ? slotDistance / scales.wedgeOffset
+                                                                : 1.0 + std::log(slotDistance / scales.wedgeOffset);
     Check(Near(Feature<Layout::Patrol>(wingman, Layout::Patrol::Feature::SlotOffsetForward),
-              ppo::shared::obsnorm::SoftSaturate(offset.x / scales.wedgeOffset), 1e-6),
-        "the wedge place is observed in body axes, softly saturated");
+              offset.x / slotDistance * slotRange, 1e-6),
+        "the wedge place is observed in body axes, its distance compressed, never saturated");
     Check(Near(MateFeature(wingman, 0, Layout::Mates::Feature::Leader), 1.0)
             && Near(MateFeature(wingman, 0, Layout::Mates::Feature::SamePatrol), 1.0),
         "a wingman sees which teammate leads its patrol");
+    // The racetrack's nearest point: exact direction, distance compressed beyond its scale.
+    {
+        TrackProjection const projection = ProjectOnTrack(team.patrols[team.units[0].patrol].track, team.units[0].flight.position);
+        Vec3 const toTrack = projection.nearest - team.units[0].flight.position;
+        double const trackDistance = ppo::shared::math3d::Norm(toTrack);
+        double const trackRange = trackDistance <= scales.trackOffset ? trackDistance / scales.trackOffset
+                                                                      : 1.0 + std::log(trackDistance / scales.trackOffset);
+        Check(trackDistance > 0.0
+                && Near(Feature<Layout::Patrol>(leader, Layout::Patrol::Feature::TrackOffsetForward),
+                    toTrack.x / trackDistance * trackRange, 1e-5)
+                && Near(Feature<Layout::Patrol>(leader, Layout::Patrol::Feature::TrackOffsetUp),
+                    toTrack.z / trackDistance * trackRange, 1e-5),
+            "the racetrack is observed in body axes, its distance compressed, never saturated");
+    }
     // The racetrack's direction of flight is a unit vector in body axes.
     float const tangentForward = Feature<Layout::Patrol>(leader, Layout::Patrol::Feature::TrackTangentForward);
     float const tangentRight = Feature<Layout::Patrol>(leader, Layout::Patrol::Feature::TrackTangentRight);
@@ -144,6 +165,7 @@ void Masks()
     Observer const observer(Settings);
     GameState lone = StateWithTeam(*Settings, Side::Blue, 1);
     std::vector<float> alone = ObservationOf(observer, lone, Side::Blue, 0);
+    Check(Feature<Layout::Team>(alone, Layout::Team::Feature::Pressure) == 0.0F, "a lone patrol has no pressure");
     for (std::size_t entity = 0; entity < Layout::Mates::Capacity; ++entity)
     {
         Check(MateFeature(alone, entity, Layout::Mates::Feature::Present) == 0.0F, "P = 1: every teammate is masked");
@@ -178,7 +200,10 @@ void Masks()
     {
         for (float const value : ObservationOf(observer, full, Side::Blue, slot))
         {
-            Check(std::isfinite(value) && std::abs(value) <= 2.0F, "every observed value is finite and bounded");
+            // Distances beyond their scale are log-compressed (1 + ln(d / scale)): in this line
+            // layout the last wingmen of the nine-aircraft wedge are about 10 km from their places
+            // (wedge scale 2275 m), about 2.5; nothing reaches 3.
+            Check(std::isfinite(value) && std::abs(value) <= 3.0F, "every observed value is finite and bounded");
         }
     }
 }
@@ -191,10 +216,13 @@ void CampSymmetry()
     Team& blues = blue.TeamOf(Side::Blue);
     // An irregular scene: attitudes, speeds, a lost unit, laps in progress.
     blues.units[0].flight.attitude = {0.4, -0.1, 1.1};
-    blues.units[0].flight.velocity = {40.0, 80.0, -5.0};
-    blues.units[1].flight.position = {-1200.0, 3300.0, 2600.0};
+    blues.units[0].flight.velocity = {80.0, 160.0, -10.0};
+    blues.units[0].flight.localVelocity = blues.units[0].flight.velocity;
+    blues.units[1].flight.position = {-3200.0, 8800.0, 5200.0};
+    blues.units[1].flight.altitude = 5200.0;
     blues.units[3].flight.attitude = {-0.7, 0.3, -2.0};
-    blues.units[3].flight.position = {6900.0, -7000.0, 500.0};
+    blues.units[3].flight.position = {18400.0, -18700.0, 1300.0};
+    blues.units[3].flight.altitude = 1300.0;
     LoseUnit(blues, 2, LossCause::Boundary);
     PromoteLeaders(blues);
     blues.patrols[0].lap.gatesCrossed = 3;
@@ -213,6 +241,7 @@ void CampSymmetry()
         ppo::shared::aircraft3d::AircraftState& flight = reds.units[slot].flight;
         flight.position = ppo::shared::math3d::HalfTurn(flight.position);
         flight.velocity = ppo::shared::math3d::HalfTurn(flight.velocity);
+        flight.localVelocity = ppo::shared::math3d::HalfTurn(flight.localVelocity);
         flight.attitude.heading = ppo::shared::math3d::HalfTurnHeading(flight.attitude.heading);
         FlightGoal& goal = reds.units[slot].goal;
         goal.heading = ppo::shared::math3d::HalfTurnHeading(goal.heading);
@@ -254,10 +283,11 @@ void EnemiesAndGun()
     reds.units[0].flight.position = {600.0, 0.0, 1500.0};
     reds.units[0].flight.velocity = {130.0, 0.0, 0.0};
     reds.units[0].flight.attitude = {0.0, 0.0, 0.0};
-    reds.units[2].flight.attitude = {0.0, 0.0, 0.0};
+    // The third Red flies square to the line between us.
+    reds.units[2].flight.attitude = {0.0, 0.0, -std::atan2(0.6, 0.8)};
     reds.units[0].hitPoints = 2;
     LoseUnit(reds, 1, LossCause::Shot);
-    reds.units[2].flight.position = {0.0, 6000.0, 1500.0};
+    reds.units[2].flight.position = {30000.0, 40000.0, 1500.0};
     std::vector<float> const seen = ObservationOf(observer, state, Side::Blue, 0);
     ObservationScales const& scales = Settings->arena.observation;
     Check(EnemyFeature(seen, 0, Enemy::Present) == 1.0F && Near(EnemyFeature(seen, 0, Enemy::Forward), 600.0 / scales.relativePosition, 1e-6)
@@ -265,8 +295,8 @@ void EnemiesAndGun()
         "an enemy ahead, in the viewer's body axes");
     Check(Near(EnemyFeature(seen, 0, Enemy::VelocityForward), 30.0 / scales.relativeVelocity, 1e-6), "its relative velocity");
     Check(Near(EnemyFeature(seen, 0, Enemy::Damage), 1.0 / 3.0, 1e-6), "its damage");
-    // Its aspect: the first Red flies my heading and I am in its six o'clock; the third, on my
-    // right, heads north like me: I am abeam of it.
+    // Its aspect: the first Red flies my heading and I am in its six o'clock; the third, ahead
+    // on my right, flies square to our line: I am abeam of it.
     Check(Near(EnemyFeature(seen, 0, Enemy::Aspect), 1.0, 1e-6), "an enemy ahead on my heading: I am in its six o'clock");
     Check(Near(EnemyFeature(seen, 2, Enemy::Aspect), 0.0, 1e-6), "abeam of an enemy: aspect 0");
     {
@@ -283,9 +313,19 @@ void EnemiesAndGun()
     {
         Check(seen[Layout::Enemies::Offset + Layout::Enemies::Features + feature] == 0.0F, "a lost enemy is masked");
     }
-    Check(EnemyFeature(seen, 2, Enemy::Present) == 1.0F && EnemyFeature(seen, 2, Enemy::Right) > 1.0F
-            && EnemyFeature(seen, 2, Enemy::Right) < 2.0F,
-        "an enemy far away is seen, softly saturated");
+    // 50 km away, well beyond the scale: the distance is compressed, 1 + ln(distance / scale),
+    // and the direction is kept exactly, so that a far enemy keeps its bearing and its range.
+    double const far = 1.0 + std::log(50000.0 / scales.relativePosition);
+    Check(EnemyFeature(seen, 2, Enemy::Present) == 1.0F && Near(EnemyFeature(seen, 2, Enemy::Forward), 0.6 * far, 1e-5)
+            && Near(EnemyFeature(seen, 2, Enemy::Right), 0.8 * far, 1e-5) && Near(EnemyFeature(seen, 2, Enemy::Up), 0.0, 1e-6),
+        "an enemy far away is seen with its exact bearing and a compressed distance");
+    {
+        GameState farther = state;
+        farther.TeamOf(Side::Red).units[2].flight.position = {60000.0, 80000.0, 1500.0};
+        std::vector<float> const twice = ObservationOf(observer, farther, Side::Blue, 0);
+        Check(Near(EnemyFeature(twice, 2, Enemy::Right), 0.8 * (far + std::log(2.0)), 1e-5),
+            "twice as far is still told apart: the distance never saturates");
+    }
     Check(EnemyFeature(seen, 3, Enemy::Present) == 0.0F, "no fourth enemy");
     Check(Near(Feature<Layout::Team>(seen, Layout::Team::Feature::EnemiesAlive), 2.0 / Layout::Enemies::Capacity, 1e-6),
         "the living enemies are counted");
@@ -300,7 +340,7 @@ void Missiles()
     Unit& blue = state.TeamOf(Side::Blue).units[0];
     blue = FlyingUnit({0.0, 0.0, 1500.0}, 0.0);
     blue.missiles = Settings->blue.missile.rounds;
-    state.TeamOf(Side::Red).units[0] = FlyingUnit({2000.0, 0.0, 1500.0}, 0.0);
+    state.TeamOf(Side::Red).units[0] = FlyingUnit({5300.0, 0.0, 1500.0}, 0.0);
     auto const enemy = [](std::vector<float> const& observation, Enemy feature) {
         return observation[Layout::Enemies::Offset + static_cast<std::size_t>(feature)];
     };
@@ -321,7 +361,7 @@ void Missiles()
     Check(Feature<Layout::Self>(ObservationOf(observer, state, Side::Red, 0), Layout::Self::Feature::MissileWarning) == 1.0F,
         "the target is warned");
     state.missiles = {};
-    state.TeamOf(Side::Red).units[0].flight.position = {-2000.0, 0.0, 1500.0};
+    state.TeamOf(Side::Red).units[0].flight.position = {-5300.0, 0.0, 1500.0};
     std::vector<float> const behind = ObservationOf(observer, state, Side::Blue, 0);
     Check(enemy(behind, Enemy::Lockable) == 0.0F, "an enemy behind me is not lockable");
     Check(Feature<Layout::Self>(behind, Layout::Self::Feature::MissileAvailable) == 0.0F,
@@ -350,30 +390,101 @@ void ObjectivesAndZones()
     Check(target(mine, 0, Target::Present) == 1.0F && target(mine, 0, Target::Mine) == 1.0F
             && Near(target(mine, 0, Target::Damage), 0.6, 1e-6),
         "my objective, with its damage");
-    Check(target(mine, 0, Target::Forward) < 0.0F && Near(target(mine, 0, Target::Up), -1500.0 / scale, 1e-6)
-            && Near(target(mine, 0, Target::Forward), ppo::shared::obsnorm::SoftSaturate(objective.position.x / scale), 1e-6),
+    // Its direction is exact; its distance is in scales, compressed beyond one scale.
+    double const distance = ppo::shared::math3d::Norm(objective.position - blue.flight.position);
+    double const range = distance <= scale ? distance / scale : 1.0 + std::log(distance / scale);
+    Check(target(mine, 0, Target::Forward) < 0.0F && Near(target(mine, 0, Target::Up), -1500.0 / distance * range, 1e-6)
+            && Near(target(mine, 0, Target::Forward), objective.position.x / distance * range, 1e-6),
         "it is behind and below a Blue that flies north over the centre");
     Check(target(mine, 1, Target::Present) == 0.0F, "the enemy has none: masked");
     std::vector<float> const seenByRed = ObservationOf(observer, state, Side::Red, 0);
     Check(target(seenByRed, 0, Target::Present) == 0.0F && target(seenByRed, 1, Target::Present) == 1.0F
             && target(seenByRed, 1, Target::Mine) == 0.0F,
         "a Red sees the blue objective as the enemy's");
-    // A zone hostile to the Blues, 1 km ahead of the Blue: its lidar sees the wall, a Red's does not.
-    state.zones[0] = {1000.0 + Settings->arena.hostileZones.radius, 0.0, Settings->arena.hostileZones.radius, Side::Blue};
+    // A zone hostile to the Blues, 4.7 km ahead of the Blue: its lidar sees the wall, a Red's does not.
+    state.zones[0] = {4725.0 + Settings->arena.hostileZones.radius, 0.0, Settings->arena.hostileZones.radius, Side::Blue};
     state.zoneCount = 1;
     ppo::shared::sensors3d::LidarSettings const& lidar = Settings->arena.lidar.lidar;
     // A ray of the row nearest to the horizon, in the middle column: the nose.
     std::size_t const nose = (lidar.elevationRays / 2) * lidar.azimuthRays + lidar.azimuthRays / 2;
     std::vector<float> const zoned = ObservationOf(observer, state, Side::Blue, 0);
     float const ahead = zoned[Layout::Lidar::Offset + nose];
-    Check(ahead > 0.3F && ahead < 0.4F, "the Blue's lidar sees the hostile zone about 1 km ahead");
+    Check(ahead > 0.3F && ahead < 0.4F, "the Blue's lidar sees the hostile zone about 4.7 km ahead");
     Check(mine[Layout::Lidar::Offset + nose] == 1.0F, "without the zone the nose ray sees nothing");
     Unit& red = state.TeamOf(Side::Red).units[0];
     red.flight.position = blue.flight.position;
     red.flight.attitude = blue.flight.attitude;
-    blue.flight.position = {-5000.0, -5000.0, 1500.0};
+    blue.flight.position = {-22750.0, -22750.0, 1500.0};
     Check(ObservationOf(observer, state, Side::Red, 0)[Layout::Lidar::Offset + nose] == 1.0F,
         "a Red at the same place does not see a zone that is not hostile to it");
+}
+
+/** @brief The pressure seen by one living member of the team. */
+float ObservedPressure(Observer const& observer, GameState const& state, Side side, std::size_t slot)
+{
+    return Feature<Layout::Team>(ObservationOf(observer, state, side, slot), Layout::Team::Feature::Pressure);
+}
+
+/** @brief Close contact alone gives no pressure without a living objective of the viewer's camp. */
+void PressureRequiresObjective()
+{
+    Observer const observer(Settings);
+    GameState state = CombatState(*Settings, 1, 1);
+    Objective& redObjective = state.objectives[TeamIndex(Side::Red)];
+    redObjective = {true, MakeObjective(Settings->arena.objective, state.arena, Side::Red)};
+    Unit& blue = state.TeamOf(Side::Blue).units[0];
+    blue.flight.position = redObjective.target.position + Vec3{0.0, 0.0, 3000.0};
+    Unit& red = state.TeamOf(Side::Red).units[0];
+    red.flight.position = blue.flight.position + Vec3{1000.0, 0.0, 0.0};
+    Check(ObservedPressure(observer, state, Side::Blue, 0) == 0.0F, "an enemy objective alone gives no pressure");
+    Check(ObservedPressure(observer, state, Side::Red, 0) == 1.0F, "an intruder over the defended objective gives full pressure");
+    redObjective.target.hitPoints = 0;
+    Check(ObservedPressure(observer, state, Side::Red, 0) == 0.0F, "a destroyed objective gives no pressure");
+    state.objectives[TeamIndex(Side::Blue)] = {true, MakeObjective(Settings->arena.objective, state.arena, Side::Blue)};
+    red = Unit{};
+    red.pending = true;
+    Check(ObservedPressure(observer, state, Side::Blue, 0) == 0.0F, "a pending enemy exerts no pressure");
+}
+
+/** @brief Only the most threatening enemy sets pressure, even during a close fight far from the objective. */
+void TeamPressure()
+{
+    Observer const observer(Settings);
+    GameState state = CombatState(*Settings, 2, 2);
+    state.arena = MakeArena(Settings->arena, 70000.0);
+    Objective& own = state.objectives[TeamIndex(Side::Blue)];
+    own = {true, MakeObjective(Settings->arena.objective, state.arena, Side::Blue)};
+    Team& blues = state.TeamOf(Side::Blue);
+    Team& reds = state.TeamOf(Side::Red);
+    double const radius = Settings->arena.objective.threatRadius;
+    // The wingman is just 1 km from a receding enemy, far outside the objective's threat area.
+    blues.units[1].flight.position = {25000.0, 0.0, 3000.0};
+    reds.units[0].flight = FlyingUnit({26000.0, 0.0, 3000.0}, 0.0, 350.0).flight;
+    // At 1.5 radii the approach risk is 0.75, higher than the time risk at 200 m/s.
+    Vec3 const approaching = own.target.position + Vec3{1.5 * radius, 0.0, 3000.0};
+    reds.units[1].flight = FlyingUnit(approaching, Pi, 200.0).flight;
+    Check(Near(ObservedPressure(observer, state, Side::Blue, 0), 0.75, 1e-6)
+            && Near(ObservedPressure(observer, state, Side::Blue, 1), 0.75, 1e-6),
+        "both teammates see the greatest individual risk, independent of the attacker's altitude");
+    std::swap(reds.units[0].flight, reds.units[1].flight);
+    Check(Near(ObservedPressure(observer, state, Side::Blue, 0), 0.75, 1e-6), "enemy ordering leaves pressure unchanged");
+    reds.units[0].flight = FlyingUnit(approaching, Pi, 350.0).flight;
+    double const timeRisk = 1.0 - (0.5 * radius / 350.0) / 120.0;
+    Check(Near(ObservedPressure(observer, state, Side::Blue, 0), timeRisk, 1e-6),
+        "a shorter time to intrusion can outweigh proximity to the objective");
+    LoseUnit(reds, 0, LossCause::Shot);
+    Check(ObservedPressure(observer, state, Side::Blue, 1) == 0.0F,
+        "an aircraft within lock range poses no threat when distant and receding from the objective");
+    // Same geometry, different radial speeds. A jet 28 km out reaches the 14 km perimeter in 40 s.
+    Vec3 const distant = own.target.position + Vec3{2.0 * radius, 0.0, 3000.0};
+    reds.units[1].flight = FlyingUnit(distant, Pi, 350.0).flight;
+    Check(Near(ObservedPressure(observer, state, Side::Blue, 0), 2.0 / 3.0, 1e-6),
+        "time to the perimeter uses the jet's horizontal closing speed");
+    reds.units[1].flight = FlyingUnit(distant, 0.0, 350.0).flight;
+    Check(Near(ObservedPressure(observer, state, Side::Blue, 0), 0.075, 1e-6),
+        "a receding jet has only the attenuated distance risk");
+    LoseUnit(reds, 1, LossCause::Shot);
+    Check(ObservedPressure(observer, state, Side::Blue, 0) == 0.0F, "no living enemy means zero pressure");
 }
 
 /** @brief A combat seen by a Red is what a Blue sees in the game with the camps exchanged. */
@@ -387,7 +498,7 @@ void CombatSymmetry()
     blues.units[1].gun.rounds = 40;
     blues.units[1].events.fired = true;
     blues.units[1].gun.sinceShot = 0.0;
-    reds.units[0].flight.position = {1200.0, -800.0, 2100.0};
+    reds.units[0].flight.position = {3200.0, -2100.0, 4200.0};
     reds.units[0].flight.attitude = {-0.5, 0.2, 2.9};
     reds.units[2].hitPoints = 1;
     reds.units[3].gun.sinceShot = 1.3;
@@ -398,8 +509,8 @@ void CombatSymmetry()
     state.objectives[TeamIndex(Side::Red)] = {true, MakeObjective(Settings->arena.objective, state.arena, Side::Red)};
     state.objectives[TeamIndex(Side::Red)].target.hitPoints = 3;
     // Placed so that no aircraft flies along a zone's edge, where a ray grazes the wall.
-    state.zones[0] = {800.0, 2600.0, 1500.0, Side::Red};
-    state.zones[1] = {-500.0, -1500.0, 1500.0, Side::Blue};
+    state.zones[0] = {2100.0, 6900.0, 4000.0, Side::Red};
+    state.zones[1] = {-1300.0, -4000.0, 4000.0, Side::Blue};
     state.zoneCount = 2;
     GameState const swapped = SwapCamps(*Settings, state);
     for (std::size_t slot = 0; slot < reds.count; ++slot)
@@ -421,8 +532,8 @@ void Lidar()
     Observer const observer(Settings);
     GameState state = StateWithTeam(*Settings, Side::Blue, 2);
     Team& team = state.TeamOf(Side::Blue);
-    team.units[0].flight.position = {0.0, 0.0, 2000.0};
-    team.units[1].flight.position = {6000.0, 6000.0, 2000.0};
+    team.units[0].flight.position = {0.0, 0.0, 4300.0};
+    team.units[1].flight.position = {28000.0, 28000.0, 4300.0};
     std::vector<float> ranges(observer.LidarRays());
     observer.ScanLidar(state, Side::Blue, 0, ranges.data());
     // The rows near the horizon (rows 3 and 4 of 8) reach neither the floor nor the ceiling.
@@ -437,11 +548,11 @@ void Lidar()
     observer.ScanLidar(state, Side::Blue, 0, banked.data());
     Check(banked == ranges, "bank and pitch do not turn the lidar");
     team.units[0].flight.attitude = {0.0, 0.0, 0.0};
-    // A teammate 800 m ahead: the rays ahead stop on its 150 m sphere.
-    team.units[1].flight.position = {800.0, 0.0, 2000.0};
+    // A teammate 3675 m ahead: the rays ahead stop on its 700 m sphere.
+    team.units[1].flight.position = {3675.0, 0.0, 4300.0};
     observer.ScanLidar(state, Side::Blue, 0, ranges.data());
     std::size_t const ahead = 3 * 16 + 8;
-    Check(ranges[ahead] < 0.3F && ranges[ahead] > 0.2F, "a teammate 800 m ahead is seen at about 650 m");
+    Check(ranges[ahead] < 0.3F && ranges[ahead] > 0.2F, "a teammate 3675 m ahead is seen at about 2975 m");
     LoseUnit(team, 1, LossCause::Boundary);
     observer.ScanLidar(state, Side::Blue, 0, ranges.data());
     Check(ranges[ahead] == 1.0F, "a lost teammate is not an obstacle");
@@ -451,16 +562,90 @@ void Lidar()
 
 } // namespace
 
+/**
+ * @brief The patrol's guidance point: the one PatrolTracking and FormationKeeping pay, in the
+ *        heading frame. Two leaders in the same pose, 750 m before the turn of a 10 km leg and
+ *        4 750 m before the turn of an 18 km leg (radius 5 600 m), observed everything alike
+ *        under cloudbreak@6 while their point is 17 degrees right and dead ahead.
+ */
+void PatrolGuidance()
+{
+    Observer const observer(Settings);
+    double const lookahead = Settings->arena.patrol.lookahead;
+    auto leaderBeforeTurn = [](double straight, double before) {
+        GameState state = StateWithTeam(*Settings, Side::Blue, 1);
+        Racetrack& track = state.TeamOf(Side::Blue).patrols[0].track;
+        track.straight = straight;
+        track.turnRadius = 5600.0;
+        Unit& leader = state.TeamOf(Side::Blue).units[0];
+        leader.flight.position = PointOnTrack(track, straight - before);
+        leader.flight.altitude = leader.flight.position.z;
+        leader.flight.attitude.heading = track.heading;
+        return state;
+    };
+    auto guidance = [](std::vector<float> const& observation) {
+        using Guidance = Layout::Patrol::Feature;
+        return Vec3{Feature<Layout::Patrol>(observation, Guidance::GuidanceForward),
+            Feature<Layout::Patrol>(observation, Guidance::GuidanceRight), Feature<Layout::Patrol>(observation, Guidance::GuidanceUp)};
+    };
+    GameState const shortLeg = leaderBeforeTurn(10000.0, 750.0);
+    GameState const longLeg = leaderBeforeTurn(18000.0, 4750.0);
+    Check(ppo::shared::math3d::Distance(shortLeg.TeamOf(Side::Blue).units[0].flight.position,
+              longLeg.TeamOf(Side::Blue).units[0].flight.position) < 1e-6,
+        "the two leaders fly the same pose");
+    Vec3 const turning = guidance(ObservationOf(observer, shortLeg, Side::Blue, 0));
+    Vec3 const straightOn = guidance(ObservationOf(observer, longLeg, Side::Blue, 0));
+    double const bearing = std::atan2(turning.y, turning.x) * 180.0 / Pi;
+    Check(Near(bearing, 17.1, 0.1), "before the turn of the short leg the point is 17 degrees right");
+    Check(Near(straightOn.y, 0.0, 1e-6) && Near(straightOn.z, 0.0, 1e-6)
+            && Near(straightOn.x, lookahead / Settings->arena.observation.trackOffset, 1e-5),
+        "on the long leg it is dead ahead, at the look-ahead distance over the track scale");
+    // The point is the one the reward aims at.
+    Team const& team = shortLeg.TeamOf(Side::Blue);
+    Vec3 const aimed = *PatrolGuidancePoint(team, 0, Settings->arena.patrol);
+    Vec3 const expected = TrackGuidancePoint(team.patrols[0].track, team.units[0].flight.position, lookahead);
+    Check(ppo::shared::math3d::Distance(aimed, expected) < 1e-9, "the leader's guidance point is TrackGuidancePoint");
+    // Above the track the point keeps the track's height: the leader sees it below.
+    GameState above = longLeg;
+    above.TeamOf(Side::Blue).units[0].flight.position.z += 1000.0;
+    Check(guidance(ObservationOf(observer, above, Side::Blue, 0)).z < 0.0, "a leader above its racetrack sees its point below");
+
+    // A wingman aims at its wedge place carried the look-ahead along the leader's heading.
+    GameState wedge = StateWithTeam(*Settings, Side::Blue, 2);
+    Team& pair = wedge.TeamOf(Side::Blue);
+    pair.units[1].flight.position = *WedgePlace(pair, 1, Settings->arena.patrol);
+    pair.units[1].flight.altitude = pair.units[1].flight.position.z;
+    Vec3 const inPlace = guidance(ObservationOf(observer, wedge, Side::Blue, 1));
+    Check(Near(inPlace.x, lookahead / Settings->arena.observation.trackOffset, 1e-5) && Near(inPlace.y, 0.0, 1e-6),
+        "a wingman in place, flying its leader's heading, sees its point dead ahead");
+    GameState ahead = wedge;
+    ahead.TeamOf(Side::Blue).units[1].flight.position.x += 1000.0;
+    Check(guidance(ObservationOf(observer, ahead, Side::Blue, 1)).x < inPlace.x, "a wingman ahead of its place sees its point nearer");
+    // The leader lost: the wingman who takes over aims at the racetrack, from its own projection.
+    GameState orphan = wedge;
+    LoseUnit(orphan.TeamOf(Side::Blue), 0, LossCause::Boundary);
+    PromoteLeaders(orphan.TeamOf(Side::Blue));
+    Team const& survivors = orphan.TeamOf(Side::Blue);
+    Vec3 const promoted = *PatrolGuidancePoint(survivors, 1, Settings->arena.patrol);
+    Check(ppo::shared::math3d::Distance(promoted,
+              TrackGuidancePoint(survivors.patrols[0].track, survivors.units[1].flight.position, lookahead)) < 1e-9,
+        "the wingman promoted leader aims at its racetrack");
+    Check(!PatrolGuidancePoint(survivors, 0, Settings->arena.patrol), "a lost unit has no guidance");
+}
+
 int main()
 {
     return ppo::shared::testing::Run("CloudbreakObservationTests", [] {
         OwnFlight();
         HeadingFrameAndPatrol();
+        PatrolGuidance();
         Masks();
         CampSymmetry();
         EnemiesAndGun();
         Missiles();
         ObjectivesAndZones();
+        PressureRequiresObjective();
+        TeamPressure();
         CombatSymmetry();
         Lidar();
     });

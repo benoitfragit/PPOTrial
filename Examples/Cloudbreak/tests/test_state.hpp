@@ -30,7 +30,7 @@ inline std::shared_ptr<GameSettings const> ArmedSettings()
 }
 
 /** @brief A living unit in level flight at `position`, heading `heading`, at `speed`. */
-inline Unit FlyingUnit(Vec3 position, double heading, double speed = 100.0)
+inline Unit FlyingUnit(Vec3 position, double heading, double speed = 200.0)
 {
     Unit unit{};
     unit.present = true;
@@ -40,6 +40,9 @@ inline Unit FlyingUnit(Vec3 position, double heading, double speed = 100.0)
     unit.flight.position = position;
     unit.flight.attitude = {0.0, 0.0, heading};
     unit.flight.velocity = {speed * std::cos(heading), speed * std::sin(heading), 0.0};
+    // At the tangent point of the world plane: the local horizon is the world's.
+    unit.flight.altitude = position.z;
+    unit.flight.localVelocity = unit.flight.velocity;
     unit.flight.airspeed = speed;
     unit.flight.loadFactor = 1.0;
     unit.flight.throttle = 0.5;
@@ -57,9 +60,10 @@ inline void PlaceTeam(GameState& state, GameSettings const& settings, Side side,
     Team& team = state.TeamOf(side);
     team = Team{};
     team.count = count;
+    team.patrolSize = side == Side::Blue ? BluePatrolSize : PatrolSize;
     for (std::size_t slot = 0; slot < count; ++slot)
     {
-        Vec3 const blueLayout{-3000.0, -2000.0 + 500.0 * static_cast<double>(slot), 1500.0};
+        Vec3 const blueLayout{-8000.0, -5300.0 + 1300.0 * static_cast<double>(slot), 3000.0};
         team.units[slot] = FlyingUnit(shared::world3d::PlaceForSide(blueLayout, side),
             shared::world3d::HeadingForSide(0.0, side));
         team.units[slot].gun = shared::ballistics::Loaded(settings.blue.weapon.gun);
@@ -67,18 +71,18 @@ inline void PlaceTeam(GameState& state, GameSettings const& settings, Side side,
     FormPatrols(team, ConfiguredRacetracks(settings.arena.patrol, state.arena, side), std::array<double, MaximumPatrols>{});
 }
 
-/** @brief A running patrol game of a 15 km arena whose `side` team holds `count` units (PlaceTeam). */
+/** @brief A running patrol game of a 40 km arena whose `side` team holds `count` units (PlaceTeam). */
 inline GameState StateWithTeam(GameSettings const& settings, Side side, std::size_t count)
 {
     GameState state{};
-    state.arena = MakeArena(settings.arena, 15000.0);
+    state.arena = MakeArena(settings.arena, 40000.0);
     state.mission = Mission::Patrol;
     state.limitSeconds = 300.0;
     PlaceTeam(state, settings, side, count);
     return state;
 }
 
-/** @brief A running combat game of a 15 km arena with `blues` Blues and `reds` Reds, each in its half. */
+/** @brief A running combat game of a 40 km arena with `blues` Blues and `reds` Reds, each in its half. */
 inline GameState CombatState(GameSettings const& settings, std::size_t blues, std::size_t reds)
 {
     GameState state = StateWithTeam(settings, Side::Blue, blues);

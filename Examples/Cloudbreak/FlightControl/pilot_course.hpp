@@ -4,15 +4,18 @@
  *        hold, and what a pilot is measured on. No enemy, no patrol, no game knowledge.
  * @details The course flies the blue aircraft of the Cloudbreak project (the same JSBSim
  * model, trim and control filter as in a match, read from the game project the pilot project
- * names), in a fly mission of the game. A pilot gives the four control actions of the game at
+ * names), in a fly mission of the game in free flight ("walls": false): the floor and the
+ * ceiling bound it, no side wall. Every episode starts at the centre of the game's arena, at
+ * the game's start heights and headings. A pilot gives the four control actions of the game at
  * every decision step of the game (10 Hz). The goals are FlightGoal, the interface a copilot
- * (MissionControl) gives a pilot: heading, climb angle, airspeed.
+ * (MissionControl) gives a pilot: heading, climb angle, airspeed, all read in the aircraft's
+ * local horizon (Aircraft3D), so that a goal means the same wherever the aircraft is.
  *
  * Goals: a stage (curriculum.json payload) says which axes change (heading, climb, airspeed),
  * how far, and how long each goal is held; or the goals follow random 3D waypoints. The
- * course keeps the aircraft safe whatever the stage: under or above the safe heights the
- * climb goal is turned back towards the safe band, near a wall the heading goal points to the
- * centre. The tracking of a goal is measured once the aircraft could physically have reached
+ * course keeps the aircraft safe whatever the stage: under or above the safe altitudes the
+ * climb goal is turned back towards the safe band. Nothing turns it back towards a place: the
+ * pilot never needs to know where it is over the ground. The tracking of a goal is measured once the aircraft could physically have reached
  * it: after `settle_s`, plus the turn at the feasible turn rate, plus the change of airspeed at
  * the feasible acceleration (config/pilot.json "feasibility"); the goal is then held for the
  * stage's `hold_s`. A stage with `"hold_after_settling": false` gives its goals at the rhythm
@@ -26,6 +29,7 @@
 #include "game.hpp"
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <random>
@@ -40,8 +44,6 @@ struct PilotSettings final
     std::filesystem::path game;
     /** @brief The learner's discount (training.json "gamma"): the one the audits discount returns with. */
     double gamma{};
-    /** @brief Side of the course's arena, in kilometres. */
-    double arenaKm{};
     /** @brief Errors within which a goal counts as held: heading and climb in radians, airspeed in m/s. */
     double headingTolerance{};
     double climbTolerance{};
@@ -56,11 +58,10 @@ struct PilotSettings final
     /** @brief Turn rate (rad/s) and change of airspeed (m/s^2) a pilot can be asked to achieve. */
     double turnRate{};
     double acceleration{};
-    /** @brief Heights the course keeps the aircraft between, in metres. */
+    /** @brief Altitudes the course keeps the aircraft between, in metres. */
     shared::obsnorm::Domain safeAltitude{};
-    /** @brief Margins to the floor, the ceiling and the walls that fill their observation, in metres. */
+    /** @brief Margin to the floor and to the ceiling that fills their observation, in metres. */
     double heightMarginScale{};
-    double wallMarginScale{};
 };
 
 /** @brief One stage of the pilot's curriculum: the goals it gives. */
@@ -97,6 +98,21 @@ PilotSettings LoadPilotSettings(std::filesystem::path const& project);
 /** @brief Parses a stage payload. @throws ConfigError naming the stage and the field. */
 PilotStage ParsePilotStage(std::string const& name, std::string const& payload);
 
+/**
+ * @brief Seed of the generator that draws an evaluation episode of the course.
+ * @details ppokit-run numbers the episodes of an evaluation suite from 0 across all its seeds
+ *          and hands that index to the environment with the seed: the pilot environment and
+ *          cloudbreak_pilot_audit both draw an episode from this seed, so that they fly the same
+ *          scenarios. The seed is spread by the golden ratio (unsigned arithmetic wraps).
+ * @param seed The suite's seed of the episode.
+ * @param episode The episode's index in the evaluation campaign.
+ * @return The seed of the episode's generator.
+ */
+constexpr std::uint32_t EvaluationSeed(std::uint32_t seed, std::uint32_t episode) noexcept
+{
+    return seed * 0x9e3779b9U + episode;
+}
+
 /** @brief Raw values of the pilot's reward channels, in task.json order. */
 enum class PilotChannel : std::size_t
 {
@@ -113,10 +129,18 @@ using PilotChannelValues = std::array<double, PilotChannelCount>;
 /** @brief Index of the yaw action among the control actions of the game (pitch, roll, yaw, power). */
 inline constexpr std::size_t YawAction = 2;
 
-/** @brief The control actions a pilot's actions become: the yaw action keeps its airborne authority. */
-std::array<double, ControlActions> PilotControls(std::array<double, ControlActions> actions, PilotSettings const& settings) noexcept;
+/** @brief Index of the roll action among the control actions of the game. */
+inline constexpr std::size_t RollAction = 1;
 
-/** @brief Unit vector of a goal's heading and climb angle, world frame. */
+/**
+ * @brief The control actions a pilot's actions become: the yaw action keeps its airborne
+ *        authority, and the bank stays within the aircraft's maximum bank (the limit of its
+ *        flight laws): beyond it the roll action rolls back at least as the laws would.
+ */
+std::array<double, ControlActions> PilotControls(std::array<double, ControlActions> actions, PilotSettings const& settings,
+    shared::aircraft3d::AircraftState const& flight, FlightLaws const& laws) noexcept;
+
+/** @brief Unit vector of a goal's heading and climb angle, in the local horizon (north, east, up). */
 shared::math3d::Vec3 GoalDirection(FlightGoal const& goal) noexcept;
 
 /** @brief Errors of a flight on a goal: heading (wrapped) and climb in radians, airspeed in m/s. */
@@ -151,7 +175,7 @@ struct PilotEpisode final
     int goalsReached = 0;
     double reachSeconds = 0.0;
     bool lost = false;
-    /** @brief Where a lost aircraft left the arena (a flight that is no longer finite counts as a wall). */
+    /** @brief Where a lost aircraft left the arena (with walls, a flight that is no longer finite counts as a wall). */
     bool lostAtFloor = false;
     bool lostAtCeiling = false;
     bool lostAtWall = false;
@@ -205,7 +229,9 @@ private:
     FlightGoal goal_{};
     /** @brief The goal the axes hold, before the course's safety corrections. */
     FlightGoal drawn_{};
+    /** @brief The waypoint: its place in the world frame, and its altitude, in metres. */
     shared::math3d::Vec3 waypoint_{};
+    double waypointAltitude_ = 0.0;
     /** @brief Game time from which the current goal is measured, and until which it is held, in seconds. */
     double settledAt_ = 0.0;
     double holdUntil_ = 0.0;

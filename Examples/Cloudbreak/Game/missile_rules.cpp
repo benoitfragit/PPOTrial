@@ -19,7 +19,6 @@ namespace {
 using shared::math3d::Dot;
 using shared::math3d::Norm;
 using shared::math3d::Normalized;
-using shared::math3d::Rotation;
 
 /** @brief Angle between two directions, in radians; 0 when either is null. */
 double AngleBetween(Vec3 first, Vec3 second) noexcept
@@ -169,7 +168,7 @@ int LockTarget(GameState const& state, Side side, std::size_t slot, GameSettings
     Unit const& unit = state.TeamOf(side).units[slot];
     MissileType const& type = LoadoutOf(settings, unit).missile;
     Team const& enemies = state.TeamOf(shared::world3d::Opponent(side));
-    Vec3 const nose = Rotation(unit.flight.attitude).Forward();
+    Vec3 const nose = shared::aircraft3d::WorldNose(unit.flight);
     int chosen = NoMissileTarget;
     double smallestAngle = std::numeric_limits<double>::infinity();
     for (std::size_t enemy = 0; enemy < enemies.count; ++enemy)
@@ -191,12 +190,15 @@ int LockTarget(GameState const& state, Side side, std::size_t slot, GameSettings
             chosen = static_cast<int>(enemy);
         }
     }
-    // The enemy camp's ground objective is a candidate like any aircraft.
+    // A scripted striker prefers the ground objective. All other launchers keep an
+    // aircraft lock even if the objective is closer to the nose.
     if (shared::world3d::GroundObjective const* const objective = StandingObjective(state, shared::world3d::Opponent(side)))
     {
+        bool const striker = unit.redType >= 0
+            && settings.redTypes[static_cast<std::size_t>(unit.redType)].behaviour.tactic == Tactic::Striker;
         Vec3 const line = objective->position - unit.flight.position;
-        double const angle = AngleBetween(nose, line);
-        if (Norm(line) <= type.lockRange && angle <= type.seekerCone && angle < smallestAngle)
+        bool const lockable = Norm(line) <= type.lockRange && AngleBetween(nose, line) <= type.seekerCone;
+        if (lockable && (striker || chosen == NoMissileTarget))
         {
             chosen = MissileObjectiveTarget;
         }
@@ -246,7 +248,7 @@ bool ReadyToLaunch(GameState const& state, Side side, std::size_t slot, GameSett
         : state.TeamOf(enemy).units[static_cast<std::size_t>(target)].flight.position;
     MissileType const& missile = LoadoutOf(settings, unit).missile;
     Vec3 const line = targetPosition - unit.flight.position;
-    Vec3 const nose = Rotation(unit.flight.attitude).Forward();
+    Vec3 const nose = shared::aircraft3d::WorldNose(unit.flight);
     return Norm(line) <= missile.launchDistance && AngleBetween(nose, line) <= missile.launchCone;
 }
 
@@ -277,7 +279,7 @@ bool LaunchMissile(GameState& state, Side side, std::size_t slot, GameSettings c
         missile.target = static_cast<std::uint8_t>(target);
         missile.locked = true;
         missile.position = unit.flight.position;
-        missile.velocity = Rotation(unit.flight.attitude).Forward() * type.speed;
+        missile.velocity = shared::aircraft3d::WorldNose(unit.flight) * type.speed;
         --unit.missiles;
         unit.events.launched = true;
         return true;

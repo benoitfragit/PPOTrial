@@ -28,7 +28,13 @@ file(MAKE_DIRECTORY "${CLOUDBREAK_JSBSIM_DATA_ROOT}/aircraft" "${CLOUDBREAK_JSBS
     "${CLOUDBREAK_JSBSIM_DATA_ROOT}/systems")
 file(COPY "${jsbsim_SOURCE_DIR}/aircraft/t6texan2" "${jsbsim_SOURCE_DIR}/aircraft/pc7"
     DESTINATION "${CLOUDBREAK_JSBSIM_DATA_ROOT}/aircraft")
+# The game's `jet`: a fast flight model staged under the game's own name (the folder and its
+# main file renamed; the model's files are JSBSim's, unchanged).
+file(REMOVE_RECURSE "${CLOUDBREAK_JSBSIM_DATA_ROOT}/aircraft/jet")
+file(COPY "${jsbsim_SOURCE_DIR}/aircraft/f16/" DESTINATION "${CLOUDBREAK_JSBSIM_DATA_ROOT}/aircraft/jet")
+file(RENAME "${CLOUDBREAK_JSBSIM_DATA_ROOT}/aircraft/jet/f16.xml" "${CLOUDBREAK_JSBSIM_DATA_ROOT}/aircraft/jet/jet.xml")
 file(COPY "${jsbsim_SOURCE_DIR}/engine/PT6A-68.xml" "${jsbsim_SOURCE_DIR}/engine/direct.xml"
+    "${jsbsim_SOURCE_DIR}/engine/F100-PW-229.xml"
     DESTINATION "${CLOUDBREAK_JSBSIM_DATA_ROOT}/engine")
 file(COPY "${jsbsim_SOURCE_DIR}/systems/GNCUtilities.xml" DESTINATION "${CLOUDBREAK_JSBSIM_DATA_ROOT}/systems")
 file(COPY "${jsbsim_SOURCE_DIR}/COPYING" DESTINATION "${CLOUDBREAK_JSBSIM_DATA_ROOT}")
@@ -51,7 +57,8 @@ add_library(CloudbreakGame STATIC
     Game/rules.hpp Game/rules.cpp
     Game/settings.hpp Game/settings.cpp
     Game/stage.hpp Game/stage.cpp
-    Game/state.hpp)
+    Game/state.hpp
+    Game/threat.hpp Game/threat.cpp)
 target_compile_features(CloudbreakGame PUBLIC cxx_std_17)
 target_include_directories(CloudbreakGame PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Game")
 target_link_libraries(CloudbreakGame PUBLIC SharedMath3D SharedWorld3D SharedAircraft3D SharedSensors3D SharedBallistics SharedCombat
@@ -152,10 +159,14 @@ ppo_install_beside_project(PROJECT projects/Cloudbreak TARGETS cloudbreak_enviro
 ppo_install_beside_project(PROJECT projects/CloudbreakPilot TARGETS cloudbreak_pilot_environment)
 
 # The versioned copilot and pilot: their BEST and LATEST load, decide and resume whole. The
-# copilot's environment flies the pilot named by config/mission_control.json.
+# copilot's environment flies the pilot named by config/mission_control.json. A project whose
+# model is not versioned yet (a new environment contract, before its first training) has no test.
 if (TARGET PPOKitPublishedModelsTests)
     add_dependencies(PPOKitPublishedModelsTests cloudbreak_environment cloudbreak_pilot_environment)
     foreach (cloudbreak_published Cloudbreak CloudbreakPilot)
+        if (NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/projects/${cloudbreak_published}/checkpoints/latest/policy.ppokit")
+            continue()
+        endif()
         add_test(NAME PPOKitPublishedModels_${cloudbreak_published} COMMAND PPOKitPublishedModelsTests
             "${CMAKE_CURRENT_SOURCE_DIR}/projects/${cloudbreak_published}"
             "${CMAKE_CURRENT_BINARY_DIR}/published_models_${cloudbreak_published}" resume)
@@ -222,8 +233,9 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     cloudbreak_add_test(CloudbreakRewardsTests rewards_tests.cpp CloudbreakRewards CloudbreakMissionControl)
     cloudbreak_add_test(CloudbreakMissionControlTests mission_control_tests.cpp CloudbreakMissionControl CloudbreakPilots)
     target_compile_definitions(CloudbreakMissionControlTests PRIVATE
-        CLOUDBREAK_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
-    cloudbreak_add_test(CloudbreakPilotCourseTests pilot_course_tests.cpp CloudbreakPilotCourse)
+        CLOUDBREAK_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt"
+        CLOUDBREAK_PILOT_PROJECT="${CLOUDBREAK_PILOT_PROJECT}")
+    cloudbreak_add_test(CloudbreakPilotCourseTests pilot_course_tests.cpp CloudbreakPilotCourse PPOKit::Training)
     target_compile_definitions(CloudbreakPilotCourseTests PRIVATE CLOUDBREAK_PILOT_PROJECT="${CLOUDBREAK_PILOT_PROJECT}")
     cloudbreak_add_test(CloudbreakQualificationTests qualification_tests.cpp CloudbreakMissionControl CloudbreakPilotCourse)
     target_compile_definitions(CloudbreakQualificationTests PRIVATE CLOUDBREAK_PILOT_PROJECT="${CLOUDBREAK_PILOT_PROJECT}")

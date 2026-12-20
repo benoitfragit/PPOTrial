@@ -8,6 +8,7 @@
 #include "config_reader.hpp"
 #include "obsnorm.hpp"
 #include "rules.hpp"
+#include "threat.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -66,7 +67,7 @@ double DistanceOutside(double value, shared::obsnorm::Domain band) noexcept
 double BandPotential(Unit const& unit, RewardSettings const& rewards) noexcept
 {
     double const speed = DistanceOutside(unit.flight.airspeed, rewards.airspeedBand) / rewards.airspeedScale;
-    double const height = DistanceOutside(unit.flight.position.z, rewards.altitudeBand) / rewards.altitudeScale;
+    double const height = DistanceOutside(unit.flight.altitude, rewards.altitudeBand) / rewards.altitudeScale;
     return -std::min(std::max(speed, height), 1.0);
 }
 
@@ -120,7 +121,7 @@ double EngagementPotential(GameState const& state, Side side, Unit const& unit, 
         return 0.0;
     }
     Team const& enemies = state.TeamOf(shared::world3d::Opponent(side));
-    Vec3 const nose = shared::math3d::Rotation(unit.flight.attitude).Forward();
+    Vec3 const nose = shared::aircraft3d::WorldNose(unit.flight);
     double best = 0.0;
     bool anyEnemy = false;
     for (std::size_t slot = 0; slot < enemies.count; ++slot)
@@ -215,7 +216,7 @@ double PursuitProgress(RewardContext const& context) noexcept
 double BandEnergyHeight(Unit const& unit, RewardSettings const& rewards) noexcept
 {
     double const speed = std::clamp(unit.flight.airspeed, rewards.airspeedBand.minimum, rewards.airspeedBand.maximum);
-    double const height = std::clamp(unit.flight.position.z, rewards.altitudeBand.minimum, rewards.altitudeBand.maximum);
+    double const height = std::clamp(unit.flight.altitude, rewards.altitudeBand.minimum, rewards.altitudeBand.maximum);
     return height + speed * speed / (2.0 * shared::math3d::StandardGravity);
 }
 
@@ -303,11 +304,11 @@ double PatrolProgress(RewardContext const& context) noexcept
     // The racetrack of a patrol does not change during an episode: the point is the one aimed at before the step.
     Patrol const& patrol = team.patrols[unit.patrol];
     TrackProjection const projection = ProjectOnTrack(patrol.track, unitBefore.flight.position);
-    double const ahead = std::fmod(projection.arc + context.rewards.patrolLookahead, LapLength(patrol.track));
+    Vec3 const aimed = TrackGuidancePoint(patrol.track, unitBefore.flight.position, context.game.arena.patrol.lookahead);
     double const step = context.game.arena.timing.DecisionStep();
     double const stride = context.rewards.airspeedBand.maximum * step;
     double const gate = std::clamp(1.0 - projection.distance / context.game.arena.patrol.lap.corridorHalfWidth, 0.0, 1.0);
-    double const along = SignedProgress(unitBefore.flight.position, unit.flight.position, PointOnTrack(patrol.track, ahead), stride);
+    double const along = SignedProgress(unitBefore.flight.position, unit.flight.position, aimed, stride);
     double const closed = projection.distance - ProjectOnTrack(patrol.track, unit.flight.position).distance;
     double const back = std::clamp(closed / stride, -1.0, 1.0);
     return (gate * along + (1.0 - gate) * back) * step;
@@ -332,13 +333,12 @@ double FormationPlace(RewardContext const& context) noexcept
         return 0.0;
     }
     std::optional<Vec3> const place = WedgePlace(team, context.slot, context.game.arena.patrol);
-    if (!place)
+    std::optional<Vec3> const anticipated = AnticipatedWedgePlace(team, context.slot, context.game.arena.patrol);
+    if (!place || !anticipated)
     {
         return 0.0;
     }
-    double const heading = team.units[static_cast<std::size_t>(team.patrols[unit.patrol].leader)].flight.attitude.heading;
-    Vec3 const ahead{std::cos(heading), std::sin(heading), 0.0};
-    Vec3 const line = *place + ahead * context.rewards.patrolLookahead - unit.flight.position;
+    Vec3 const line = *anticipated - unit.flight.position;
     double const length = shared::math3d::Norm(line) * shared::math3d::Norm(unit.flight.velocity);
     double direction = 0.0;
     if (length > 0.0)
@@ -348,6 +348,69 @@ double FormationPlace(RewardContext const& context) noexcept
     double const scale = context.rewards.formationScale;
     double const nearness = scale / (scale + shared::math3d::Distance(unit.flight.position, *place));
     return 0.5 * (direction + nearness) * context.game.arena.timing.DecisionStep();
+}
+
+/**
+ * @brief Share of FormationKeeping a wingman keeps while enemies are alive, in [0.25, 1]:
+ *        BlueDefense's cooperation weight (1 - 0.75 e)^(1 + e d). The engagement e grows
+ *        from 0 with the nearest living enemy at twice the range to 1 at the range; the
+ *        dispersion d is the largest distance between two living enemies over the range. The
+ *        range is the lock range of the wingman's missile: the distance at which the fight
+ *        starts. A single enemy keeps a quarter of the wedge at close range; enemies spread
+ *        apart relax it further. Pending enemies, not alive yet, count for nothing.
+ */
+double CooperationWeight(RewardContext const& context) noexcept
+{
+    GameState const& state = context.after;
+    Team const& team = state.TeamOf(context.side);
+    Team const& enemies = state.TeamOf(shared::world3d::Opponent(context.side));
+    double const range = LoadoutOf(context.game, team.units[context.slot]).missile.lockRange;
+    double const engagement = EngagementProximity(team, enemies, range);
+    if (engagement == 0.0)
+    {
+        return 1.0;
+    }
+    double spread = 0.0;
+    for (std::size_t enemy = 0; enemy < enemies.count; ++enemy)
+    {
+        if (!enemies.units[enemy].alive)
+        {
+            continue;
+        }
+        Vec3 const position = enemies.units[enemy].flight.position;
+        for (std::size_t other = enemy + 1; other < enemies.count; ++other)
+        {
+            if (enemies.units[other].alive)
+            {
+                spread = std::max(spread, shared::math3d::Distance(position, enemies.units[other].flight.position));
+            }
+        }
+    }
+    double const dispersion = std::clamp(spread / range, 0.0, 1.0);
+    return std::pow(1.0 - 0.75 * engagement, 1.0 + engagement * dispersion);
+}
+
+/**
+ * @brief FormationKeeping: FormationPlace while the patrol pays; in a fight, for a wingman,
+ *        FormationPlace scaled by CooperationWeight (the step that sees an enemy appear or
+ *        fall excepted, as for the patrol). The leader's racetrack pays nothing in a fight.
+ */
+double FormationKeeping(RewardContext const& context) noexcept
+{
+    if (PatrolRewarded(context))
+    {
+        return FormationPlace(context);
+    }
+    if (context.after.mission == Mission::Fly)
+    {
+        return 0.0;
+    }
+    Side const enemy = shared::world3d::Opponent(context.side);
+    if (LivingCount(context.before.TeamOf(enemy)) == 0 || LivingCount(context.after.TeamOf(enemy)) == 0)
+    {
+        return 0.0;
+    }
+    return FormationPlace(context) * CooperationWeight(context);
 }
 
 // ---- Events ---------------------------------------------------------------------------
@@ -421,19 +484,51 @@ double ObjectiveSurvival(RewardContext const& context) noexcept
 {
     Objective const& before = context.before.objectives[TeamIndex(context.side)];
     Objective const& after = context.after.objectives[TeamIndex(context.side)];
-    bool const destroyedNow = after.present && shared::world3d::Alive(before.target) && !shared::world3d::Alive(after.target);
+    bool const destroyedNow = before.present && after.present
+        && shared::world3d::Alive(before.target) && !shared::world3d::Alive(after.target);
     return destroyedNow ? -1.0 : 0.0;
 }
 
-/** @brief Enemies put out of the game during the step over the enemies of the episode, to the whole team. */
-double RedNeutralization(RewardContext const& context) noexcept
+/** @brief Mean ObjectiveThreatRisk of the enemies over the enemies of the episode (lost ones count 0). */
+double ObjectiveThreatLevel(GameState const& state, Side side, double radius) noexcept
 {
-    Team const& enemies = context.after.TeamOf(shared::world3d::Opponent(context.side));
+    Objective const& objective = state.objectives[TeamIndex(side)];
+    Team const& enemies = state.TeamOf(shared::world3d::Opponent(side));
     if (enemies.count == 0)
     {
         return 0.0;
     }
-    return static_cast<double>(enemies.lossesThisStep) / static_cast<double>(enemies.count);
+    double risk = 0.0;
+    for (std::size_t slot = 0; slot < enemies.count; ++slot)
+    {
+        risk += ObjectiveThreatRisk(enemies.units[slot], objective, radius);
+    }
+    return risk / static_cast<double>(enemies.count);
+}
+
+/**
+ * @brief Enemies put out of the game during the step over the enemies of the episode, to the
+ *        whole team, each worth 1 + the danger it brought to the objective (BlueDefense).
+ */
+double RedNeutralization(RewardContext const& context) noexcept
+{
+    Team const& before = context.before.TeamOf(shared::world3d::Opponent(context.side));
+    Team const& after = context.after.TeamOf(shared::world3d::Opponent(context.side));
+    if (after.count == 0)
+    {
+        return 0.0;
+    }
+    Objective const& objective = context.before.objectives[TeamIndex(context.side)];
+    double const radius = context.game.arena.objective.threatRadius;
+    double credit = 0.0;
+    for (std::size_t slot = 0; slot < after.count; ++slot)
+    {
+        if (before.units[slot].alive && !after.units[slot].alive)
+        {
+            credit += 1.0 + ObjectiveThreatRisk(before.units[slot], objective, radius);
+        }
+    }
+    return credit / static_cast<double>(after.count);
 }
 
 /** @brief -1 at the time limit when the stage had a mission and it is not accomplished. */
@@ -446,30 +541,21 @@ double Timeout(RewardContext const& context) noexcept
 // ---- Running costs --------------------------------------------------------------------
 
 /**
- * @brief -(how deep the deepest living enemy is within the threat radius of the team's
- *        objective) per second: 0 on the edge of the radius or without objective, 1 above it.
+ * @brief BlueDefense: drop of the objective threat level over the step, in [-1, 1]: positive
+ *        when the enemies are pushed back or put out of the game, negative when they close in.
  */
 double ThreatContainment(RewardContext const& context) noexcept
 {
-    Objective const& objective = context.after.objectives[TeamIndex(context.side)];
-    if (!objective.present || !shared::world3d::Alive(objective.target))
+    Objective const& before = context.before.objectives[TeamIndex(context.side)];
+    Objective const& after = context.after.objectives[TeamIndex(context.side)];
+    if (!before.present || !after.present || !shared::world3d::Alive(before.target) || !shared::world3d::Alive(after.target))
     {
         return 0.0;
     }
-    Team const& enemies = context.after.TeamOf(shared::world3d::Opponent(context.side));
     double const radius = context.game.arena.objective.threatRadius;
-    double deepest = 0.0;
-    for (std::size_t slot = 0; slot < enemies.count; ++slot)
-    {
-        if (!enemies.units[slot].alive)
-        {
-            continue;
-        }
-        double const distance =
-            shared::math3d::HorizontalNorm(enemies.units[slot].flight.position - objective.target.position);
-        deepest = std::max(deepest, 1.0 - distance / radius);
-    }
-    return -deepest * context.game.arena.timing.DecisionStep();
+    return std::clamp(ObjectiveThreatLevel(context.before, context.side, radius)
+            - ObjectiveThreatLevel(context.after, context.side, radius),
+        -1.0, 1.0);
 }
 
 /** @brief -(depth of the unit in the hostile zone it is deepest in) per second; 0 outside every zone hostile to it. */
@@ -553,7 +639,6 @@ RewardSettings LoadRewardSettings(std::filesystem::path const& project)
     settings.airspeedScale = band.Number("airspeed_scale_mps", 1.0, 1000.0);
     settings.altitudeScale = band.Number("altitude_scale_m", 1.0, 20000.0);
     band.Finish();
-    settings.patrolLookahead = root.Number("patrol_lookahead_m", 10.0, 100000.0);
     settings.formationScale = root.Number("formation_scale_m", 1.0, 10000.0);
     settings.engagementScale = root.Number("engagement_scale_m", 1.0, 100000.0);
     settings.energyScale = root.Number("energy_scale_m", 1.0, 100000.0);
@@ -593,7 +678,7 @@ double ChannelValue(Channel channel, RewardContext const& context) noexcept
     case Channel::OwnLoss: return OwnLoss(context);
     case Channel::OutOfArena: return OutOfArena(context);
     case Channel::PatrolTracking: return PatrolRewarded(context) ? PatrolProgress(context) : 0.0;
-    case Channel::FormationKeeping: return PatrolRewarded(context) ? FormationPlace(context) : 0.0;
+    case Channel::FormationKeeping: return FormationKeeping(context);
     case Channel::SpeedAltitudeBand:
     case Channel::EnergyAdvantage: return Shaping(channel, context);
     // The distance closed, from anywhere in the arena, and the launch position gained.

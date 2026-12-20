@@ -11,6 +11,7 @@
 #include "test_state.hpp"
 
 #include <cmath>
+#include <filesystem>
 #include <random>
 
 namespace {
@@ -75,7 +76,7 @@ void MacroStepFliesTheGoals()
 {
     Game macro(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
     Game manual(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
-    StageSettings const stage = ParseStage("macro", R"({"blue":2,"mission":"patrol","arena_km":15,"max_seconds":60})");
+    StageSettings const stage = ParseStage("macro", R"({"blue":2,"mission":"patrol","arena_km":70,"max_seconds":60})");
     macro.Configure(stage);
     manual.Configure(stage);
     std::mt19937 first(3);
@@ -121,7 +122,7 @@ void MacroStepFliesTheGoals()
 void MacroStepDiscountsTheSteps()
 {
     Game game(Settings, CLOUDBREAK_JSBSIM_DATA_ROOT);
-    game.Configure(ParseStage("macro", R"({"blue":1,"mission":"patrol","arena_km":15,"max_seconds":60})"));
+    game.Configure(ParseStage("macro", R"({"blue":1,"mission":"patrol","arena_km":70,"max_seconds":60})"));
     std::mt19937 random(9);
     game.Reset(random);
     GoalPilot pilot(Settings, PilotChoice{}, CLOUDBREAK_PROGRAM_REGISTRY);
@@ -150,10 +151,15 @@ void MacroStepDiscountsTheSteps()
 /** @brief config/mission_control.json is checked field by field. */
 void SettingsAreChecked()
 {
-    Check(Mission.pilotSteps >= 1 && Mission.pilot.neural && Mission.pilot.replaces.empty(),
-        "the repository's copilots decide every few steps, flown by the trained pilot and by it only");
-    GoalPilot const trained(Settings, Mission.pilot, CLOUDBREAK_PROGRAM_REGISTRY);
-    Check(trained.Neural() && !trained.Digest().empty(), "the trained pilot versioned beside the copilot loads");
+    // The game flies the pilot versioned beside the copilot (README, decision 144), or the
+    // reference while the pilot project holds none: a new observation contract (decision 171).
+    bool const versioned = std::filesystem::exists(
+        std::filesystem::path(CLOUDBREAK_PILOT_PROJECT) / "checkpoints" / "latest" / "policy.ppokit");
+    Check(Mission.pilotSteps >= 1 && Mission.pilot.neural == versioned && Mission.pilot.replaces.empty(),
+        "the repository's copilots decide every few steps, flown by the versioned pilot if there is one, the reference otherwise");
+    GoalPilot const flying(Settings, Mission.pilot, CLOUDBREAK_PROGRAM_REGISTRY);
+    Check(flying.Neural() == versioned && flying.Digest().empty() == !versioned,
+        "the pilot of config/mission_control.json loads, the neural one with the digest of its policy");
     TemporaryProject const project;
     project.Edit("config/mission_control.json", [](nlohmann::json& document) { document["pilot"]["kind"] = "autopilot"; });
     RejectsNaming([&] { LoadMissionControlSettings(project.Path()); }, "is neither 'reference' nor 'neural'",
