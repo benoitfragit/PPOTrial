@@ -31,6 +31,11 @@ on:
         required: false
         type: boolean
         default: false
+      random_seed:
+        description: "Draw a new environment seed (scenario.json default). Off: fixed seed, a reproducible non-regression test"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -77,6 +82,7 @@ jobs:
           FROM_SCRATCH: ${{ inputs.from_scratch || false }}
           CONFIRM_ONLY: ${{ inputs.confirm_only || false }}
           RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+          RANDOM_SEED: ${{ inputs.random_seed || false }}
         run: |
           if [ "$FROM_SCRATCH" = "true" ] && [ -n "$RESUME_RUN_ID" ]; then
             echo "::error::from_scratch starts from nothing: it cannot be combined with resume_run_id"
@@ -88,6 +94,15 @@ jobs:
           fi
           mkdir -p build/flight-training
           cp -r "Examples/FlightControl3D/projects/$FLIGHT_PROJECT" "build/flight-training/$FLIGHT_PROJECT"
+          # From scratch, the first ~100 updates decide whether the landing is ever found, and a
+          # few environment seeds trap the policy there with any PPO core (run 50746518314).
+          # Unless random_seed is set, the run uses the scenario's fixed seed so that two runs
+          # of the same code compare.
+          if [ "$RANDOM_SEED" != "true" ]; then
+            sed -i 's/"randomizeEnvironmentSeed": true/"randomizeEnvironmentSeed": false/' \
+              "build/flight-training/$FLIGHT_PROJECT/scenario.json"
+            grep -q '"randomizeEnvironmentSeed": false' "build/flight-training/$FLIGHT_PROJECT/scenario.json"
+          fi
 
       # Checkpoints of an earlier workflow run replace the repository's ones.
       - name: Restore previous training artifact
@@ -130,7 +145,7 @@ jobs:
           {
             echo "### FlightControl3D $FLIGHT_PROJECT training"
             if [ "$FROM_SCRATCH" = "true" ]; then echo "Started from scratch (update 0)."; fi
-            grep -E "^Resuming|^evaluation 'validation'|^Suite 'validation'|^Time budget" build/flight-training/training.log || true
+            grep -E "^Training environment seed|^Resuming|^evaluation 'validation'|^Suite 'validation'|^Time budget" build/flight-training/training.log || true
             if [ "$status" -eq 0 ]; then
               echo "Landing policy validated by an independent evaluation."
             else
