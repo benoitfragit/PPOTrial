@@ -1,6 +1,7 @@
 # T6 exploration study
 
-Protocol written before the first run. It changes no repository setting.
+Protocol written before the first run. It changes no repository setting. **Outcome: neither change is
+retained**; the gain of the first campaign did not come back on new seeds.
 
 **Question.** From scratch, the T6 sometimes stays at the first curriculum stage for a long time
 (update 1098 in run 50746518314, 184 in run 50762745646). Does keeping more exploration make it
@@ -54,3 +55,25 @@ Same build, budget, arms and measure, on 20 new seeds (3001 to 3020). One decisi
 confirmed if its two-sided exact signed-rank p is below 0.05, its median take-off is at least 10 %
 sooner and it leaves no more runs at the first stage than `base`. `entropy` is run again for
 description only. The two campaigns are not pooled for the decision.
+
+### Result, 22 December 2026 (run 51073939551, 60 runs, none failed)
+
+| Arm | Median take-off | Still at the first stage at 500 | Median noise-free landing | Validated by 500 |
+|---|---|---|---|---|
+| `base` | 136.5 | 7 of 20 | 170 | 3 of 20 |
+| `floor` | 147 | 2 of 20 | 150 | 1 of 20 |
+| `entropy` | 127 | 4 of 20 | 150 | 12 of 20 |
+
+- `floor`: sooner on 9 seeds, later on 9, equal on 2; median 8 % later; p 0.7254. **Not confirmed.**
+  No setting changes.
+- Seen afterwards, so to test and not to conclude: `floor` left fewer runs at the first stage in both
+  campaigns, and `entropy` validated 12 runs against 3 here, but only 3 against 1 in the first campaign.
+
+The figures were recomputed from the raw journals by a separate script. Counting a run that never
+leaves the first stage as the largest loss, instead of 501, gives the same decision (p 0.6615).
+
+**Lesson.** The first campaign gave `floor` 31 % sooner with an adjusted p of 0.0337, and new seeds did
+not. A setting chosen because it won a trial needs seeds that this trial did not use.
+
+The trial workflow that ran both campaigns was removed at the end; commit 4da9cc3 has it
+(`.github/workflows/t6-exploration-study.yml`). `run_arm.py` runs one arm and `analyse.py` gives the tables.
