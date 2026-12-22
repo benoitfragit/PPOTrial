@@ -32,3 +32,25 @@ Without the 54 runs, there is no decision.
 18 seeds cannot prove that slow starts disappear; the test is about the delay.
 `floor` changes little before a usual take-off, because the deviation has fallen little by then. Small
 gains can be missed: "not retained" does not mean that exploration has no effect.
+
+## Result, 22 December 2026 (run 51057803499, 54 runs, none failed)
+
+| Arm | Median take-off | Still at the first stage at 500 | Median noise-free landing | Validated by 500 |
+|---|---|---|---|---|
+| `base` | 212 | 7 of 18 | 355.5 | 1 of 18 |
+| `floor` | 147 | 5 of 18 | 150 | 4 of 18 |
+| `entropy` | 194 | 2 of 18 | 200 | 3 of 18 |
+
+- `floor`: sooner on 10 seeds, later on 3, equal on 5; median 31 % sooner; adjusted p 0.0337. **To confirm.**
+- `entropy`: sooner on 14 seeds, later on 2, equal on 2; median 8 % sooner; adjusted p 0.0374.
+  **Not retained**: the rule asks for 10 %. It left the fewest runs at the first stage, which
+  the rule does not reward; that is an observation, not a proof (5 seeds rescued, 0 lost).
+
+The figures were recomputed from the raw journals by a separate script.
+
+## Confirmation, written before its first run
+
+Same build, budget, arms and measure, on 20 new seeds (3001 to 3020). One decision, on `floor`:
+confirmed if its two-sided exact signed-rank p is below 0.05, its median take-off is at least 10 %
+sooner and it leaves no more runs at the first stage than `base`. `entropy` is run again for
+description only. The two campaigns are not pooled for the decision.

@@ -1,4 +1,5 @@
 name: T6 exploration study
+run-name: T6 exploration study, confirmation seeds
 
 # Trial workflow: see tools/studies/t6-exploration/README.md. A push of this file starts it.
 on:
@@ -51,9 +52,9 @@ jobs:
     timeout-minutes: 240
     strategy:
       fail-fast: false
-      max-parallel: 18
+      max-parallel: 20
       matrix:
-        seed: [2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018]
+        seed: [3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008, 3009, 3010, 3011, 3012, 3013, 3014, 3015, 3016, 3017, 3018, 3019, 3020]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -98,5 +99,5 @@ jobs:
       - name: Compare the arms
         run: |
           set -o pipefail
-          python3 tools/studies/t6-exploration/analyse.py results | tee analysis.txt
+          python3 tools/studies/t6-exploration/analyse.py --confirmation results | tee analysis.txt
           { echo '```'; cat analysis.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

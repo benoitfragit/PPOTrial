@@ -19,6 +19,8 @@ RISK = 0.05
 MINIMUM_GAIN = 0.10
 ARMS = ("base", "floor", "entropy")
 SEEDS = tuple(range(2001, 2019))
+CONFIRMATION_SEEDS = tuple(range(3001, 3021))
+CONFIRMED = "floor"
 LANDING_RATE = 0.92
 
 
@@ -81,7 +83,9 @@ def main():
     """Print one line per run, then each arm against the reference."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("results", type=pathlib.Path)
+    parser.add_argument("--confirmation", action="store_true", help=f"new seeds, {CONFIRMED} alone is decided")
     options = parser.parse_args()
+    seeds = CONFIRMATION_SEEDS if options.confirmation else SEEDS
     runs = {}
     for status in sorted(options.results.rglob("status.json")):
         run = read_run(status.parent)
@@ -99,35 +103,39 @@ def main():
         print(f"{arm + '-' + str(seed):<14} {run['take_off'] or '-':>8} {run['lands'] or '-':>6} {run['validated'] or '-':>10}  "
               f"{run['stage']:<22} {run['stopped']:>7.2f}  {run['entropy_100'] or math.nan:>8.2f}")
 
-    missing = [f"{arm}-{seed}" for arm in ARMS for seed in SEEDS if (arm, seed) not in runs]
-    if missing or len(runs) != len(ARMS) * len(SEEDS):
+    missing = [f"{arm}-{seed}" for arm in ARMS for seed in seeds if (arm, seed) not in runs]
+    if missing or len(runs) != len(ARMS) * len(seeds):
         print("\nNo decision: the campaign is not the planned one. Missing: " + (", ".join(missing) or "none"))
         return 1
-    compare(runs)
+    compare(runs, seeds, (CONFIRMED,) if options.confirmation else tuple(arm for arm in ARMS if arm != REFERENCE))
     return 0
 
 
-def compare(runs):
-    """Print each arm of a complete campaign, then its decision against the reference."""
+def compare(runs, seeds, decided):
+    """Print each arm of a complete campaign, then the decision on the `decided` ones against the reference."""
     delay = {key: run["take_off"] or run["budget"] + 1 for key, run in runs.items()}
-    late = {arm: sum(runs[arm, seed]["take_off"] is None for seed in SEEDS) for arm in ARMS}
+    late = {arm: sum(runs[arm, seed]["take_off"] is None for seed in seeds) for arm in ARMS}
     for arm in ARMS:
-        values = [delay[arm, seed] for seed in SEEDS]
-        lands = [runs[arm, seed]["lands"] or runs[arm, seed]["budget"] + 1 for seed in SEEDS]
-        validated = sum(runs[arm, seed]["validated"] is not None for seed in SEEDS)
-        print(f"\n{arm}: median take-off {statistics.median(values):g}, no take-off {late[arm]}/{len(SEEDS)}, "
-              f"median noise-free landing {statistics.median(lands):g}, validated {validated}/{len(SEEDS)}")
+        values = [delay[arm, seed] for seed in seeds]
+        lands = [runs[arm, seed]["lands"] or runs[arm, seed]["budget"] + 1 for seed in seeds]
+        validated = sum(runs[arm, seed]["validated"] is not None for seed in seeds)
+        print(f"\n{arm}: median take-off {statistics.median(values):g}, no take-off {late[arm]}/{len(seeds)}, "
+              f"median noise-free landing {statistics.median(lands):g}, validated {validated}/{len(seeds)}")
     others = [arm for arm in ARMS if arm != REFERENCE]
-    differences = {arm: [delay[arm, seed] - delay[REFERENCE, seed] for seed in SEEDS] for arm in others}
-    adjusted = holm({arm: signed_rank_p(differences[arm]) for arm in others})
-    reference = statistics.median(delay[REFERENCE, seed] for seed in SEEDS)
+    differences = {arm: [delay[arm, seed] - delay[REFERENCE, seed] for seed in seeds] for arm in others}
+    adjusted = holm({arm: signed_rank_p(differences[arm]) for arm in decided})
+    reference = statistics.median(delay[REFERENCE, seed] for seed in seeds)
     for arm in others:
         sooner = sum(value < 0 for value in differences[arm])
         later = sum(value > 0 for value in differences[arm])
-        gain = 1 - statistics.median(delay[arm, seed] for seed in SEEDS) / reference
+        gain = 1 - statistics.median(delay[arm, seed] for seed in seeds) / reference
+        counts = f"{arm} vs {REFERENCE}: sooner {sooner}, later {later}, median gain {gain:.0%}"
+        if arm not in decided:
+            print(f"{counts} (descriptive)")
+            continue
         keep = adjusted[arm] < RISK and gain >= MINIMUM_GAIN and late[arm] <= late[REFERENCE]
-        print(f"{arm} vs {REFERENCE}: sooner {sooner}, later {later}, median gain {gain:.0%}, "
-              f"Holm p {adjusted[arm]:.4f} -> {'to confirm on new seeds' if keep else 'not retained'}")
+        verdict = "confirmed" if len(decided) == 1 else "to confirm on new seeds"
+        print(f"{counts}, Holm p {adjusted[arm]:.4f} -> {verdict if keep else 'not retained'}")
 
 
 if __name__ == "__main__":
