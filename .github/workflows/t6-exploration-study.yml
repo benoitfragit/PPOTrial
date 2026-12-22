@@ -1,0 +1,102 @@
+name: T6 exploration study
+
+# Trial workflow: see tools/studies/t6-exploration/README.md. A push of this file starts it.
+on:
+  push:
+    branches: [claude/project-thread-egz3v7]
+    paths: [.github/workflows/t6-exploration-study.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: t6-exploration-study
+  cancel-in-progress: false
+
+env:
+  UPDATES: 500
+
+jobs:
+  # One build for every run: the arms and the seeds share the same binaries.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the headless runtime
+        run: |
+          cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF \
+            -DPPO_BUILD_CORE_TESTS=OFF -DPPO_BUILD_CHECKPOINT_TESTS=OFF -DPPO_BUILD_FLIGHT_CONTROL=ON
+          cmake --build build/release --config Release --parallel 4 --target ppokit-run ppokit_graph_network \
+            ppokit-new ppokit-artifact ppokit-codegen flight_environment flight_visualiser
+          cmake --install build/release --config Release --component programs --prefix build/release/ppostudio-runtime
+          cmake --install build/release --config Release --component projects
+      # The simulator reads its aircraft files from build/release/resources: keep the paths.
+      - name: Pack the runtime
+        run: >-
+          tar czf runtime.tar.gz build/release/ppostudio-runtime build/release/resources
+          Examples/FlightControl3D/projects/T6
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime
+          path: runtime.tar.gz
+          retention-days: 7
+
+  # The arms of one seed run side by side on one machine, one thread each.
+  train:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 18
+      matrix:
+        seed: [2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: runtime
+      - name: Train the three arms
+        run: |
+          tar xzf runtime.tar.gz
+          runs=()
+          for arm in base floor entropy; do
+            python3 tools/studies/t6-exploration/run_arm.py --arm "$arm" --seed ${{ matrix.seed }} \
+              --updates "$UPDATES" --out build/study --project Examples/FlightControl3D/projects/T6 \
+              --runner build/release/ppostudio-runtime/bin/ppokit-run &
+            runs+=($!)
+          done
+          failed=0
+          for run in "${runs[@]}"; do wait "$run" || failed=1; done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seed-${{ matrix.seed }}
+          path: build/study/results
+          if-no-files-found: error
+          retention-days: 30
+
+  analyse:
+    needs: [build, train]
+    # A failed seed must not hide the others: the script then gives no decision.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: seed-*
+          path: results
+      - name: Compare the arms
+        run: |
+          set -o pipefail
+          python3 tools/studies/t6-exploration/analyse.py results | tee analysis.txt
+          { echo '```'; cat analysis.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
