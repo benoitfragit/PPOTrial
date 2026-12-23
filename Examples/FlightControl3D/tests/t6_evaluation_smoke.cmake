@@ -52,7 +52,9 @@ string(JSON scenario SET "${scenario}" training randomizeEnvironmentSeed false)
 file(WRITE "${WORK}/scenario.json" "${scenario}")
 execute_process(COMMAND "${RUN}" train --resume --project "${WORK}"
     RESULT_VARIABLE result OUTPUT_VARIABLE trained ERROR_VARIABLE errors)
-if(NOT result EQUAL 0 OR NOT trained MATCHES "checkpoint every 3, budget absolute"
+# "every 3." since PPOStudio 0.8.0, "every 3, budget absolute" before. The absolute budget is
+# checked by what the run did: up to update 870, no update 871, and the LATEST still at 870 below.
+if(NOT result EQUAL 0 OR NOT trained MATCHES "checkpoint every 3[.,]"
     OR NOT trained MATCHES "up to update 870" OR trained MATCHES "update 871/")
     message(FATAL_ERROR "training ignored its native run profile (${result}): ${errors}\n${trained}")
 endif()

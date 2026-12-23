@@ -23,9 +23,9 @@ ppokit-run eval  --project Examples/Airspace/projects/RLMission
 
 Avec CMake 3.24 ou plus récent, `find_package(PPOStudio CONFIG REQUIRED)`
 utilise `FetchContent` pour compiler le tag de PPOStudio choisi par le projet.
-La CI utilise la même valeur. Sur un ancien build qui a mémorisé `HEAD`,
-ajoutez `-U PPO_PPOSTUDIO_SOURCE_REF` à la commande de configuration pour
-reprendre la version du projet. Pour tester une autre version, utilisez
+La CI utilise la même valeur. Un ancien build garde la version qu'il a mémorisée
+(`HEAD`, `v0.4.0`...) : ajoutez `-U PPO_PPOSTUDIO_SOURCE_REF` à la commande de
+configuration pour reprendre la version du projet. Pour tester une autre version, utilisez
 `-DPPO_PPOSTUDIO_SOURCE_REF=<tag>`. La version source doit générer le contrat
 de tâche via `ppokit_bind_task_contract` sans configuration de chemins privés.
 Chaque environnement fournit sa cible et son `task.json` au SDK.

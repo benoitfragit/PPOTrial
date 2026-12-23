@@ -18,7 +18,7 @@ set(PPOSTUDIO_SHA256_linux-x64 84c9f99654e98f64918cf71a965c6b105ba4b90009a63fba6
 set(PPOSTUDIO_SHA256_windows-x64 6bf8750bd17ab2af3e746f80f6af93446541c975ff774b1f51cd3d6c0b9b14c3)
 
 set(PPO_PPOSTUDIO_DIR "" CACHE PATH "Installed PPOStudio to use instead of the release package")
-set(PPO_PPOSTUDIO_SOURCE_REF "v0.4.0" CACHE STRING
+set(PPO_PPOSTUDIO_SOURCE_REF "v0.9.0" CACHE STRING
     "PPOStudio Git reference to build with FetchContent instead of using the 0.2.1 package")
 
 if (PPO_PPOSTUDIO_DIR AND PPO_PPOSTUDIO_SOURCE_REF)
