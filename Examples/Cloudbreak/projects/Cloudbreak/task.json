@@ -1,0 +1,390 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "cloudbreak",
+  "contract": "cloudbreak@9",
+  "namespace": "ppo::examples::cloudbreak::task",
+  "agents": {
+    "min": 1,
+    "max": 9
+  },
+  "observation": {
+    "flight": {
+      "fields": [
+        "airspeed",
+        "altitude",
+        "climb_angle",
+        "heading_sin",
+        "heading_cos",
+        "north",
+        "east"
+      ]
+    },
+    "self": {
+      "fields": [
+        "damage",
+        "goal_heading_sin",
+        "goal_heading_cos",
+        "goal_climb_error",
+        "goal_airspeed_error",
+        "missiles",
+        "missile_available",
+        "missile_warning"
+      ]
+    },
+    "patrol": {
+      "fields": [
+        "leader",
+        "wingman",
+        "patrol_index",
+        "track_offset_forward",
+        "track_offset_right",
+        "track_offset_up",
+        "track_tangent_forward",
+        "track_tangent_right",
+        "track_tangent_up",
+        "lap_progress",
+        "slot_offset_forward",
+        "slot_offset_right",
+        "slot_offset_up",
+        "slot_valid",
+        "guidance_forward",
+        "guidance_right",
+        "guidance_up",
+        "place_velocity_forward",
+        "place_velocity_right",
+        "place_velocity_up",
+        "other_patrol_1_present",
+        "other_patrol_2_present"
+      ]
+    },
+    "clock": {
+      "fields": [
+        "time_remaining"
+      ]
+    },
+    "team": {
+      "fields": [
+        "mates_alive",
+        "enemies_alive",
+        "pressure"
+      ]
+    },
+    "mates": {
+      "set": {
+        "capacity": 8,
+        "fields": [
+          "forward",
+          "right",
+          "up",
+          "velocity_forward",
+          "velocity_right",
+          "velocity_up",
+          "damage",
+          "same_patrol",
+          "leader",
+          "present"
+        ],
+        "mask": "last"
+      }
+    },
+    "enemies": {
+      "set": {
+        "capacity": 10,
+        "fields": [
+          "forward",
+          "right",
+          "up",
+          "velocity_forward",
+          "velocity_right",
+          "velocity_up",
+          "damage",
+          "aspect",
+          "lockable",
+          "missile_chasing",
+          "present"
+        ],
+        "mask": "last"
+      }
+    },
+    "objectives": {
+      "set": {
+        "capacity": 2,
+        "fields": [
+          "forward",
+          "right",
+          "up",
+          "damage",
+          "mine",
+          "lockable",
+          "present"
+        ],
+        "mask": "last"
+      }
+    },
+    "lidar": {
+      "size": 128
+    }
+  },
+  "critic": {
+    "own": {
+      "size": 185
+    },
+    "team_mean": {
+      "size": 185
+    },
+    "team_max": {
+      "size": 185
+    },
+    "living_fraction": {
+      "size": 1
+    },
+    "team_fraction": {
+      "size": 1
+    }
+  },
+  "actions": {
+    "goal": {
+      "head": "gaussian",
+      "names": [
+        "heading",
+        "climb",
+        "airspeed"
+      ],
+      "bounds": [
+        -1,
+        1
+      ],
+      "map": "clip"
+    },
+    "missile": {
+      "head": "bernoulli",
+      "names": [
+        "missile"
+      ],
+      "active": {
+        "missile": {
+          "when": "missile_available",
+          "above": 0.5
+        }
+      }
+    }
+  },
+  "world": {
+    "scene": {
+      "fields": [
+        "arena_half_north",
+        "arena_half_east",
+        "arena_floor",
+        "arena_ceiling",
+        "episode_seconds",
+        "episode_limit",
+        "mission",
+        "outcome",
+        "blue_count",
+        "red_count",
+        "frozen_opponent",
+        "lidar_azimuth_rays",
+        "lidar_elevation_rays",
+        "lidar_elevation_span",
+        "lidar_range"
+      ]
+    },
+    "aircraft": {
+      "size": 247
+    },
+    "patrols": {
+      "size": 49
+    },
+    "objectives": {
+      "size": 12
+    },
+    "zones": {
+      "size": 33
+    },
+    "tracers": {
+      "size": 320
+    },
+    "missiles": {
+      "size": 95
+    },
+    "lidar": {
+      "size": 128
+    }
+  },
+  "rewards": {
+    "OwnLoss": {
+      "label": "Own loss",
+      "weight": 10
+    },
+    "OutOfArena": {
+      "label": "Out of the arena",
+      "weight": 10
+    },
+    "SpeedAltitudeBand": {
+      "label": "Speed and altitude band",
+      "weight": 2
+    },
+    "PatrolTracking": {
+      "label": "Patrol tracking",
+      "weight": 0.5
+    },
+    "LapCompleted": {
+      "label": "Lap completed",
+      "weight": 10
+    },
+    "FormationKeeping": {
+      "label": "Formation keeping",
+      "weight": 0.1
+    },
+    "Separation": {
+      "label": "Separation",
+      "weight": 0.1
+    },
+    "Engagement": {
+      "label": "Engagement",
+      "weight": 2
+    },
+    "EnergyAdvantage": {
+      "label": "Energy advantage",
+      "weight": 1
+    },
+    "HitDealt": {
+      "label": "Hit dealt",
+      "weight": 2
+    },
+    "RedNeutralization": {
+      "label": "Enemy neutralization",
+      "weight": 10
+    },
+    "HitTaken": {
+      "label": "Hit taken",
+      "weight": 1
+    },
+    "ObjectiveStrike": {
+      "label": "Objective strike",
+      "weight": 2
+    },
+    "ThreatContainment": {
+      "label": "Threat containment",
+      "weight": 10
+    },
+    "ObjectiveSurvival": {
+      "label": "Objective survival",
+      "weight": 10
+    },
+    "RedZoneDepth": {
+      "label": "Hostile zone depth",
+      "weight": 0.1
+    },
+    "MissionOutcome": {
+      "label": "Mission outcome",
+      "weight": 10
+    },
+    "Timeout": {
+      "label": "Timeout",
+      "weight": 8
+    }
+  },
+  "metrics": {
+    "success": {
+      "kind": "flag",
+      "label": "Stage succeeded"
+    },
+    "victory": {
+      "kind": "flag",
+      "label": "Victory"
+    },
+    "draw": {
+      "kind": "flag",
+      "label": "Draw (time limit)"
+    },
+    "defeat": {
+      "kind": "flag",
+      "label": "Defeat"
+    },
+    "flight_held": {
+      "kind": "flag",
+      "label": "Flight held without loss"
+    },
+    "scripted_success": {
+      "kind": "number",
+      "label": "Success against scripted Reds"
+    },
+    "duel": {
+      "kind": "number",
+      "label": "Score against the frozen opponent"
+    },
+    "selfplay_generation": {
+      "kind": "number",
+      "label": "Self-play generation"
+    },
+    "selfplay_stage_generation": {
+      "kind": "number",
+      "label": "Self-play generations since the stage started"
+    },
+    "blue_survival": {
+      "kind": "number",
+      "label": "Blues alive at the end"
+    },
+    "red_neutralization": {
+      "kind": "number",
+      "label": "Reds eliminated"
+    },
+    "hits_dealt": {
+      "kind": "number",
+      "label": "Hits dealt"
+    },
+    "hits_taken": {
+      "kind": "number",
+      "label": "Hits taken"
+    },
+    "objective_survived": {
+      "kind": "number",
+      "label": "Own objective survived"
+    },
+    "enemy_objective_destroyed": {
+      "kind": "number",
+      "label": "Enemy objective destroyed"
+    },
+    "losses_shot": {
+      "kind": "number",
+      "label": "Blues shot down"
+    },
+    "losses_collision": {
+      "kind": "number",
+      "label": "Blues lost in collisions"
+    },
+    "losses_zone": {
+      "kind": "number",
+      "label": "Blues lost in hostile zones"
+    },
+    "losses_boundary": {
+      "kind": "number",
+      "label": "Blues lost at the arena limits"
+    },
+    "laps": {
+      "kind": "number",
+      "label": "Laps validated"
+    },
+    "blue_count": {
+      "kind": "number",
+      "label": "Blue team size"
+    },
+    "red_count": {
+      "kind": "number",
+      "label": "Red team size"
+    },
+    "red_type": {
+      "kind": "number",
+      "label": "Red type index"
+    },
+    "missiles": {
+      "kind": "number",
+      "label": "Missiles launched by the learned team"
+    },
+    "missile_hits": {
+      "kind": "number",
+      "label": "Enemies destroyed by its missiles"
+    }
+  }
+}

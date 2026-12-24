@@ -1,0 +1,99 @@
+{
+  "formatVersion": 2,
+  "patrol": {
+    "racetrack": {
+      "lengthMeters": {
+        "min": 40000,
+        "max": 45000
+      },
+      "widthMeters": {
+        "min": 16000,
+        "max": 19000
+      },
+      "headingDegrees": {
+        "min": 80,
+        "max": 100
+      },
+      "anchorNorthMeters": {
+        "min": -1500,
+        "max": 1500
+      },
+      "anchorEastMeters": {
+        "min": -2000,
+        "max": 2000
+      },
+      "clockwise": false,
+      "boundaryMarginMeters": 2000,
+      "maximumSamplingAttempts": 128
+    },
+    "formation": {
+      "separationDistanceMeters": {
+        "min": 3000,
+        "max": 3500
+      },
+      "separationAngleDegrees": {
+        "min": 30,
+        "max": 35
+      }
+    },
+    "defense": {
+      "activationRisk": 0.25,
+      "deactivationRisk": 0.1,
+      "activationDistanceMeters": 90000,
+      "deactivationDistanceMeters": 110000,
+      "protectedRadiusMeters": 10000,
+      "timeToIntrusionSeconds": 300,
+      "teammateThreatDistanceMeters": 30000,
+      "teammateVulnerabilityWeight": 0.75
+    }
+  },
+  "training": {
+    "rolloutSteps": 2048,
+    "maxUpdates": 4000,
+    "checkpointEvery": 10,
+    "seed": 42
+  },
+  "evaluation": {
+    "episodes": 8,
+    "maxSteps": 4096,
+    "seed": 4242,
+    "minimumTrackingFraction": 0.8
+  },
+  "rewards": {
+    "clamp": 100,
+    "generalized": {
+      "ownLossWeight": 24,
+      "lowSpeedRiskWeight": 5
+    },
+    "shaping": {
+      "patrolProgressWeight": 0.5,
+      "patrolCrossTrackWeight": 0.75,
+      "patrolCrossTrackScaleMeters": 4000,
+      "formationErrorWeight": 2,
+      "formationToleranceFraction": 0.03,
+      "controlEffortWeight": 0.002
+    },
+    "weights": {
+      "Patrol tracking": 1,
+      "Formation safety": 4,
+      "Control effort": 1,
+      "Zone protection": 2,
+      "Interception": 2,
+      "Mission outcome": 1.5,
+      "Timeout": 1.5
+    },
+    "noThreatPatrol": {
+      "enabled": true,
+      "positionToleranceMeters": 2500,
+      "speedToleranceFraction": 0.2,
+      "headingToleranceRadians": 0.35,
+      "stepRewardScale": 0.004,
+      "minimumSeparationMeters": 2500,
+      "lookaheadSeconds": 3,
+      "minimumQualifiedFraction": 0.92,
+      "rallyEnterDistanceMeters": 2500,
+      "rallyExitDistanceMeters": 3000,
+      "maxEpisodeSeconds": 480
+    }
+  }
+}

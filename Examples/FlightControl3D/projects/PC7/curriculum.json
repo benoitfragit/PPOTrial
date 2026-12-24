@@ -1,0 +1,72 @@
+{
+  "schema": "ppokit.curriculum/1",
+  "id": "flight-start-scale",
+  "stages": [
+    {
+      "name": "approach-1",
+      "payload": { "level": 0 },
+      "promotion": { "source": "episode", "metric": "airborne_stopped", "window": 30, "threshold": 0.6 }
+    },
+    {
+      "name": "approach-2",
+      "payload": { "level": 1 },
+      "promotion": { "source": "episode", "metric": "airborne_stopped", "window": 30, "threshold": 0.6 }
+    },
+    {
+      "name": "approach-3",
+      "payload": { "level": 2 },
+      "promotion": { "source": "episode", "metric": "airborne_stopped", "window": 30, "threshold": 0.6 }
+    },
+    {
+      "name": "approach-4",
+      "payload": { "level": 3 },
+      "promotion": { "source": "episode", "metric": "airborne_stopped", "window": 30, "threshold": 0.6 }
+    },
+    {
+      "name": "approach-5",
+      "payload": { "level": 4 },
+      "promotion": { "source": "episode", "metric": "airborne_stopped", "window": 30, "threshold": 0.6 }
+    },
+    {
+      "name": "approach-6",
+      "payload": { "level": 5 },
+      "promotion": { "source": "episode", "metric": "airborne_stopped", "window": 30, "threshold": 0.6 }
+    },
+    {
+      "name": "offset",
+      "payload": { "level": 6 },
+      "promotion": { "source": "episode", "metric": "airborne_stopped", "window": 30, "threshold": 0.6 }
+    },
+    {
+      "name": "high-far",
+      "payload": { "level": 7 },
+      "promotion": { "source": "episode", "metric": "airborne_stopped", "window": 30, "threshold": 0.6 }
+    },
+    {
+      "name": "downwind",
+      "payload": { "level": 8 },
+      "promotion": { "source": "episode", "metric": "airborne_stopped", "window": 30, "threshold": 0.6 }
+    },
+    {
+      "name": "holding",
+      "payload": { "level": 9 },
+      "promotion": { "source": "episode", "metric": "airborne_stopped", "window": 30, "threshold": 0.6 }
+    },
+    {
+      "name": "swell",
+      "payload": { "level": 10 },
+      "promotion": { "source": "episode", "metric": "airborne_stopped", "window": 30, "threshold": 0.6 }
+    },
+    {
+      "name": "moving-deck",
+      "payload": { "level": 11 },
+      "promotion": { "source": "episode", "metric": "airborne_stopped", "window": 30, "threshold": 0.6 }
+    },
+    {
+      "name": "runway-heading-offset",
+      "payload": { "level": 12 },
+      "promotion": { "source": "episode", "metric": "airborne_stopped", "window": 30, "threshold": 0.6 },
+      "auto_advance": false
+    }
+  ]
+}

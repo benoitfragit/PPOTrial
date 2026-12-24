@@ -1,0 +1,37 @@
+{
+  "schema": "ppokit.project/1",
+  "name": "Airspace_RLSNA",
+  "libraries": {
+    "environment": "rlsna_environment",
+    "network": "ppokit_graph_network"
+  },
+  "program": {
+    "executable": "ppokit-run",
+    "train": [
+      "train",
+      "--project",
+      "{project}"
+    ],
+    "evaluate": [
+      "eval",
+      "--project",
+      "{project}"
+    ],
+    "inference": [
+      "play",
+      "--project",
+      "{project}",
+      "--episodes",
+      "1000000",
+      "--realtime",
+      "--step-seconds",
+      "0.2"
+    ]
+  },
+  "settings": "../../settings/Scenarios/RLSNATraining.json",
+  "checkpoints": {
+    "training": "checkpoints/latest/training.ppokit",
+    "policy": "checkpoints/latest/policy.ppokit"
+  },
+  "networkEditable": true
+}

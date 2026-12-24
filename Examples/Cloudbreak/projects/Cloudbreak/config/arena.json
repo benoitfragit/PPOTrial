@@ -1,0 +1,151 @@
+{
+  "schema": "cloudbreak.arena/1",
+  "timing": {
+    "physics_hz": 120,
+    "decision_hz": 10
+  },
+  "floor_m": 600,
+  "ceiling_m": 8000,
+  "start": {
+    "north_fraction": [
+      -0.75,
+      -0.35
+    ],
+    "east_fraction": [
+      -0.5,
+      0.5
+    ],
+    "altitude_m": [
+      2600,
+      3800
+    ],
+    "heading_spread_deg": 30,
+    "minimum_separation_m": 1925,
+    "around_distance_m": [
+      25000,
+      40000
+    ],
+    "objective_clearance_m": 28000
+  },
+  "control": {
+    "filter_seconds": 0.2,
+    "yaw_authority": 0.5
+  },
+  "blue_aircraft": "jet",
+  "blue_missile": "dart",
+  "patrol": {
+    "racetrack": {
+      "straight_m": 14000,
+      "turn_radius_m": 5600,
+      "drawn_straight_m": [
+        9275,
+        18725
+      ],
+      "drawn_turn_radius_m": [
+        5075,
+        6125
+      ],
+      "gates": 26,
+      "corridor_half_width_m": 2800
+    },
+    "laps_required": 1,
+    "tracks": [
+      {
+        "north_fraction": -0.38,
+        "east_fraction": -0.42,
+        "heading_deg": 90,
+        "altitude_m": 2800
+      },
+      {
+        "north_fraction": -0.38,
+        "east_fraction": 0.42,
+        "heading_deg": 90,
+        "altitude_m": 3400
+      },
+      {
+        "north_fraction": -0.05,
+        "east_fraction": 0.0,
+        "heading_deg": 90,
+        "altitude_m": 4000
+      },
+      {
+        "north_fraction": -0.62,
+        "east_fraction": 0.0,
+        "heading_deg": 90,
+        "altitude_m": 4600
+      }
+    ],
+    "wedge": {
+      "back_m": 928,
+      "side_m": 700
+    },
+    "lookahead_m": 4725
+  },
+  "lidar": {
+    "azimuth_rays": 16,
+    "elevation_rays": 8,
+    "elevation_span_deg": 60,
+    "range_m": 14000,
+    "mate_envelope_m": 700
+  },
+  "collision_distance_m": 25,
+  "near_miss_radius_m": 1400,
+  "default_stage": {
+    "blue": 1,
+    "mission": "fly",
+    "arena_km": 70,
+    "max_seconds": 60
+  },
+  "observation": {
+    "relative_position_m": 15000,
+    "relative_velocity_mps": 350,
+    "track_offset_m": 9275,
+    "wedge_offset_m": 2275
+  },
+  "objective": {
+    "north_fraction": -0.7,
+    "east_fraction": 0.0,
+    "hit_radius_m": 438,
+    "hit_points": 10,
+    "threat_radius_m": 14000
+  },
+  "hostile_zones": {
+    "radius_m": 7000,
+    "damage_interval_s": 5,
+    "places": [
+      {
+        "north_fraction": 0.0,
+        "east_fraction": 0.73
+      },
+      {
+        "north_fraction": 0.0,
+        "east_fraction": -0.73
+      },
+      {
+        "north_fraction": 0.8,
+        "east_fraction": 0.8
+      },
+      {
+        "north_fraction": 0.8,
+        "east_fraction": -0.8
+      }
+    ]
+  },
+  "scripted_pilot": {
+    "lookahead_s": 10,
+    "wall_margin_m": 4375,
+    "altitude_margin_m": 200,
+    "recovery_climb_rad": 0.15,
+    "track_lead_m": 2800,
+    "formation_lead_m": 1925,
+    "formation_speed_gain": 0.1,
+    "formation_speed_range_mps": 35,
+    "altitude_lookahead_s": 1.2,
+    "strike_altitude_m": 2200,
+    "strike_distance_m": 12075,
+    "strike_break_m": 1925,
+    "strike_egress_m": 16275,
+    "pincer_offset_m": 2800,
+    "mate_separation_m": 560
+  }
+}

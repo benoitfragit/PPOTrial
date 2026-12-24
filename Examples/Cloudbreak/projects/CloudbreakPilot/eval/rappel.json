@@ -1,0 +1,10 @@
+{
+  "schema": "ppokit.eval/1",
+  "suite": "rappel",
+  "seeds": {
+    "first": 940001,
+    "count": 26
+  },
+  "episodes": 1,
+  "policy": "deterministic"
+}

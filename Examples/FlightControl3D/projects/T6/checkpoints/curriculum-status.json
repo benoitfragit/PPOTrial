@@ -1,0 +1,29 @@
+{
+  "schema": "ppokit.curriculum-status/1",
+  "plan": "flight-start-scale",
+  "stage": "runway-heading-offset",
+  "active_stage": "runway-heading-offset",
+  "index": 12,
+  "count": 13,
+  "completed": false,
+  "window": {
+    "episodes": 0,
+    "successes": 0
+  },
+  "updates": {
+    "stage_start": 870,
+    "last": 870
+  },
+  "criterion": {
+    "source": "episode",
+    "threshold": 0.92,
+    "window": 30,
+    "updates": 0,
+    "suite": "",
+    "metric": "airborne_stopped",
+    "auto_advance": false,
+    "max_seconds": 0.0
+  },
+  "last_evaluation": "",
+  "reason": "Curriculum has not received a result yet."
+}

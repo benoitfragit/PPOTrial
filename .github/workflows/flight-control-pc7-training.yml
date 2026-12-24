@@ -1,0 +1,175 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
+name: FlightControl3D PC-7 Landing Training
+
+on:
+  # A new workflow on a feature branch cannot be manually dispatched until it
+  # exists on the default branch. These dedicated PR labels enable branch tests.
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      additional_updates:
+        description: "PPO updates per independent validation"
+        required: true
+        type: number
+        default: 10
+      max_additional_updates:
+        description: "Maximum additional PPO updates in this CI run"
+        required: true
+        type: number
+        default: 1000
+      resume_run_id:
+        description: "Optional previous PC-7 training run ID (not a T-6 run)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: flight-control-pc7-training-${{ github.head_ref || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  train:
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+          (github.event.pull_request.head.repo.full_name == github.repository &&
+           (github.event.label.name == 'flight-pc7-curriculum' ||
+            startsWith(github.event.label.name, 'flight-pc7-resume-'))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Resolve PC-7 training parameters
+        id: parameters
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          LABEL: ${{ github.event.label.name }}
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+          ADDITIONAL_UPDATES: ${{ inputs.additional_updates }}
+          MAX_ADDITIONAL_UPDATES: ${{ inputs.max_additional_updates }}
+        run: |
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            ADDITIONAL_UPDATES=10
+            MAX_ADDITIONAL_UPDATES=1000
+            RESUME_RUN_ID=""
+            if [[ "$LABEL" != "flight-pc7-curriculum" ]]; then
+              if [[ "$LABEL" =~ ^flight-pc7-resume-([0-9]+)$ ]]; then
+                RESUME_RUN_ID="${BASH_REMATCH[1]}"
+              else
+                echo "::error::Invalid PC-7 resume label"
+                exit 1
+              fi
+            fi
+          fi
+          if [[ -n "$RESUME_RUN_ID" && ! "$RESUME_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::resume_run_id must be a positive GitHub Actions run ID"
+            exit 1
+          fi
+          if [[ ! "$ADDITIONAL_UPDATES" =~ ^[1-9][0-9]*$ || ! "$MAX_ADDITIONAL_UPDATES" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::Update budgets must be positive integers"
+            exit 1
+          fi
+          {
+            echo "resume_run_id=$RESUME_RUN_ID"
+            echo "additional_updates=$ADDITIONAL_UPDATES"
+            echo "max_additional_updates=$MAX_ADDITIONAL_UPDATES"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Checkout exact PC-7 training sources
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Configure Release headless runtime
+        run: >-
+          cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
+          -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON
+          -DPPO_BUILD_CHECKPOINT_TESTS=OFF -DPPO_BUILD_FLIGHT_CONTROL=ON
+
+      - name: Build the FlightControl3D libraries and simulator tests
+        run: >-
+          cmake --build build/release --config Release
+          --target ppokit-run ppokit_graph_network ppokit-new ppokit-artifact ppokit-codegen
+          flight_environment flight_visualiser
+          FlightControl_simulator_tests --parallel 2
+
+      - name: Install PPOStudio programs
+        run: cmake --install build/release --config Release --component programs --prefix build/release/ppostudio-runtime
+
+      # The project is the entry point: its DLLs go beside its project.json (copied with it).
+      - name: Install the project DLLs
+        run: cmake --install build/release --config Release --component projects
+
+      - name: Validate simulator before training
+        run: >-
+          ctest --test-dir build/release -C Release
+          -R '^FlightControl_simulator_tests$' --output-on-failure --no-tests=error
+
+      # The run works on a copy of the PC-7 project (no checkpoint yet: it starts from scratch).
+      - name: Prepare the PC-7 project
+        run: |
+          mkdir -p build/flight-pc7-training
+          cp -r Examples/FlightControl3D/projects/PC7 build/flight-pc7-training/PC7
+
+      # Checkpoints of an earlier PC-7 run (never a T-6 run) replace the project's ones.
+      - name: Restore previous PC-7 training artifact
+        if: ${{ steps.parameters.outputs.resume_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: flight-control-pc7-training
+          run-id: ${{ steps.parameters.outputs.resume_run_id }}
+          github-token: ${{ github.token }}
+          path: build/flight-pc7-training/restored
+
+      - name: Use the restored PC-7 checkpoints
+        if: ${{ steps.parameters.outputs.resume_run_id != '' }}
+        run: |
+          if [ ! -d build/flight-pc7-training/restored/PC7/checkpoints ]; then
+            echo "::error::The restored artifact holds no PC-7 checkpoints (a T-6 run?)"
+            exit 1
+          fi
+          rm -rf build/flight-pc7-training/PC7/checkpoints
+          mv build/flight-pc7-training/restored/PC7/checkpoints build/flight-pc7-training/PC7/checkpoints
+
+      # Every ADDITIONAL_UPDATES updates (and at the end of the budget) the validation suite
+      # (eval/validation.json) plays independent episodes; the run ends at the first one that
+      # passes its gates and reaches its goal. Exit code 3: not validated.
+      - name: Train PC-7 until validated or bounded
+        shell: bash
+        env:
+          ADDITIONAL_UPDATES: ${{ steps.parameters.outputs.additional_updates }}
+          MAX_ADDITIONAL_UPDATES: ${{ steps.parameters.outputs.max_additional_updates }}
+        run: |
+          set -o pipefail
+          status=0
+          build/release/ppostudio-runtime/bin/ppokit-run train --project build/flight-pc7-training/PC7 \
+            --updates "$MAX_ADDITIONAL_UPDATES" --until-passed validation \
+            --evaluate-every "$ADDITIONAL_UPDATES" --max-seconds 16800 \
+            | tee build/flight-pc7-training/training.log || status=$?
+          {
+            echo "### FlightControl3D PC-7 training"
+            grep -E "^Resuming|^evaluation 'validation'|^Suite 'validation'|^Time budget" build/flight-pc7-training/training.log || true
+            if [ "$status" -eq 0 ]; then
+              echo "Landing policy validated by an independent evaluation."
+            else
+              echo "Not validated (exit $status): resume with the label flight-pc7-resume-<this run ID>."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Publish PC-7 resumable checkpoint and telemetry
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flight-control-pc7-training
+          path: |
+            build/flight-pc7-training/PC7/checkpoints/**
+            build/flight-pc7-training/training.log
+          if-no-files-found: warn
+          retention-days: 30

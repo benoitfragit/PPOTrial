@@ -1,0 +1,445 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
+/**
+ * @file Examples/BlueDefense/tests/collision_rules_tests.cpp
+ * @brief Tests et assertions déterministes pour collision rules tests.
+ * @details Référence de l'unité, de ses types et de ses fonctions C++.
+ * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ */
+#include "bluedefenserules.hpp"
+#include "initializer.hpp"
+
+#include "components.hpp"
+#include "entity.hpp"
+#include "sharedworldcomponents.hpp"
+
+#include <entt/entt.hpp>
+#include <array>
+#include <cstddef>
+#include <initializer_list>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+
+namespace {
+
+/**
+ * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
+ * @details Consulte ou modifie des composants ECS. Peut signaler un état invalide par exception.
+ */
+void Require(bool condition, char const* message)
+{
+    if (!condition)
+        throw std::runtime_error(message);
+}
+
+void TestSweptBlueCollision()
+{
+    using namespace ppo::model;
+
+    entt::registry world;
+    world.ctx().emplace<sEnvironmentState>().m_dt = 0.2F;
+    auto first = std::make_shared<Entity>(
+        &world, eEntitySide::Friend, eEntityType::Mobile);
+    auto second = std::make_shared<Entity>(
+        &world, eEntitySide::Friend, eEntityType::Mobile);
+    WorldEntities entities{first, second};
+    ppo::examples::bluedefense::BlueDefenseWorldRules rules;
+
+    auto [firstState] = first->get<sEntityState>();
+    auto [secondState] = second->get<sEntityState>();
+    firstState.m_x = -40.F;
+    firstState.m_y = 0.F;
+    firstState.m_dx = 400.F;
+    secondState.m_x = 40.F;
+    secondState.m_y = 0.F;
+    secondState.m_dx = -400.F;
+    rules.BeforeStep(entities);
+
+    // Endpoints are 80 m apart, but the cars cross halfway through the step.
+    firstState.m_x += firstState.m_dx * 0.2F;
+    secondState.m_x += secondState.m_dx * 0.2F;
+    rules.Resolve(entities);
+
+    Require(firstState.m_destroyed && secondState.m_destroyed,
+            "swept blue collision did not destroy both mobiles");
+    Require(firstState.m_destroyedById == second->uniqid()
+                && secondState.m_destroyedById == first->uniqid(),
+            "blue collision attribution is incorrect");
+}
+
+/**
+ * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
+ * @details Consulte ou modifie des composants ECS.
+ */
+void TestBlueNearMiss()
+{
+    using namespace ppo::model;
+
+    entt::registry world;
+    world.ctx().emplace<sEnvironmentState>().m_dt = 0.2F;
+    auto first = std::make_shared<Entity>(
+        &world, eEntitySide::Friend, eEntityType::Mobile);
+    auto second = std::make_shared<Entity>(
+        &world, eEntitySide::Friend, eEntityType::Mobile);
+    WorldEntities entities{first, second};
+    ppo::examples::bluedefense::BlueDefenseWorldRules rules;
+
+    auto [firstState] = first->get<sEntityState>();
+    auto [secondState] = second->get<sEntityState>();
+    firstState.m_x = -40.F;
+    firstState.m_y = -600.F;
+    firstState.m_dx = 400.F;
+    secondState.m_x = 40.F;
+    secondState.m_y = 600.F;
+    secondState.m_dx = -400.F;
+    rules.BeforeStep(entities);
+    firstState.m_x += firstState.m_dx * 0.2F;
+    secondState.m_x += secondState.m_dx * 0.2F;
+    rules.Resolve(entities);
+
+    Require(!firstState.m_destroyed && !secondState.m_destroyed,
+            "1.2 km blue near miss was treated as a collision");
+}
+
+/**
+ * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
+ * @details Consulte ou modifie des composants ECS.
+ */
+void TestGeneralizedBluePairCoverage()
+{
+    using namespace ppo::model;
+
+    entt::registry world;
+    world.ctx().emplace<sEnvironmentState>().m_dt = 0.2F;
+    WorldEntities entities;
+    entities.reserve(9U);
+    for (std::size_t index = 0U; index < 9U; ++index)
+    {
+        auto blue = std::make_shared<Entity>(
+            &world, eEntitySide::Friend, eEntityType::Mobile);
+        auto [state] = blue->get<sEntityState>();
+        state.m_x = 100000.F + 10000.F * static_cast<float>(index);
+        state.m_y = 100000.F + 10000.F * static_cast<float>(index);
+        entities.push_back(std::move(blue));
+    }
+    auto [first] = entities[3U]->get<sEntityState>();
+    auto [second] = entities[8U]->get<sEntityState>();
+    first.m_x = -40.F;
+    first.m_y = 0.F;
+    first.m_dx = 400.F;
+    second.m_x = 40.F;
+    second.m_y = 0.F;
+    second.m_dx = -400.F;
+
+    ppo::examples::bluedefense::BlueDefenseWorldRules rules;
+    rules.BeforeStep(entities);
+    first.m_x += first.m_dx * 0.2F;
+    second.m_x += second.m_dx * 0.2F;
+    rules.Resolve(entities);
+
+    Require(first.m_destroyed && second.m_destroyed,
+            "runtime collision scan omitted a non-leading generalized pair");
+    for (std::size_t index = 0U; index < entities.size(); ++index)
+    {
+        if (index == 3U || index == 8U)
+            continue;
+        auto const [state] = entities[index]->get<sEntityState>();
+        Require(!state.m_destroyed,
+                "runtime generalized pair scan destroyed an unrelated blue");
+    }
+}
+
+/**
+ * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
+ * @details Consulte ou modifie des composants ECS.
+ */
+void TestDeterministicRestrictedZonePenetration()
+{
+    using namespace ppo::model;
+
+    entt::registry world;
+    world.ctx().emplace<sEnvironmentState>().m_dt = 0.2F;
+    auto blue = std::make_shared<Entity>(
+        &world, eEntitySide::Friend, eEntityType::Mobile);
+    auto red = std::make_shared<Entity>(
+        &world, eEntitySide::Hostile, eEntityType::Mobile);
+    auto zone = std::make_shared<Entity>(
+        &world, eEntitySide::Hostile, eEntityType::RestrictedZone);
+    zone->add<sSNAState>().m_noescapezone = 25.F;
+    auto [blueState] = blue->get<sEntityState>();
+    auto [redState] = red->get<sEntityState>();
+    auto [zoneState] = zone->get<sEntityState>();
+    blueState.m_x = -100.F;
+    blueState.m_dx = 1000.F;
+    redState.m_x = 0.F;
+    zoneState.m_x = 0.F;
+    zoneState.m_y = 0.F;
+
+    WorldEntities entities{blue, red, zone};
+    ppo::examples::bluedefense::BlueDefenseWorldRules rules;
+    rules.BeforeStep(entities);
+    blueState.m_x += blueState.m_dx * 0.2F;
+    rules.Resolve(entities);
+
+    Require(blueState.m_destroyed,
+            "a swept blue trajectory crossed a zone without destruction");
+    Require(blueState.m_destroyedById == zone->uniqid(),
+            "restricted-zone destruction attribution is incorrect");
+    Require(!redState.m_destroyed,
+            "a hostile mobile was destroyed by its own restricted zone");
+
+    entt::registry disabledWorld;
+    disabledWorld.ctx().emplace<sEnvironmentState>().m_dt = 0.2F;
+    auto survivor = std::make_shared<Entity>(
+        &disabledWorld, eEntitySide::Friend, eEntityType::Mobile);
+    auto disabledZone = std::make_shared<Entity>(
+        &disabledWorld, eEntitySide::Hostile, eEntityType::RestrictedZone);
+    disabledZone->add<sSNAState>().m_noescapezone = 25.F;
+    auto [survivorState] = survivor->get<sEntityState>();
+    auto [disabledState] = disabledZone->get<sEntityState>();
+    survivorState.m_x = 0.F;
+    disabledState.m_destroyed = true;
+    disabledState.m_prevDestroyed = true;
+    WorldEntities disabledEntities{survivor, disabledZone};
+    ppo::examples::bluedefense::BlueDefenseWorldRules disabledRules;
+    disabledRules.BeforeStep(disabledEntities);
+    disabledRules.Resolve(disabledEntities);
+    Require(!survivorState.m_destroyed,
+            "a disabled restricted zone destroyed a blue mobile");
+}
+
+/**
+ * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
+ * @details Consulte ou modifie des composants ECS.
+ */
+void TestFriendlyRestrictedZoneStillAffectsRed()
+{
+    using namespace ppo::model;
+
+    entt::registry world;
+    world.ctx().emplace<sEnvironmentState>().m_dt = 0.2F;
+    auto red = std::make_shared<Entity>(
+        &world, eEntitySide::Hostile, eEntityType::Mobile);
+    auto friendlyZone = std::make_shared<Entity>(
+        &world, eEntitySide::Friend, eEntityType::RestrictedZone);
+    auto& weapon = friendlyZone->add<sSNAState>();
+    weapon.m_noescapezone = 25.F;
+    weapon.m_escapezone = 50.F;
+    auto [redState] = red->get<sEntityState>();
+    auto [zoneState] = friendlyZone->get<sEntityState>();
+    redState.m_x = 0.F;
+    redState.m_y = 0.F;
+    zoneState.m_x = 0.F;
+    zoneState.m_y = 0.F;
+
+    WorldEntities entities{red, friendlyZone};
+    ppo::examples::bluedefense::BlueDefenseWorldRules rules;
+    rules.BeforeStep(entities);
+    rules.Resolve(entities);
+
+    Require(redState.m_destroyed,
+            "the historical friendly zone no longer affects hostile mobiles");
+    Require(redState.m_destroyedById == friendlyZone->uniqid(),
+            "historical friendly-zone attribution changed");
+}
+
+/**
+ * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
+ * @details Consulte ou modifie des composants ECS.
+ */
+void TestDelayedThreatActivation()
+{
+    using namespace ppo::model;
+    using ppo::examples::bluedefense::EpisodeSpawnLayout;
+    using ppo::examples::bluedefense::InitializerContext;
+
+    entt::registry world;
+    world.ctx().emplace<sEnvironmentState>().m_dt = 0.2F;
+    auto& context = world.ctx().emplace<InitializerContext>();
+    context.episodeLayout.emplace();
+    context.episodeLayout->redActivationSteps = {
+        1U, EpisodeSpawnLayout::NeverActivate};
+
+    auto delayed = std::make_shared<Entity>(
+        &world, eEntitySide::Hostile, eEntityType::Mobile);
+    delayed->add<sEntityMetadata>(sEntityMetadata{"red_1", "attacker_car"});
+    auto disabled = std::make_shared<Entity>(
+        &world, eEntitySide::Hostile, eEntityType::Mobile);
+    disabled->add<sEntityMetadata>(sEntityMetadata{"red_2", "attacker_car"});
+    auto [delayedState] = delayed->get<sEntityState>();
+    auto [disabledState] = disabled->get<sEntityState>();
+    delayedState.m_destroyed = true;
+    delayedState.m_prevDestroyed = true;
+    disabledState.m_destroyed = true;
+    disabledState.m_prevDestroyed = true;
+
+    WorldEntities entities{delayed, disabled};
+    ppo::examples::bluedefense::BlueDefenseWorldRules rules;
+    rules.BeforeStep(entities);
+    Require(delayedState.m_destroyed && disabledState.m_destroyed,
+            "a delayed threat activated before its scheduled step");
+    Require(ppo::examples::bluedefense::HasPendingThreats(
+                *context.episodeLayout, context.elapsedSteps),
+            "the delayed threat was not reported pending before its step");
+    rules.Resolve(entities);
+    Require(context.elapsedSteps == 1U,
+            "the threat curriculum clock did not follow the ECS step");
+    Require(ppo::examples::bluedefense::HasPendingThreats(
+                *context.episodeLayout, context.elapsedSteps),
+            "the runtime would terminate before the delayed threat activates");
+    rules.BeforeStep(entities);
+    Require(!delayedState.m_destroyed && !delayedState.m_prevDestroyed,
+            "the delayed threat was not activated on schedule");
+    Require(disabledState.m_destroyed,
+            "a never-scheduled threat was activated");
+    rules.Resolve(entities);
+    Require(!ppo::examples::bluedefense::HasPendingThreats(
+                *context.episodeLayout, context.elapsedSteps),
+            "an activated threat remained pending after its ECS step");
+}
+
+/**
+ * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
+ * @details Consulte ou modifie des composants ECS.
+ */
+void TestGeneralizedThreatActivationByMetadataIndex()
+{
+    using namespace ppo::model;
+    using ppo::examples::bluedefense::EpisodeSpawnLayout;
+    using ppo::examples::bluedefense::InitializerContext;
+
+    entt::registry world;
+    world.ctx().emplace<sEnvironmentState>().m_dt = 0.2F;
+    auto& context = world.ctx().emplace<InitializerContext>();
+    context.episodeLayout.emplace();
+    context.episodeLayout->redActivationSteps.assign(
+        10U, EpisodeSpawnLayout::NeverActivate);
+    context.episodeLayout->redActivationSteps[2U] = 7U;
+    context.episodeLayout->redActivationSteps[9U] = 7U;
+    context.elapsedSteps = 7U;
+
+    auto red3 = std::make_shared<Entity>(
+        &world, eEntitySide::Hostile, eEntityType::Mobile);
+    red3->add<sEntityMetadata>(sEntityMetadata{"red_3", "attacker_car"});
+    auto red10 = std::make_shared<Entity>(
+        &world, eEntitySide::Hostile, eEntityType::Mobile);
+    red10->add<sEntityMetadata>(sEntityMetadata{"red_10", "attacker_car"});
+    auto malformed = std::make_shared<Entity>(
+        &world, eEntitySide::Hostile, eEntityType::Mobile);
+    malformed->add<sEntityMetadata>(
+        sEntityMetadata{"red_03", "attacker_car"});
+    auto wrongSide = std::make_shared<Entity>(
+        &world, eEntitySide::Friend, eEntityType::Mobile);
+    wrongSide->add<sEntityMetadata>(
+        sEntityMetadata{"red_3", "defender_car"});
+
+    auto [red3State] = red3->get<sEntityState>();
+    auto [red10State] = red10->get<sEntityState>();
+    auto [malformedState] = malformed->get<sEntityState>();
+    auto [wrongSideState] = wrongSide->get<sEntityState>();
+    red3State.m_destroyed = red3State.m_prevDestroyed = true;
+    red10State.m_destroyed = red10State.m_prevDestroyed = true;
+    malformedState.m_destroyed = malformedState.m_prevDestroyed = true;
+    wrongSideState.m_destroyed = wrongSideState.m_prevDestroyed = true;
+
+    WorldEntities entities{red3, red10, malformed, wrongSide};
+    ppo::examples::bluedefense::BlueDefenseWorldRules rules;
+    rules.BeforeStep(entities);
+
+    Require(!red3State.m_destroyed && !red10State.m_destroyed,
+            "generalized delayed threats did not activate by metadata index");
+    Require(malformedState.m_destroyed,
+            "a non-canonical red metadata name was activated");
+    Require(wrongSideState.m_destroyed,
+            "a friendly mobile consumed a red activation slot");
+}
+
+/** @brief The patrol-reference overlay accepts 1 to 9 references and shows only valid ones. */
+void TestPatrolReferenceOverlayCapacity()
+{
+    using namespace ppo::model;
+
+    sPatrolReferenceOverlay capacity{};
+    capacity.m_activeReferenceCount = 1U;
+    Require(capacity.Valid(), "P=1 patrol-reference overlay was rejected");
+    capacity.m_showInPatrol = true;
+    Require(!capacity.Visible(), "invalid leader target was advertised as visible");
+    capacity.m_activeReferenceCount = capacity.ReferenceCapacity;
+    Require(capacity.Valid(), "P=9 patrol-reference overlay was rejected");
+    capacity.m_activeReferenceCount = 0U;
+    Require(!capacity.Valid(), "empty patrol-reference overlay was accepted");
+    capacity.m_activeReferenceCount = capacity.ReferenceCapacity + 1U;
+    Require(!capacity.Valid(), "oversized patrol-reference overlay was accepted");
+}
+
+/**
+ * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
+ */
+void TestBlueRolePermutationContract()
+{
+    namespace defenders = ppo::examples::bluedefense::defenders;
+    for (std::size_t const count : {1U, 2U, 4U, 9U})
+    {
+        for (std::size_t leader = 0U; leader < count; ++leader)
+        {
+            auto const roles = defenders::BlueTeamRoles::Create(count, leader);
+            Require(roles.has_value() && roles->IsValid(),
+                    "invalid generalized P-blue role assignment");
+            Require(roles->LeaderPhysicalIndex() == leader,
+                    "leader physical index was not preserved");
+
+            std::array<bool,
+                defenders::TeamCapacity::MaximumBlueMobiles - 1U> slots{};
+            std::size_t teammates = 0U;
+            for (std::size_t physical = 0U; physical < count; ++physical)
+            {
+                auto const assignment = roles->Assignment(physical);
+                Require(assignment.has_value(),
+                        "missing active blue role");
+                if (physical == leader)
+                {
+                    Require(assignment->role == defenders::BlueRole::Leader,
+                            "leader did not receive leader role");
+                    continue;
+                }
+                Require(assignment->role == defenders::BlueRole::Teammate,
+                        "teammate did not receive teammate role");
+                auto const slot = assignment->formationSlot;
+                Require(slot < count - 1U && !slots[slot],
+                        "formation slots are not unique");
+                slots[slot] = true;
+                ++teammates;
+            }
+            Require(teammates == count - 1U && !roles->Assignment(count),
+                    "P-blue role cardinality is incorrect");
+        }
+    }
+}
+
+} // namespace
+
+/**
+ * @brief Analyse les arguments, charge l'exemple demandé et lance la simulation graphique ou headless avec supervision et checkpoints.
+ */
+int main()
+{
+    try
+    {
+        TestSweptBlueCollision();
+        TestBlueNearMiss();
+        TestGeneralizedBluePairCoverage();
+        TestDeterministicRestrictedZonePenetration();
+        TestFriendlyRestrictedZoneStillAffectsRed();
+        TestDelayedThreatActivation();
+        TestGeneralizedThreatActivationByMetadataIndex();
+        TestPatrolReferenceOverlayCapacity();
+        TestBlueRolePermutationContract();
+        return 0;
+    }
+    catch (std::exception const& error)
+    {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

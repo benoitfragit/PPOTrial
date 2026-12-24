@@ -1,0 +1,159 @@
+{
+  "schema": "ppokit.task/1",
+  "name": "cloudbreak_pilot",
+  "contract": "cloudbreak-pilot@3",
+  "namespace": "ppo::examples::cloudbreak::pilot_task",
+  "agents": {
+    "min": 1,
+    "max": 1
+  },
+  "observation": {
+    "flight": {
+      "fields": [
+        "airspeed",
+        "altitude",
+        "angle_of_attack",
+        "sideslip",
+        "load_factor",
+        "roll_rate",
+        "pitch_rate",
+        "yaw_rate",
+        "roll_sin",
+        "roll_cos",
+        "pitch_sin",
+        "pitch_cos",
+        "climb_angle"
+      ]
+    },
+    "controls": {
+      "fields": [
+        "pitch_control",
+        "roll_control",
+        "yaw_control",
+        "throttle_control"
+      ]
+    },
+    "goal": {
+      "fields": [
+        "heading_error_sin",
+        "heading_error_cos",
+        "climb_error",
+        "airspeed_error",
+        "goal_climb",
+        "goal_airspeed"
+      ]
+    },
+    "navigation": {
+      "fields": [
+        "floor_margin",
+        "ceiling_margin"
+      ]
+    },
+    "directions": {
+      "fields": [
+        "target_forward",
+        "target_right",
+        "target_up",
+        "velocity_forward",
+        "velocity_right",
+        "velocity_up"
+      ]
+    }
+  },
+  "actions": {
+    "controls": {
+      "head": "gaussian",
+      "names": [
+        "pitch",
+        "roll",
+        "yaw",
+        "power"
+      ],
+      "bounds": [
+        -1,
+        1
+      ],
+      "map": "clip"
+    }
+  },
+  "rewards": {
+    "Direction": {
+      "label": "Heading",
+      "weight": 0.05
+    },
+    "Climb": {
+      "label": "Climb angle",
+      "weight": 0.05
+    },
+    "Speed": {
+      "label": "Airspeed",
+      "weight": 0.05
+    },
+    "Loss": {
+      "label": "Aircraft lost",
+      "weight": 1
+    }
+  },
+  "metrics": {
+    "success": {
+      "kind": "flag",
+      "label": "Goals held without loss"
+    },
+    "flight_held": {
+      "kind": "flag",
+      "label": "Flight held without loss"
+    },
+    "tracking": {
+      "kind": "number",
+      "label": "Share of settled time within tolerance"
+    },
+    "heading_error_deg": {
+      "kind": "number",
+      "label": "Mean settled heading error (deg)"
+    },
+    "climb_error_deg": {
+      "kind": "number",
+      "label": "Mean settled climb-angle error (deg)"
+    },
+    "airspeed_error_mps": {
+      "kind": "number",
+      "label": "Mean settled airspeed error (m/s)"
+    },
+    "goals": {
+      "kind": "number",
+      "label": "Goals given"
+    },
+    "heading_held": {
+      "kind": "number",
+      "label": "Share of settled time within the heading tolerance"
+    },
+    "climb_held": {
+      "kind": "number",
+      "label": "Share of settled time within the climb tolerance"
+    },
+    "airspeed_held": {
+      "kind": "number",
+      "label": "Share of settled time within the airspeed tolerance"
+    },
+    "reach_s": {
+      "kind": "number",
+      "label": "Mean time to first hold a goal (s)"
+    },
+    "safety_share": {
+      "kind": "number",
+      "label": "Share of the time under the course's safety goal"
+    },
+    "lost_floor": {
+      "kind": "flag",
+      "label": "Lost at the floor"
+    },
+    "lost_ceiling": {
+      "kind": "flag",
+      "label": "Lost at the ceiling"
+    },
+    "lost_wall": {
+      "kind": "flag",
+      "label": "Lost at a wall"
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "schema": "cloudbreak.red_type/1",
+  "aircraft": "jet",
+  "missile": "dart_red",
+  "behaviour": {
+    "tactic": "patrol",
+    "coordination": "none",
+    "cruise_speed_mps": 300,
+    "pursuit_range_m": 0
+  }
+}
