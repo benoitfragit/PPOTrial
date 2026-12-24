@@ -14,6 +14,7 @@ error) and MAPPO (the same for a team): no real hardware, no real data.
 | This page | The game, one step of it, the opponents, the code map, the tools, the tests, how to run it |
 | [pilot.md](pilot.md) | The pilot: PPO, one aircraft, follows a flight goal |
 | [copilot.md](copilot.md) | The copilot: MAPPO, a team, chooses the goals and when to fire |
+| [build-the-network.md](build-the-network.md) | Redraw the copilot's network in Studio, block by block |
 | [training.md](training.md) | Curriculum, recall and retention rules, the CI workflow, reference measurements |
 | [Decision journal](../../Examples/Cloudbreak/README.md) | The history of the choices, in French |
 

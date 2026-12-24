@@ -294,7 +294,7 @@ the decision.
 enemy, so what is learned about enemy number 1 holds for number 5. Teammates have their own encoder.
 
 **Attention.** Six enemies are around; which one matters now? The aircraft turns its own situation into
-a "question" of 16 numbers. Each enemy is compared with that question, and gets a score. The scores
+a "question" of 16 numbers (the block `enemy_query`, or `mate_query` for the teammates). Each enemy is compared with that question, and gets a score. The scores
 become shares that add up to 1, and the result is the average of the enemies, weighted by the shares:
 
 ```text
@@ -324,6 +324,14 @@ actions, and the probability of a launch.
 
 The result has two useful properties. The size of the network does not depend on the size of the teams,
 so the same copilot plays 1 against 1 and 6 against 6. And renumbering the enemies changes nothing.
+
+### Build it yourself
+
+[![The branch of the enemies is built with the mouse in Studio](../images/cloudbreak/studio-enemies.gif)](build-the-network.md)
+
+You can draw this whole network with the mouse in `ppokit-studio`, then let the trained copilot fly with your drawing.
+Only `team_critic`, six lines that say what the critic sees of the team, has to be typed.
+**[Build the copilot's network in Studio](build-the-network.md)** goes through it block by block.
 
 ## The critic that sees the whole team
 

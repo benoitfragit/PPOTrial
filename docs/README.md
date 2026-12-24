@@ -14,6 +14,7 @@ pilote PPO et un copilote MAPPO en 3D.
 - [Cloudbreak](cloudbreak/README.md): the game and how the two agents share the work.
   - [The pilot](cloudbreak/pilot.md): PPO, hands on the stick.
   - [The copilot](cloudbreak/copilot.md): MAPPO, the head of the team.
+  - [Build its network in Studio](cloudbreak/build-the-network.md): the same network, drawn with the mouse.
   - [Training and running it](cloudbreak/training.md)
 
 ## Commencer ici
