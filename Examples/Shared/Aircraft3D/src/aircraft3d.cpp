@@ -41,20 +41,20 @@
 namespace ppo::shared::aircraft3d {
 namespace {
 
-constexpr double FeetToMetres = 0.3048;
+constexpr double FeetToMetres = 0.3048; /**< Exact international foot. */
 /** @brief One slug per cubic foot, in kilograms per cubic metre. */
 constexpr double SlugsPerCubicFootToSi = 515.378818;
 // WGS84 constants: geodesy, not tunable parameters.
-constexpr double EarthSemiMajor = 6378137.0;
-constexpr double EarthSemiMinor = 6356752.314245179;
+constexpr double EarthSemiMajor = 6378137.0; /**< WGS84 equatorial radius, metres. */
+constexpr double EarthSemiMinor = 6356752.314245179; /**< WGS84 polar radius, metres. */
 /** @brief Reference point of the local tangent plane (any mid-latitude point at sea level). */
 constexpr double ReferenceLatitudeDegrees = 45.0;
-constexpr double ReferenceLongitudeDegrees = 2.0;
+constexpr double ReferenceLongitudeDegrees = 2.0; /**< Longitude of the reference point, degrees. */
 /** @brief JSBSim engine index meaning "every engine". */
 constexpr int AllEngines = -1;
 /** @brief Mixture and propeller levers of a turboprop in flight. */
 constexpr double FullRich = 1.0;
-constexpr double FullFine = 1.0;
+constexpr double FullFine = 1.0; /**< Propeller lever fully forward. */
 /** @brief Flight time that lets a started engine and its propeller reach their steady speed, in seconds. */
 constexpr double PropulsionSettleSeconds = 4.0;
 
@@ -146,6 +146,7 @@ bool AllFinite(AircraftState const& state) noexcept
         && math3d::IsFinite(state.localAxes.up);
 }
 
+/** @brief Rejects an empty model name, out-of-range variants and a non-positive time step. */
 void RequireValidModel(AircraftModel const& model, double timeStep)
 {
     if (model.jsbsimModel.empty())
@@ -192,16 +193,17 @@ bool IsFinite(FlightControls const& controls) noexcept
 /** @brief JSBSim executive and property handles of one aircraft. */
 struct Aircraft::Impl final
 {
-    AircraftModel model;
-    double timeStep;
+    AircraftModel model; /**< Aircraft type and variants. */
+    double timeStep; /**< Integration step, seconds. */
     /** @brief Built in the constructor, under the model-loading lock. */
     std::unique_ptr<JSBSim::FGFDMExec> executive;
     /** @brief Origin of the world frame. */
     JSBSim::FGLocation reference;
     /** @brief Property handles, in PropertyIndex order. */
     std::array<SGPropertyNode*, PropertyCount> reads{};
-    SGPropertyNode* gearCommand{};
+    SGPropertyNode* gearCommand{}; /**< Gear lever property. */
 
+    /** @brief Loads the model under the process-wide lock and resolves its properties. */
     Impl(AircraftModel const& aircraftModel, std::filesystem::path const& dataRoot, double step)
         : model(aircraftModel), timeStep(step), reference(ReferenceLocation())
     {
@@ -499,31 +501,32 @@ namespace {
 constexpr double SettleSeconds = 150.0;
 /** @brief Averaging window after settling, in seconds. */
 constexpr double AverageSeconds = 40.0;
-/** @brief Throttle per m/s of airspeed error, and per m/s of integrated error per second. */
+/** @brief Throttle per m/s of airspeed error, and per metre of its integral. */
 constexpr double SpeedGain = 0.05;
-constexpr double SpeedIntegralGain = 0.01;
+constexpr double SpeedIntegralGain = 0.01; /**< Integral throttle gain. */
 /** @brief Climb rate asked per metre of height error, in 1/s, and its bound in m/s. */
 constexpr double HeightGain = 0.2;
-constexpr double LargestClimbRate = 5.0;
+constexpr double LargestClimbRate = 5.0; /**< Bound of the climb rate asked, m/s. */
 /** @brief Pitch control per m/s of climb-rate error, per integrated m, and per rad/s of pitch rate. */
 constexpr double ClimbGain = 0.03;
-constexpr double ClimbIntegralGain = 0.01;
-constexpr double PitchRateGain = 0.5;
+constexpr double ClimbIntegralGain = 0.01; /**< Integral pitch gain. */
+constexpr double PitchRateGain = 0.5; /**< Pitch damping gain. */
 /** @brief Roll control per radian of bank and per rad/s of roll rate. */
 constexpr double BankGain = 1.0;
-constexpr double RollRateGain = 0.3;
+constexpr double RollRateGain = 0.3; /**< Roll damping gain. */
 /** @brief Largest mean errors and control spread of a converged trim. */
 constexpr double SpeedTolerance = 0.3;
-constexpr double HeightTolerance = 3.0;
-constexpr double ControlSpreadTolerance = 0.03;
+constexpr double HeightTolerance = 3.0; /**< Largest mean height error, metres. */
+constexpr double ControlSpreadTolerance = 0.03; /**< Largest standard deviation of a settled control. */
 
 /** @brief Running mean and spread of a settled quantity. */
 struct Average final
 {
-    double sum{};
-    double squares{};
-    double samples{};
+    double sum{}; /**< Sum of the values. */
+    double squares{}; /**< Sum of their squares. */
+    double samples{}; /**< Number of values. */
 
+    /** @brief Adds one value. */
     void Add(double value) noexcept
     {
         sum += value;
@@ -531,8 +534,10 @@ struct Average final
         samples += 1.0;
     }
 
+    /** @brief Mean of the values added. */
     double Mean() const noexcept { return sum / samples; }
 
+    /** @brief Population standard deviation of the values added. */
     double Spread() const noexcept { return std::sqrt(std::max(0.0, squares / samples - Mean() * Mean())); }
 };
 

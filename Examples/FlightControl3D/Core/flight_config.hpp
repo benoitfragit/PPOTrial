@@ -9,10 +9,17 @@
  * (time step, aircraft), the mission (limits), the rewards (weights), the spawns (start
  * envelope), the run profile of ppokit-run (budget, seeds) and the diagnostics.
  *
- * Not here: no stage mutates Config, except the environment DLL, which replaces reward
- * weights on a request of the studio (see flight_reward_tuning.hpp). The JSON schema is part of the
- * checkpoint contract: field names, order of aggregate initialization and validation
- * rules must not change without a new contract version.
+ * Not here: the loaded Config is changed only in two ways. The environment DLL replaces reward
+ * weights on a request of the studio (see flight_reward_tuning.hpp), and FlightEnvironment
+ * works on a per-episode copy whose runway pose is redrawn (and moved with a moving deck).
+ *
+ * The task-defining JSON sections form the checkpoint signature. A change of meaning of an input or
+ * output needs a new contract version (flight_config.cpp, ContractVersion). Some structs are
+ * filled by aggregate initialization, so their member order matters to the parser.
+ *
+ * The "training" section also holds PPO hyperparameters. This example validates them, but
+ * only reads the seeds, the budget, "gamma" and the start scale (see TrainingSettings):
+ * the learner's own settings are in the project's training.json and network.json.
  *
  * Units are encoded in the field names (Meters, Mps, Degrees, Seconds); fields without a
  * suffix are documented individually.
@@ -67,7 +74,9 @@ struct Runway final
 /** @brief Closed interval [minimum, maximum], read from a two-element JSON array. */
 struct Range final
 {
+    /** @brief Lower bound, in the unit of the field that holds the range. */
     double minimum{};
+    /** @brief Upper bound, not below minimum. */
     double maximum{};
 };
 
@@ -170,6 +179,7 @@ struct InitialSettings final
      * and the controls a zero actor output requests.
      */
     double throttle{};
+    /** @brief Trim of the elevator command, in (-1, 1); a positive command pitches the nose down. */
     double elevatorTrim{};
     /** @brief Flap command in flight, in [0, 1]. */
     double approachFlap{};
@@ -256,6 +266,7 @@ struct StageSettings final
 {
     /** @brief Log and display name. */
     std::string name;
+    /** @brief Shape of the start and of the route, which decides which fields below are used. */
     StageKind kind{StageKind::Approach};
     /** @brief Approach: start distance from the threshold, in metres. */
     Range distanceMeters{};
@@ -289,9 +300,10 @@ struct StageSettings final
  * @brief Difficulty scale of the episode starts ("training.startScale" JSON section).
  *
  * The scale runs over the approach levels, from a short aligned final to the full
- * configured start envelope, then over the stages. Difficulty 1 is the last stage: the full
- * task. The project's curriculum.json chooses the level training starts up to; validations
- * evaluate the mix up to that level.
+ * configured start envelope, then over the stages. Difficulty 1 is the top of the scale, the
+ * full task: training and evaluation draws then spread over every level below it. The
+ * project's curriculum.json chooses the level training starts up to; validations evaluate the
+ * mix up to that level.
  */
 struct StartScaleSettings final
 {
@@ -311,10 +323,16 @@ inline std::size_t StartLevels(StartScaleSettings const& settings) noexcept
     return settings.levels + settings.stages.size();
 }
 
-/** @brief PPO and checkpoint settings ("training" JSON section). */
+/**
+ * @brief PPO, checkpoint and start-scale settings ("training" JSON section).
+ *
+ * Read by this example: seed, randomizeEnvironmentSeed, maxUpdates, checkpointEvery and resume
+ * (the run profile given to ppokit-run), gamma (shaping) and startScale. The other fields are
+ * parsed and validated only; ppokit-run takes its PPO settings from training.json.
+ */
 struct TrainingSettings final
 {
-    /** @brief Seed of the learner RNG and base of the training environment seeds. */
+    /** @brief Base of the training environment seeds (TrainingSeed); default seed of FlightEnvironment. */
     std::uint32_t seed{};
     /** @brief Draw a fresh environment seed for each training session when enabled. */
     bool randomizeEnvironmentSeed{};
@@ -334,7 +352,12 @@ struct TrainingSettings final
     double actorRate{};
     /** @brief Adam learning rate of the critic. */
     double criticRate{};
-    /** @brief Discount factor per action (0.1 s), in (0, 1]. */
+    /**
+     * @brief Discount factor per action (0.1 s in the T6 project), in (0, 1].
+     *
+     * The environment discounts the potential shaping with it, so it has to equal "ppo.gamma"
+     * of training.json for the shaping to telescope; nothing here checks that.
+     */
     double gamma{};
     /** @brief GAE lambda, in [0, 1]. */
     double lambda{};
@@ -344,35 +367,51 @@ struct TrainingSettings final
     double entropy{};
     /** @brief Target for the sampled old-to-new minibatch KL; skip above 1.5 times this value. */
     double targetKl{0.02};
+    /** @brief Adam decay of the first moment, in [0, 1). */
     double adamBeta1{};
+    /** @brief Adam decay of the second moment, in [0, 1). */
     double adamBeta2{};
+    /** @brief Adam denominator offset, positive. */
     double adamEpsilon{};
     /** @brief Resume from the latest checkpoint when it exists. */
     bool resume{};
     /** @brief Relative checkpoint directory, without "..". */
     std::string checkpointDirectory;
+    /** @brief Difficulty scale of the episode starts. */
     StartScaleSettings startScale{};
 };
 
 /** @brief Optional bounded telemetry used to diagnose failed convergence. */
 struct DiagnosticsSettings final
 {
+    /** @brief Shows the convergence diagnostics in the viewer (a flag of the world row). */
     bool enabled{};
-    /** @brief Updates between two diagnostic log lines. */
+    /** @brief Updates between two diagnostic log lines; validated, not read by this example. */
     std::size_t logEveryUpdates{1};
     /** @brief Fraction of the bound above which a value counts as saturated, in [0.5, 1]. */
     double saturationThreshold{0.98};
 };
 
-/** @brief Desktop execution controls; headless execution is always unthrottled. */
+/** @brief Project options outside the checkpoint signature ("runtime" JSON section). */
 struct RuntimeSettings final
 {
+    /** @brief Unthrottled desktop execution; parsed, not read by this example's code. */
     bool maxSpeed{};
-    /** @brief Selects the archived 2 km guidance for projects predating the 1.2 km profile. */
+    /**
+     * @brief Selects the archived 2 km centreline look-ahead instead of 1.2 km.
+     *
+     * Set for projects predating the 1.2 km profile. It changes the guidance, so the
+     * environment contract string differs ("-centreline1200" marks the current profile).
+     */
     bool legacyCentreline = false;
 };
 
-/** @brief Independent validation campaigns ("evaluation" JSON section). */
+/**
+ * @brief Independent validation campaigns ("evaluation" JSON section).
+ *
+ * seed and episodes go to ppokit-run in the run profile; the period and the pass criterion
+ * of a campaign are set in the project's eval/validation.json.
+ */
 struct EvaluationSettings final
 {
     /** @brief Seed of the first validation episode; episode i uses seed + i. */
@@ -388,20 +427,29 @@ struct EvaluationSettings final
 /** @brief Complete validated scenario. */
 struct Config final
 {
+    /** @brief Runway geometry ("runway"); in an episode copy, its pose and deck velocity. */
     Runway runway{};
+    /** @brief Ranges of the episode runway pose. */
     RunwayRandomization runwayRandomization{};
+    /** @brief Time step, speeds, limits. */
     MissionSettings mission{};
+    /** @brief Start envelopes and trimmed controls. */
     InitialSettings initial{};
+    /** @brief Reward weights and Path scale. */
     RewardSettings reward{};
+    /** @brief PPO, run budget and start scale. */
     TrainingSettings training{};
+    /** @brief Validation campaign. */
     EvaluationSettings evaluation{};
+    /** @brief Convergence telemetry. */
     DiagnosticsSettings diagnostics{};
+    /** @brief Options outside the signature. */
     RuntimeSettings runtime{};
     /** @brief JSBSim aircraft model name. */
     std::string aircraft;
     /** @brief Model-derived performance of the aircraft, resolved from its name when loading. */
     AircraftPerformance performance{};
-    /** @brief Canonical JSON of every task-defining setting, stored in checkpoints and BEST manifests. */
+    /** @brief Canonical JSON of every task-defining setting; only unit tests compare it. */
     std::string checkpointSignature;
 
     /** @brief Duration of one policy action, in seconds (physicsDt * actionSubsteps). */
@@ -424,7 +472,7 @@ Config LoadConfig(std::filesystem::path const& path);
 /**
  * @brief The environment a policy of this configuration is trained in, as task.json
  *        "contract" names it: the aircraft and the version of the observation and guidance
- *        contract, e.g. "t6texan2@8". Checkpoints of another contract are refused.
+ *        contract, e.g. "t6texan2@8-centreline1200". Checkpoints of another contract are refused.
  */
 std::string EnvironmentContract(Config const& config);
 

@@ -2,26 +2,21 @@
 # SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # PPOStudio: the PPOKit programs (ppokit-run, ppokit-studio, ppokit-viewer, ppokit-codegen...)
 # and SDK the examples build on. FetchContent builds the selected PPOStudio release by default.
-# PPO_PPOSTUDIO_SOURCE_REF can override the pinned Git tag. An explicitly
-# empty reference keeps the verified 0.2.1 binary package as a fallback.
+# PPO_PPOSTUDIO_SOURCE_REF can override the pinned Git tag.
 #
 #   PPO_PPOSTUDIO_DIR   an installed PPOStudio (the folder holding bin/, include/, lib/), to
 #                       use instead of FetchContent, e.g. a local PPOStudio build installed
-#                       with cmake --install.
+#                       with cmake --install. Needs an empty PPO_PPOSTUDIO_SOURCE_REF.
 #   PPO_PPOSTUDIO_SOURCE_REF
 #                       a PPOStudio Git reference built through FetchContent. HEAD
-#                       follows the upstream default branch; empty uses the 0.2.1 package.
+#                       follows the upstream default branch.
 #
 # After this file: the PPOKit::<Name> libraries, the imported programs under their own names
 # (ppokit-run, ppokit_graph_network...), nlohmann_json::nlohmann_json and RLtools::Core, and
 # the CMake helpers of PPOKitTask.cmake (ppokit_bind_task_contract, ppokit_register_program...).
-set(PPOSTUDIO_ARCHIVE_VERSION 0.2.1)
-set(PPOSTUDIO_SHA256_linux-x64 84c9f99654e98f64918cf71a965c6b105ba4b90009a63fba6b21de75d4d14a00)
-set(PPOSTUDIO_SHA256_windows-x64 6bf8750bd17ab2af3e746f80f6af93446541c975ff774b1f51cd3d6c0b9b14c3)
-
-set(PPO_PPOSTUDIO_DIR "" CACHE PATH "Installed PPOStudio to use instead of the release package")
-set(PPO_PPOSTUDIO_SOURCE_REF "v1.0.0" CACHE STRING
-    "PPOStudio Git reference to build with FetchContent instead of using the 0.2.1 package")
+set(PPO_PPOSTUDIO_DIR "" CACHE PATH "Installed PPOStudio to use instead of building a Git reference")
+set(PPO_PPOSTUDIO_SOURCE_REF "v1.2.0" CACHE STRING
+    "PPOStudio Git reference to build with FetchContent")
 
 if (PPO_PPOSTUDIO_DIR AND PPO_PPOSTUDIO_SOURCE_REF)
     message(FATAL_ERROR "PPO_PPOSTUDIO_DIR and PPO_PPOSTUDIO_SOURCE_REF are mutually exclusive")
@@ -47,7 +42,6 @@ if (PPO_PPOSTUDIO_SOURCE_REF)
         set(_ppostudio_git_tag main)
     endif()
     # Keep the existing build directory used by the launchers and Cloudbreak packaging.
-    # The binary distribution has its own download directory.
     FetchContent_Declare(PPOStudio
         SOURCE_DIR "${FETCHCONTENT_BASE_DIR}/ppostudio_source-src"
         BINARY_DIR "${FETCHCONTENT_BASE_DIR}/ppostudio_source-build"
@@ -62,24 +56,8 @@ if (PPO_PPOSTUDIO_SOURCE_REF)
 elseif (PPO_PPOSTUDIO_DIR)
     set(_ppostudio_root "${PPO_PPOSTUDIO_DIR}")
 else()
-    if (WIN32)
-        set(_ppostudio_platform windows-x64)
-        set(_ppostudio_archive zip)
-    elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        set(_ppostudio_platform linux-x64)
-        set(_ppostudio_archive tar.gz)
-    else()
-        message(FATAL_ERROR "PPOStudio ${PPOSTUDIO_ARCHIVE_VERSION} is released for Windows x64 and Linux x64; "
-            "set PPO_PPOSTUDIO_DIR to an installed PPOStudio")
-    endif()
-    include(FetchContent)
-    FetchContent_Declare(ppostudio_archive
-        SOURCE_DIR "${FETCHCONTENT_BASE_DIR}/ppostudio-src"
-        URL "https://github.com/benoitfragit/PPOTrial/releases/download/ppostudio-v${PPOSTUDIO_ARCHIVE_VERSION}/ppostudio-${PPOSTUDIO_ARCHIVE_VERSION}-${_ppostudio_platform}.${_ppostudio_archive}"
-        URL_HASH SHA256=${PPOSTUDIO_SHA256_${_ppostudio_platform}}
-        DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-    FetchContent_MakeAvailable(ppostudio_archive)
-    set(_ppostudio_root "${ppostudio_archive_SOURCE_DIR}")
+    message(FATAL_ERROR "PPOStudio: set PPO_PPOSTUDIO_SOURCE_REF to a Git reference to build, or "
+        "PPO_PPOSTUDIO_DIR to an installed PPOStudio")
 endif()
 
 if (NOT _ppostudio_from_source)
@@ -88,11 +66,7 @@ if (NOT _ppostudio_from_source)
     unset(PPOStudio_DIR CACHE)
     unset(nlohmann_json_DIR CACHE)
     unset(RLtools_DIR CACHE)
-    if (PPO_PPOSTUDIO_DIR)
-        find_package(PPOStudio CONFIG REQUIRED PATHS "${_ppostudio_root}" NO_DEFAULT_PATH)
-    else()
-        find_package(PPOStudio ${PPOSTUDIO_ARCHIVE_VERSION} EXACT CONFIG REQUIRED PATHS "${_ppostudio_root}" NO_DEFAULT_PATH)
-    endif()
+    find_package(PPOStudio CONFIG REQUIRED PATHS "${_ppostudio_root}" NO_DEFAULT_PATH)
     message(STATUS "PPOStudio ${PPOStudio_VERSION}: ${_ppostudio_root}")
     # The installed programs, for the launchers, the workflows and the tests that run them.
     set(PPOSTUDIO_BIN_DIR "${_ppostudio_root}/bin")

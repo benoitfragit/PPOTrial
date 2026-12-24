@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
- * @file reward_tests.cpp
+ * @file Examples/FlightControl3D/tests/reward_tests.cpp
  * @brief Regressions of the reward channels and of the potential-based shaping.
  *
  * Protects: the sign and saturation of each potential, the zero potential of absorbing
@@ -9,6 +9,9 @@
  * potential past the threshold, and the touchdown quality factors.
  *
  * Read next: Core/flight_reward.hpp (channel table), simulator_tests.cpp (action level).
+ *
+ * Why it matters: potential-based shaping leaves the optimal behaviour unchanged only if it
+ * telescopes with the right discount and is zero in absorbing states.
  */
 #include "test_support.hpp"
 #include "flight_mission.hpp"

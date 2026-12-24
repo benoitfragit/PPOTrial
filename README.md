@@ -8,6 +8,12 @@ compilé avec la version de PPOStudio fixée dans [cmake/PPOStudio.cmake](cmake/
 - **Blue MAPPO** : démonstrateur MA-PPO 2D pour une équipe de 1 à 9 Bleus face à
   0 à 10 Rouges ; les Rouges utilisent RLMission en production.
 - **FlightControl3D** : démonstrateur PPO 3D d'approche et d'atterrissage.
+- **Cloudbreak** : mini-jeu 3D par équipes, avec un pilote PPO qui tient le manche et un copilote
+  MAPPO qui lui donne ses consignes.
+
+| [![Atterrissage du T-6](docs/images/flightcontrol3d/t6-landing.gif)](docs/flightcontrol3d/README.md) | [![Partie Cloudbreak à trois contre trois](docs/images/cloudbreak/copilot-3v3.gif)](docs/cloudbreak/README.md) |
+|---|---|
+| **FlightControl3D** : le T-6 rejoint la piste et s'arrête. [Guide (en anglais)](docs/flightcontrol3d/README.md) | **Cloudbreak** : trois Bleus appris contre trois Rouges scriptés. [Guide (en anglais)](docs/cloudbreak/README.md) |
 
 ## Démarrage
 
@@ -24,15 +30,15 @@ ppokit-run eval  --project Examples/Airspace/projects/RLMission
 Avec CMake 3.24 ou plus récent, `find_package(PPOStudio CONFIG REQUIRED)`
 utilise `FetchContent` pour compiler le tag de PPOStudio choisi par le projet.
 La CI utilise la même valeur. Un ancien build garde la version qu'il a mémorisée
-(`HEAD`, `v0.4.0`...) : ajoutez `-U PPO_PPOSTUDIO_SOURCE_REF` à la commande de
+(`HEAD` ou un ancien tag) : ajoutez `-U PPO_PPOSTUDIO_SOURCE_REF` à la commande de
 configuration pour reprendre la version du projet. Pour tester une autre version, utilisez
 `-DPPO_PPOSTUDIO_SOURCE_REF=<tag>`. La version source doit générer le contrat
 de tâche via `ppokit_bind_task_contract` sans configuration de chemins privés.
 Chaque environnement fournit sa cible et son `task.json` au SDK.
 
-Une référence vide sélectionne l’archive binaire 0.2.1 vérifiée par SHA-256.
-Pour utiliser un SDK déjà installé, précisez à la fois
-`-DPPO_PPOSTUDIO_SOURCE_REF=` et `-DPPO_PPOSTUDIO_DIR=<dossier>`.
+Pour utiliser un PPOStudio déjà installé, précisez à la fois
+`-DPPO_PPOSTUDIO_SOURCE_REF=` et `-DPPO_PPOSTUDIO_DIR=<dossier>` ; une référence vide
+sans dossier arrête la configuration avec un message.
 Le projet est le point d'entrée :
 `project.json` nomme ses DLL, et
 `cmake --install <build> --component projects` les installe à côté de lui (DLL
@@ -53,6 +59,8 @@ d'environnement et de réseau, commandes Train, Evaluate et Inference) ;
 | `Examples/Airspace/projects/RLSNA` | Exemple PPO 2D complémentaire : interception RLSNA | `airspace_visualiser` |
 | `Examples/BlueDefense/projects/BluePatrol` | Démonstrateur MA-PPO 2D : équipe bleue contre RLMission | `blue_visualiser` (vue 2D) |
 | `Examples/FlightControl3D/projects/T6`, `PC7` | Démonstrateur PPO 3D : approche et atterrissage JSBSim | `flight_visualiser` (vue 3D) |
+| `Examples/Cloudbreak/projects/CloudbreakPilot` | Pilote PPO de Cloudbreak : tenir un cap, une pente et une vitesse | aucun (audits et tests) |
+| `Examples/Cloudbreak/projects/Cloudbreak` | Copilote MAPPO de Cloudbreak : patrouille et jeu par équipes | `cloudbreak_visualiser` (vue 3D) |
 
 ### Organisation du dépôt
 
@@ -73,8 +81,10 @@ Examples/
 ├── BlueDefense/
 │   ├── projects/BluePatrol scenario.json, blue_patrol_training.json, checkpoints/
 │   └── curricula/          BluePatrolCurriculumV3.json
-└── FlightControl3D/
-    └── projects/T6, PC7    scenario.json, curriculum.json, checkpoints/ (T6 : task, network, training, eval/)
+├── FlightControl3D/
+│   └── projects/T6, PC7    scenario.json, curriculum.json, task.json, network.json, training.json, eval/, checkpoints/
+└── Cloudbreak/
+    └── projects/           CloudbreakPilot (pilote PPO), Cloudbreak (copilote MAPPO)
 ~~~
 
 Le T-6 (`Examples/FlightControl3D/projects/T6`) s'entraîne avec `ppokit-run` : la
@@ -153,9 +163,9 @@ houle et le sillage du pont, et le panneau Runway affiche sa vitesse et son pilo
 La caméra `Runway`, placée à 300 m du seuil ou à mi-piste si elle est courte,
 suit l'avion avec un zoom adapté. Un crash déclenche une animation visuelle de
 1,5 seconde, sans suspendre la simulation. La campagne et ses évaluations sont
-décrites dans [FlightControl3D T-6 en CI](docs/PPOTrial_FlightControl3D_T6_Approach_CI.md).
-L'architecture du code et le guide de reprise sont dans
-[FlightControl3D : architecture](docs/FlightControl3D_Architecture.md).
+décrites dans [FlightControl3D T-6 en CI](docs/flightcontrol3d/reference.md#ci).
+Le [guide](docs/flightcontrol3d/README.md) explique la conception ; la
+[référence](docs/flightcontrol3d/reference.md) décrit les fichiers, les contrats et les réglages.
 Les résultats d'une politique doivent être évalués sur des graines indépendantes.
 
 L'entraînement et l'inférence de BluePatrol utilisent **exactement la même
@@ -279,6 +289,8 @@ des rewards avec guidage figé.
 ## Documentation
 
 - [Index de la documentation](docs/README.md)
+- [FlightControl3D, guide illustré (en anglais)](docs/flightcontrol3d/README.md)
+- [Cloudbreak, guide illustré (en anglais)](docs/cloudbreak/README.md) : [pilote](docs/cloudbreak/pilot.md), [copilote](docs/cloudbreak/copilot.md)
 - [Schéma d'architecture des réseaux Blue](docs/architecture/blue-network-architecture.md)
 - [Guide pratique pour adapter l'agent Blue](docs/adapter-agent-blue.md)
 - [Guide des modes BlueDefense](docs/blue-defense-example.md)

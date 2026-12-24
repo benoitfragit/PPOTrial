@@ -9,6 +9,10 @@
  *        same arrivals, the layout turned with its objective and zones, the three vertical
  *        families and the drawn Blue of the around starts, the capacity (9 Blues, 10 Reds), and
  *        the old payloads keeping their episodes.
+ *
+ * Why it matters: delayed Reds change what a victory is and what a Blue can see; an error there
+ * would let a team win early or observe an aircraft that is not there yet, and changed draws for old
+ * payloads would break the comparison between runs.
  */
 #include "game.hpp"
 

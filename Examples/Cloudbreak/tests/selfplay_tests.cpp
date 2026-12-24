@@ -6,6 +6,9 @@
  *        then, with a policy ppokit-run really trained at a self-play stage, what the stage
  *        saves and reports, the decisions of the frozen opponent, its change, and the refusal
  *        of a file that is not a policy of the project's contract.
+ *
+ * Why it matters: every environment must meet the same frozen opponent and a resumed run must
+ * keep its generation count, or the self-play gates measure nothing.
  */
 #include "check.hpp"
 #include "frozen_policy_pilot.hpp"
@@ -159,7 +162,7 @@ void OpponentFiles()
     RejectsNaming([&] { FindOpponent(project.Path()); }, "has no manifest", "a BEST without a manifest is refused");
 }
 
-/** @brief The action rows of a policy become the commands of its team: goals from each aircraft's flight, triggers, modes. */
+/** @brief The action rows of a policy become the commands of its team: goals from each flight, and launches. */
 void Commands()
 {
     auto const settings = std::make_shared<GameSettings const>(LoadGameSettings(CLOUDBREAK_PROJECT));

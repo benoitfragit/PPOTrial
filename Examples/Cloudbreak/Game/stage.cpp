@@ -3,6 +3,9 @@
 /**
  * @file Examples/Cloudbreak/Game/stage.cpp
  * @brief Parsing and validation of a curriculum stage's payload.
+ * @details Options that contradict each other or place aircraft the stage does not have are
+ * refused rather than ignored, so that a stage never trains something else than it says.
+ * StagePayload writes back only the options that are on: its text reads back as the same stage.
  */
 #include "stage.hpp"
 
@@ -11,8 +14,10 @@
 namespace ppo::examples::cloudbreak {
 namespace {
 
+/** @brief Factor from the "arena_km" of a payload to metres. */
 constexpr double MetresPerKilometre = 1000.0;
 
+/** @brief The payload word of a mission. */
 char const* MissionName(Mission mission) noexcept
 {
     switch (mission)
@@ -24,6 +29,7 @@ char const* MissionName(Mission mission) noexcept
     return "fly";
 }
 
+/** @brief Reads "mission". */
 Mission ReadMission(ConfigNode& root)
 {
     std::string const text = root.Text("mission");

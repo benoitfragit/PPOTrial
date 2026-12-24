@@ -21,8 +21,8 @@ using math3d::Vec3;
 /** @brief Something a bullet can hit. */
 struct HitSphere final
 {
-    Vec3 center{};
-    double radius{};
+    Vec3 center{}; /**< World frame, metres. */
+    double radius{}; /**< Metres. */
 };
 
 /** @brief Returned by FirstSphereHit when the segment enters no sphere. */
@@ -31,6 +31,9 @@ inline constexpr int NoHit = -1;
 /**
  * @brief The sphere a segment enters first.
  * @param from Start of the segment; a start inside a sphere is a hit at distance 0.
+ * @param to End of the segment.
+ * @param spheres Array of `count` spheres that can be hit.
+ * @param count Number of spheres.
  * @return Index of the sphere whose surface is nearest to `from` along the segment, the
  *         lowest index on a tie, or NoHit.
  */
@@ -41,6 +44,8 @@ int FirstSphereHit(Vec3 from, Vec3 to, HitSphere const* spheres, std::size_t cou
  * @param exposure Time spent inside since the last hit point lost, in seconds; kept by the
  *        caller for each aircraft, set back to 0 as soon as the aircraft is outside.
  * @param inside Whether the aircraft is in a zone hostile to it during this step.
+ * @param step Duration of the step, in seconds.
+ * @param interval Time inside that costs one hit point, in seconds; no damage when not positive.
  * @return Hit points lost at this step.
  */
 int ZoneHazardDamage(double& exposure, bool inside, double step, double interval) noexcept;

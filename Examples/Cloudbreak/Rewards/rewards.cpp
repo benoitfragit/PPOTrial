@@ -3,6 +3,10 @@
 /**
  * @file Examples/Cloudbreak/Rewards/rewards.cpp
  * @brief One function per reward channel, and the table that maps task.json to them.
+ * @details Sections: potentials and the terms of patrol and pursuit, events, then the terms
+ * paid per second or over the step. ChannelValue, at the end, is the table: it also holds the
+ * conditions common to a channel (a unit that did not act earns nothing). Why each channel
+ * exists is in rewards.hpp.
  */
 #include "rewards.hpp"
 
@@ -20,8 +24,10 @@ namespace ppo::examples::cloudbreak {
 namespace {
 
 
+/** @brief "schema" of config/rewards.json. */
 constexpr char RewardsSchema[] = "cloudbreak.rewards/1";
 
+/** @brief The unit `slot` of a camp in a state. */
 Unit const& UnitOf(GameState const& state, Side side, std::size_t slot) noexcept
 {
     return state.TeamOf(side).units[slot];
@@ -65,7 +71,11 @@ double DistanceOutside(double value, shared::obsnorm::Domain band) noexcept
 
 // ---- Potentials -----------------------------------------------------------------------
 
-/** @brief -min(deviation from the speed and height band, 1). */
+/**
+ * @brief -min(deviation from the speed and height band, 1): 0 within the band, -1 one scale out.
+ * @details The larger of the two deviations, not their sum: correcting the smaller one while
+ *          the other grows earns nothing.
+ */
 double BandPotential(Unit const& unit, RewardSettings const& rewards) noexcept
 {
     double const speed = DistanceOutside(unit.flight.airspeed, rewards.airspeedBand) / rewards.airspeedScale;
@@ -74,11 +84,11 @@ double BandPotential(Unit const& unit, RewardSettings const& rewards) noexcept
 }
 
 /**
- * @brief Whether the patrol pays (PatrolTracking, LapCompleted, FormationKeeping): only in a
- *        mission with racetracks, while no enemy is alive, before the step and after it. Once
- *        an enemy can be fought the racetrack and the wedge are no longer the objective, and
- *        the step that sees an enemy appear or fall earns nothing from them. No aircraft
- *        chooses a mode: each one fights as it sees fit.
+ * @brief Whether the patrol pays in full (PatrolTracking, LapCompleted, FormationKeeping): in a
+ *        patrol or combat mission, while no enemy is alive, before the step and after it. Once
+ *        an enemy can be fought the racetrack pays nothing and the wedge only a share
+ *        (FormationKeeping); the step that sees an enemy appear or fall earns nothing from
+ *        either. No aircraft chooses a mode: each one fights as it sees fit.
  */
 bool PatrolRewarded(RewardContext const& context) noexcept
 {
@@ -87,6 +97,7 @@ bool PatrolRewarded(RewardContext const& context) noexcept
         // A fly mission asks no lap: its racetracks pay nothing.
         return false;
     }
+    // Before and after: the step of a kill, or of an arrival, belongs to the fight.
     Side const enemy = shared::world3d::Opponent(context.side);
     return LivingCount(context.before.TeamOf(enemy)) == 0 && LivingCount(context.after.TeamOf(enemy)) == 0;
 }
@@ -100,7 +111,12 @@ double EngagementProximity(double distance, double launch, double scale) noexcep
     return distance <= launch ? 1.0 : scale / (scale + distance - launch);
 }
 
-/** @brief How well the nose points at an enemy, in [0, 1]: linear in the angle off the line of sight, 1 on it, 0 behind. */
+/**
+ * @brief How well the nose points at an enemy, in [0, 1]: linear in the angle off the line of
+ *        sight, 1 on it, 0 behind.
+ * @details Linear in the angle and not its cosine: each degree turned towards the enemy is worth
+ *          the same, whereas a cosine is flat where the nose is nearly on it.
+ */
 double Aim(Vec3 const& nose, Vec3 const& line) noexcept
 {
     double const cosine = std::clamp(shared::math3d::Dot(nose, shared::math3d::Normalized(line)), -1.0, 1.0);
@@ -139,7 +155,8 @@ double EngagementPotential(GameState const& state, Side side, Unit const& unit, 
         best = std::max(best, proximity * Aim(nose, line));
         anyEnemy = true;
     }
-    // Non-positive, as the patrol's: the victory (a terminal state) on a launch position gives nothing back.
+    // At most 0: a state that ends the episode has a potential of 0, so leaving a launch position
+    // by a victory never costs anything (decision 123).
     return anyEnemy ? best - 1.0 : 0.0;
 }
 
@@ -205,16 +222,23 @@ double PursuitProgress(RewardContext const& context) noexcept
             nearestAfterHeld = std::min(nearestAfterHeld,
                 DistanceBeyondReach(context.game, after.units[slot], enemiesBefore.units[enemy]));
         }
+        // The smaller of the two closings (decision 116). An enemy that comes alone gives the
+        // first, not the second; an enemy that flees as fast as it is followed, the second only.
         if (std::isfinite(nearestBefore))
         {
             gained += std::min(nearestBefore - nearestAfter, nearestBefore - nearestAfterHeld);
             ++pursued;
         }
     }
+    // The mean: closing in on one enemy among six is worth a sixth of closing in on a lone one.
     return pursued == 0 ? 0.0 : gained / (static_cast<double>(pursued) * context.rewards.engagementScale);
 }
 
-/** @brief Height of energy of a unit, in metres, its speed and height taken within the band asked of it. */
+/**
+ * @brief Height of energy of a unit, in metres, its speed and height taken within the band asked of it.
+ * @details h + v^2 / 2g: the height the aircraft would reach by trading all its speed for it.
+ *          Speed and height are two forms of one reserve, and a turning fight spends it.
+ */
 double BandEnergyHeight(Unit const& unit, RewardSettings const& rewards) noexcept
 {
     double const speed = std::clamp(unit.flight.airspeed, rewards.airspeedBand.minimum, rewards.airspeedBand.maximum);
@@ -251,7 +275,12 @@ double EnergyPotential(GameState const& state, Side side, Unit const& unit, Rewa
     return std::clamp(advantage / rewards.energyScale, -1.0, 1.0);
 }
 
-/** @brief gamma Phi(after) - Phi(before) of a potential channel for the context's unit. */
+/**
+ * @brief gamma Phi(after) - Phi(before) of a potential channel for the context's unit.
+ * @details Over an episode the sum is gamma^T Phi_T - Phi_0 with Phi_T = 0, whatever was flown
+ *          in between: the channel tells sooner which way is better and changes no optimal
+ *          policy. ChannelPotential gives the 0 of a lost unit and of an ended episode.
+ */
 double Shaping(Channel channel, RewardContext const& context) noexcept
 {
     double const before =
@@ -303,7 +332,8 @@ double PatrolProgress(RewardContext const& context) noexcept
     {
         return 0.0;
     }
-    // The racetrack of a patrol does not change during an episode: the point is the one aimed at before the step.
+    // The racetrack of a patrol does not change during an episode: the point is the one aimed at
+    // before the step. The observation shows this very point (group patrol, "guidance").
     Patrol const& patrol = team.patrols[unit.patrol];
     TrackProjection const projection = ProjectOnTrack(patrol.track, unitBefore.flight.position);
     Vec3 const aimed = TrackGuidancePoint(patrol.track, unitBefore.flight.position, context.game.arena.patrol.lookahead);
@@ -318,12 +348,12 @@ double PatrolProgress(RewardContext const& context) noexcept
 
 /**
  * @brief Per second, for a wingman: half for flying towards its wedge place
- *        (1 - angle / pi between its velocity and the direction of the place carried a
- *        look-ahead along the leader's heading), half for being near it (scale / (scale +
- *        distance to the place)).
+ *        (1 - angle / pi between its velocity and the direction of the place as it will be when
+ *        the leader has flown a look-ahead, along its turn: AnticipatedWedgePlace), half for
+ *        being near it (scale / (scale + distance to the place)).
  * @details The wingman is given a place and paid for going to it and for holding it, as the
- * leader is for its racetrack. Aiming at the place carried ahead, a wingman in place flies the
- * leader's heading.
+ * leader is for its racetrack. Aiming at the place carried ahead, a wingman in place behind
+ * a leader that flies straight flies the leader's heading.
  */
 double FormationPlace(RewardContext const& context) noexcept
 {
@@ -353,13 +383,15 @@ double FormationPlace(RewardContext const& context) noexcept
 }
 
 /**
- * @brief Share of FormationKeeping a wingman keeps while enemies are alive, in [0.25, 1]:
- *        BlueDefense's cooperation weight (1 - 0.75 e)^(1 + e d). The engagement e grows
- *        from 0 with the nearest living enemy at twice the range to 1 at the range; the
- *        dispersion d is the largest distance between two living enemies over the range. The
- *        range is the lock range of the wingman's missile: the distance at which the fight
- *        starts. A single enemy keeps a quarter of the wedge at close range; enemies spread
- *        apart relax it further. Pending enemies, not alive yet, count for nothing.
+ * @brief Share of FormationKeeping a wingman keeps while enemies are alive, in [0.0625, 1]:
+ *        BlueDefense's cooperation weight (1 - 0.75 e)^(1 + e d).
+ * @details The engagement e grows from 0, with the nearest living enemy at twice the range from
+ *          any aircraft of the team, to 1 at the range (threat.hpp); the dispersion d is the
+ *          largest distance between two living enemies over the range, at most 1. The range is
+ *          the lock range of the wingman's missile: the distance at which the fight starts. A
+ *          single enemy keeps a quarter of the wedge at close range (e = 1, d = 0); enemies
+ *          spread apart relax it down to a sixteenth (e = 1, d = 1). Pending enemies, not alive
+ *          yet, count for nothing (decision 179).
  */
 double CooperationWeight(RewardContext const& context) noexcept
 {
@@ -367,6 +399,8 @@ double CooperationWeight(RewardContext const& context) noexcept
     Team const& team = state.TeamOf(context.side);
     Team const& enemies = state.TeamOf(shared::world3d::Opponent(context.side));
     double const range = LoadoutOf(context.game, team.units[context.slot]).missile.lockRange;
+    // The team's proximity of threat.hpp, not the one of a missile's launch above. It is 0 for an
+    // aircraft without missiles (range 0) too, which keeps the division below safe.
     double const engagement = EngagementProximity(team, enemies, range);
     if (engagement == 0.0)
     {
@@ -425,7 +459,10 @@ double OwnLoss(RewardContext const& context) noexcept
     return LostNow(context) && struck ? -1.0 : 0.0;
 }
 
-/** @brief -1 when the unit is lost at a limit of the arena; never together with OwnLoss. */
+/**
+ * @brief -1 when the unit is lost at a limit of the arena; never together with OwnLoss.
+ * @details A flight that is no longer finite is lost at the boundary too (decision 23).
+ */
 double OutOfArena(RewardContext const& context) noexcept
 {
     bool const boundary = UnitOf(context.after, context.side, context.slot).loss == LossCause::Boundary;
@@ -433,9 +470,11 @@ double OutOfArena(RewardContext const& context) noexcept
 }
 
 /**
- * @brief +1 / gates for each gate the unit, a leader in patrol mode, crossed in order in this
- *        step: the +1 of a validated lap, paid gate by gate; a broken lap gives back what its
- *        gates earned, so an incomplete sequence earns nothing in the end.
+ * @brief +1 / gates for each gate the unit, a patrol leader, crossed in order in this step: the
+ *        +1 of a validated lap, paid gate by gate; a broken lap gives back what its gates
+ *        earned, so a broken sequence earns nothing in the end.
+ * @details A lap still in progress when an enemy appears or the episode ends keeps what it
+ *          earned: only a broken lap gives back.
  */
 double LapCompleted(RewardContext const& context) noexcept
 {
@@ -463,7 +502,7 @@ double MissionOutcome(RewardContext const& context) noexcept
     return context.side == Side::Blue ? blue : -blue;
 }
 
-/** @brief +1 per hit of the unit's missiles on an enemy aircraft during the step. */
+/** @brief +1 per hit of the unit's weapons on an enemy aircraft during the step. */
 double HitDealt(RewardContext const& context) noexcept
 {
     return static_cast<double>(UnitOf(context.after, context.side, context.slot).events.hitsDealt);
@@ -475,7 +514,7 @@ double HitTaken(RewardContext const& context) noexcept
     return -static_cast<double>(UnitOf(context.after, context.side, context.slot).events.hitsTaken);
 }
 
-/** @brief +1 per hit of the unit's missiles on the enemy's ground objective during the step. */
+/** @brief +1 per hit of the unit's weapons on the enemy's ground objective during the step. */
 double ObjectiveStrike(RewardContext const& context) noexcept
 {
     return static_cast<double>(UnitOf(context.after, context.side, context.slot).events.objectiveHits);
@@ -511,6 +550,9 @@ double ObjectiveThreatLevel(GameState const& state, Side side, double radius) no
 /**
  * @brief Enemies put out of the game during the step over the enemies of the episode, to the
  *        whole team, each worth 1 + the danger it brought to the objective (BlueDefense).
+ * @details Divided by the enemies of the episode, so that clearing the sky is worth the same
+ *          against one or six. The danger is read before the step: a lost enemy threatens
+ *          nothing any more.
  */
 double RedNeutralization(RewardContext const& context) noexcept
 {
@@ -533,18 +575,24 @@ double RedNeutralization(RewardContext const& context) noexcept
     return credit / static_cast<double>(after.count);
 }
 
-/** @brief -1 at the time limit when the stage had a mission and it is not accomplished. */
+/**
+ * @brief -1 at the time limit when the stage had a mission and it is not accomplished.
+ * @details In a fly mission, reaching the time limit is what was asked.
+ */
 double Timeout(RewardContext const& context) noexcept
 {
     bool const hadMission = context.after.mission != Mission::Fly;
     return context.after.outcome == Outcome::TimeLimit && hadMission ? -1.0 : 0.0;
 }
 
-// ---- Running costs --------------------------------------------------------------------
+// ---- Terms of every step --------------------------------------------------------------
 
 /**
  * @brief BlueDefense: drop of the objective threat level over the step, in [-1, 1]: positive
  *        when the enemies are pushed back or put out of the game, negative when they close in.
+ * @details The sum over an episode is the first threat level minus the last one: letting an
+ *          enemy in to push it back out earns nothing. Not discounted, so not exactly a potential
+ *          shaping. An enemy that arrives already threatening counts as one that closed in.
  */
 double ThreatContainment(RewardContext const& context) noexcept
 {
@@ -582,7 +630,12 @@ double RedZoneDepth(RewardContext const& context) noexcept
 
 /**
  * @brief Closest distance two aircraft reach within `horizon` seconds on straight paths.
- * @param offset, closing Position and velocity of the other aircraft relative to the unit.
+ * @details |offset + closing t| is smallest at t = -offset . closing / |closing|^2, brought back
+ *          within [0, horizon]: 0 when they already move apart, the horizon when they would
+ *          meet later than it.
+ * @param offset Position of the other aircraft relative to the unit, in metres.
+ * @param closing Velocity of the other aircraft relative to the unit, in m/s.
+ * @param horizon How far ahead to look, in seconds.
  */
 double ClosestApproach(Vec3 offset, Vec3 closing, double horizon) noexcept
 {
@@ -595,7 +648,11 @@ double ClosestApproach(Vec3 offset, Vec3 closing, double horizon) noexcept
     return shared::math3d::Norm(offset + closing * time);
 }
 
-/** @brief -risk of coming closer than the minimum to a living teammate within the horizon, per second. */
+/**
+ * @brief -risk of coming closer than the minimum to a living teammate within the horizon, per second.
+ * @details risk = (minimum - closest approach) / minimum, in [0, 1], for the worst teammate. Two
+ *          wingmen on parallel paths beyond the minimum pay nothing however long they stay so.
+ */
 double Separation(RewardContext const& context) noexcept
 {
     Team const& team = context.after.TeamOf(context.side);
@@ -714,6 +771,8 @@ ChannelValues AllChannels(RewardContext const& context) noexcept
 double WeightedReward(ChannelValues const& raw, std::array<double, ChannelCount> const& weights,
     RewardSettings const& rewards) noexcept
 {
+    // The clamp is on the total and not on each channel: it is a guard against an outlying step,
+    // and the balance between channels stays that of the weights.
     double total = 0.0;
     for (std::size_t channel = 0; channel < ChannelCount; ++channel)
     {

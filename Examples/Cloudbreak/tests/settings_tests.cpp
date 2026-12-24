@@ -5,6 +5,8 @@
  * @brief The project's configuration loads, and a faulty file is refused with an error that
  *        names the file and the field: missing, unknown, mistyped, out of range, inconsistent.
  *        The trim recorded in each aircraft file really holds level flight in JSBSim.
+ *
+ * Why it matters: a silently ignored or mistyped setting changes a training without a trace.
  */
 #include "settings.hpp"
 

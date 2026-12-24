@@ -9,9 +9,19 @@
  * brings the aircraft to the right side, the second leg runs along -u, and the second turn
  * closes the loop. A position on the track is its arc length from the start of the first leg.
  *
- * A lap is validated by gates evenly spread along the track: the aircraft must cross them
- * one after the other, moving forward, inside the track's corridor. A shortcut misses gates
- * and an orbit away from the track crosses none, so neither validates a lap.
+ * A lap is validated by gates evenly spread along the track (gate k at arc k * lap / gates):
+ * the aircraft must cross them one after the other, moving forward, inside the track's corridor.
+ * The first crossing opens a lap without counting; the lap is complete after `gates` further
+ * crossings, the last one at the gate that opened it, so any gate can be the start. A shortcut
+ * misses gates and an orbit away from the track crosses none, so neither validates a lap.
+ *
+ * A broken lap is forfeited as a whole: leaving the corridor, going back or staying at the same
+ * arc, or jumping a gate spacing or more resets the count. Gates already paid are then taken
+ * back by the game rules (UnitStepEvents::gatesForfeited), so that turning around one gate, or
+ * flying part of a lap again and again, earns nothing (decision 124).
+ *
+ * The geometry is horizontal; the height counts only in the distance to the track. Nothing here
+ * knows a team or a reward: see rules.cpp (TrackLaps) for the use of a lap.
  */
 #pragma once
 
@@ -28,8 +38,9 @@ struct Racetrack final
     Vec3 center{};
     /** @brief True heading of the first leg, in radians. */
     double heading{};
-    /** @brief Length of each straight leg and radius of each turn, in metres. */
+    /** @brief Length of each straight leg, in metres. */
     double straight{};
+    /** @brief Radius of each half circle, in metres. */
     double turnRadius{};
 };
 
@@ -39,7 +50,9 @@ double LapLength(Racetrack const& track) noexcept;
 /** @brief How far a racetrack reaches from its centre along north and along east, in metres. */
 struct TrackReach final
 {
+    /** @brief Reach along north, in metres. */
     double north{};
+    /** @brief Reach along east, in metres. */
     double east{};
 };
 
@@ -75,6 +88,7 @@ Vec3 TrackGuidancePoint(Racetrack const& track, Vec3 position, double lookahead)
 /** @brief Gates of a lap and width of the corridor a crossing must be in. */
 struct LapRules final
 {
+    /** @brief Gates of one lap (patrol.racetrack.gates of arena.json). */
     int gates{};
     /** @brief Largest distance to the track at which a gate crossing counts, in metres. */
     double corridorHalfWidth{};
@@ -96,7 +110,13 @@ struct LapProgress final
 /**
  * @brief Feeds one sample of the aircraft's position to its lap progress.
  * @details A lap in progress is lost (its count goes back to 0) when the aircraft leaves the
- * corridor, flies backwards along the track or jumps across it, or crosses a gate out of order.
+ * corridor, flies backwards along the track (or does not advance) or jumps across it, or
+ * crosses a gate out of order. A gate counts only when both samples around it are in the
+ * corridor. Samples must be less than one gate spacing apart, or they read as a jump.
+ * @param progress Progress to update.
+ * @param track Racetrack the sample was projected on.
+ * @param sample Projection of the aircraft's position (ProjectOnTrack).
+ * @param rules Gates and corridor of a lap.
  * @return True when this sample completes a lap: every gate crossed in order since the
  *         first one. The gate that closes a lap opens the next one.
  */

@@ -45,7 +45,9 @@ inline constexpr std::size_t MaximumFlapLiftPoints = 4;
 /** @brief One breakpoint of a flap lift table: deflection and extra lift coefficient. */
 struct FlapLiftPoint final
 {
+    /** @brief Flap deflection, in degrees. */
     double degrees{};
+    /** @brief Increase of the maximum lift coefficient at that deflection. */
     double liftIncrement{};
 };
 

@@ -48,20 +48,23 @@ constexpr double CommandSpreadTolerance = 0.03;
 /** @brief Running mean and variance of a settled quantity. */
 struct Average final
 {
-    double sum{};
-    double squares{};
-    double samples{};
+    double sum{}; /**< Sum of the values. */
+    double squares{}; /**< Sum of their squares. */
+    double samples{}; /**< Number of values. */
 
+    /** @brief Adds one value. */
     void Add(double value) noexcept
     {
         sum += value;
         squares += value * value;
         samples += 1;
     }
+    /** @brief Mean of the values added (at least one). */
     double Mean() const noexcept
     {
         return sum / samples;
     }
+    /** @brief Population standard deviation of the values added. */
     double Spread() const noexcept
     {
         return std::sqrt(std::max(0.0, squares / samples - Mean() * Mean()));

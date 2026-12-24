@@ -18,8 +18,11 @@ namespace {
 /** @brief Roll, pitch and heading of the aircraft relative to the deck, in radians. */
 struct DeckAttitude final
 {
+    /** @brief Bank relative to the deck, positive right wing down. */
     double roll{};
+    /** @brief Pitch relative to the deck, positive nose up. */
     double pitch{};
+    /** @brief Heading relative to the runway, positive to the right. */
     double heading{};
 };
 
@@ -55,6 +58,7 @@ struct TouchdownMeasurements final
     double heading{};
 };
 
+/** @brief Deck-relative touchdown measurements, each the worst of the two snapshots. */
 TouchdownMeasurements Measure(Runway const& runway, AircraftState const& before,
     AircraftState const& after) noexcept
 {
@@ -73,6 +77,7 @@ TouchdownMeasurements Measure(Runway const& runway, AircraftState const& before,
     return result;
 }
 
+/** @brief Writes one entry of the diagnostic. */
 void SetCrashCondition(CrashDiagnostic& report, CrashReason reason, bool failed, double value = 0,
     double limit = 0) noexcept
 {

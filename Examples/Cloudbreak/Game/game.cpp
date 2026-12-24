@@ -3,6 +3,20 @@
 /**
  * @file Examples/Cloudbreak/Game/game.cpp
  * @brief Episode start and decision step of a Cloudbreak game.
+ * @details Also defines LoadGameSettings and RedTypeIndex (settings.hpp).
+ *
+ * Episode start (Reset): state cleared, then the layout turn (only if the stage asks for it),
+ * objectives and zones, the Blue team, the Red team. A Red team that may arrive late first draws
+ * whether this episode is delayed. Each team then draws, slot by slot, its red type and its start
+ * (or its arrival instant and seed), then its leaders and, in a patrol mission,
+ * its racetracks. The draws of the start come from one generator, in a fixed order, so a seed gives
+ * the same episode; a late Red draws its start from the seed kept for its arrival. An optional
+ * feature draws only when the stage switches it on, which keeps the episodes of older stages
+ * unchanged.
+ *
+ * Decision step (Step): clear events, take commands, run the physics substeps, advance the
+ * clock, close each team's step, admit arrivals, decide the outcome. The comments in Step give
+ * the reason for this order.
  */
 #include "game.hpp"
 
@@ -30,13 +44,19 @@ constexpr int StartAttempts = 200;
  */
 struct EngagementCase final
 {
+    /** @brief Direction of the Red seen from the Blue, off the Blue's heading, in radians. */
     double bearing;
+    /** @brief Heading of the Red minus the Blue's heading, in radians. */
     double heading;
+    /** @brief Height of the Red above the Blue, in metres. */
     double height;
 };
 
+/** @brief Half a turn, in radians. */
 constexpr double Pi = shared::math3d::Pi;
+/** @brief A quarter turn, in radians. */
 constexpr double HalfPi = 0.5 * Pi;
+/** @brief An eighth of a turn, in radians. */
 constexpr double QuarterPi = 0.25 * Pi;
 /** @brief Height of the Red in the cases above or below the Blue, in metres. */
 constexpr double EngagementStep = 2000.0;
@@ -177,6 +197,8 @@ GameSettings LoadGameSettings(std::filesystem::path const& project)
         settings.blue.missile = LoadMissileType(project, settings.arena.blueMissile);
     }
     settings.redTypes = LoadRedTypes(project, physicsStep);
+    // The aircraft, weapon and missile of the learned team are those arena.json names; the Reds
+    // take theirs from their red type files. An empty name leaves the loadout without it.
     // The default stage is checked with the project, not at the first episode.
     StageSettings const stage = ParseStage("default_stage", settings.arena.defaultStage);
     RequireLayoutFits(settings.arena, MakeArena(settings.arena, stage.arenaSide), stage.hostileZones,
@@ -203,6 +225,8 @@ shared::aircraft3d::FlightControls ControlsOfAction(std::array<double, ControlAc
     double const roll = std::clamp(action[1], -1.0, 1.0);
     double const yaw = std::clamp(action[2], -1.0, 1.0);
     double const power = std::clamp(action[3], -1.0, 1.0);
+    // Actions are offsets from the level-flight trim of this altitude: a new policy, whose
+    // outputs are near zero, already flies level instead of falling (decision 13).
     shared::aircraft3d::LevelFlightTrim const trim = type.trim.At(altitude);
     shared::aircraft3d::FlightControls controls{};
     controls.pitch = std::clamp(trim.pitchControl + pitch, -1.0, 1.0);
@@ -216,7 +240,8 @@ shared::aircraft3d::FlightControls ControlsOfAction(std::array<double, ControlAc
 
 double UniformDraw(std::mt19937& random, double low, double high) noexcept
 {
-    // std::uniform_real_distribution may differ between standard libraries: this does not.
+    // std::uniform_real_distribution may differ between standard libraries: this does not
+    // (decision 19). std::mt19937 itself is fully specified: its 32-bit output over 2^32.
     constexpr double GeneratorRange = 4294967296.0;
     return low + (high - low) * (static_cast<double>(random()) / GeneratorRange);
 }
@@ -231,6 +256,7 @@ Game::~Game() = default;
 
 void Game::Configure(StageSettings const& stage)
 {
+    // Refused here, at the stage change, rather than in the middle of an episode.
     RequireLayoutFits(settings_->arena, MakeArena(settings_->arena, stage.arenaSide), stage.hostileZones,
         "curriculum stage '" + stage.name + "'");
     for (RedTypeShare const& share : stage.redTypes)
@@ -266,6 +292,7 @@ bool Game::DrawsSpreadStarts() const noexcept
 
 bool Game::Separated(Side side, std::size_t slot, Vec3 position) const noexcept
 {
+    // A 3D distance; the slot being placed is left out of the comparison.
     double const separation = settings_->arena.start.minimumSeparation;
     // The historical rule keeps apart the aircraft of one camp; the drawn starts keep apart
     // every aircraft in the game, since a Red may arrive while the Blues fly anywhere.
@@ -335,9 +362,13 @@ shared::aircraft3d::StartCondition Game::DrawStart(std::mt19937& random, Side si
     }
     shared::aircraft3d::StartCondition condition{};
     ++drawCounts_.starts;
+    // Rejection sampling: draw in the whole box, keep the first draw that passes every test.
+    // The accepted starts stay spread over the box instead of being pushed to its edges. The
+    // point is drawn in the blue layout, turned by half a turn for a Red, then by the layout turn.
     for (int attempt = 0; attempt < StartAttempts; ++attempt)
     {
         ++drawCounts_.draws;
+        // A braced list evaluates its draws left to right: north, east, altitude.
         Vec3 const blueLayout{
             UniformDraw(random, start.northFraction.minimum, start.northFraction.maximum) * state_.arena.halfNorth,
             UniformDraw(random, start.eastFraction.minimum, start.eastFraction.maximum) * state_.arena.halfEast,
@@ -380,6 +411,7 @@ shared::aircraft3d::StartCondition Game::DrawStartAround(std::mt19937& random, U
 
 shared::aircraft3d::StartCondition Game::DrawSpreadAround(std::mt19937& random, std::size_t slot) const
 {
+    // Only living Blues are candidates: a delayed Red may arrive after some of them were lost.
     Team const& blues = state_.TeamOf(Side::Blue);
     std::array<std::size_t, TeamCapacity> living{};
     std::size_t livingCount = 0;
@@ -440,6 +472,7 @@ shared::aircraft3d::StartCondition Game::DrawSpreadAround(std::mt19937& random, 
 shared::aircraft3d::StartCondition Game::DrawRedStart(std::mt19937& random, std::size_t slot) const
 {
     Team const& blues = state_.TeamOf(Side::Blue);
+    // "red_start": each Red draws merge (its own half) or around (near a Blue) by the weights.
     if (stage_.redStartMixed)
     {
         double const total = stage_.redStart.merge + stage_.redStart.around;
@@ -455,6 +488,7 @@ shared::aircraft3d::StartCondition Game::DrawRedStart(std::mt19937& random, std:
 
 int Game::DrawRedType(std::mt19937& random) const
 {
+    // Weighted draw: a point of [0, total) falls in the interval of one type.
     double total = 0.0;
     for (RedTypeShare const& share : stage_.redTypes)
     {
@@ -525,6 +559,7 @@ void Game::StartTeam(std::mt19937& random, Side side, std::size_t count, bool ty
         shared::aircraft3d::StartCondition const start = side == Side::Red ? DrawRedStart(random, slot) : DrawStart(random, side, slot);
         Equip(side, slot, start);
     }
+    // One leader draw per possible patrol, whatever the team size.
     std::array<double, MaximumPatrols> leaderDraws{};
     for (double& draw : leaderDraws)
     {
@@ -566,7 +601,9 @@ void Game::AdmitArrivals()
             continue;
         }
         // Its own generator, seeded at the episode's start: the episode's generator is not
-        // touched during the episode, and the same seed places it the same way.
+        // touched during the episode, so the following episodes do not depend on whether or when
+        // this Red arrived. The same seed and the same game at this instant (the Blues' places
+        // depend on their commands) give the same placement, however many redraws it takes.
         std::mt19937 random(unit.arrivalSeed);
         // Placed among the aircraft of this instant, with the stage's starts, then in the game.
         AdmitArrival(reds, slot);
@@ -576,6 +613,7 @@ void Game::AdmitArrivals()
 
 void Game::Reset(std::mt19937& random, bool frozenReds)
 {
+    // Nothing of the last episode survives: bullets, missiles, losses and counters start empty.
     state_ = GameState{};
     state_.arena = MakeArena(settings_->arena, stage_.arenaSide);
     state_.arena.walls = stage_.walls;
@@ -608,6 +646,7 @@ void Game::Reset(std::mt19937& random, bool frozenReds)
             state_.zones[state_.zoneCount++] = shared::world3d::MirroredZone(zone);
         }
     }
+    // Blues first: the Reds' starts are drawn relative to the Blues already placed.
     StartTeam(random, Side::Blue, stage_.blue, false);
     StartTeam(random, Side::Red, stage_.red, !frozenReds);
 }
@@ -637,6 +676,7 @@ void Game::TakeCommands(Side side, TeamCommands const& commands)
         {
             continue;
         }
+        // The previous action is kept for what reads the change of the commands.
         unit.previousAction = unit.action;
         unit.goal = commands[slot].goal;
         for (std::size_t axis = 0; axis < ControlActions; ++axis)
@@ -684,6 +724,10 @@ void Game::TakeLaunch(Side side, std::size_t slot, bool requested)
 void Game::AdvancePhysics()
 {
     ArenaSettings const& arena = settings_->arena;
+    // The controls approach the pilot's action by a first-order filter, x += g (target - x)
+    // with g = 1 - exp(-dt / tau), tau = control.filter_seconds: no instant jump of a control.
+    // Every aircraft moves before any hit, collision or limit is tested, so that all tests of a
+    // substep compare positions of the same instant.
     double const gain = FilterGain(arena.timing.physicsStep, arena.control.filterSeconds);
     for (Side const side : {Side::Blue, Side::Red})
     {
@@ -700,6 +744,8 @@ void Game::AdvancePhysics()
             unit.flight = flying_[TeamIndex(side)][slot]->Advance(unit.controls);
         }
     }
+    // Weapons at the physics rate, so that a fast projectile does not jump over its target.
+    // A unit lost to a hit is no longer in the collision or limit tests that follow.
     AdvanceBullets(state_, *settings_, arena.timing.physicsStep);
     AdvanceMissiles(state_, *settings_, arena.timing.physicsStep);
     ResolveCollisions(state_, arena.collisionDistance);
@@ -711,6 +757,8 @@ void Game::CloseStep(Side side)
     ArenaSettings const& arena = settings_->arena;
     double const step = arena.timing.DecisionStep();
     Team& team = state_.TeamOf(side);
+    // Zone wear first: it can still take a leader out. The succession comes next, so that
+    // TrackLaps only samples living leaders; a new leader starts its lap from this sample.
     ApplyZoneHazards(state_, side, arena.hostileZones.damageInterval, step);
     PromoteLeaders(team);
     TrackLaps(team, arena.patrol);
@@ -719,6 +767,7 @@ void Game::CloseStep(Side side)
 void Game::Step(TeamCommands const& blue, TeamCommands const& red)
 {
     ArenaSettings const& arena = settings_->arena;
+    // Events describe one step only: the rewards read them on the state after the step.
     for (Team& team : state_.teams)
     {
         team.lossesThisStep = 0;
@@ -727,6 +776,8 @@ void Game::Step(TeamCommands const& blue, TeamCommands const& red)
             team.units[slot].events = UnitStepEvents{};
         }
     }
+    // Shots and launches leave from the state the pilots were shown, before anything moves.
+    // Taking a command moves and harms nobody, so neither camp gains from being taken first.
     TakeCommands(Side::Blue, blue);
     TakeCommands(Side::Red, red);
     for (int substep = 0; substep < arena.timing.substeps; ++substep)
@@ -739,6 +790,8 @@ void Game::Step(TeamCommands const& blue, TeamCommands const& red)
     CloseStep(Side::Blue);
     CloseStep(Side::Red);
     // A Red arrives once the step is closed: the next observation shows it, the outcome counts it.
+    // It is not subject to the hits, limits or zones of the step it did not fly. The outcome
+    // comes last, when every loss and arrival of the step is known.
     AdmitArrivals();
     DecideOutcome(state_, arena.patrol);
 }

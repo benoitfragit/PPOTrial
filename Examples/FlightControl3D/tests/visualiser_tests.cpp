@@ -14,6 +14,9 @@
  * - The environment DLL starts its episodes up to the level a curriculum stage gives it
  *   (ppokit-run runs the project's curriculum.json), reports whether an episode measures
  *   that level, and saves the level with its training stream.
+ *
+ * Why it matters: the panel is how a person judges a training, and the curriculum level must
+ * survive a checkpoint and a resume.
  */
 #include "flight_world.hpp"
 

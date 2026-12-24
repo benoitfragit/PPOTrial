@@ -16,7 +16,7 @@
  *   sides), drawn from the environment RNG;
  * - Reset(seed, start): self-contained, reproducible episode used by validations.
  *
- * Not here: the policy, PPO and statistics (Training/, Runtime/).
+ * Not here: the policy, PPO and statistics (they belong to PPOStudio).
  *
  * Read next: flight_environment.cpp, Core/flight_mission.hpp, Core/flight_spawn.hpp.
  */
@@ -84,10 +84,12 @@ public:
     {
         return episodeConfig_;
     }
+    /** @brief Measured state of the aircraft after the last physics substep. */
     AircraftState const& Aircraft() const noexcept
     {
         return aircraft_;
     }
+    /** @brief Mission state: phase, outcome, filtered controls, touchdown and stop results. */
     MissionState const& Mission() const noexcept
     {
         return mission_;
@@ -123,8 +125,8 @@ public:
     /** @brief The training stream: what draws the next training episodes, and their next approach side. */
     struct TrainingStream final
     {
-        std::mt19937 random;
-        ApproachSide nextSide = ApproachSide::Left;
+        std::mt19937 random; /**< Engine of the training draws. */
+        ApproachSide nextSide = ApproachSide::Left; /**< Side of the next airborne training start. */
     };
     /** @brief The training stream, to resume it later exactly where it is. */
     TrainingStream SavedTrainingStream() const
@@ -173,22 +175,22 @@ private:
     Config config_;
     /** @brief Configuration of the current episode, with its sampled runway. */
     Config episodeConfig_;
-    JsbsimAircraft fdm_;
+    JsbsimAircraft fdm_; /**< Flight dynamics of this environment. */
     /** @brief Episode RNG: training stream, or reseeded by Reset(seed, start). */
     std::mt19937 rng_;
     /** @brief Maximum difficulty of airborne training starts. */
     double difficulty_{1.0};
-    bool startedAirborne_{true};
-    ApproachSide trainingSide_{ApproachSide::Left};
+    bool startedAirborne_{true}; /**< See StartedAirborne(). */
+    ApproachSide trainingSide_{ApproachSide::Left}; /**< Side of the next airborne training start. */
     /** @brief Mean deck pose at the episode start, origin of the deck motion. */
     Runway deckStart_{};
     /** @brief Deck motion of the current episode; static outside the moving-deck stages. */
     DeckMotionSettings deckMotion_{};
     /** @brief Swell phase of the current episode, in radians. */
     double swellPhase_{};
-    AircraftState aircraft_{};
-    MissionState mission_{};
-    CrashDiagnostic crashDiagnostic_{};
+    AircraftState aircraft_{}; /**< State after the last substep or reset. */
+    MissionState mission_{}; /**< Mission state of the current episode. */
+    CrashDiagnostic crashDiagnostic_{}; /**< Conditions of the crash, empty unless the episode crashed. */
 };
 
 } // namespace ppo::examples::flight

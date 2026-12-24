@@ -27,6 +27,15 @@ namespace ppo::examples::cloudbreak {
 class GoalPilot::NeuralPilot final
 {
 public:
+    /**
+     * @brief Loads the pilot project's settings, its network library and the policy.
+     * @details Everything that could make the policy read or answer something else than it
+     *          learned is refused here, before the match: a library that is not built, sizes
+     *          that differ from the task's, a policy file that is missing.
+     * @param choice The project and the policy file.
+     * @param programRegistry File listing the built network libraries.
+     * @throws std::runtime_error naming what is missing or does not fit.
+     */
     NeuralPilot(PilotChoice const& choice, std::filesystem::path const& programRegistry)
         : settings_(LoadPilotSettings(choice.project)),
           aircraft_(LoadGameSettings(settings_.game).blue.aircraft.name)
@@ -62,6 +71,9 @@ public:
     std::array<double, ControlActions> Act(Unit const& unit, FlightGoal const& goal, AircraftType const& type,
         shared::world3d::Arena const& arena)
     {
+        // Deterministic: the mean of the policy, without the noise it explored with. The same
+        // state then always gives the same flight, and a copilot learns over a pilot that does
+        // not change by chance.
         WritePilotObservation(unit, goal, type.domains, arena, settings_, observation_.data());
         policy_->Act(observation_.data(), action_.data(), true);
         std::array<double, ControlActions> controls{};
@@ -78,10 +90,15 @@ public:
     }
 
 private:
+    /** @brief Settings of the pilot project: the scales its observation was learned with. */
     PilotSettings settings_;
+    /** @brief Name of the aircraft type the policy was trained on (the Blue type of its game project). */
     std::string aircraft_;
+    /** @brief The frozen policy. */
     std::unique_ptr<ppokit::network::Policy> policy_;
+    /** @brief Buffer of one observation, allocated once. */
     std::vector<float> observation_;
+    /** @brief Buffer of one answer, allocated once. */
     std::vector<float> action_;
 };
 
@@ -100,6 +117,7 @@ GoalPilot::~GoalPilot() = default;
 
 void RequireTrainedPilot(std::string const& trained, std::string const& flying, std::string const& replaces)
 {
+    // A checkpoint that names no pilot is refused too: `replaces` accepts a named pilot only.
     if (trained == flying || (!trained.empty() && trained == replaces))
     {
         return;
@@ -129,6 +147,8 @@ void GoalPilot::Fly(GameState const& state, Side side, TeamCommands& commands)
         {
             continue;
         }
+        // Aircraft by aircraft: a camp may mix types, and the policy only knows how one of them
+        // answers its controls.
         AircraftType const& type = LoadoutOf(*settings_, unit).aircraft;
         AircraftCommand& command = commands[slot];
         if (neural_ && neural_->Flies(type))

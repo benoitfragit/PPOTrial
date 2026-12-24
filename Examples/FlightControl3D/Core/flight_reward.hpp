@@ -21,6 +21,11 @@
  * Potential channels contribute gamma_sub * Phi(s') - Phi(s) per substep, see
  * flight_mission.cpp and FlightEnvironment::Step for the discounting.
  *
+ * Why this split: the events say what success is (safe touchdown, stop, no crash). The
+ * potentials guide every step toward them without changing which policy is optimal, so they
+ * cannot be exploited in a loop. Direction is a plain running cost, not a potential: it
+ * charges flying away from the command for as long as it lasts.
+ *
  * Not here: deciding when an event happens (flight_mission.cpp, flight_landing.cpp).
  *
  * Read next: flight_reward.cpp, flight_mission.cpp, Simulator/flight_environment.cpp.

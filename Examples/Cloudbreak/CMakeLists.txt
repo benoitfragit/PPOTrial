@@ -4,7 +4,7 @@
 # (ppokit-run, ppokit-studio, ppokit-viewer). Two policies: a pilot (single-agent PPO,
 # projects/CloudbreakPilot) flies flight goals; the copilots (MAPPO, projects/Cloudbreak) give
 # the goals. Reds are scripted, then played by the frozen blue BEST (self-play). See
-# README.md and ARCHITECTURE.md.
+# README.md and docs/cloudbreak/.
 include(FetchContent)
 
 if (NOT TARGET nlohmann_json::nlohmann_json)

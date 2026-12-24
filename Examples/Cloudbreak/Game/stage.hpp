@@ -12,14 +12,17 @@
  *
  * "red_types" gives each red type its weight in the draw of every Red of an episode.
  * "opponent": "frozen" is self-play: a frozen policy of the learned team flies the Reds.
+ * "objective": true gives the Blues a ground objective to defend (in self-play, each camp);
+ * "hostile_zones": n switches on the first n zones of arena.json.
+ * "missile_assist": true launches the learned team's missiles by the reference rule.
  * "gun_assist": true gives the learned team an assisted gun (automatic fire, unlimited rounds).
  * "aim_assist_deg" adds an aim assist: the gun leads an enemy in reach found within that
  * half-angle of the nose. With the assisted gun, the gun then also fires by itself; without
  * it, the pilot pulls the trigger and the gun leads the shot.
- * "start": "around" places each Red near a Blue in one of the engagement cases (StartAround)
+ * "start": "around" places each Red near a Blue in one of the engagement cases
  * instead of the two camps facing each other from their halves ("merge", the default).
  * "red_start": {"merge": 1, "around": 1} draws the start of each Red by these weights instead
- * (RedStartMix), with the around starts of StartAroundFamilies. "rotate_layout": true turns the
+ * (RedStartMix), its around starts in three vertical families. "rotate_layout": true turns the
  * whole layout of an episode by a drawn quarter turn. "red_arrival": {"delayed_share": 0.5,
  * "window_s": [10, 60]} delays the arrival of the Reds in a share of the episodes (RedArrival).
  * "camp_start": {"north_fraction": [-0.85, -0.4], "east_fraction": [-0.85, 0.85],
@@ -44,7 +47,9 @@ namespace ppo::examples::cloudbreak {
 /** @brief A red type of a stage and its weight in the draw of each Red. */
 struct RedTypeShare final
 {
+    /** @brief Name of the red type (red_types/\<name\>.json). */
     std::string type;
+    /** @brief Weight of the type in the draw, not negative; only the ratios matter. */
     double weight = 0.0;
 };
 
@@ -59,6 +64,7 @@ struct RedArrival final
     double delayedShare = 0.0;
     /** @brief Window of the arrival instants of a delayed episode, in seconds after its start. */
     double earliestSeconds = 0.0;
+    /** @brief End of that window, in seconds; before the stage's time limit. */
     double latestSeconds = 0.0;
 };
 
@@ -70,7 +76,9 @@ struct RedArrival final
  */
 struct RedStartMix final
 {
+    /** @brief Weight of a start in the Reds' half. */
     double merge = 0.0;
+    /** @brief Weight of a start around a living Blue. */
     double around = 0.0;
 };
 
@@ -84,13 +92,17 @@ struct CampStart final
 {
     /** @brief The stage sets its own start box; otherwise arena.json's applies. */
     bool set = false;
-    /** @brief Start box, as fractions of the arena's half extents (blue layout). */
+    /** @brief South edge of the start box, as a fraction of the arena's north half extent (blue layout). */
     double northMinimum = 0.0;
+    /** @brief North edge of the start box, same unit. */
     double northMaximum = 0.0;
+    /** @brief West edge of the start box, as a fraction of the arena's east half extent (blue layout). */
     double eastMinimum = 0.0;
+    /** @brief East edge of the start box, same unit. */
     double eastMaximum = 0.0;
-    /** @brief Start heights, in metres. */
+    /** @brief Lowest start height, in metres. */
     double altitudeMinimum = 0.0;
+    /** @brief Highest start height, in metres. */
     double altitudeMaximum = 0.0;
     /** @brief Half width of the heading draw around the camp's facing, in radians (pi: any heading). */
     double headingSpread = 0.0;
@@ -101,9 +113,13 @@ struct CampStart final
 /** @brief Validated payload of a stage. */
 struct StageSettings final
 {
+    /** @brief Name of the stage in curriculum.json. */
     std::string name;
+    /** @brief Aircraft of the learned team, 1 to MaximumBlues. */
     std::size_t blue = 1;
+    /** @brief Reds, 0 to MaximumReds. */
     std::size_t red = 0;
+    /** @brief What the stage asks of the learned team. */
     Mission mission = Mission::Fly;
     /**
      * @brief Self-play: the Reds are played by a frozen policy of the learned team, each camp
@@ -141,12 +157,14 @@ struct StageSettings final
      * @brief Each Red starts near a Blue (the Blue of its slot, modulo the Blues), in one of
      *        13 cases drawn at every episode: head-on, ahead on the same heading, crossing from
      *        either side, behind the Blue, abeam, oncoming or closing at three quarters, ahead
-     *        1 km above or below; 1.5 to 4 km away, 500 m higher or lower at random besides.
-     *        Otherwise the camps start in their halves, facing each other.
+     *        2 km above or below; at a distance in start.around_distance_m of arena.json, up to
+     *        1 km higher or lower at random besides. A position near a wall, the floor or the
+     *        ceiling is moved inside. Otherwise the camps start in their halves, facing each other.
      */
     bool startAround = false;
     /** @brief Starts of the Reds drawn one by one (RedStartMix); startAround is then false. */
     bool redStartMixed = false;
+    /** @brief Weights of those starts. */
     RedStartMix redStart{};
     /**
      * @brief The layout of each episode (starts, racetracks, objectives, hostile zones) is
@@ -154,7 +172,9 @@ struct StageSettings final
      *        from the north, the east, the south or the west. The arena is square.
      */
     bool rotateLayout = false;
+    /** @brief Delayed arrival of the Reds (off by default). */
     RedArrival redArrival{};
+    /** @brief The stage's own start box (unset by default). */
     CampStart campStart{};
     /** @brief Side of the square arena, in metres. */
     double arenaSide = 0.0;

@@ -3,6 +3,10 @@
 /**
  * @file Examples/Cloudbreak/tests/pilot_course_tests.cpp
  * @brief The pilot's course (CloudbreakPilot): goals, safety, measures, rewards, observation.
+ *
+ * Why it matters: the pilot is trained only on this course and then flies every copilot goal,
+ * so the course must be fair (both turn directions), reachable by the reference laws and identical from
+ * one evaluation to the next.
  */
 #include "pilot_course.hpp"
 #include "pilot_observation.hpp"
@@ -461,7 +465,7 @@ void MeasuredPeriods()
         }
         if (stage.trackingRequired == 0.0)
         {
-            // Waypoints, varied, cadence: their success is to keep the flight, nothing is measured.
+            // Waypoints, varied, cadence: their success is to keep the flight, whatever is measured.
             continue;
         }
         // The course's own time to reach a goal (TimeToReach): settling, turn, change of airspeed.

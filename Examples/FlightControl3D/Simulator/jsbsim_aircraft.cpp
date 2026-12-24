@@ -10,7 +10,11 @@
  *   so the third component changes sign in ToNed / FromNed;
  * - geodesy: the local tangent frame is anchored at the runway reference location on the
  *   WGS84 ellipsoid; JSBSim locations are converted with FGLocation::LocationToLocal;
- * - speeds: the initial calibrated airspeed is given to JSBSim in knots.
+ * - speeds: the initial calibrated airspeed is given to JSBSim in knots;
+ * - attitude: roll, pitch and true heading are JSBSim's Euler angles, in radians, against the local
+ *   horizon at the aircraft; positions and velocities are in the tangent frame of the reference point;
+ * - controls (Controls is in JSBSim's signs): a positive elevator pitches the nose down, a positive
+ *   aileron rolls right, a negative rudder yaws the T-6 nose right.
  *
  * Call order inside Reset matters: JSBSim's initial-condition setters interact (see the
  * comment on SetClimbRateFpsIC), so the velocity is set from NED components before the
@@ -38,7 +42,9 @@
 namespace ppo::examples::flight {
 namespace {
 // WGS84 constants; these are units/geodesy, not tunable mission parameters.
+/** @brief WGS84 equatorial radius, in metres. */
 constexpr double EarthSemiMajor = 6378137.0;
+/** @brief WGS84 polar radius, in metres. */
 constexpr double EarthSemiMinor = 6356752.314245179;
 /** @brief One international knot (1852 m per hour), in metres per second. */
 constexpr double KnotsToMetersPerSecond = 1852.0 / 3600.0;
@@ -89,6 +95,7 @@ public:
     /** @brief Sea height outside the deck, in metres. */
     double seaHeight{};
 
+    /** @brief Ground around the runway reference point of `runway`, with the sea at `sea` metres. */
     DeckGround(Runway const& runway, double sea)
         : reference(ReferenceLocation(runway)), deck(runway), seaHeight(sea)
     {
@@ -160,16 +167,17 @@ constexpr std::array<char const*, PropertyCount> PropertyNames{
 /** @brief JSBSim executive, property handles and ground callback of one aircraft. */
 struct JsbsimAircraft::Impl final
 {
-    Config config;
-    JSBSim::FGFDMExec fdm{};
+    Config config; /**< Validated scenario. */
+    JSBSim::FGFDMExec fdm{}; /**< JSBSim executive of this aircraft. */
     /** @brief Local tangent frame origin. */
     JSBSim::FGLocation reference;
     /** @brief Owned by FGFDMExec::FGInertial through unique_ptr. */
     DeckGround* ground{};
     /** @brief Property handles, in PropertyIndex order. */
     std::array<SGPropertyNode*, PropertyCount> reads{};
-    SGPropertyNode* gearCommand{};
+    SGPropertyNode* gearCommand{}; /**< Gear lever property, written at resets and steps. */
 
+    /** @brief Loads the pinned model, resolves its properties and installs the deck ground callback. */
     explicit Impl(Config const& configuration, std::filesystem::path const& root)
         : config(configuration), reference(ReferenceLocation(configuration.runway))
     {
@@ -364,6 +372,8 @@ AircraftState JsbsimAircraft::Reset(AircraftState const& initial, Phase phase, I
     {
         throw std::invalid_argument("FlightControl3D: invalid JSBSim initial state");
     }
+    // Order: rewind the executive without running it, set the kinematics, set the controls, then RunIC
+    // evaluates the models once on those conditions. Engines are started after RunIC.
     auto& impl = *impl_;
     impl.fdm.ResetToInitialConditions(JSBSim::FGFDMExec::DONT_EXECUTE_RUN_IC);
     impl.SetInitialKinematics(initial);
@@ -480,6 +490,7 @@ AircraftState JsbsimAircraft::Advance(Controls const& controls)
     fcs->SetRBrake(std::clamp(controls.brake, 0.0, 1.0));
     fcs->SetCBrake(std::clamp(controls.brake, 0.0, 1.0));
     impl.gearCommand->setDoubleValue(std::clamp(controls.gear, 0.0, 1.0));
+    // One physics step of physicsDt; the action loop above this adapter repeats it (flight_environment.cpp).
     bool const advanced = impl.fdm.Run();
     auto state = impl.Read();
     state.finite = state.finite && advanced;

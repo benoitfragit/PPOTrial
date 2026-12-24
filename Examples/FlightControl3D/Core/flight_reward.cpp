@@ -5,9 +5,13 @@
  * @brief Formulas of the potential channels, the direction cost and the touchdown quality.
  *
  * Potential-based shaping (Ng et al., 1999): adding F = gamma * Phi(s') - Phi(s) to the
- * reward leaves the optimal policy unchanged. Each potential below is bounded by its
- * weight and saturates far from the reference, so a distant start cannot dominate the
- * event rewards. The discounting per substep is done by the caller (flight_mission.cpp).
+ * reward leaves the optimal policy unchanged. An out-and-back path cancels, so the terms
+ * cannot be farmed. This needs Phi = 0 on absorbing states and the learner's gamma.
+ * Each potential below is bounded by its weight and saturates far from the reference, so a
+ * distant start cannot dominate the event rewards. One action has actionSubsteps substeps:
+ * gamma_sub = gamma^(1 / actionSubsteps) per substep (flight_mission.cpp), and the
+ * environment discounts substep k by gamma_sub^k, so the sum over an action is exactly
+ * gamma * Phi(s_next) - Phi(s_now), the shaping PPO's per-action gamma expects.
  *
  * Read next: flight_reward.hpp (channel table), flight_mission.cpp (event rewards).
  */
@@ -40,7 +44,7 @@ double Saturated(double ratio) noexcept
 /**
  * @brief Path potential: weight * tolerance / (tolerance + distance) in flight, weight on the ground.
  *
- * Half the weight at a distance equal to the tolerance (1.5 km in the scenario), the full
+ * Half the weight at a distance equal to reward.pathTolerance (1.5 km in the T6 project), the full
  * weight at the reference: a hyperbolic shape keeps a useful gradient from 15 km out.
  */
 double PathValue(Config const& config, MissionState const& mission, AircraftState const& aircraft) noexcept
@@ -76,6 +80,7 @@ double VerticalSpeedValue(Config const& config, MissionState const& mission,
     {
         return 0;
     }
+    // Negative potential: zero on the reference, so only the change of the error is rewarded.
     double const error = guidance.relativeVelocity.up - TargetVerticalSpeed(guidance);
     return -Weight(config.reward, Reward::VerticalSpeed) * Saturated(error / VerticalSpeedErrorScaleMps);
 }

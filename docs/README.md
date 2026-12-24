@@ -3,8 +3,19 @@
 Ce dossier rassemble la documentation courante et les sources Doxygen. Git
 conserve l'historique des documents remplacés.
 
-Le dépôt présente trois démonstrateurs : **RLMission**, PPO en 2D ; **Blue
-MAPPO**, MA-PPO en 2D ; et **FlightControl3D**, PPO en 3D.
+Le dépôt présente quatre démonstrateurs : **RLMission**, PPO en 2D ; **Blue
+MAPPO**, MA-PPO en 2D ; **FlightControl3D**, PPO en 3D ; et **Cloudbreak**, un
+pilote PPO et un copilote MAPPO en 3D.
+
+## Guides illustrés (en anglais)
+
+- [FlightControl3D](flightcontrol3d/README.md): how a PPO agent learns to land, why each choice was made, results and
+  videos. [Reference](flightcontrol3d/reference.md): every file, port and setting.
+- [Cloudbreak](cloudbreak/README.md): the game and how the two agents share the work.
+  - [The pilot](cloudbreak/pilot.md): PPO, hands on the stick.
+  - [The copilot](cloudbreak/copilot.md): MAPPO, the head of the team.
+  - [Build its network in Studio](cloudbreak/build-the-network.md): the same network, drawn with the mouse.
+  - [Training and running it](cloudbreak/training.md)
 
 ## Commencer ici
 

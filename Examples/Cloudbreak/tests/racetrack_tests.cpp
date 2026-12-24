@@ -6,6 +6,9 @@
  *        arc length, reach along the world axes; a flown lap is validated gate by gate, a
  *        shortcut, a reversed lap, a lap outside the corridor and an orbit away from the
  *        track are not.
+ *
+ * Why it matters: laps pay a reward and end patrol missions, so a shortcut counted as a lap
+ * would be learned instead of the patrol.
  */
 #include "racetrack.hpp"
 

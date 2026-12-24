@@ -5,15 +5,23 @@
  * @brief Episode state machine advanced once per physics substep.
  *
  * Role in the chain: JSBSim substep -> **mission** -> rewards -> environment action.
- * AdvanceMission compares the aircraft state before and after one 10 ms physics substep,
+ * AdvanceMission compares the aircraft state before and after one physics substep (physicsDt,
+ * 10 ms in the T6 project),
  * detects contact, crash, touchdown, stop and timeout, and returns the weighted rewards of
  * that substep, including the shaping term gamma_sub * Phi(s') - Phi(s) of each potential
  * channel.
+ *
+ * Why per substep and not per action: a hard contact can happen and bounce between two
+ * decisions, so contact and limits are checked at the physics rate. The shaping is therefore
+ * discounted per substep too.
  *
  * State machine:
  *   Approach --first safe contact--> Rollout --stopped for stoppedHoldSeconds--> Stopped
  *   any phase --unsafe contact, invalid state, off-surface roll--> Crash
  *   any phase --time, distance or altitude limit--> Timeout (truncation, not termination)
+ *
+ * A wheel on the ground counts as contact on every substep, so the touchdown limits (gear,
+ * sink, speed, attitude, heading) keep applying during the whole rollout.
  *
  * Not here: the action loop, the command filter and the discounting across substeps
  * (Simulator/flight_environment.cpp).

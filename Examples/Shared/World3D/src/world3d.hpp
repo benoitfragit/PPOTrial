@@ -42,10 +42,10 @@ struct Arena final
 {
     /** @brief Half extent along north and along east, in metres. */
     double halfNorth{};
-    double halfEast{};
+    double halfEast{}; /**< Half extent along east, metres. */
     /** @brief Lowest and highest allowed heights, in metres. */
     double floor{};
-    double ceiling{};
+    double ceiling{}; /**< Highest allowed height, metres. */
     /** @brief Whether the side walls bound the arena. */
     bool walls = true;
 };
@@ -60,10 +60,10 @@ double Clearance(Arena const& arena, Vec3 point) noexcept;
 /** @brief A vertical cylinder over the whole height, hostile to one camp. */
 struct CylinderZone final
 {
-    double north{};
-    double east{};
-    double radius{};
-    Side hostileTo = Side::Blue;
+    double north{}; /**< Axis of the cylinder, north, metres. */
+    double east{}; /**< Axis of the cylinder, east, metres. */
+    double radius{}; /**< Radius, metres. */
+    Side hostileTo = Side::Blue; /**< Camp that the zone harms. */
 };
 
 /** @brief Whether a point is inside the cylinder, whatever its height. */
@@ -76,11 +76,11 @@ CylinderZone MirroredZone(CylinderZone const& zone) noexcept;
 /** @brief A target on the ground, destroyed by hits only. */
 struct GroundObjective final
 {
-    Vec3 position{};
+    Vec3 position{}; /**< Centre, world frame, metres. */
     /** @brief Radius of the sphere a projectile must cross to hit, in metres. */
     double hitRadius{};
-    int hitPoints{};
-    int maximumHitPoints{};
+    int hitPoints{}; /**< Hit points left. */
+    int maximumHitPoints{}; /**< Hit points when intact. */
 };
 
 /** @brief Whether the objective still has hit points. */
@@ -90,7 +90,10 @@ double DamageShare(GroundObjective const& objective) noexcept;
 
 /**
  * @brief Distance along a ray, from inside the arena, to the limit it leaves by.
+ * @param arena Box to leave.
+ * @param origin Start of the ray, world frame.
  * @param direction Unit world direction.
+ * @param maximumRange Length of the ray, in metres.
  * @return The distance, at most `maximumRange`; 0 when the origin is already outside.
  */
 double RayToArenaLimit(Arena const& arena, Vec3 origin, Vec3 direction, double maximumRange) noexcept;

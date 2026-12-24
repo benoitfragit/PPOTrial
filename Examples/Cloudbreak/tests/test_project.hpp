@@ -3,6 +3,8 @@
 /**
  * @file Examples/Cloudbreak/tests/test_project.hpp
  * @brief A temporary copy of the Cloudbreak project's configuration, for tests that edit it.
+ *
+ * Why it matters: tests can edit settings without touching the repository's project.
  */
 #pragma once
 

@@ -3,6 +3,14 @@
 /**
  * @file Examples/Cloudbreak/Observation/observation.cpp
  * @brief Fills the observation groups of task.json for one unit.
+ * @details One function per group. Observe first sets every value to 0, so that a group writes
+ * only what exists: an absent entity, an unknown place or a stage without objective stays at 0,
+ * its `present` or `valid` flag included. Apart from flags and shares, a quantity follows one of four rules:
+ *
+ * - a quantity of the flight: centred on the domain of the aircraft type (obsnorm::Observe);
+ * - a signed error or a velocity: divided by a scale, softly saturated (Scaled);
+ * - the place of something: exact direction, compressed distance (RangedVector);
+ * - an angle that turns all the way round: its sine and its cosine.
  */
 #include "observation.hpp"
 
@@ -22,18 +30,25 @@
 namespace ppo::examples::cloudbreak {
 namespace {
 
+/** @brief Offsets, sizes and names generated from task.json. */
 using Layout = task::TaskLayout::Observation;
 using shared::math3d::Rotation;
 using shared::obsnorm::Domain;
 
-/** @brief Climb-angle error (radians) and airspeed error (m/s) of the goal observed as 1, softly saturated beyond. */
+/** @brief Climb angle, or error of the climb goal, observed as 1, in radians; softly saturated beyond. */
 constexpr double GoalClimbScale = 0.35;
+/** @brief Error of the airspeed goal observed as 1, in m/s; softly saturated beyond. */
 constexpr double GoalAirspeedScale = 60.0;
 
-/** @brief Writes the named features of one observation, group by group. */
+/**
+ * @brief Writes the named features of one observation, group by group.
+ * @details The group is a type and the feature one of its own names: a value cannot be written
+ *          in another group by mistake, and a feature renamed in task.json stops the build.
+ */
 class FeatureWriter final
 {
 public:
+    /** @brief Writes in `observation`, which must outlive the writer. */
     explicit FeatureWriter(float* observation) noexcept : observation_(observation) {}
 
     /** @brief Sets feature `feature` of plain group `Group`. */
@@ -54,6 +69,7 @@ public:
     }
 
 private:
+    /** @brief First value of the observation. */
     float* observation_;
 };
 
@@ -63,6 +79,7 @@ double Scaled(double value, double scale) noexcept
     return shared::obsnorm::SoftSaturate(value / scale);
 }
 
+/** @brief Scaled, axis by axis: for velocities, whose size stays about that of the scale. */
 Vec3 ScaledVector(Vec3 value, double scale) noexcept
 {
     return {Scaled(value.x, scale), Scaled(value.y, scale), Scaled(value.z, scale)};
@@ -81,7 +98,8 @@ double CompressedRange(double range) noexcept
  * @brief The place of something relative to the viewer: its direction kept exactly, its
  *        distance in scales compressed by CompressedRange.
  * @details Scaling each axis apart would bend the bearing of a far object towards the
- * diagonals and make far distances alike; the norm is compressed instead.
+ * diagonals and make far distances alike; the norm is compressed instead (decision 168: two
+ * enemies on nearby bearings, far away, used to be read as one).
  */
 Vec3 RangedVector(Vec3 offset, double scale) noexcept
 {
@@ -94,6 +112,7 @@ Vec3 RangedVector(Vec3 offset, double scale) noexcept
     return {offset.x * factor, offset.y * factor, offset.z * factor};
 }
 
+/** @brief Share of its hit points the unit has lost, in [0, 1]. */
 double DamageShare(Unit const& unit) noexcept
 {
     if (unit.maximumHitPoints <= 0)
@@ -107,8 +126,8 @@ double DamageShare(Unit const& unit) noexcept
  * @brief The frame the copilot observes in: level, along the aircraft's heading (forward and
  *        right horizontal, up vertical), whatever its bank and pitch.
  * @details The copilot does not fly the aircraft: it observes no attitude, so the offsets it
- * reads must not turn with the bank. In the 45-degree bank of the racetrack's turns, the body
- * axes would put most of a sideways offset in "up".
+ * reads must not turn with the bank. At 45 degrees of bank, the body axes would put 71 % of a
+ * sideways offset in "up", and the network could not tell why (decision 145).
  */
 Rotation HeadingFrame(shared::math3d::Attitude const& attitude) noexcept
 {
@@ -118,17 +137,24 @@ Rotation HeadingFrame(shared::math3d::Attitude const& attitude) noexcept
 /** @brief The observing unit, with what every group needs of it. */
 struct Viewer final
 {
+    /** @brief The game. */
     GameState const& state;
+    /** @brief The viewer's team. */
     Team const& team;
+    /** @brief The viewer itself, living. */
     Unit const& unit;
+    /** @brief The viewer's camp. */
     Side side;
+    /** @brief The viewer's place in its team. */
     std::size_t slot;
+    /** @brief The viewer's heading frame. */
     Rotation rotation;
 
     /** @brief A world offset from the viewer, in its heading frame (HeadingFrame). */
     Vec3 ToFrame(Vec3 worldOffset) const noexcept { return rotation.ToBody(worldOffset); }
 };
 
+/** @brief Group "flight": the viewer's own motion and its place in the arena. */
 void WriteFlight(Viewer const& viewer, AircraftType const& type, FeatureWriter const& writer) noexcept
 {
     shared::aircraft3d::AircraftState const& flight = viewer.unit.flight;
@@ -156,6 +182,16 @@ double MissilesLeft(Unit const& unit, MissileType const& missile) noexcept
     return static_cast<double>(unit.missiles) / static_cast<double>(missile.rounds);
 }
 
+/**
+ * @brief Group "self": damage, the goal in progress, missiles.
+ * @details The goal is what the copilot itself asked last. Shown as what is left to do, it
+ *          tells how the pilot is getting on with it before the next one is given.
+ *
+ *          `missile_available` is more than information: the network uses it as the mask of the
+ *          launch action. At 0 the launch is not drawn, and it adds nothing to the probability
+ *          of the action or to the entropy: the policy learns nothing from a trigger that had
+ *          no effect (decisions 101, 104, 145).
+ */
 void WriteSelf(Viewer const& viewer, Loadout const& loadout, GameSettings const& settings,
     FeatureWriter const& writer) noexcept
 {
@@ -178,7 +214,12 @@ void WriteSelf(Viewer const& viewer, Loadout const& loadout, GameSettings const&
         MissileThreat(viewer.state, viewer.side, viewer.slot) != NoMissileTarget ? 1.0 : 0.0);
 }
 
-/** @brief Presence of the team's other patrols, in patrol order. */
+/**
+ * @brief Presence of the team's other patrols, in patrol order.
+ * @details A learned team flies as one patrol (BluePatrolSize, decision 182), the Blues as a
+ *          frozen copy of them: both values are then 0, and so is the patrol index. The
+ *          contract keeps them.
+ */
 void WriteOtherPatrols(Viewer const& viewer, FeatureWriter const& writer) noexcept
 {
     using Feature = Layout::Patrol::Feature;
@@ -197,6 +238,11 @@ void WriteOtherPatrols(Viewer const& viewer, FeatureWriter const& writer) noexce
     }
 }
 
+/**
+ * @brief Group "patrol": the viewer's role, the racetrack, the lap, its place in the wedge.
+ * @details Written in combat too, where the racetrack pays nothing while an enemy is alive: the
+ *          place in the wedge is still paid (FormationKeeping).
+ */
 void WritePatrol(Viewer const& viewer, GameSettings const& settings, FeatureWriter const& writer) noexcept
 {
     PatrolSettings const& rules = settings.arena.patrol;
@@ -207,6 +253,7 @@ void WritePatrol(Viewer const& viewer, GameSettings const& settings, FeatureWrit
     writer.Set<Layout::Patrol>(Layout::Patrol::Feature::Wingman, leader ? 0.0 : 1.0);
     writer.Set<Layout::Patrol>(Layout::Patrol::Feature::PatrolIndex,
         static_cast<double>(viewer.unit.patrol) / static_cast<double>(PatrolCount(MaximumBlues) - 1));
+    // The racetrack where it is nearest: how far it is, and which way it goes there.
     TrackProjection const projection = ProjectOnTrack(patrol.track, viewer.unit.flight.position);
     writer.SetVector<Layout::Patrol>(Layout::Patrol::Feature::TrackOffsetForward,
         RangedVector(viewer.ToFrame(projection.nearest - viewer.unit.flight.position), scales.trackOffset));
@@ -240,6 +287,10 @@ void WritePatrol(Viewer const& viewer, GameSettings const& settings, FeatureWrit
 
 /**
  * @brief Risk to the defended objective, independent of the distance between aircraft.
+ * @details The highest risk and not the mean: one attacker on the objective is as urgent among
+ *          six as alone. It is computed here, enemy by enemy, because the network reads the
+ *          enemies through pools: after them, who threatens the objective is mixed with who does
+ *          not (decision 186). A close fight far from the base does not raise it (decision 187).
  * @param objective Ground objective of the observing camp.
  * @param enemies Opposing team, including any pending or lost units.
  * @param radius Horizontal threat radius in metres.
@@ -259,6 +310,11 @@ double TeamPressure(Objective const& objective, Team const& enemies, double radi
     return pressure;
 }
 
+/**
+ * @brief Groups "clock" and "team": the time left, who is alive, the threat to the objective.
+ * @details The clock is needed because reaching the limit costs the team (Timeout): without it
+ *          the same situation would be worth more or less for no visible reason.
+ */
 void WriteClockAndTeam(Viewer const& viewer, GameSettings const& settings, FeatureWriter const& writer) noexcept
 {
     if (viewer.state.limitSeconds > 0.0)
@@ -276,7 +332,12 @@ void WriteClockAndTeam(Viewer const& viewer, GameSettings const& settings, Featu
         TeamPressure(objective, enemies, settings.arena.objective.threatRadius));
 }
 
-/** @brief The living teammates, one entity each, in slot order; lost ones are left masked. */
+/**
+ * @brief The living teammates, one entity each, in slot order; lost ones are left masked.
+ * @details The viewer is skipped, a lost mate is not: each mate keeps its entity all along the
+ *          episode. Velocities are relative too, which makes a collision course readable: a
+ *          mate that comes nearer has a velocity opposite to its place.
+ */
 void WriteMates(Viewer const& viewer, ObservationScales const& scales, float* observation) noexcept
 {
     using Feature = Layout::Mates::Feature;
@@ -322,6 +383,11 @@ void WriteMates(Viewer const& viewer, ObservationScales const& scales, float* ob
  * whether a missile launched now would lock it, and whether a missile of the viewer's team
  * chases it. Nothing about the enemy's type or missiles; missiles are never observed (a
  * missile chasing the viewer sets its warning).
+ *
+ * The aspect could be worked out from the velocities, but only by joining this group with the
+ * viewer's own flight, which the network reads in another block (decision 117). `lockable` and
+ * `missile_chasing` say whom a launch would go to, and whether it would be a second missile on
+ * the same target: the copilot chooses when to launch, the game chooses the target.
  */
 void WriteEnemies(Viewer const& viewer, GameSettings const& settings, float* observation) noexcept
 {
@@ -455,6 +521,7 @@ void Observer::ScanLidar(GameState const& state, Side side, std::size_t slot, fl
     lidar_.Scan(unit.flight.position, HeadingFrame(unit.flight.attitude), scene, ranges);
 }
 
+// The order of the groups does not matter: each writes its own values and reads none of the others'.
 void Observer::Observe(GameState const& state, Side side, std::size_t slot, float* observation) const noexcept
 {
     std::fill(observation, observation + Layout::Size, 0.0F);

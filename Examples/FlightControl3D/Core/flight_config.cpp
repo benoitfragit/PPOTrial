@@ -4,12 +4,19 @@
  * @file flight_config.cpp
  * @brief Reads the scenario JSON section by section, then validates the cross-field rules.
  *
- * Role in the chain: first stage of every run; produces the immutable Config and its
- * checkpoint signature (the canonical JSON of every task-defining section plus
- * contractVersion). The signature is what checkpoints and BEST manifests compare.
+ * Role in the chain: first stage of every run; produces the Config every later stage reads,
+ * its checkpoint signature (the canonical JSON of the task-defining sections plus
+ * contractVersion) and, on request, its environment contract string.
  *
- * Not here: no default values are invented. A missing, unknown, mistyped or non-finite
- * field is an error, so a scenario can never silently change meaning.
+ * Two identities exist. EnvironmentContract() ("aircraft@version") is what the environment
+ * DLL compares with task.json "contract". The signature and CompatibleTrainingSignature()
+ * express a finer rule (which setting changes keep a warm start valid); in this repository
+ * only the unit tests read them.
+ *
+ * Why it is strict: a missing, unknown, mistyped or non-finite field is an error, so a
+ * misspelled or obsolete setting cannot be silently ignored. Only two parts are optional:
+ * "runtime.centrelineInterceptMeters" (absent means the archived 2 km guidance) and the
+ * "deckMotion" object of a stage (absent means a static deck).
  *
  * Read next: flight_config.hpp (field meanings and units), flight_reward_tuning.cpp
  * (runtime edits of reward weights).
@@ -25,9 +32,16 @@
 
 namespace ppo::examples::flight {
 namespace {
+/** @brief JSON document type of the scenario file. */
 using Json = nlohmann::json;
 
-/** @brief Version of the observation, action, guidance, reward and spawn semantics stored in checkpoints. */
+/**
+ * @brief Version of the observation, action, guidance, reward and spawn semantics stored in checkpoints.
+ *
+ * Bump it when the meaning of a network input or output changes without any JSON field
+ * changing, so that older checkpoints are refused. Version 8 has the geometric holding
+ * guidance; version 7 signatures are rejected.
+ */
 constexpr int ContractVersion = 8;
 /** @brief Accepted value of the scenario "formatVersion" field. */
 constexpr int ConfigurationFormatVersion = 2;
@@ -44,30 +58,45 @@ constexpr std::array<char const*, 9> WarmStartSpawnFields{"distanceMeters", "bea
 
 // Upper bounds of the integer fields. They only reject absurd values; the
 // physical and numerical rules live in the Validate* functions below.
+/** @brief Most physics substeps per policy action. */
 constexpr std::size_t MaximumActionSubsteps = 100;
+/** @brief Most approach levels of the start scale. */
 constexpr std::size_t MaximumStartLevels = 100;
+/** @brief Most stages after the approach levels. */
 constexpr std::size_t MaximumStartStages = 16;
+/** @brief Most transitions per PPO rollout. */
 constexpr std::size_t MaximumRolloutSteps = 65536;
+/** @brief Most transitions per minibatch. */
 constexpr std::size_t MaximumMinibatch = 65536;
+/** @brief Most PPO passes over one rollout. */
 constexpr std::size_t MaximumEpochs = 100;
+/** @brief Largest update count: budget and periods expressed in updates. */
 constexpr std::size_t MaximumUpdateCount = 100000000;
+/** @brief Widest hidden layer. */
 constexpr std::size_t MaximumHiddenWidth = 256;
+/** @brief Most episodes per evaluation campaign. */
 constexpr std::size_t MaximumEvaluationEpisodes = 1000000;
 
 // Validation limits, with their origin.
 /** @brief Latitude limit of the local tangent frame, in degrees (avoids the poles). */
 constexpr double MaximumAbsoluteLatitudeDegrees = 85.0;
+/** @brief Longitude limit, in degrees. */
 constexpr double MaximumAbsoluteLongitudeDegrees = 180.0;
+/** @brief One turn, in degrees; runway headings lie in [0, 360). */
 constexpr double FullTurnDegrees = 360.0;
+/** @brief Half a turn, in degrees; largest heading offset on either side. */
 constexpr double HalfTurnDegrees = 180.0;
+/** @brief A right angle, in degrees; bounds bearings, pitch and heading limits. */
 constexpr double QuarterTurnDegrees = 90.0;
 /** @brief Largest accepted landable margin around the runway, in metres. */
 constexpr double MaximumLandingMarginMeters = 10000.0;
 /** @brief Accepted JSBSim step range, in seconds (1 kHz to 50 Hz). */
 constexpr double MinimumPhysicsDtSeconds = 0.001;
+/** @brief Coarsest accepted JSBSim step, in seconds. */
 constexpr double MaximumPhysicsDtSeconds = 0.02;
 /** @brief Longest policy action, in seconds. */
 constexpr double MaximumActionSeconds = 0.5;
+/** @brief Slowest accepted control filter, in seconds. */
 constexpr double MaximumFilterTimeConstantSeconds = 10.0;
 /** @brief Longest episode, one simulated day, in seconds. */
 constexpr double MaximumEpisodeSeconds = 86400.0;
@@ -91,11 +120,13 @@ constexpr double MaximumDeckSpeedMps = 15.0;
 constexpr double MaximumSwellAmplitudeMeters = 3.0;
 /** @brief Accepted swell periods, in seconds (wind sea to long ocean swell). */
 constexpr double MinimumSwellPeriodSeconds = 4.0;
+/** @brief Longest accepted swell period, in seconds. */
 constexpr double MaximumSwellPeriodSeconds = 30.0;
 /** @brief Shortest start distance of the first level of the start scale, in metres. */
 constexpr double MinimumFirstStartDistanceMeters = 1000.0;
 /** @brief Accepted saturation threshold range of the diagnostics. */
 constexpr double MinimumSaturationThreshold = 0.5;
+/** @brief Upper bound of the diagnostics saturation threshold. */
 constexpr double MaximumSaturationThreshold = 1.0;
 
 /** @brief Throws std::invalid_argument with a "FlightControl3D: " prefix when the condition fails. */
@@ -160,6 +191,7 @@ Range Bounds(Json const& object, char const* key)
 // that the first reported error is stable.
 // ---------------------------------------------------------------------------
 
+/** @brief Reads "runway"; origin and velocity are not in the file, they are set per episode. */
 Runway ReadRunway(Json const& section)
 {
     Keys(section, {"latitudeDegrees", "longitudeDegrees", "elevationMeters", "headingDegrees", "lengthMeters",
@@ -176,6 +208,7 @@ Runway ReadRunway(Json const& section)
     return runway;
 }
 
+/** @brief Reads "runwayRandomization": the ranges of the episode runway pose and the sea height. */
 RunwayRandomization ReadRunwayRandomization(Json const& section)
 {
     Keys(section, {"northMeters", "eastMeters", "headingOffsetDegrees", "deckHeightMeters",
@@ -185,6 +218,7 @@ RunwayRandomization ReadRunwayRandomization(Json const& section)
         Bounds(section, "deckHeightMeters"), Number(section, "seaHeightMeters")};
 }
 
+/** @brief Reads "mission": time step, speeds, flare and touchdown limits. */
 MissionSettings ReadMission(Json const& section)
 {
     Keys(section, {"physicsDt", "controlFilterTimeConstantSeconds", "airborneRudderAuthority",
@@ -218,6 +252,7 @@ MissionSettings ReadMission(Json const& section)
     return mission;
 }
 
+/** @brief Reads "initial": the airborne and rolling start envelopes and the trimmed controls. */
 InitialSettings ReadInitial(Json const& section)
 {
     Keys(section, {"distanceMeters", "bearingDegrees", "headingOffsetDegrees", "heightOffsetMeters",
@@ -245,6 +280,7 @@ InitialSettings ReadInitial(Json const& section)
     return initial;
 }
 
+/** @brief Reads "reward": one weight per channel of RewardNames, and the Path tolerance. */
 RewardSettings ReadReward(Json const& section)
 {
     Keys(section, {"weights", "pathTolerance"});
@@ -339,6 +375,7 @@ StageSettings ReadStage(Json const& section)
     return stage;
 }
 
+/** @brief Reads "training.startScale": the approach levels and the ordered stages after them. */
 StartScaleSettings ReadStartScale(Json const& section)
 {
     Keys(section, {"firstDistanceMeters", "levels", "rolloutStartShare", "stages"});
@@ -353,6 +390,7 @@ StartScaleSettings ReadStartScale(Json const& section)
     return scale;
 }
 
+/** @brief Reads "training": run budget, seeds, PPO settings and the start scale. */
 TrainingSettings ReadTraining(Json const& section)
 {
     Keys(section, {"seed", "randomizeEnvironmentSeed", "rolloutSteps", "minibatch", "epochs", "maxUpdates",
@@ -385,6 +423,7 @@ TrainingSettings ReadTraining(Json const& section)
     return training;
 }
 
+/** @brief Reads "evaluation": first seed, episodes, period and qualifying stop rate. */
 EvaluationSettings ReadEvaluation(Json const& section)
 {
     Keys(section, {"seed", "episodes", "everyUpdates", "minimumSuccessRate"});
@@ -394,6 +433,7 @@ EvaluationSettings ReadEvaluation(Json const& section)
         Number(section, "minimumSuccessRate")};
 }
 
+/** @brief Reads "diagnostics": switch, log period and saturation threshold. */
 DiagnosticsSettings ReadDiagnostics(Json const& section)
 {
     Keys(section, {"enabled", "logEveryUpdates", "saturationThreshold"});
@@ -401,6 +441,13 @@ DiagnosticsSettings ReadDiagnostics(Json const& section)
         Number(section, "saturationThreshold")};
 }
 
+/**
+ * @brief Reads "runtime", in either of its two forms.
+ *
+ * With "centrelineInterceptMeters", only 1200 (current) or 2000 (archived) are accepted,
+ * because the value selects a guidance profile that trained checkpoints depend on. Without
+ * the key the project predates it and keeps the archived 2 km profile.
+ */
 RuntimeSettings ReadRuntime(Json const& section)
 {
     RuntimeSettings runtime{};
@@ -423,7 +470,10 @@ RuntimeSettings ReadRuntime(Json const& section)
 /**
  * @brief Builds the checkpoint contract from every setting that changes the learned task.
  * @param root Complete scenario document.
- * @return Canonical JSON text; training, evaluation and runtime settings are excluded.
+ * @return Canonical JSON text; training, evaluation, diagnostics and runtime settings are excluded.
+ *
+ * nlohmann::json keeps object keys sorted, so the order of the file does not change the text.
+ * Because "runtime" is excluded, the centreline profile is carried by EnvironmentContract().
  */
 std::string Signature(Json root)
 {
@@ -445,6 +495,7 @@ double MaximumMagnitude(Range range) noexcept
     return std::max(std::abs(range.minimum), std::abs(range.maximum));
 }
 
+/** @brief Geodetic origin, runway dimensions, landing margin and randomization ranges; the deck stays above the sea. */
 void ValidateRunway(Config const& config)
 {
     auto const& runway = config.runway;
@@ -467,6 +518,7 @@ void ValidateRunway(Config const& config)
         "deck must remain above sea");
 }
 
+/** @brief Time step, filter, episode limits, glide geometry, reference speeds and touchdown limits. */
 void ValidateMission(Config const& config)
 {
     auto const& mission = config.mission;
@@ -522,6 +574,7 @@ void ValidateApproachStartHeights(Config const& config)
         "approach starts must remain airborne inside the altitude envelope");
 }
 
+/** @brief Airborne and rolling start envelopes and the fixed controls; every start must be inside the limits. */
 void ValidateInitial(Config const& config)
 {
     auto const& initial = config.initial;
@@ -557,6 +610,7 @@ void ValidateInitial(Config const& config)
         && initial.mixture >= 0 && initial.mixture <= 1, "initial and phase controls");
 }
 
+/** @brief Positive Path tolerance and the sign of each weight: only Crash is a penalty weight. */
 void ValidateReward(Config const& config)
 {
     auto const& reward = config.reward;
@@ -574,6 +628,7 @@ void ValidateReward(Config const& config)
         "crash weight must be non-positive");
 }
 
+/** @brief PPO capacities and hyperparameters; rolloutSteps must split into whole minibatches. */
 void ValidateTraining(Config const& config)
 {
     auto const& training = config.training;
@@ -661,6 +716,10 @@ void ValidateStage(Config const& config, StageSettings const& stage)
         && stage.holdingWidthMeters < MaximumStageCrossMeters, "holding stage geometry");
 }
 
+/**
+ * @brief Checks the start scale: level 0 is closer than every full-envelope start and still
+ *        airborne above the flare height, then each stage is checked.
+ */
 void ValidateStartScale(Config const& config)
 {
     auto const& scale = config.training.startScale;
@@ -696,6 +755,7 @@ void ValidateEvaluation(Config const& config)
         "independent evaluation seed, budget and success threshold");
 }
 
+/** @brief Diagnostic settings, and a checkpoint directory that cannot leave the project (relative, no ".."). */
 void ValidateDiagnosticsAndPaths(Config const& config)
 {
     Require(config.diagnostics.logEveryUpdates > 0
@@ -731,6 +791,8 @@ Config LoadConfig(std::filesystem::path const& path)
         "reward", "training", "evaluation", "diagnostics", "runtime"});
     Require(Integer(root, "formatVersion", ConfigurationFormatVersion) == ConfigurationFormatVersion,
         "unsupported formatVersion");
+    // Order: parse every section, sign the document as read, then apply the cross-field rules.
+    // An unknown aircraft leaves "performance" empty here; Validate() reports it.
     Config config{};
     Require(root.at("aircraft").is_string(), "aircraft");
     config.aircraft = root.at("aircraft").get<std::string>();

@@ -19,10 +19,11 @@ Config WithRewardTuning(Config const& current, std::size_t index, double value)
     {
         throw std::invalid_argument("Invalid reward setting");
     }
+    // Edit a copy: a refused value leaves the caller's configuration untouched.
     Config next = current;
     next.reward.weights[index] = value;
     Validate(next);
-    // The signature carries the reward section, so a weight edit changes the contract.
+    // The signature carries the reward section, so a weight edit changes it (not the contract string).
     auto signature = nlohmann::json::parse(next.checkpointSignature);
     signature.at("reward").at("weights").at(RewardNames[index]) = value;
     next.checkpointSignature = signature.dump();

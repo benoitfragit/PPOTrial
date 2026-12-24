@@ -4,6 +4,9 @@
  * @file Examples/Cloudbreak/tests/environment_tests.cpp
  * @brief The copilot environment library as ppokit-run drives it: how an episode that runs
  *        out of time ends for the learner.
+ *
+ * Why it matters: a time limit reported as a truncation makes PPO bootstrap on a state the
+ * critic never trains on (decision 142).
  */
 #include "check.hpp"
 #include "test_project.hpp"

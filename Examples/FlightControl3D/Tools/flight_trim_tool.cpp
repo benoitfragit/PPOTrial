@@ -77,6 +77,8 @@ std::filesystem::path ScenarioPath(int argc, char** argv)
 
 } // namespace
 
+/** @brief Loads the scenario given by --config and prints its trims; returns 1 with a [FLIGHT_ERROR] line
+ * on failure. */
 int main(int argc, char** argv)
 {
     try

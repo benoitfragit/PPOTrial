@@ -6,6 +6,9 @@
  *        curriculums is reachable by a reference controller (qualification.json), the
  *        learner's discount is the one the rewards were built for, and a checkpoint keeps
  *        the pilot it was trained with.
+ *
+ * Why it matters: an unreachable gate, a mismatched discount or a silently replaced pilot
+ * would only show after hours of training.
  */
 #include "config_reader.hpp"
 #include "goal_pilot.hpp"

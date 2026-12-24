@@ -9,7 +9,7 @@
  * @details The course, the rewards and the weights are those of the CloudbreakPilot
  * environment (PilotCourse, task.json default weights), the discount config/pilot.json's
  * "gamma" (which training.json repeats), the episodes those of an evaluation suite of the
- * project (eval/<suite>.json: validation by default, confirmation for the 100 seeds of the
+ * project (`eval/<suite>.json`: validation by default, confirmation for the 100 seeds of the
  * retention rule).
  *
  * Pilots: reference (the flight laws, FlyTowards), neutral (the zero action: the trim of the
@@ -23,6 +23,14 @@
  * only time tracking counts: a stage must leave enough of it for a success to mean something.
  * The course flies free from the centre of the arena: the distance an episode reaches from it
  * (horizontal, in the world plane) tells how far from the tangent point its flights go.
+ *
+ * Output: one column per pilot, values per episode. SUCCESS % is the share of episodes not lost
+ * whose tracking (share of the settled steps within tolerance) reaches the stage's
+ * "tracking_required"; "tracking at 92 %" is the tracking that 92 % of the episodes reach, a lost
+ * one counting as 0; "safety share" is the share of steps under the course's safety goal; the
+ * errors are means over the settled steps; RETURN is the sum of the weighted channels, listed
+ * below it one by one. Read it as: the reference must pass the gate, and RETURN must rank it
+ * above the faulty pilots. If it does not, the stage or the reward is wrong, not the learner.
  *
  * @verbatim
  * cloudbreak_pilot_audit --project DIR --stage NAME [--suite NAME] [--episodes N]
@@ -48,8 +56,10 @@
 namespace {
 
 using namespace ppo::examples::cloudbreak;
+/** @brief Layout generated from the pilot project's task.json. */
 using Layout = pilot_task::TaskLayout;
 
+/** @brief The pilots compared: the flight laws and four ways of being worse than them. */
 enum class Pilot
 {
     Reference,
@@ -59,8 +69,10 @@ enum class Pilot
     Jittery
 };
 
+/** @brief Columns of the report, in order. */
 constexpr std::array<Pilot, 5> Pilots{Pilot::Reference, Pilot::Neutral, Pilot::Sluggish, Pilot::Bang, Pilot::Jittery};
 
+/** @brief Column title of a pilot. */
 char const* NameOf(Pilot pilot)
 {
     switch (pilot)
@@ -74,39 +86,43 @@ char const* NameOf(Pilot pilot)
     return "?";
 }
 
+/** @brief Sums over the episodes of one pilot. */
 struct Tally final
 {
-    int episodes = 0;
-    int successes = 0;
-    int losses = 0;
-    double tracking = 0.0;
+    int episodes = 0; ///< Episodes flown.
+    int successes = 0; ///< Episodes succeeded (PilotCourse::Succeeded).
+    int losses = 0; ///< Episodes with the aircraft lost.
+    double tracking = 0.0; ///< Sum of the tracking shares.
     /** @brief Tracking of each episode, for the share a gate can ask. */
     std::vector<double> trackings;
-    double headingError = 0.0;
-    double climbError = 0.0;
-    double airspeedError = 0.0;
+    double headingError = 0.0; ///< Sum of the mean heading errors, degrees.
+    double climbError = 0.0; ///< Sum of the mean climb angle errors, degrees.
+    double airspeedError = 0.0; ///< Sum of the mean airspeed errors, m/s.
     /** @brief Sums over the episodes of the share held on each axis, of the mean time to hold a goal, of the safety share. */
-    double headingHeld = 0.0;
-    double climbHeld = 0.0;
-    double airspeedHeld = 0.0;
-    double reachSeconds = 0.0;
-    double safetyShare = 0.0;
+    double headingHeld = 0.0; ///< Heading axis.
+    double climbHeld = 0.0; ///< Climb axis.
+    double airspeedHeld = 0.0; ///< Airspeed axis.
+    double reachSeconds = 0.0; ///< Seconds.
+    double safetyShare = 0.0; ///< Share of steps.
+    /** @brief Losses by the limit crossed. */
     int floorLosses = 0;
-    int ceilingLosses = 0;
-    int wallLosses = 0;
+    int ceilingLosses = 0; ///< At the ceiling.
+    int wallLosses = 0; ///< At a wall (not finite counts too).
     /** @brief Goals given, and seconds measured (after the settling of their goal), summed over the episodes. */
     double goals = 0.0;
-    double measuredSeconds = 0.0;
+    double measuredSeconds = 0.0; ///< Seconds after settling.
     /** @brief The shortest measured time of an episode. */
     double shortestMeasuredSeconds = 0.0;
     /** @brief The farthest the aircraft went from the centre, horizontally, in metres: over all episodes, and summed. */
     double farthest = 0.0;
-    double farthestSum = 0.0;
+    double farthestSum = 0.0; ///< Sum of each episode's farthest distance, m.
+    /** @brief Sum of the weighted rewards, undiscounted and discounted by the pilot's gamma, and per channel. */
     double total = 0.0;
-    double discounted = 0.0;
-    std::array<double, PilotChannelCount> channels{};
+    double discounted = 0.0; ///< Discounted from the episode's start.
+    std::array<double, PilotChannelCount> channels{}; ///< Undiscounted, per channel.
 };
 
+/** @brief Parses a JSON file of the project. @throws nlohmann::json::parse_error. */
 nlohmann::json ReadJson(std::string const& file)
 {
     std::ifstream input(file);
@@ -136,14 +152,14 @@ std::array<double, ControlActions> ActionsOf(Pilot pilot, PilotCourse const& cou
 /** @brief An episode of an evaluation suite: its seed, and its index in the evaluation campaign. */
 struct SuiteEpisode final
 {
-    std::uint32_t seed = 0;
-    std::uint32_t index = 0;
+    std::uint32_t seed = 0; ///< Seed of the suite.
+    std::uint32_t index = 0; ///< Position in the campaign, part of the generator's seed.
 };
 
 /**
  * @brief The episodes ppokit-run plays for a suite: each seed in turn, its "episodes" episodes
  *        each, numbered from 0 across the suite.
- * @param suite The suite (eval/<suite>.json).
+ * @param suite The suite (`eval/<suite>.json`).
  * @param seedCount The number of its seeds to play from the first; 0: all of them.
  * @return The episodes, in the evaluation's order.
  */
@@ -163,6 +179,10 @@ std::vector<SuiteEpisode> SuiteEpisodes(nlohmann::json const& suite, int seedCou
     return episodes;
 }
 
+/**
+ * @brief Flies one pilot over the same episodes as the others and sums what it did and earned.
+ * @details The noise generator of the jittery pilot has a fixed seed, so a run is repeatable.
+ */
 Tally Audit(std::string const& project, PilotStage const& stage, Pilot pilot, std::vector<SuiteEpisode> const& episodes)
 {
     PilotCourse course(project, CLOUDBREAK_JSBSIM_DATA_ROOT);
@@ -221,6 +241,7 @@ Tally Audit(std::string const& project, PilotStage const& stage, Pilot pilot, st
 
 } // namespace
 
+/** @brief Audits every pilot on the stage and prints the table described above. */
 int main(int argc, char** argv)
 {
     try

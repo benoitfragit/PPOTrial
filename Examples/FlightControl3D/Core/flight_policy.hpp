@@ -14,6 +14,9 @@
  * Gear: an extension request. It is active only while the extension is not yet commanded;
  * the environment latches the first request, so the gear is never retracted.
  *
+ * Why actions are offsets around a trimmed approach: a zero output already descends on the
+ * glide slope, so an untrained policy does not simply dive.
+ *
  * Not here: the networks, the sampling and the optimizer (PPOKit, task.json "actions").
  *
  * Read next: flight_types.hpp (Controls), Environment/flight_environment_library.cpp.
@@ -67,8 +70,9 @@ inline std::array<double, ContinuousActions> Applied(Controls const& controls) n
 /**
  * @brief Whether a raw action saturates.
  *
- * The raw brake maps [-1, 1] to [0, 1] (BrakeCommand), so a non-positive raw brake is
- * already released; the other axes saturate symmetrically.
+ * The brake counts a raw value that is non-positive (at most half braking with BrakeCommand,
+ * released only at -1) or at least the threshold; the other axes count |raw| >= threshold.
+ * Only the diagnostics use this.
  */
 inline bool RawSaturated(std::size_t axis, double raw, double threshold) noexcept
 {

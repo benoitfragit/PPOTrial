@@ -3,6 +3,8 @@
 /**
  * @file Examples/Cloudbreak/Game/combat_rules.cpp
  * @brief Shots, bullets in flight and hits.
+ * @details A bullet is a point with drag and gravity, advanced at the physics rate; the path it
+ * covered in a step is tested against spheres, so a fast bullet cannot jump over a target.
  */
 #include "combat_rules.hpp"
 
@@ -25,16 +27,20 @@ constexpr std::size_t TargetCapacity = 2 * TeamCapacity + 2;
 /** @brief What a bullet can hit at this instant, and whose it is. */
 struct Targets final
 {
+    /** @brief Hit sphere of each target. */
     std::array<HitSphere, TargetCapacity> spheres{};
+    /** @brief Camp of each target. */
     std::array<Side, TargetCapacity> sides{};
     /** @brief Slot of the aircraft, or ObjectiveSlot for the camp's ground objective. */
     std::array<std::uint8_t, TargetCapacity> slots{};
+    /** @brief Entries in use. */
     std::size_t count = 0;
 };
 
 /** @brief Value of Targets::slots that names a camp's ground objective. */
 constexpr std::uint8_t ObjectiveSlot = static_cast<std::uint8_t>(TeamCapacity);
 
+/** @brief Every living aircraft and standing objective, of both camps. */
 Targets LivingTargets(GameState const& state, GameSettings const& settings) noexcept
 {
     Targets targets{};
@@ -121,12 +127,18 @@ int FirstTargetHit(Tracer const& tracer, shared::math3d::Vec3 from, Targets cons
     return indices[static_cast<std::size_t>(hit)];
 }
 
-/** @brief Corrections of the assisted line by the real bullet's miss. */
+/** @brief Corrections of the assisted line by the simulated bullet's miss. */
 constexpr int AimPasses = 4;
 
 /**
  * @brief How near a bullet fired now along `direction` passes to the enemy, both flying on:
  *        the bullet with its drag and gravity, the enemy keeping its velocity.
+ * @param shooter Aircraft that would fire.
+ * @param enemy Aircraft aimed at.
+ * @param direction Unit line of fire.
+ * @param gun Gun and bullet.
+ * @param step Integration step, in seconds.
+ * @return The smallest distance between the two, in metres, sampled at every step.
  * @param miss Receives, when given, the enemy minus the bullet at their closest.
  */
 double BallisticMiss(Unit const& shooter, Unit const& enemy, shared::math3d::Vec3 direction,
@@ -136,6 +148,7 @@ double BallisticMiss(Unit const& shooter, Unit const& enemy, shared::math3d::Vec
         direction, shooter.flight.airDensity, gun);
     double closest = std::numeric_limits<double>::infinity();
     shared::math3d::Vec3 gap{};
+    // The distance falls, then grows: stop at the first growth, the closest approach is passed.
     while (!shared::ballistics::Spent(bullet, gun))
     {
         shared::ballistics::Advance(bullet, gun, step);
@@ -160,9 +173,8 @@ double BallisticMiss(Unit const& shooter, Unit const& enemy, shared::math3d::Vec
  * @brief Quality of a round fired now along `direction`, in [0, 1]: 2^(-miss / near-miss
  *        radius) for the nearest miss over the living enemy aircraft (BallisticMiss), 0
  *        without one.
- * @details Paid when the round leaves, continuous in the miss: the pilot learns from each
- * trigger pull how good its aim was, without waiting for the bullet, and a wide miss still
- * tells it which way is better.
+ * @details Computed when the round leaves and continuous in the miss. It is recorded in
+ * UnitStepEvents::shotQuality; no reward channel reads it.
  */
 double ShotQuality(GameState const& state, Side side, Unit const& shooter, shared::math3d::Vec3 direction,
     shared::ballistics::GunSettings const& gun, GameSettings const& settings) noexcept
@@ -206,6 +218,7 @@ void OperateGun(GameState& state, Side side, std::size_t slot, bool fireRequeste
         return;
     }
     shared::ballistics::GunSettings const& gun = weapon.gun;
+    // The gun's clock runs whether or not a shot is asked: the rate of fire is the gun's.
     shared::ballistics::Tick(unit.gun, step);
     if (!fireRequested || !shared::ballistics::Ready(unit.gun, gun))
     {
@@ -234,6 +247,7 @@ void OperateGun(GameState& state, Side side, std::size_t slot, bool fireRequeste
 
 void AdvanceBullets(GameState& state, GameSettings const& settings, double step) noexcept
 {
+    // Bullets are resolved one after the other: a target taken out by one is not hit again.
     Targets targets = LivingTargets(state, settings);
     for (Tracer& tracer : state.tracers)
     {
@@ -294,6 +308,7 @@ bool AssistedFiringLine(GameState const& state, Side side, std::size_t slot, Gam
         {
             continue;
         }
+        // Both tests use the simulated bullet, so "fires" means "would hit if the enemy flew on".
         double const radius = LoadoutOf(settings, enemy).aircraft.hitRadius;
         double const step = settings.arena.timing.physicsStep;
         if (shared::math3d::Dot(offset, nose) > 0.0 && BallisticMiss(unit, enemy, nose, gun, step) <= radius)
@@ -311,6 +326,7 @@ bool AssistedFiringLine(GameState const& state, Side side, std::size_t slot, Gam
         double const flight = distance / gun.muzzleSpeed;
         Vec3 aim = offset + (enemy.flight.velocity - unit.flight.velocity) * flight;
         aim.z += 0.5 * shared::math3d::StandardGravity * flight * flight;
+        // Fixed-point correction: add the miss vector to the aim point and simulate again.
         for (int pass = 0; pass < AimPasses; ++pass)
         {
             Vec3 const direction = aim * (1.0 / shared::math3d::Norm(aim));

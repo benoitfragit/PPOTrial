@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/Game/settings.cpp
- * @brief Loaders of the aircraft types and of the arena, with their validation.
+ * @brief Loaders of the aircraft, weapons, missiles, red types and arena, with their
+ *        validation; placement of the racetracks, objectives and zones in an arena.
+ * @details Every value is read with a range (config_reader.hpp) and every unknown field is an
+ * error. Cross-field rules that a game relies on are checked here, once, at loading. The
+ * placement functions turn fractions of the blue layout into metres for either camp.
  */
 #include "settings.hpp"
 
@@ -18,10 +22,15 @@ namespace {
 
 using shared::math3d::DegreesToRadians;
 
+/** @brief "schema" of an aircraft file. */
 constexpr char AircraftSchema[] = "cloudbreak.aircraft/1";
+/** @brief "schema" of config/arena.json. */
 constexpr char ArenaSchema[] = "cloudbreak.arena/1";
+/** @brief "schema" of a gun file. */
 constexpr char WeaponSchema[] = "cloudbreak.weapon/1";
+/** @brief "schema" of a missile file. */
 constexpr char MissileSchema[] = "cloudbreak.missile/1";
+/** @brief "schema" of a red type file. */
 constexpr char RedTypeSchema[] = "cloudbreak.red_type/1";
 
 /** @brief Checks the "schema" field of a file's root object. */
@@ -34,6 +43,7 @@ void RequireSchema(ConfigNode& root, char const* expected)
     }
 }
 
+/** @brief Reads the "domains" object of an aircraft. */
 FlightDomains ReadDomains(ConfigNode domains)
 {
     FlightDomains result{};
@@ -50,6 +60,7 @@ FlightDomains ReadDomains(ConfigNode domains)
     return result;
 }
 
+/** @brief Reads the "flight_laws" object of an aircraft. */
 FlightLaws ReadFlightLaws(ConfigNode laws)
 {
     FlightLaws result{};
@@ -78,6 +89,7 @@ shared::ballistics::Sampling ReadSampling(ConfigNode& table, char const* range, 
     return {bounds.minimum, bounds.maximum, static_cast<std::size_t>(table.Integer(samples, 2, MostSamples))};
 }
 
+/** @brief Reads "tactic". */
 Tactic ReadTactic(ConfigNode& behaviour)
 {
     std::string const text = behaviour.Text("tactic");
@@ -88,6 +100,7 @@ Tactic ReadTactic(ConfigNode& behaviour)
     behaviour.Fail("tactic", "'" + text + "' is not one of passive, patrol, fighter, striker");
 }
 
+/** @brief Reads "coordination". */
 Coordination ReadCoordination(ConfigNode& behaviour)
 {
     std::string const text = behaviour.Text("coordination");
@@ -123,6 +136,7 @@ ScriptedBehaviour ReadBehaviour(ConfigNode behaviour, shared::obsnorm::Domain ai
 /** @brief Most points of a trim table. */
 constexpr std::size_t MostTrimPoints = 16;
 
+/** @brief Reads the "trim" table of an aircraft. */
 TrimTable ReadTrim(ConfigNode trim, shared::obsnorm::Domain airspeedDomain, double throttleLimit)
 {
     TrimTable table{};
@@ -155,6 +169,7 @@ TrimTable ReadTrim(ConfigNode trim, shared::obsnorm::Domain airspeedDomain, doub
     return table;
 }
 
+/** @brief Reads "patrol" of arena.json; track altitudes must lie between floor and ceiling. */
 PatrolSettings ReadPatrol(ConfigNode patrol, double floor, double ceiling)
 {
     PatrolSettings result{};
@@ -186,6 +201,7 @@ PatrolSettings ReadPatrol(ConfigNode patrol, double floor, double ceiling)
     return result;
 }
 
+/** @brief Reads "lidar" of arena.json. */
 LidarConfiguration ReadLidar(ConfigNode lidar)
 {
     LidarConfiguration result{};
@@ -198,6 +214,7 @@ LidarConfiguration ReadLidar(ConfigNode lidar)
     return result;
 }
 
+/** @brief Reads "start" of arena.json; start altitudes must lie between floor and ceiling. */
 StartSettings ReadStart(ConfigNode start, double floor, double ceiling)
 {
     StartSettings result{};
@@ -216,6 +233,7 @@ StartSettings ReadStart(ConfigNode start, double floor, double ceiling)
 
 shared::aircraft3d::LevelFlightTrim TrimTable::At(double altitude) const noexcept
 {
+    // Piecewise linear in altitude, held at the end points: the trim changes with air density.
     if (altitude <= points.front().altitude)
     {
         return points.front().trim;
@@ -505,6 +523,8 @@ Racetrack PlacedRacetrack(PatrolSettings const& settings, shared::world3d::Arena
     track.heading = shared::world3d::HeadingForSide(heading, side);
     track.straight = straight;
     track.turnRadius = turnRadius;
+    // A drawn heading or size may not fit at the placement: the centre is moved inwards only as
+    // far as needed, keeping the draw as it is (decision 146).
     TrackReach const reach = ReachOf(track);
     double const roomNorth = std::max(0.0, arena.halfNorth - reach.north - WallMargin(settings));
     double const roomEast = std::max(0.0, arena.halfEast - reach.east - WallMargin(settings));

@@ -47,8 +47,8 @@ bool IsValid(GunSettings const& settings) noexcept;
 /** @brief A bullet in flight. */
 struct Bullet final
 {
-    Vec3 position{};
-    Vec3 velocity{};
+    Vec3 position{}; /**< World frame, metres. */
+    Vec3 velocity{}; /**< World frame, m/s. */
     /** @brief Time since it left the gun, in seconds. */
     double age{};
     /** @brief Length of its path so far, in metres. */
@@ -63,6 +63,7 @@ struct Bullet final
  * @param gunVelocity Velocity of the gun (of its aircraft).
  * @param direction Line of fire; normalised here.
  * @param airDensity Air density at the gun, in kg/m3.
+ * @param settings Gun; gives the muzzle speed.
  */
 Bullet Launch(Vec3 muzzle, Vec3 gunVelocity, Vec3 direction, double airDensity, GunSettings const& settings) noexcept;
 
@@ -78,7 +79,7 @@ bool Spent(Bullet const& bullet, GunSettings const& settings) noexcept;
 /** @brief The firing state of one gun: what is left in it and when it last fired. */
 struct TracerGun final
 {
-    int rounds{};
+    int rounds{}; /**< Rounds left. */
     /** @brief Time since its last shot, in seconds. */
     double sinceShot{};
 };
@@ -101,6 +102,7 @@ bool TryFire(TracerGun& gun, GunSettings const& settings) noexcept;
 /**
  * @brief Distance from the gun at which a bullet stops harming, for a shooter that flies
  *        along its line of fire.
+ * @param settings Gun and bullet.
  * @param shooterSpeed Speed of the shooter, in m/s.
  * @param elevation Angle of the line of fire above the horizon, in radians.
  * @param airDensity Air density at the gun, in kg/m3.
@@ -112,17 +114,17 @@ double LethalRange(GunSettings const& settings, double shooterSpeed, double elev
 /** @brief An interval sampled by `count` evenly spaced values, its ends included. */
 struct Sampling final
 {
-    double minimum{};
-    double maximum{};
-    std::size_t count{};
+    double minimum{}; /**< First sample. */
+    double maximum{}; /**< Last sample. */
+    std::size_t count{}; /**< Number of samples, at least two. */
 };
 
 /** @brief The samples of a range table. */
 struct RangeGrid final
 {
-    Sampling shooterSpeed{};
-    Sampling elevation{};
-    Sampling airDensity{};
+    Sampling shooterSpeed{}; /**< Speed of the shooter, m/s. */
+    Sampling elevation{}; /**< Line of fire above the horizon, radians. */
+    Sampling airDensity{}; /**< Air density, kg/m3. */
     /** @brief Integration step of the bullets that fill the table, in seconds. */
     double step{};
 };
@@ -148,11 +150,12 @@ public:
     double LongestRange() const noexcept { return longest_; }
 
 private:
+    /** @brief Stored range at grid indices (speed, elevation, density). */
     double At(std::size_t speed, std::size_t elevation, std::size_t density) const noexcept;
 
-    RangeGrid grid_;
-    double armingDistance_;
-    double longest_ = 0.0;
+    RangeGrid grid_; /**< Grid of the table. */
+    double armingDistance_; /**< Arming distance of the gun, metres. */
+    double longest_ = 0.0; /**< Largest stored range, metres. */
     /** @brief Ranges by speed, then elevation, then density. */
     std::vector<double> ranges_;
 };
