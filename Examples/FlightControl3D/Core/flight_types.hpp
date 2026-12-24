@@ -4,9 +4,10 @@
  * @file flight_types.hpp
  * @brief Plain value types shared by every stage of the FlightControl3D chain.
  *
- * Role in the chain JSBSim -> mission -> reward -> observation -> PPO -> session -> render:
- * these structs carry the data exchanged between the stages (aircraft state, controls,
- * mission state, guidance, step results). They hold no behaviour beyond trivial helpers.
+ * Role in the chain JSBSim -> mission -> reward -> observation -> environment DLL ->
+ * ppokit-run (PPO) and viewer: these structs carry the data exchanged between the stages
+ * (aircraft state, controls, mission state, guidance, step results). They hold no behaviour
+ * beyond trivial helpers. Fixed-size arrays are used so the per-step loop does not allocate.
  *
  * Frames and units: SI units everywhere (metres, metres per second, radians, seconds).
  * World vectors use a local tangent frame (north, east, up) centred on the configured
@@ -52,8 +53,11 @@ inline constexpr float ObservationBound = 1.F;
  */
 struct Vec3 final
 {
+    /** @brief World north, or along the runway in runway axes. */
     double north{};
+    /** @brief World east, or right of the centreline in runway axes. */
     double east{};
+    /** @brief Upward (note: not NED "down"). */
     double up{};
 };
 
@@ -117,11 +121,11 @@ struct AircraftState final
  */
 struct Controls final
 {
-    /** @brief Elevator command, in [-1, 1], with the JSBSim fcs/elevator-cmd-norm sign convention. */
+    /** @brief Elevator command, in [-1, 1], JSBSim fcs/elevator-cmd-norm: positive pitches the nose down. */
     double elevator{};
-    /** @brief Aileron command, in [-1, 1]. */
+    /** @brief Aileron command, in [-1, 1]; positive rolls to the right. */
     double aileron{};
-    /** @brief Rudder pedal command, in [-1, 1]; also steers the nose wheel on the ground. */
+    /** @brief Rudder pedal command, in [-1, 1]; negative yaws the nose right. Also steers the nose wheel. */
     double rudder{};
     /** @brief Throttle lever, in [0, 1]. */
     double throttle{};
@@ -146,21 +150,37 @@ enum class Outcome : std::uint8_t { Flying, Stopped, Crash, Timeout };
 /** @brief Independent conditions that can make a flight end in a crash. */
 enum class CrashReason : std::size_t
 {
+    /** @brief A snapshot holds a non-finite value or JSBSim failed. */
     InvalidState,
+    /** @brief Beyond maxDistanceMeters. Alone it truncates (Timeout); here it accompanies a crash. */
     Distance,
+    /** @brief Above maxAltitudeMeters. Alone it truncates (Timeout); here it accompanies a crash. */
     Altitude,
+    /** @brief Aircraft reference point off the landable surface at contact or while rolling. */
     LandingArea,
+    /** @brief A wheel off the landable surface at contact or while rolling. */
     WheelsOutside,
+    /** @brief Gear extension below gearDownMinimum at contact. */
     Gear,
+    /** @brief A non-wheel contact point touched. */
     StructuralContact,
+    /** @brief Sink rate above maxTouchdownSink. */
     Sink,
+    /** @brief Deck-relative ground speed above maxTouchdownSpeed. */
     Speed,
+    /** @brief Bank above maxTouchdownRollDegrees. */
     Roll,
+    /** @brief Pitch below minTouchdownPitchDegrees. */
     PitchLow,
+    /** @brief Pitch above maxTouchdownPitchDegrees. */
     PitchHigh,
+    /** @brief Heading error from the runway above maxTouchdownHeadingDegrees. */
     Heading,
+    /** @brief Contact detected without any weight on wheels (belly, sea). */
     NoWheelContact,
+    /** @brief Contact while route gates remain: a shortcut. */
     RouteIncomplete,
+    /** @brief Number of reasons, not a reason. */
     Count
 };
 /** @brief Number of CrashReason values. */
@@ -184,7 +204,7 @@ struct CrashDiagnostic final
     std::array<CrashCondition, CrashReasonCount> conditions{};
 };
 
-/** @brief Active navigation reference exposed to the policy snapshot and renderer. */
+/** @brief Kind of reference shown by the renderer; informative only, it is not observed. */
 enum class GuidanceMode : std::uint8_t { Approach, Flare, Rollout };
 
 /**
@@ -208,7 +228,7 @@ struct Guidance final
     double targetSlope{};
     /** @brief Absolute commanded track azimuth, in radians, for diagnostics and the renderer. */
     double targetHeading{};
-    /** @brief Geometric target point on the centreline, in world metres. */
+    /** @brief Geometric target point in world metres: a route gate, else a point of the centreline. */
     Vec3 target{};
     /** @brief Unit commanded direction in the world frame. */
     Vec3 targetDirection{};
@@ -231,13 +251,21 @@ struct Guidance final
  */
 enum class Reward : std::size_t
 {
+    /** @brief Potential: rises as the remaining distance to the aim point (along any route) falls. */
     Path,
+    /** @brief Running cost of flying away from the commanded direction, approach only. */
     Direction,
+    /** @brief Potential: error to the commanded vertical speed, approach only. */
     VerticalSpeed,
+    /** @brief Potential: airspeed error in flight, deceleration on the ground. */
     Speed,
+    /** @brief One-shot event at the first safe contact, scaled by its quality. */
     Touchdown,
+    /** @brief One-shot event at the confirmed stop: the success of the task. */
     Stop,
+    /** @brief One-shot event of a crash; its weight is non-positive. */
     Crash,
+    /** @brief Number of channels, not a channel. */
     Count
 };
 /** @brief Number of reward channels. */
@@ -257,8 +285,11 @@ static_assert(HoldingRouteGateCount <= MaximumGates, "Holding route exceeds gate
 /** @brief Point of a route, in runway axes: along past the threshold, cross right of the centreline, up. */
 struct Gate final
 {
+    /** @brief Distance past the threshold, in metres (negative before it). */
     double alongMeters{};
+    /** @brief Offset right of the centreline, in metres. */
     double crossMeters{};
+    /** @brief Height above the deck, in metres. */
     double heightMeters{};
 };
 
@@ -270,6 +301,7 @@ struct Gate final
  */
 struct Route final
 {
+    /** @brief Gates in flying order; only the first "count" entries are meaningful. */
     std::array<Gate, MaximumGates> gates{};
     /** @brief Number of gates in use, at most MaximumGates. */
     std::size_t count{};
@@ -312,7 +344,7 @@ struct MissionState final
     double touchdownCrossMeters{};
     /** @brief Worst sink rate around the first contact, in metres per second (positive down). */
     double touchdownSinkMps{};
-    /** @brief Ground speed at the first contact, in metres per second. */
+    /** @brief Deck-relative ground speed at the first contact (after the substep), in metres per second. */
     double touchdownSpeedMps{};
     /** @brief Gear extension at the first contact, in [0, 1]. */
     double touchdownGearPosition{};

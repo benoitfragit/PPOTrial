@@ -4,8 +4,11 @@
  * @file Examples/Cloudbreak/tests/rules_tests.cpp
  * @brief Regressions of the rules on states built by hand: patrols of three and their
  *        leaders (P = 1 and the largest team included), leader succession with a new lap,
- *        the wedge, the engaged mode and its hysteresis, collisions, arena limits, laps of
- *        the leader alone, mission success and outcome.
+ *        the wedge, collisions, arena limits, laps of the leader alone, mission success and
+ *        outcome.
+ *
+ * Why it matters: these rules decide who leads, who is lost and how an episode ends, which the
+ * observation and the rewards both read.
  */
 #include "rules.hpp"
 
@@ -220,7 +223,7 @@ void CollisionsAndLimits()
         "without walls an aircraft flies anywhere, and is still lost over the ceiling, under the floor or with a failed flight model");
 }
 
-/** @brief The leader validates its lap alone; an engaged patrol validates nothing. */
+/** @brief The leader validates its lap alone; the mission waits for every leader still alive. */
 void LapsAndMission()
 {
     GameState state = StateWithTeam(*Settings, Side::Blue, 3);

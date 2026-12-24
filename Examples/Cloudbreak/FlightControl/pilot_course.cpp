@@ -3,6 +3,10 @@
 /**
  * @file Examples/Cloudbreak/FlightControl/pilot_course.cpp
  * @brief Goals, safety and measures of the pilot's training course.
+ * @details Order of a step, which the learner relies on: the action is flown for the goal the
+ * pilot observed; the rewards and the measures compare the new flight with that same goal; only
+ * then may the goal change, so that the next observation shows the goal of the next action. An
+ * action is never judged on a goal the pilot had not seen.
  */
 #include "pilot_course.hpp"
 
@@ -19,11 +23,15 @@
 namespace ppo::examples::cloudbreak {
 namespace {
 
+/** @brief "schema" of config/pilot.json. */
 constexpr char PilotSchema[] = "cloudbreak.pilot/1";
+/** @brief Radians in one degree: the JSON files are in degrees. */
 constexpr double Degrees = shared::math3d::DegreesToRadians;
-/** @brief Distance of a waypoint, in metres, and the distance at which it is reached (the next one is drawn). */
+/** @brief Shortest distance a waypoint is drawn at, in metres. */
 constexpr double WaypointNear = 9300.0;
+/** @brief Longest distance a waypoint is drawn at, in metres. */
 constexpr double WaypointFar = 23300.0;
+/** @brief Horizontal distance at which a waypoint is reached and the next one drawn, in metres. */
 constexpr double WaypointReached = 3700.0;
 
 /**
@@ -51,11 +59,14 @@ nlohmann::json CourseGameStage(ArenaSettings const& arena, double maximumSeconds
         {"walls", false}, {"camp_start", box}};
 }
 
-/** @brief A waypoint seen from an aircraft: its bearing in the local horizon, its horizontal distance and the altitude to climb to it. */
+/** @brief A waypoint seen from an aircraft. */
 struct WaypointView final
 {
+    /** @brief True bearing of the waypoint in the local horizon, in radians. */
     double bearing{};
+    /** @brief Horizontal distance to it, in metres. */
     double distance{};
+    /** @brief Altitude to climb to it, in metres; negative for a waypoint below. */
     double rise{};
 };
 
@@ -91,12 +102,14 @@ std::array<double, ControlActions> PilotControls(std::array<double, ControlActio
 
 shared::math3d::Vec3 GoalDirection(FlightGoal const& goal) noexcept
 {
+    // Spherical to Cartesian, north-east-up: the climb angle shortens the horizontal part.
     double const level = std::cos(goal.climbAngle);
     return {level * std::cos(goal.heading), level * std::sin(goal.heading), std::sin(goal.climbAngle)};
 }
 
 GoalErrors ErrorsOf(FlightGoal const& goal, shared::aircraft3d::AircraftState const& flight) noexcept
 {
+    // Wrapped: from 350 to 10 degrees the error is +20, not -340.
     return {shared::math3d::WrapAngle(goal.heading - flight.attitude.heading), goal.climbAngle - ClimbAngle(flight),
         goal.airspeed - flight.airspeed};
 }
@@ -173,6 +186,7 @@ PilotCourse::PilotCourse(std::filesystem::path const& project, std::filesystem::
 void PilotCourse::Configure(PilotStage const& stage)
 {
     stage_ = stage;
+    // Through the game's own stage parser: the course has no way into the game a match does not have.
     nlohmann::json const game = CourseGameStage(settings_->arena, stage.maximumSeconds);
     game_.Configure(ParseStage(stage.name, game.dump()));
 }
@@ -183,6 +197,8 @@ void PilotCourse::Reset(std::mt19937& random)
     game_.Reset(random);
     episode_ = PilotEpisode{};
     shared::aircraft3d::AircraftState const& flight = Aircraft().flight;
+    // The goal starts as the flight in progress: an axis the stage does not change keeps it.
+    // A hold that has already ended makes UpdateGoal draw the first goal at once.
     drawn_ = FlightGoal{flight.attitude.heading, 0.0, flight.airspeed};
     settledAt_ = 0.0;
     holdUntil_ = 0.0;
@@ -196,6 +212,7 @@ void PilotCourse::Reset(std::mt19937& random)
 
 double PilotCourse::TimeToReach(double turn, double speed) const noexcept
 {
+    // The two changes one after the other, not together: a pilot that does both at once has time in hand.
     return pilot_.settle + std::abs(turn) / pilot_.turnRate + std::abs(speed) / pilot_.acceleration;
 }
 
@@ -218,6 +235,8 @@ void PilotCourse::DrawGoal()
     }
     if (stage_.heading)
     {
+        // The new goal is drawn around the last goal, but the time it is given is that of the
+        // turn from where the nose is: a pilot late on the last goal is not rushed on this one.
         drawn_.heading = shared::math3d::WrapAngle(
             drawn_.heading + UniformDraw(random, -stage_.headingChange, stage_.headingChange));
         turn = shared::math3d::WrapAngle(drawn_.heading - flight.attitude.heading);
@@ -227,6 +246,9 @@ void PilotCourse::DrawGoal()
     {
         drawn_.airspeed = UniformDraw(random, stage_.airspeedGoals.minimum, stage_.airspeedGoals.maximum);
     }
+    // Measured from settledAt_ on. Held for a drawn time counted from there, so that every goal
+    // is measured for as long as the stage says; or from now, at a copilot's rhythm, where most
+    // goals are replaced before they are measured at all (PilotStage::holdAfterSettling).
     double const now = State().seconds;
     settledAt_ = now + TimeToReach(turn, drawn_.airspeed - previous.airspeed);
     holdUntil_ = (stage_.holdAfterSettling ? settledAt_ : now) + UniformDraw(random, stage_.hold.minimum, stage_.hold.maximum);
@@ -246,12 +268,15 @@ void PilotCourse::UpdateGoal()
     FlightGoal goal = drawn_;
     if (stage_.waypoints)
     {
+        // Read again at every step, since the bearing of a place changes as the aircraft moves.
+        // The slope is atan(rise / distance), within the climb the stage asks.
         WaypointView const view = ViewOf(waypoint_, waypointAltitude_, unit.flight);
         goal.heading = view.bearing;
         goal.climbAngle = std::clamp(std::atan2(view.rise, std::max(view.distance, 1.0)), -stage_.climbAngle, stage_.climbAngle);
     }
     // Safety of the course: back towards the safe altitudes. Nothing steers the aircraft
-    // towards a place: the course flies free, without walls.
+    // towards a place: the course flies free, without walls. The angle is the stage's own: a
+    // stage without climb (climb_deg 0) is only told to stop sinking or climbing.
     double const height = unit.flight.altitude;
     if (height < pilot_.safeAltitude.minimum)
     {
@@ -264,7 +289,8 @@ void PilotCourse::UpdateGoal()
     bool const safety = height < pilot_.safeAltitude.minimum || height > pilot_.safeAltitude.maximum;
     if (safety && !safety_)
     {
-        // A safety correction is a new goal: it settles before it is measured.
+        // A safety correction is a new goal: it settles before it is measured. The end of the
+        // hold does not move: the goal it corrects is replaced when it would have been.
         double const turn = shared::math3d::WrapAngle(goal.heading - unit.flight.attitude.heading);
         settledAt_ = std::max(settledAt_, State().seconds + TimeToReach(turn, 0.0));
         givenAt_ = State().seconds;
@@ -278,6 +304,7 @@ void PilotCourse::UpdateGoal()
 PilotChannelValues PilotCourse::Step(std::array<double, ControlActions> const& actions)
 {
     PilotChannelValues raw{};
+    // The goal the pilot observed: UpdateGoal changes goal_ at the end of the step.
     FlightGoal const goal = goal_;
     TeamCommands blue{};
     Unit const& flown = Aircraft();
@@ -301,7 +328,8 @@ PilotChannelValues PilotCourse::Step(std::array<double, ControlActions> const& a
     GoalErrors const errors = ErrorsOf(goal, unit.flight);
     // Paid per second of flight, each axis with the shape of FlightControl3D's path term: the
     // heading, the climb angle and the airspeed. No potential: holding the goal is the task
-    // itself, and a potential alone leaves the best policy as it was without it.
+    // itself, and a potential alone leaves the best policy as it was without it. The three are
+    // paid apart, not as a product: an axis held pays even while another is still far off.
     raw[static_cast<std::size_t>(PilotChannel::Direction)] = Nearness(errors.heading, pilot_.headingTolerance) * step;
     raw[static_cast<std::size_t>(PilotChannel::Climb)] = Nearness(errors.climb, pilot_.climbTolerance) * step;
     raw[static_cast<std::size_t>(PilotChannel::Speed)] = Nearness(errors.airspeed, pilot_.airspeedTolerance) * step;
@@ -311,12 +339,14 @@ PilotChannelValues PilotCourse::Step(std::array<double, ControlActions> const& a
     bool const held = headingHeld && climbHeld && airspeedHeld;
     ++episode_.steps;
     episode_.safetySteps += safety_ ? 1 : 0;
+    // How long a goal takes to be held the first time, measured from the goal itself.
     if (held && !reached_)
     {
         reached_ = true;
         ++episode_.goalsReached;
         episode_.reachSeconds += State().seconds - givenAt_;
     }
+    // Only the steps after the time the goal could be reached in count for the tracking.
     if (State().seconds >= settledAt_)
     {
         ++episode_.settledSteps;

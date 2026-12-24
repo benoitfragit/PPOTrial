@@ -6,8 +6,9 @@
  *
  * Role in the chain: JSBSim state -> **contact and crash rules** -> mission. These pure
  * functions decide whether a physics substep touched the ground and whether that contact
- * was safe. Every limit is checked on both snapshots around the substep (before and after),
- * because a hard contact can bounce within one 10 ms step.
+ * was safe. Sink, speed and attitude limits are checked on both snapshots around the substep
+ * (before and after), because a hard contact can bounce within one step; gear, structural
+ * contact and the landable surface are read after it.
  *
  * Contact detection: native JSBSim wheel and structure contacts first; only when the wheel
  * samples are missing, a geometric fallback compares the height above the deck (or the sea
@@ -44,7 +45,7 @@ bool AllWheelsDown(AircraftState const& aircraft) noexcept;
  * @param config Episode configuration and landing limits.
  * @param before Aircraft state before the substep.
  * @param after Aircraft state after the substep.
- * @return True when gear, sink, speed and attitude are all within limits.
+ * @return True when gear, structure, sink, speed and attitude are all within limits.
  */
 bool LandingSafe(Config const& config, AircraftState const& before, AircraftState const& after) noexcept;
 

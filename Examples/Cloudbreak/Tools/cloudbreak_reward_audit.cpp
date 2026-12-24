@@ -11,8 +11,10 @@
  * is), turned back into a goal (GoalOfAction), held for config/mission_control.json
  * "pilot_steps" steps of the game and flown by the project's pilot (FlyMacroStep, the
  * environment's own macro step), against the stage's scripted Reds. The weights are
- * task.json's, the discount of a decision training.json's "gamma", the episodes those of the
- * validation suite (eval/validation.json seeds, the evaluation's generator).
+ * task.json's, the discount of a decision training.json's "gamma", the seeds those of the
+ * validation suite (eval/validation.json). Every seed is drawn as the first episode of a
+ * campaign (seed times the spread, no episode index), so beyond the first seed the scenarios are
+ * not the ones ppokit-run's evaluation plays.
  *
  * Behaviours: ace (the reference of the combat stages: the `fighter` tactic with the Blues'
  * loadout, pursuing an enemy wherever it is), the name of any red type of the project (the
@@ -23,6 +25,14 @@
  *
  * With --observations, the blue observations of the first behaviour are checked: per feature
  * of task.json, the range seen and the share of values beyond 1 in magnitude (saturation).
+ *
+ * Output: one column per behaviour. SUCCESS, victory, draw (time limit) and defeat are shares of
+ * the episodes; losses, laps, hits, missiles and length are means per episode for the team; "in
+ * launch distance" is the share of living Blue decisions with a Red within the missile's
+ * "launchDistance", "+cone" also inside its seeker cone. RETURN and the channel rows are the
+ * weighted rewards averaged over the team's Blues; channels no behaviour earned are left out.
+ * A sound stage shows the ace succeeding often enough to pass the gate and earning more than the
+ * faulty behaviours; a faulty one earning more means the reward teaches that fault.
  *
  * @verbatim
  * cloudbreak_reward_audit --project DIR --stage NAME [--episodes N] [--behaviours a,b,c] [--observations]
@@ -56,18 +66,20 @@
 namespace {
 
 using namespace ppo::examples::cloudbreak;
+/** @brief One weight per reward channel. */
 using Weights = std::array<double, ChannelCount>;
+/** @brief Layout generated from the copilots' task.json. */
 using Layout = task::TaskLayout;
 
 /** @brief The rule behaviours; any other name is a red type. */
 enum class Rule
 {
-    Scripted,
-    HoldFire,
-    Spray,
-    Flee,
-    Cruise,
-    Idle
+    Scripted, ///< The scripted pilot of a red type (or the ace) as it is.
+    HoldFire, ///< The ace with the launch always off.
+    Spray,    ///< The ace with the launch always asked.
+    Flee,     ///< Heading away from the nearest Red.
+    Cruise,   ///< Start heading and altitude.
+    Idle      ///< Zero action.
 };
 
 /** @brief The reference copilot of the combat stages (WithAce). */
@@ -96,11 +108,12 @@ std::shared_ptr<GameSettings const> WithAce(GameSettings settings)
 /** @brief A behaviour asked on the command line: its rule and, for a scripted one, its red type. */
 struct Behaviour final
 {
-    std::string name;
-    Rule rule = Rule::Scripted;
-    int redType = -1;
+    std::string name;            ///< Column title.
+    Rule rule = Rule::Scripted;  ///< What it overrides.
+    int redType = -1;            ///< Red type whose tactic the Blues fly; -1 when there is none.
 };
 
+/** @brief The behaviour a command line name asks. @throws std::runtime_error on an unknown red type. */
 Behaviour BehaviourOf(std::string const& name, GameSettings const& settings)
 {
     Behaviour behaviour{name, Rule::Scripted, -1};
@@ -121,23 +134,23 @@ Behaviour BehaviourOf(std::string const& name, GameSettings const& settings)
 /** @brief What a behaviour achieved and earned over the episodes. */
 struct Tally final
 {
-    int episodes = 0;
-    int successes = 0;
-    int victories = 0;
-    int draws = 0;
-    int defeats = 0;
-    int losses = 0;
-    int laps = 0;
-    double hits = 0.0;
-    double missiles = 0.0;
-    double missileHits = 0.0;
-    double seconds = 0.0;
-    double inReach = 0.0;
-    double onNose = 0.0;
-    double blueDecisions = 0.0;
-    double total = 0.0;
-    double discounted = 0.0;
-    Weights channels{};
+    int episodes = 0; ///< Episodes played.
+    int successes = 0; ///< As the "success" metric of the environment.
+    int victories = 0; ///< Victories and accomplished missions.
+    int draws = 0; ///< Ended at the time limit.
+    int defeats = 0; ///< Defeats.
+    int losses = 0; ///< Blues lost.
+    int laps = 0; ///< Patrol laps of the team.
+    double hits = 0.0; ///< Hits dealt by the team.
+    double missiles = 0.0; ///< Launches.
+    double missileHits = 0.0; ///< Destroyed by missiles.
+    double seconds = 0.0; ///< Episode time, s.
+    double inReach = 0.0; ///< Blue decisions with a Red in launch distance.
+    double onNose = 0.0; ///< Of those, also in the seeker cone.
+    double blueDecisions = 0.0; ///< Living Blue decisions.
+    double total = 0.0; ///< Mean reward per Blue.
+    double discounted = 0.0; ///< The same, discounted per decision.
+    Weights channels{}; ///< Mean per Blue, per channel, weighted.
 };
 
 /** @brief The payload of a stage of the project's curriculum.json. */
@@ -155,6 +168,7 @@ StageSettings StageOf(std::string const& project, std::string const& name)
     throw std::runtime_error("no stage '" + name + "' in " + project + "/curriculum.json");
 }
 
+/** @brief Parses a JSON file of the project. @throws nlohmann::json::parse_error. */
 nlohmann::json ReadJson(std::string const& file)
 {
     std::ifstream input(file);
@@ -165,11 +179,13 @@ nlohmann::json ReadJson(std::string const& file)
 class Copilots final
 {
 public:
+    /** @brief Copies what it needs; one object serves all the episodes of a behaviour. */
     Copilots(std::shared_ptr<GameSettings const> settings, MissionControlSettings const& mission, Behaviour behaviour)
         : settings_(std::move(settings)), mission_(mission), behaviour_(std::move(behaviour)), scripted_(settings_)
     {
     }
 
+    /** @brief Starts the scripted pilot and notes each Blue's start heading and altitude. */
     void Reset(GameState const& state, std::mt19937& random)
     {
         scripted_.Reset(Typed(state), Side::Blue, random);
@@ -184,6 +200,7 @@ public:
     /** @brief The blue commands of a decision, after the round trip through the action space. */
     TeamCommands Decide(GameState const& state)
     {
+        // The scripted tactic first; the rule then overrides what it differs in.
         TeamCommands commands{};
         Team const& blues = state.TeamOf(Side::Blue);
         if (behaviour_.redType >= 0 && behaviour_.rule != Rule::Flee && behaviour_.rule != Rule::Cruise
@@ -209,6 +226,7 @@ public:
             case Rule::Idle: command.goal = GoalOfAction(GoalAction{}, unit.flight, laws, mission_); break;
             case Rule::Scripted: break;
             }
+            // Round trip through the action: a behaviour can ask nothing a learned copilot cannot.
             GoalAction const action = ActionOfGoal(command.goal, unit.flight, laws, mission_);
             command.goal = GoalOfAction(action, unit.flight, laws, mission_);
             command.controls = {};
@@ -229,7 +247,10 @@ private:
         return typed;
     }
 
-    /** @brief A goal on a heading at the start's altitude, back towards the centre near a wall. */
+    /**
+     * @brief A goal on a heading at the start's altitude, back towards the centre past 80 % of the
+     *        arena's half size. It asks 100 m/s, which the action bounds to the project's range.
+     */
     FlightGoal Wander(GameState const& state, Unit const& unit, std::size_t slot, double heading, FlightLaws const& laws)
     {
         if (std::abs(unit.flight.position.x) > 0.8 * state.arena.halfNorth
@@ -243,6 +264,7 @@ private:
         return FlightGoal{heading, ClimbTowards(altitude_[slot], unit.flight, laws), 100.0};
     }
 
+    /** @brief Heading (in the unit's local horizon) away from the nearest living Red; its own heading without one. */
     static double AwayFromNearest(GameState const& state, Unit const& unit)
     {
         Team const& reds = state.TeamOf(Side::Red);
@@ -266,18 +288,19 @@ private:
         return heading;
     }
 
-    std::shared_ptr<GameSettings const> settings_;
-    MissionControlSettings mission_;
-    Behaviour behaviour_;
-    ScriptedPilot scripted_;
-    std::array<double, TeamCapacity> course_{};
-    std::array<double, TeamCapacity> altitude_{};
+    std::shared_ptr<GameSettings const> settings_;  ///< Settings holding the ace.
+    MissionControlSettings mission_;                ///< Action ranges of the copilot.
+    Behaviour behaviour_;                           ///< What this team does.
+    ScriptedPilot scripted_;                        ///< Tactic of the scripted behaviours.
+    std::array<double, TeamCapacity> course_{};     ///< Heading held by cruise, rad.
+    std::array<double, TeamCapacity> altitude_{};   ///< Altitude held by flee and cruise, m.
 };
 
 /** @brief The stage's scripted Reds, deciding at every step of the game. */
 class ScriptedReds final : public OpponentPilot
 {
 public:
+    /** @brief Keeps a reference to the Reds' pilot. */
     explicit ScriptedReds(ScriptedPilot& pilot) : pilot_(pilot) {}
     void Command(GameState const& state, int /*substep*/, TeamCommands& commands) override
     {
@@ -285,14 +308,16 @@ public:
     }
 
 private:
-    ScriptedPilot& pilot_;
+    ScriptedPilot& pilot_; ///< Reds' pilot.
 };
 
 /** @brief Counts the blue team's launches and hits at every step of the game. */
 class FireCounter final : public StepWatcher
 {
 public:
+    /** @brief Adds into the behaviour's tally. */
     explicit FireCounter(Tally& tally) : tally_(tally) {}
+    /** @brief Reads the step's events of each Blue. */
     void Stepped(GameState const& state) override
     {
         Team const& blues = state.TeamOf(Side::Blue);
@@ -305,12 +330,13 @@ public:
     }
 
 private:
-    Tally& tally_;
+    Tally& tally_; ///< Where the counts go.
 };
 
 /**
  * @brief Whether a living Red is within the launch distance of a Blue's missile, and within
- *        its seeker cone besides (a launch would lock it).
+ *        its seeker cone besides (a launch would lock it). Both flags are only ever set, never
+ *        cleared, and stay as they are for an aircraft without missile.
  */
 void Geometry(GameState const& state, Unit const& blue, GameSettings const& settings, bool& inReach, bool& onNose)
 {
@@ -340,12 +366,15 @@ void Geometry(GameState const& state, Unit const& blue, GameSettings const& sett
 /** @brief Ranges of the blue observations, per value of task.json's observation. */
 struct ObservationRanges final
 {
+    /** @brief Per value of the observation: extremes seen, rows beyond 1 in magnitude, rows not finite. */
     std::vector<double> minimum = std::vector<double>(Layout::Observation::Size, std::numeric_limits<double>::infinity());
+    /** @brief Largest value seen. */
     std::vector<double> maximum = std::vector<double>(Layout::Observation::Size, -std::numeric_limits<double>::infinity());
-    std::vector<double> beyond = std::vector<double>(Layout::Observation::Size, 0.0);
-    std::vector<double> nonFinite = std::vector<double>(Layout::Observation::Size, 0.0);
-    double rows = 0.0;
+    std::vector<double> beyond = std::vector<double>(Layout::Observation::Size, 0.0); ///< Rows beyond 1 in magnitude.
+    std::vector<double> nonFinite = std::vector<double>(Layout::Observation::Size, 0.0); ///< Rows not finite.
+    double rows = 0.0; ///< Observations added.
 
+    /** @brief Adds one observation row. */
     void Add(float const* row)
     {
         rows += 1.0;
@@ -375,6 +404,18 @@ bool Succeeded(GameState const& state)
     return state.outcome == Outcome::MissionSuccess || state.outcome == Outcome::Victory;
 }
 
+/**
+ * @brief Plays one behaviour over the seeds, through the environment's own FlyMacroStep.
+ * @param settings Game settings, the ace included.
+ * @param mission Decision rate, goal ranges and pilot.
+ * @param rewards config/rewards.json.
+ * @param weights Weights of the channels.
+ * @param stage Stage flown.
+ * @param behaviour What the Blues do.
+ * @param seeds One episode per seed.
+ * @param gamma Discount of one copilot decision (training.json), for the discounted return.
+ * @param ranges When not null, receives the Blues' observations at each decision.
+ */
 Tally Audit(std::shared_ptr<GameSettings const> const& settings, MissionControlSettings const& mission,
     RewardSettings const& rewards, Weights const& weights, double gamma, StageSettings const& stage,
     Behaviour const& behaviour, std::vector<std::uint32_t> const& seeds, ObservationRanges* ranges)
@@ -393,7 +434,7 @@ Tally Audit(std::shared_ptr<GameSettings const> const& settings, MissionControlS
     MacroStepRewards macro{};
     for (std::uint32_t const seed : seeds)
     {
-        // The generator of an evaluation episode of the environment (first episode of its seed).
+        // The environment's evaluation generator with episode index 0 (see the file header).
         std::mt19937 random(seed * 0x9e3779b9U);
         game.Reset(random);
         redPilot.Reset(game.State(), Side::Red, random);
@@ -496,6 +537,7 @@ void PrintRanges(ObservationRanges const& ranges)
     }
 }
 
+/** @brief Splits the comma separated list of behaviours. */
 std::vector<std::string> Split(std::string const& text)
 {
     std::vector<std::string> names;
@@ -510,6 +552,7 @@ std::vector<std::string> Split(std::string const& text)
 
 } // namespace
 
+/** @brief Audits each behaviour on the stage and prints the table described above. */
 int main(int argc, char** argv)
 {
     try

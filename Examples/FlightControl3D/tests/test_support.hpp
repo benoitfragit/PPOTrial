@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
- * @file test_support.hpp
+ * @file Examples/FlightControl3D/tests/test_support.hpp
  * @brief Minimal assertion helpers and temporary directories for the tests.
+ *
+ * Why it matters: the tests need no framework, and each one writes in a directory of its own.
  */
 #pragma once
 #include "flight_environment.hpp"

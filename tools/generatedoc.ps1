@@ -88,6 +88,11 @@ finally {
     Pop-Location
 }
 
+# Les guides affichent ../images et ../videos : on les copie a cote du dossier html.
+foreach ($media in @("images", "videos")) {
+    Copy-Item -Path (Join-Path $RepoRoot "docs\\$media") -Destination $OutputRoot -Recurse -Force
+}
+
 if (-not (Test-Path $HtmlIndex)) {
     throw "Generation terminee, mais index.html est introuvable : $HtmlIndex"
 }

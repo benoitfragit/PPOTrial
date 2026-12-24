@@ -3,6 +3,9 @@
 /**
  * @file Examples/Cloudbreak/tests/mission_control_tests.cpp
  * @brief The copilot's interface: goal actions, the macro step of a decision and its rewards.
+ *
+ * Why it matters: this is the whole link between a copilot and its aircraft. A wrong goal
+ * mapping or discount would train a copilot on actions or returns other than the ones it believes in.
  */
 #include "mission_control.hpp"
 

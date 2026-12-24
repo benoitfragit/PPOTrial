@@ -3,6 +3,9 @@
 /**
  * @file Examples/Cloudbreak/Game/missile_rules.cpp
  * @brief Missile locks, launches, flight and hits.
+ * @details Flight model of the game: constant speed, pure pursuit (turning towards where the
+ * target is now, without leading it) with a bounded turn rate, and a permanent loss of the lock
+ * outside the seeker cone.
  */
 #include "missile_rules.hpp"
 
@@ -56,7 +59,9 @@ Vec3 TurnTowards(Vec3 from, Vec3 towards, double largestTurn) noexcept
 /** @brief Where a missile's target is and how near a hit must pass. */
 struct MissileAim final
 {
+    /** @brief Where the target is now. */
     Vec3 position{};
+    /** @brief Radius of the target's sphere, in metres. */
     double hitRadius = 0.0;
 };
 
@@ -129,6 +134,8 @@ void AdvanceMissile(GameState& state, Missile& missile, GameSettings const& sett
         // The target left the seeker cone: the missile never finds it again.
         missile.locked = false;
     }
+    // Turn by at most turnRate * step towards the target, then fly; the speed stays constant.
+    // Without a lock the velocity is left as it is: the missile flies straight.
     if (missile.locked)
     {
         missile.velocity = TurnTowards(missile.velocity, line, type.turnRate * step) * type.speed;
@@ -138,6 +145,7 @@ void AdvanceMissile(GameState& state, Missile& missile, GameSettings const& sett
     missile.age += step;
     // The proximity fuse is a property of the missile. A physically larger target keeps its
     // own radius instead of becoming harder to hit.
+    // The segment flown in this step against the target's sphere: no jump over the target.
     shared::combat::HitSphere const sphere{target->position, std::max(target->hitRadius, type.hitRadius)};
     if (missile.locked && shared::combat::FirstSphereHit(from, missile.position, &sphere, 1) != shared::combat::NoHit)
     {
@@ -192,6 +200,7 @@ int LockTarget(GameState const& state, Side side, std::size_t slot, GameSettings
             chosen = static_cast<int>(enemy);
         }
     }
+    // Among the aircraft in range and cone, the one nearest the nose, not the nearest one.
     // A scripted striker prefers the ground objective. All other launchers keep an
     // aircraft lock even if the objective is closer to the nose.
     if (shared::world3d::GroundObjective const* const objective = StandingObjective(state, shared::world3d::Opponent(side)))

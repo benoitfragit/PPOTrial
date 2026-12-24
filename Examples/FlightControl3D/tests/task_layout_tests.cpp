@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
- * @file task_layout_tests.cpp
+ * @file Examples/FlightControl3D/tests/task_layout_tests.cpp
  * @brief The PPOKit layout generated from task.json matches the hand-written FlightControl3D contract.
  *
  * task.json describes the observation, action and reward shapes for PPOKit; the environment
  * code has its own constants. Both descriptions coexist: this test fails as soon as one of
  * them changes without the other.
+ *
+ * Why it matters: a mismatch would feed the network shifted values without any error.
  */
 #include "flight_observation.hpp"
 #include "flight_policy.hpp"

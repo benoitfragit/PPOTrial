@@ -8,10 +8,16 @@
  * draw from a std::mt19937 owned by the environment; the number and order of the draws are
  * part of the reproducibility contract (seeded validation episodes).
  *
- * Difficulty d in [0, 1] interpolates the airborne envelope: the start distance range moves
- * linearly from startScale.firstDistanceMeters (d = 0) to initial.distanceMeters (d = 1),
- * while the bearing, heading and height offsets are scaled by d. The side of the extended
- * centreline is chosen by the caller.
+ * Two difficulties, both in [0, 1]. The start-scale difficulty (what the curriculum raises)
+ * is mapped by ResolveStartScale to either an approach difficulty or a stage. The approach
+ * difficulty d interpolates the airborne envelope: the start distance range moves linearly
+ * from startScale.firstDistanceMeters (d = 0) to initial.distanceMeters (d = 1), while the
+ * bearing, heading and height offsets are scaled by d. The side of the extended centreline
+ * is chosen by the caller.
+ *
+ * Why a ladder: the curriculum starts with a short aligned final and moves up only when the
+ * policy succeeds at the current level (curriculum.json), through wider approaches to the
+ * scenario's stages (in the T6 project: pattern, holding and moving-deck starts among them).
  *
  * Not here: the training difficulty draw (sqrt density, FlightEnvironment::Reset) and the
  * promotion from a level to the next (the project's curriculum.json, run by ppokit-run).
@@ -48,8 +54,9 @@ inline constexpr double FullTaskDifficulty = 1.0;
 /**
  * @brief Start of one episode of a stratified evaluation campaign.
  *
- * The campaign mirrors the training mix at a given start difficulty: the
- * rolling share of the episodes (rounded, at least one airborne episode left)
+ * The campaign uses the same mix as training at a given start difficulty, but
+ * spreads the airborne difficulties evenly (training draws favour the frontier):
+ * the rolling share of the episodes (rounded, at least one airborne episode left)
  * starts on the runway, then the airborne episodes use evenly spaced
  * difficulties up to the maximum, from a short aligned final to the most
  * distant and offset starts of that level.
@@ -74,6 +81,8 @@ Runway SampleRunway(Config const& config, std::mt19937& rng);
 
 /**
  * @brief Samples an airborne start around the glide plane.
+ *
+ * Draw order: distance, bearing, height offset, speed, heading offset, roll, pitch, slope.
  *
  * Difficulty 0 is a short, aligned final in the first distance
  * range; difficulty 1 is the full configured cone. In between, the distance
@@ -114,7 +123,9 @@ StartScalePosition ResolveStartScale(StartScaleSettings const& settings, double 
 /** @brief Airborne start of a stage of the start scale: the aircraft and the route of gates to fly first. */
 struct StageStart final
 {
+    /** @brief Initial aircraft state, gear down (the environment may retract it). */
     AircraftState aircraft{};
+    /** @brief Gates to fly first; empty for an approach stage. */
     Route route{};
 };
 

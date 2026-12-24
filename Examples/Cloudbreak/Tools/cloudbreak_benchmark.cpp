@@ -6,12 +6,17 @@
  *        one environment per thread, and the ratio to real time.
  * @details Each thread owns a Game, an Observer and the rewards' settings, like an
  * environment of ppokit-run, and plays episodes of a stage with small random commands. A
- * step is what the environment DLL does at each decision: the snapshot, the game step
- * (JSBSim at its physics rate), every Blue's observation and every Blue's reward channels,
- * and the decisions of the Reds: scripted pilots, or with `--opponent frozen` the project's
- * frozen policy (its BEST, else its LATEST) whose goals the project's pilot flies, as in a
- * self-play stage. A step is one step of the game: a copilot decision spans
- * config/mission_control.json "pilot_steps" of them.
+ * step is one step of the game: the snapshot, the decisions of the Reds, the game step (JSBSim
+ * at its physics rate), every Blue's observation and every Blue's reward channels. The Reds are
+ * scripted pilots, or with `--opponent frozen` the project's frozen policy (its BEST, else its
+ * LATEST) whose goals the project's pilot flies, as in a self-play stage.
+ *
+ * The figure is a measure of the game's cost, not of a training run: a copilot decision of the
+ * environment spans config/mission_control.json "pilot_steps" steps, observes once per decision,
+ * queries the frozen policy once per decision and flies the Blues with the pilot. Here the Blues
+ * take raw controls, the observation and the frozen policy run at every step, and the learner,
+ * the lidar of the world rows and the world rows themselves are absent. The arena size and the
+ * time limit of the stage are fixed in the code.
  *
  * @verbatim
  * cloudbreak_benchmark --project DIR [--blue N] [--red N [--red-type NAME] [--opponent scripted|frozen]]
@@ -38,19 +43,21 @@ namespace {
 
 using namespace ppo::examples::cloudbreak;
 
+/** @brief Command line of the tool. */
 struct Options final
 {
-    std::string project;
-    std::size_t blue = 1;
+    std::string project; ///< Project folder.
+    std::size_t blue = 1; ///< Blue aircraft.
     /** @brief Scripted Reds; with some, the stage is a combat against the red type `redType`. */
     std::size_t red = 0;
-    std::string redType = "fighter";
+    std::string redType = "fighter"; ///< Type of the scripted Reds.
     /** @brief The Reds are flown by the project's frozen policy, with the rules of self-play. */
     bool frozen = false;
-    std::size_t threads = 1;
-    double seconds = 3.0;
+    std::size_t threads = 1; ///< One environment per thread.
+    double seconds = 3.0; ///< Wall-clock duration of the measure, s.
 };
 
+/** @brief Reads the "--name value" pairs. @throws std::invalid_argument on an unknown or inconsistent option. */
 Options ParseOptions(int argc, char** argv)
 {
     Options options;
@@ -125,6 +132,7 @@ std::uint64_t StepFor(Options const& options, std::uint32_t seed)
     {
         stage += "\"mission\":\"patrol\"}";
     }
+    // A synthetic stage of the asked size, so that any N against M can be measured.
     game.Configure(ParseStage("benchmark", stage));
     std::mt19937 random(seed);
     auto const startEpisode = [&] {
@@ -189,6 +197,7 @@ std::uint64_t StepFor(Options const& options, std::uint32_t seed)
 
 } // namespace
 
+/** @brief Runs the threads and prints total steps/s, per environment and the ratio to real time. */
 int main(int argc, char** argv)
 {
     try

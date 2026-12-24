@@ -5,6 +5,9 @@
  * @brief Regressions of the scripted pilots: the flight laws on the real flight model of
  *        every aircraft type a red type flies (steady hold, turn, climb, no exit of the
  *        flight domain), then the tactics on states built by hand and on whole episodes.
+ *
+ * Why it matters: the scripted pilots are the opponents and the reference of the gates; one
+ * that leaves the flight domain would make a stage easy for the wrong reason.
  */
 #include "scripted_pilot.hpp"
 

@@ -7,8 +7,13 @@
  * @details The view reads the world ports only (World/world_ports.hpp): it never sees the
  * game's internal state. The scene is in the first row of a frame, and each row carries the
  * lidar of its own Blue. It shows the arena, the aircraft of both camps with their hit
- * points, the patrols' racetracks coloured by mode, the objectives, the hostile zones, the
- * tracers and the missiles, and, when it follows a Blue, that Blue's lidar.
+ * points, the patrols' racetracks, the objectives, the hostile zones, the tracers and the
+ * missiles, and, when it follows a Blue with the chase camera, that Blue's lidar.
+ *
+ * A frame is drawn in three passes: the 3D world (arena, patrols, zones, objectives, bullets,
+ * missiles, aircraft, lidar), then the text labels, placed by projecting each aircraft with the
+ * same camera, then the head-up text. Aircraft and projectiles are drawn larger than life,
+ * otherwise they would be invisible at the scale of the arena.
  *
  * Three cameras, changed with the right mouse button:
  * - overview: the whole arena from above its south edge;
@@ -41,12 +46,13 @@ using ppokit::sdk::Config;
 using ppokit::sdk::Manifest;
 using ppokit::sdk::Shapes;
 
-constexpr float Pi = 3.14159265F;
+constexpr float Pi = 3.14159265F; ///< Pi, single precision.
 
 /** @brief Sends the world ports it is wired to, under the names of task.json's world groups. */
 class CloudbreakWatch final : public ppokit::sdk::Component
 {
 public:
+    /** @brief Declares one input per world group, the observer role and the "port" and "rate" settings. */
     static Manifest Describe()
     {
         Manifest manifest("cloudbreak_watch", 1);
@@ -63,6 +69,7 @@ public:
         return manifest;
     }
 
+    /** @brief Opens the sender of the frames with the sizes of the world groups. */
     CloudbreakWatch(Config const& config, Shapes const&, std::uint64_t)
         : sender_(config,
               {{"scene", world::SceneValues}, {"aircraft", world::AircraftValues},
@@ -72,45 +79,52 @@ public:
     {
     }
 
+    /** @brief Sends the inputs of this call as a frame. */
     void Forward(Call const& call) override { sender_.Send(call); }
 
 private:
-    ppokit::view::FrameSender sender_;
+    ppokit::view::FrameSender sender_; ///< Frames towards the viewer.
 };
 
 /** @brief A point or a direction in the viewer's axes (east, north, up). */
 struct Point final
 {
-    float east = 0.F;
-    float north = 0.F;
-    float up = 0.F;
+    float east = 0.F; ///< Metres east.
+    float north = 0.F; ///< Metres north.
+    float up = 0.F; ///< Metres up.
 };
 
+/** @brief Sum of two vectors. */
 Point operator+(Point a, Point b) noexcept
 {
     return {a.east + b.east, a.north + b.north, a.up + b.up};
 }
 
+/** @brief Difference of two vectors. */
 Point operator-(Point a, Point b) noexcept
 {
     return {a.east - b.east, a.north - b.north, a.up - b.up};
 }
 
+/** @brief Vector times a scalar. */
 Point operator*(Point a, float scale) noexcept
 {
     return {a.east * scale, a.north * scale, a.up * scale};
 }
 
+/** @brief Scalar product. */
 float Dot(Point a, Point b) noexcept
 {
     return a.east * b.east + a.north * b.north + a.up * b.up;
 }
 
+/** @brief Vector product, right-handed in (east, north, up). */
 Point Cross(Point a, Point b) noexcept
 {
     return {a.north * b.up - a.up * b.north, a.up * b.east - a.east * b.up, a.east * b.north - a.north * b.east};
 }
 
+/** @brief Unit vector; north for a vector too short to have a direction. */
 Point Normalized(Point a) noexcept
 {
     float const length = std::sqrt(Dot(a, a));
@@ -124,9 +138,9 @@ Point Normalized(Point a) noexcept
 /** @brief The camera of a frame, and the projection the view uses to pick and to label. */
 struct Camera final
 {
-    Point position{};
-    Point target{};
-    float fovyDegrees = 55.F;
+    Point position{};          ///< Eye, m.
+    Point target{};            ///< Point looked at, m.
+    float fovyDegrees = 55.F;  ///< Vertical field of view, degrees.
 
     /** @brief Pixel of a point; false when it is behind the camera. */
     bool Project(Point point, float width, float height, float& x, float& y) const noexcept
@@ -149,13 +163,15 @@ struct Camera final
     }
 };
 
+/** @brief Camera in use; the right button cycles in this order. */
 enum class CameraMode : int
 {
-    Overview,
-    Chase,
-    Free,
+    Overview, ///< Whole arena, from the south.
+    Chase, ///< Behind the followed aircraft.
+    Free, ///< Orbit around the centre.
 };
 
+/** @brief Name shown in the head-up text. */
 char const* CameraName(CameraMode mode) noexcept
 {
     switch (mode)
@@ -167,42 +183,45 @@ char const* CameraName(CameraMode mode) noexcept
     return "overview";
 }
 
-/** @brief One aircraft of the frame shown. */
+/** @brief One aircraft of the frame shown (angles in radians, position in the viewer's axes, m). */
 struct ShownAircraft final
 {
-    bool present = false;
-    bool alive = false;
-    bool red = false;
-    bool leader = false;
-    bool firing = false;
-    Point position{};
-    float roll = 0.F;
-    float pitch = 0.F;
-    float heading = 0.F;
-    int hitPoints = 0;
+    bool present = false; ///< The slot holds an aircraft.
+    bool alive = false; ///< Not lost.
+    bool red = false; ///< Red camp.
+    bool leader = false; ///< Leads its patrol.
+    bool firing = false; ///< Fired at this step.
+    Point position{}; ///< Position, m.
+    float roll = 0.F; ///< Bank, rad.
+    float pitch = 0.F; ///< Pitch, rad.
+    float heading = 0.F; ///< Heading clockwise from north, rad.
+    int hitPoints = 0; ///< Hit points left.
 };
 
+/** @brief Colours of the view, RGBA. */
 constexpr PpokitColor Sky = 0x101820FFU;
-constexpr PpokitColor Ground = 0x2C3A2CFFU;
-constexpr PpokitColor ArenaEdge = 0x8090A0FFU;
-constexpr PpokitColor BlueColor = 0x4DA3FFFFU;
-constexpr PpokitColor RedColor = 0xFF5A4DFFU;
-constexpr PpokitColor LostColor = 0x707070FFU;
-constexpr PpokitColor LeaderColor = 0xFFD84DFFU;
-constexpr PpokitColor PatrolTrack = 0x5F8FBFFFU;
-constexpr PpokitColor ZoneColor = 0xC04060FFU;
-constexpr PpokitColor TracerColor = 0xFFF0A0FFU;
-constexpr PpokitColor MissileColor = 0xFF9030FFU;
-constexpr PpokitColor LidarColor = 0x60E0A0FFU;
-constexpr PpokitColor TextColor = 0xE8E8E8FFU;
-constexpr PpokitColor SelectionColor = 0xFFFFFFFFU;
+constexpr PpokitColor Ground = 0x2C3A2CFFU; ///< Grid and height lines.
+constexpr PpokitColor ArenaEdge = 0x8090A0FFU; ///< Edges of the arena box.
+constexpr PpokitColor BlueColor = 0x4DA3FFFFU; ///< Blue camp.
+constexpr PpokitColor RedColor = 0xFF5A4DFFU; ///< Red camp.
+constexpr PpokitColor LostColor = 0x707070FFU; ///< Lost aircraft or objective.
+constexpr PpokitColor LeaderColor = 0xFFD84DFFU; ///< Fin of a leader.
+constexpr PpokitColor PatrolTrack = 0x5F8FBFFFU; ///< Racetracks.
+constexpr PpokitColor ZoneColor = 0xC04060FFU; ///< Hostile zones.
+constexpr PpokitColor TracerColor = 0xFFF0A0FFU; ///< Bullets and gun flashes.
+constexpr PpokitColor MissileColor = 0xFF9030FFU; ///< Missiles.
+constexpr PpokitColor LidarColor = 0x60E0A0FFU; ///< Lidar rays.
+constexpr PpokitColor TextColor = 0xE8E8E8FFU; ///< Head-up text.
+constexpr PpokitColor SelectionColor = 0xFFFFFFFFU; ///< Followed aircraft.
 
 /** @brief The 3D view of a Cloudbreak game. */
 class CloudbreakView final
 {
 public:
+    /** @brief Name under which the view is registered. */
     static char const* Name() { return "cloudbreak"; }
 
+    /** @brief No setting. */
     explicit CloudbreakView(std::string const& /*configJson*/) {}
 
     /** @brief Keeps the scene (the first row) and the lidar of the Blue followed (its own row). */
@@ -237,6 +256,7 @@ public:
     /** @brief Right button: next camera. Left click: follow the nearest aircraft. Drag and wheel: look around. */
     void Input(PpokitViewInput const& input)
     {
+        // A press released after little travel is a click; otherwise it was a drag.
         constexpr float ClickTravel = 4.F;
         constexpr float TurnPerPixel = 0.006F;
         constexpr float ZoomPerNotch = 0.1F;
@@ -261,6 +281,7 @@ public:
         zoom_ = std::clamp(zoom_ * (1.F - ZoomPerNotch * input.wheel), 0.1F, 4.F);
     }
 
+    /** @brief Draws the last frame received: 3D world, then labels, then head-up text. */
     void Render(ppokit::view::Canvas const& canvas)
     {
         width_ = canvas.Width();
@@ -298,6 +319,7 @@ public:
     }
 
 private:
+    /** @brief Copies row `row` of a port; the caller checked the size. */
     template<std::size_t Count>
     static void CopyRow(ppokit::view::Frame::Port const& port, std::uint32_t row, std::array<float, Count>& values)
     {
@@ -321,6 +343,7 @@ private:
         }
     }
 
+    /** @brief One value of the scene. */
     float Scene(world::scene::Field field) const noexcept { return scene_[field]; }
 
     /** @brief Decodes the "aircraft" port into the aircraft shown. */
@@ -343,6 +366,7 @@ private:
         }
     }
 
+    /** @brief Follows the first living aircraft of the frame, blue slots first. */
     void SelectFirstLiving()
     {
         for (std::size_t index = 0; index < world::AircraftSlots; ++index)
@@ -379,6 +403,7 @@ private:
         }
     }
 
+    /** @brief The camera of the mode in use; chase falls back to the overview without an aircraft. */
     Camera MakeCamera() const
     {
         float const halfNorth = Scene(world::scene::ArenaHalfNorth);
@@ -413,6 +438,7 @@ private:
         return camera;
     }
 
+    /** @brief One 3D segment. */
     static void Line(PpokitDraw const& draw, Point from, Point to, PpokitColor color)
     {
         float const a[3] = {from.east, from.north, from.up};
@@ -467,7 +493,7 @@ private:
         }
     }
 
-    /** @brief Each present patrol's racetrack, coloured by its mode. */
+    /** @brief Each present patrol's racetrack, two straights and two half circles, in one colour. */
     void DrawPatrols(PpokitDraw const& draw) const
     {
         constexpr int TurnSegments = 12;
@@ -671,7 +697,7 @@ private:
         }
     }
 
-    /** @brief Each present aircraft's label: camp and slot, hit points, lead and mode. */
+    /** @brief Each present aircraft's label: camp and slot, one + per hit point or "lost", and L for a leader. */
     void DrawLabels(ppokit::view::Canvas const& canvas) const
     {
         constexpr float LabelSize = 14.F;
@@ -733,29 +759,30 @@ private:
         canvas.Text(text, Left, canvas.Height() - 52.F, 16.F, TextColor);
     }
 
+    /** @brief Last values received, group by group (World/world_ports.hpp). */
     std::array<float, world::SceneValues> scene_{};
-    std::array<float, world::AircraftValues> aircraft_{};
-    std::array<float, world::PatrolValues> patrols_{};
-    std::array<float, world::ObjectiveValues> objectives_{};
-    std::array<float, world::ZoneValues> zones_{};
-    std::array<float, world::TracerValues> tracers_{};
-    std::array<float, world::MissileValues> missiles_{};
-    std::array<float, world::LidarValues> lidar_{};
-    std::array<ShownAircraft, world::AircraftSlots> shown_{};
-    bool received_ = false;
+    std::array<float, world::AircraftValues> aircraft_{}; ///< Port "aircraft".
+    std::array<float, world::PatrolValues> patrols_{}; ///< Port "patrols".
+    std::array<float, world::ObjectiveValues> objectives_{}; ///< Port "objectives".
+    std::array<float, world::ZoneValues> zones_{}; ///< Port "zones".
+    std::array<float, world::TracerValues> tracers_{}; ///< Port "tracers".
+    std::array<float, world::MissileValues> missiles_{}; ///< Port "missiles".
+    std::array<float, world::LidarValues> lidar_{}; ///< Lidar of the followed Blue.
+    std::array<ShownAircraft, world::AircraftSlots> shown_{}; ///< Aircraft decoded from aircraft_.
+    bool received_ = false;                                    ///< A frame has arrived.
     /** @brief Aircraft followed (index in the "aircraft" port), or -1 before the first frame. */
     int selected_ = -1;
-    CameraMode camera_ = CameraMode::Overview;
+    CameraMode camera_ = CameraMode::Overview; ///< Camera in use.
     /** @brief Camera of the last frame drawn: a click picks with it. */
     Camera lastCamera_{};
-    float width_ = 1280.F;
-    float height_ = 720.F;
-    float azimuth_ = 0.F;
-    float elevation_ = 0.35F;
-    float zoom_ = 1.F;
-    bool leftDown_ = false;
-    bool rightDown_ = false;
-    float dragTravel_ = 0.F;
+    float width_ = 1280.F;    ///< Canvas size of the last frame drawn, pixels.
+    float height_ = 720.F;    ///< Canvas height, pixels.
+    float azimuth_ = 0.F;     ///< Turn asked by dragging, rad.
+    float elevation_ = 0.35F; ///< Camera elevation, rad.
+    float zoom_ = 1.F;        ///< Distance factor set by the wheel.
+    bool leftDown_ = false;   ///< Left button at the last input.
+    bool rightDown_ = false;  ///< Right button at the last input.
+    float dragTravel_ = 0.F;  ///< Pixels travelled since the left press.
 };
 
 } // namespace

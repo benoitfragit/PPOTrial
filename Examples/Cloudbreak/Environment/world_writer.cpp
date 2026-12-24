@@ -3,6 +3,8 @@
 /**
  * @file Examples/Cloudbreak/Environment/world_writer.cpp
  * @brief Fills the world rows: the scene in the first row, each Blue's own lidar in its row.
+ * @details A flat float encoding of GameState following World/world_ports.hpp, rewritten from
+ * zero at each call, so an empty slot reads as absent. The learner never reads it.
  */
 #include "world_writer.hpp"
 
@@ -20,6 +22,7 @@ static_assert(world::MissileSlots == MaximumMissiles, "the world ports hold ever
 static_assert(world::BluePatrols == PatrolCount(MaximumBlues) && world::RedPatrols == PatrolCount(MaximumReds),
     "the world ports hold every patrol of both teams");
 
+/** @brief A boolean as the 0 or 1 a float port carries. */
 float Flag(bool value) noexcept
 {
     return value ? 1.0F : 0.0F;
@@ -175,6 +178,7 @@ void WriteScene(GameState const& state, shared::sensors3d::LidarSettings const& 
 void WriteWorldRows(GameState const& state, Observer const& observer, shared::sensors3d::LidarSettings const& lidar,
     float* world) noexcept
 {
+    // Zero first: every writer below skips what is absent. A lost Blue keeps a lidar of zeros.
     std::fill(world, world + MaximumBlues * world::RowValues, 0.0F);
     WriteScene(state, lidar, world);
     Team const& blue = state.TeamOf(Side::Blue);

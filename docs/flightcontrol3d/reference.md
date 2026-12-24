@@ -1,0 +1,457 @@
+# FlightControl3D reference
+
+Tables and procedures for people who read or change the code. The [guide](README.md) explains the ideas first.
+
+The numbers are those of the T-6 project
+([scenario.json](../../Examples/FlightControl3D/projects/T6/scenario.json)) unless stated otherwise. When this page and the code
+disagree, the code is right.
+
+## Module map
+
+The chain is: JSBSim, mission, reward, observation, environment library, `ppokit-run`. The example supplies the simulation. PPOStudio
+supplies the network (`network.json`), PPO (`training.json`), the curriculum (`curriculum.json`), the evaluations (`eval/`) and the
+checkpoints. The two frames below are CMake libraries, the boxes inside them are source
+modules, and an arrow means "is used by" (only the main dependencies are drawn).
+
+```mermaid
+flowchart LR
+    subgraph Core["FlightControlCore (Core/)"]
+        types[flight_types] --> config[flight_config]
+        perf[flight_aircraft_performance] --> config
+        config --> geometry[runway_geometry]
+        geometry --> guidance[flight_guidance]
+        geometry --> landing[flight_landing]
+        guidance --> reward[flight_reward]
+        guidance --> observation[flight_observation]
+        guidance --> spawn[flight_spawn]
+        landing --> mission[flight_mission]
+        reward --> mission
+        config --> policy[flight_policy]
+        config --> tuning[flight_reward_tuning]
+        types --> world[flight_world]
+    end
+    subgraph Simulator["FlightControlSimulator (Simulator/)"]
+        jsbsim[jsbsim_aircraft] --> environment[flight_environment]
+        jsbsim --> trim[flight_trim]
+    end
+    JSBSimLib[(JSBSim 1.3.3)] --> jsbsim
+    mission --> environment
+    observation --> environment
+    spawn --> environment
+    environment --> library[flight_environment library]
+    policy --> library
+    tuning --> library
+    world --> library
+    trim --> trimtool[flight_trim tool]
+    library --> run[(ppokit-run)]
+    library -. world row, UDP .-> view[flight_visualiser]
+```
+
+| Folder | Files | Does | Does not |
+|---|---|---|---|
+| [Core](../../Examples/FlightControl3D/Core) | `flight_types` | plain data types shared by all stages | hold behaviour |
+| | `flight_config` | reads and validates `scenario.json`, builds the contract | read `training.json` |
+| | `runway_geometry` | runway, deck and aircraft axes; landable surface; moving deck pose | |
+| | `flight_aircraft_performance` | mass, wing and lift data of each model, stall speed | |
+| | `flight_guidance` | commanded direction, slope and speed | command a control |
+| | `flight_spawn` | runway pose, airborne and rolling starts, evaluation plan | decide a promotion |
+| | `flight_landing` | contact detection, touchdown limits, crash reasons | pay a reward |
+| | `flight_reward` | potentials, direction cost, touchdown quality | decide when an event happens |
+| | `flight_mission` | episode state machine, one physics step at a time | filter controls |
+| | `flight_observation` | the 35 normalized inputs | |
+| | `flight_policy` | raw action to physical controls | sample or learn |
+| | `flight_reward_tuning` | validates a weight changed while running | |
+| | `flight_world`, `flight_display` | layout of the row sent to the viewer, display helpers | |
+| [Simulator](../../Examples/FlightControl3D/Simulator) | `jsbsim_aircraft` | the only code that calls JSBSim: units, axes, reset, trim, contacts | |
+| | `flight_environment` | control filter, action loop, resets, moving deck | contain a policy |
+| | `flight_trim` | trim by simulated flight | run during training |
+| [Environment](../../Examples/FlightControl3D/Environment) | `flight_environment_library` | the library loaded by `ppokit-run`: steps, metrics, world row, curriculum level, saved state | contain PPO |
+| [Tools](../../Examples/FlightControl3D/Tools) | `flight_trim_tool` | prints the trim of a scenario | train |
+| [Visualiser](../../Examples/FlightControl3D/Visualiser) | `flight_visualiser` | 3D view, approach profile and panels | change the simulation |
+| [tests](../../Examples/FlightControl3D/tests) | `core`, `reward`, `simulator`, `task_layout`, `visualiser`, `t6_evaluation_smoke` | deterministic checks | prove that a policy learned |
+
+### Files of a project
+
+| File | Role |
+|---|---|
+| `project.json` | entry point: names the libraries, the commands of Train, Evaluate and Play, and the other files |
+| `task.json` | the contract of the task: names and order of inputs, outputs, rewards, metrics and world row |
+| `scenario.json` | the game: aircraft, runway, limits, starts, reward weights |
+| `curriculum.json` | 13 stages and their promotion rule |
+| `training.json` | PPO settings |
+| `network.json` | actor, critic, and the wiring of the viewer |
+| `eval/validation.json` | 20 seeds, every 10 updates, chooses the BEST |
+| `eval/confirmation.json` | 100 other seeds, T-6 only |
+| `checkpoints/latest/` | what the next training resumes: `policy.ppokit` and `training.ppokit` |
+| `checkpoints/best/` | the best validated policy and its report `validation.json` |
+| `checkpoints/best/stages/<stage>/` | BEST of each curriculum stage already left |
+| `checkpoints/generation.json`, `checkpoints/environment_state/` | curriculum progress, reward weights and start generator of the same update |
+| `checkpoints/curriculum-status.json` | what the Studio displays |
+
+In `scenario.json`, the loader refuses missing, unknown or non-finite fields. Two parts are optional: `runtime.centrelineInterceptMeters` (missing means the archived
+2 km guidance) and the `deckMotion` of a stage (missing means a fixed deck). Other fields must be present, but this example does not use them: the PPO values of `training`
+other than `gamma`, `training.checkpointDirectory`, `evaluation.everyUpdates`, `evaluation.minimumSuccessRate`, `diagnostics.logEveryUpdates` and `runtime.maxSpeed`.
+
+## One action, step by step
+
+An action lasts `actionSubsteps` x `physicsDt` = 10 x 0.01 s = 0.1 s.
+
+```mermaid
+sequenceDiagram
+    participant S as ppokit-run
+    participant N as network
+    participant E as flight_environment
+    participant J as JsbsimAircraft
+    participant M as AdvanceMission
+    E-->>S: observation
+    S->>N: observation
+    N-->>S: action (random draw in training, mean in evaluation)
+    S->>E: Step(action)
+    E->>E: map to controls, latch the gear, flaps and brake of the phase, bounds
+    loop 10 physics steps, stop at the end of the episode
+        E->>E: potentials before, move the deck, filter the controls
+        E->>J: advance 0.01 s
+        E->>M: aircraft before and after
+        M-->>E: rewards, terminated or truncated
+    end
+    E->>E: correct the potential if a timeout cut the action
+    E-->>S: new observation, 7 rewards, end of episode
+```
+
+In words:
+
+1. The raw action becomes physical controls around the trim ([flight_policy.hpp](../../Examples/FlightControl3D/Core/flight_policy.hpp)). A gear request is kept until the end of the
+   episode. Flaps and brake follow the phase. The rudder is multiplied by 0.4 in flight.
+2. The phase is read once, at the start of the action. After a touchdown in the middle of an action, the brake is available at the next action.
+3. For each physics step: compute the potentials of the present state, move the deck, filter the controls with
+   `alpha = 1 - exp(-0.01 / 0.3)`, advance JSBSim, then apply the mission rules.
+4. Potential rewards are discounted by `gamma_sub^k`, `k` being the number of the physics step; the other rewards are simply added.
+
+The mission rules of one physics step ([flight_mission.cpp](../../Examples/FlightControl3D/Core/flight_mission.cpp)) always run in this order:
+
+1. potentials `Phi(s)` of the state before the step, with the deck where it was;
+2. guidance and contact detection on the state after the step; the first contact is recorded;
+3. crash; if not, distance and altitude limits; if not, direction cost, gates, touchdown, roll and stop, time limit;
+4. potentials `Phi(s')`, zero after a crash or a stop, then `gamma_sub * Phi(s') - Phi(s)` is added to each channel.
+
+The order matters. `Phi(s)` must be taken before the phase or the gate changes and `Phi(s')` after, otherwise the shaping terms would no longer cancel.
+
+Contacts are checked at each physics step, not at each action, because a hard contact can hit and bounce between two actions. Sink rate, speed and attitude are
+taken as the worst of the values before and after the contact: JSBSim may already have stopped the descent in the "after" state.
+
+## One episode
+
+```mermaid
+stateDiagram-v2
+    [*] --> Approach: airborne start
+    [*] --> Rollout: rolling start
+    Approach --> Rollout: first safe contact (Touchdown)
+    Rollout --> Stopped: all wheels down, 1 m/s or less, for 2 s (Stop)
+    Approach --> Crash: unsafe contact or invalid state
+    Rollout --> Crash: leaves the surface or breaks a touchdown limit
+    Approach --> Timeout: time, distance or altitude limit
+    Rollout --> Timeout: time, distance or altitude limit
+    Stopped --> [*]: terminated
+    Crash --> [*]: terminated
+    Timeout --> [*]: truncated
+```
+
+`terminated` means that nothing follows: the future is worth zero. `truncated` means that the flight was cut from outside: the critic estimates what would have come next. Mixing the two would teach the agent
+that 18 km away is as final as a crash.
+
+The touchdown limits stay active while rolling, because a loaded wheel is a contact in every physics step.
+
+There are two ways to start an episode:
+
+- **Training** uses one continuous random stream. A rolling start is drawn with probability 0.15. Otherwise the side alternates left and right, and the difficulty is
+  `level * sqrt(u)`.
+- **Evaluation and inference** give a seed and an explicit start. The episode is then fully determined by them, whatever was flown before.
+
+### Crash reasons
+
+A crash report keeps *every* limit that was broken, not only the first one. The viewer shows them in the `Crash` tab.
+
+| Reason | Limit |
+|---|---|
+| `InvalidState` | JSBSim failed or gave a non-finite value |
+| `LandingArea`, `WheelsOutside` | aircraft or a wheel outside the runway plus its 50 m margin, on contact or while rolling |
+| `Gear` | gear extension below 0.99 on contact |
+| `StructuralContact`, `NoWheelContact` | contact by something else than a wheel |
+| `Sink` | more than 4.5 m/s |
+| `Speed` | more than 60 m/s relative to the deck |
+| `Roll` | more than 12 degrees |
+| `PitchLow`, `PitchHigh` | below -5 or above 15 degrees |
+| `Heading` | more than 20 degrees from the runway |
+| `RouteIncomplete` | contact while gates remain |
+| `Distance`, `Altitude` | beyond 18 km or 5 km; alone they give a timeout, here they only accompany a crash |
+
+The JSBSim models have contact points only at the wheels and apply no ground force through a gear that is not locked. An aircraft without gear would sink through the deck unnoticed. The code therefore reports a
+belly contact when the place where a wheel would be reaches the surface.
+
+## Guidance and routes
+
+| Case | Horizontal command | Vertical command |
+|---|---|---|
+| Far from the runway | join the axis 1200 m ahead, at most 30 degrees from it | line to the aim point, at most 6 degrees up or down |
+| Short final | toward the aim point | same |
+| Within 300 m of the aim point, and after it | a point of the axis 300 m ahead | line to a point 300 m ahead |
+| Below 9 m | unchanged | smooth blend toward a 0.5 m/s contact |
+| Circuit gates | toward the gate, at most 10 degrees ahead of the present track | toward the gate height, at most 6 degrees |
+| Holding lap | tangent of the straight leg or half circle, plus position error / 500 m | toward the leg height, at most 6 degrees |
+| Rolling | axis, 300 m ahead | level |
+
+The look-ahead distance is `clamp(aim - along, 300 m, 1200 m)`.
+
+A gate is passed within 300 m of it, or once its plane is crossed less than 600 m to the side. The second rule avoids a complete turn for a gate missed by little. Height is not checked.
+
+- **Circuit (`downwind`)**: 3 gates at -3 km, -6 km (at 60 % of the side offset) and -7 km on the axis.
+- **Holding**: fix at -10 km, two straight legs of 3400 m, 1100 m apart, joined by two half circles of 550 m radius. 11 gates: the fix, 4 per half circle, the end of the outbound leg and the fix again.
+
+The `Path` distance along a route is: distance to the next gate, plus the remaining legs, plus the approach from the last gate. By the triangle inequality, passing a gate can only reduce it. Missing a gate is never rewarded.
+
+## Observations
+
+All values are in [-1, 1]. `SL(r, M)` is `sign(x) * log(1 + |x| / r) / log(1 + M / r)`, limited to [-1, 1]. Source:
+[flight_observation.cpp](../../Examples/FlightControl3D/Core/flight_observation.cpp).
+
+| # | Name | Quantity | Scale |
+|---:|---|---|---|
+| 0 | `along` | distance after the threshold (negative before it) | SL(100 m, 20 km) |
+| 1 | `cross` | offset from the axis, positive right | SL(10 m, 5 km) |
+| 2 | `height` | height above the deck | SL(5 m, 2 km) |
+| 3 | `glide_path_error` | height minus glide plane | SL(5 m, 500 m) |
+| 4 | `runway_remaining` | (length - along) / length | limited; 1 before the threshold |
+| 5 | `velocity_forward` | speed along the runway, relative to the deck | / 80 m/s |
+| 6 | `velocity_right` | speed to the right | / 20 m/s |
+| 7 | `velocity_up` | vertical speed | / 10 m/s |
+| 8 | `airspeed_error` | calibrated airspeed minus target | / 10 m/s |
+| 9 | `vertical_speed_error` | vertical speed minus target | / 5 m/s |
+| 10, 11 | `roll_sin`, `roll_cos` | bank | sine, cosine |
+| 12 | `pitch_sin` | pitch | sine |
+| 13, 14 | `heading_sin`, `heading_cos` | heading relative to the runway | sine, cosine |
+| 15 to 17 | `roll_rate`, `pitch_rate`, `yaw_rate` | rotation rates | / 0.5 rad/s |
+| 18 to 20 | `target_direction_body_forward`, `_right`, `_up` | commanded direction in aircraft axes | unit vector |
+| 21 to 23 | `velocity_direction_body_forward`, `_right`, `_up` | real direction in aircraft axes, relative to the deck | unit vector |
+| 24 | `weight_on_wheels` | a wheel carries weight | 0 or 1 |
+| 25 | `rollout` | rolling phase; enables the brake | 0 or 1 |
+| 26 | `stop_progress` | time stopped / 2 s | 0 to 1 |
+| 27 | `elapsed` | time / 900 s | 0 to 1 |
+| 28 | `gear_position` | gear extension, 1 is down and locked | 0 to 1 |
+| 29 | `gear_commanded` | gear already requested; disables the gear output | 0 or 1 |
+| 30 to 34 | `filtered_elevator`, `_aileron`, `_rudder`, `_throttle`, `_brake` | controls applied after the filter | physical range |
+
+The scale of the vertical speed error (5 m/s) is wider than the one of the reward (2 m/s): the network can still see how large an error is after the reward has stopped changing.
+
+## Rewards
+
+Weights come from `reward.weights`. Source: [flight_reward.cpp](../../Examples/FlightControl3D/Core/flight_reward.cpp).
+
+| Channel | Weight | Kind | When | Formula before the weight | Range |
+|---|---:|---|---|---|---|
+| `Path` | 4 | potential | air and ground | air: `1500 / (1500 + d)`; ground: 1 | 0 to 1 |
+| `Direction` | 2.012 | running cost | air | `-dt * (1 - cos(angle)) / 2` | -dt to 0 per physics step |
+| `VerticalSpeed` | 2 | potential | air | `-min(abs(error) / 2 m/s, 1)`; ground: 0 | -1 to 0 |
+| `Speed` | 2 | potential | air and ground | air: `-min(abs(error) / 10 m/s, 1)`; ground: `1 - min(v / 52, 1)` | -1 to 0, then 0 to 1 |
+| `Touchdown` | 5 | event | first safe contact | area x zone x sink x speed | 0 to 1 |
+| `Stop` | 10 | event | confirmed stop | area factor of the touchdown point | 0 to 1 |
+| `Crash` | -5 | event | crash | 1 | 1 |
+
+`d` is the distance to the aim point; after the aim point only the side offset and the height count.
+
+| Touchdown factor | Value |
+|---|---|
+| area | 1 on the 3600 x 120 m runway, falling to 0 at the end of the 50 m margin |
+| zone | 1 up to 900 m after the threshold, falling to 0 at 1800 m |
+| sink | `1 - (sink / 4.5)^2`: a firm contact keeps most of the reward, one near the limit almost nothing |
+| speed | 1 up to 52 m/s, falling to 0.5 at 60 m/s |
+
+A potential channel contributes `gamma_sub * Phi(s') - Phi(s)` per physics step, with `gamma_sub = gamma^(1/10)`. If a timeout cuts an action after `n` physics steps, `(gamma - gamma_sub^n) * Phi(s_end)` is added, because PPO
+always discounts a full action by `gamma`.
+
+A weight can be changed in the Studio during a run. All seven weights are checked first and applied together, or not at all.
+
+## Starts and curriculum
+
+The scale has 13 levels, 0 to 12, and difficulty = level / 12. Levels 0 to 5 interpolate the approach. From 5 to 12, each unit interval is one stage of
+`training.startScale.stages`.
+
+| Approach | Level 0 | Level 5 |
+|---|---|---|
+| Distance | 1.5 to 3 km | 7 to 14 km |
+| Bearing from the axis | 0 | 2.5 to 12 degrees |
+| Heading from the runway heading | 0 | -20 to 20 degrees |
+| Height from the glide plane | 0 | -60 to 60 m |
+
+Every airborne start also has small random differences, at all levels: 2 m/s in speed, 5 degrees in bank and 3 degrees in pitch. Approaches add 1.5 degrees in slope.
+
+| Stage | Kind | Start | Route | Gear up |
+|---|---|---|---|---:|
+| `offset` | approach | 7 to 9 km, bearing 8 to 12 degrees, heading -30 to 60 degrees (positive turns toward the axis), -40 to 60 m from the plane | none | 0 % |
+| `high-far` | approach | 12 to 17 km, bearing 0 to 12, heading -45 to 45, 150 to 500 m above the plane | none | 50 % |
+| `downwind` | pattern | -1.5 to 1.5 km along, 2 to 3 km to the side, opposite heading within 15, height 250 to 350 m | 3 gates | 50 % |
+| `holding` | holding | -14.5 to -12.5 km along, 0 to 1.5 km to the side, heading within 30, height 550 to 650 m | 11 gates | 50 % |
+| `swell` | approach | 7 to 9 km, bearing 0 to 12, heading within 30, -30 to 60 m from the plane; heave 0.6 m, period 9 s | none | 50 % |
+| `moving-deck` | approach | same as `swell`, and the deck advances at 6 m/s | none | 50 % |
+| `runway-heading-offset` | approach | 3 to 7 km, on the axis and the plane, heading 0 to 10 degrees off, both sides | none | 0 % |
+
+**Moving deck.** The deck stays level. It moves along its heading (15 m/s at most) and heaves as a sine wave (amplitude 3 m at most, period 4 to 30 s, never below the sea). Its pose is updated at every physics step in the rules and in the ground seen by
+JSBSim, which therefore computes tyres and struts relative to it. The phase of the wave is drawn last, only when there is a wave, so stages without swell keep their random numbers.
+
+**Promotion.** `source: episode`, metric `airborne_stopped`, window of 30, threshold 0.92 (T-6) or 0.6 (PC-7). A rolling start gives no value. The window restarts empty after each decision. The last stage has
+`auto_advance: false`.
+
+**Progress** (stage, window, start generator) is saved with each checkpoint and restored with it. If `curriculum.json` has changed, resuming is refused; `train --restart-curriculum` keeps the trained
+agent and starts the changed plan at the stage reached. `train --no-curriculum` trains on the full task.
+
+**Evaluation plan.** The first `round(0.15 * N)` episodes (at most `N - 1`) start on the runway. Airborne episode `k` of `n` uses `difficulty = maximum * (k + 1) / n`, so the hardest start of the level is always included. `ppokit-run play`
+always plays this plan on the full task.
+
+## Metrics
+
+| Metric of `task.json` | Meaning |
+|---|---|
+| `stopped` | the success |
+| `touched_down` | a safe contact happened (also 1 for a rolling start) |
+| `crashed` | |
+| `timed_out` | cut by the time, distance **or** altitude limit |
+| `stop_m`, `touchdown_m` | metres after the threshold; empty when it did not happen; `touchdown_m` is 0 for a rolling start |
+| `difficulty` | maximum difficulty of the campaign, not of this episode |
+| `airborne_stopped` | `stopped`, only for an airborne start; used by the curriculum |
+
+A suite reads them as `stopped.rate` or `stop_m.mean`. Do not confuse `stopped.rate` with the built-in `success_rate` of PPOStudio, which counts episodes that *terminated*, crashes included.
+The mean touchdown distance of a campaign includes the zeros of the rolling starts.
+
+## Constants
+
+Values in the code. The rest is in `scenario.json`.
+
+| Name | Value | File | Why |
+|---|---|---|---|
+| `ObservationSize` | 35 | `Core/flight_types.hpp` | number of inputs, part of the contract |
+| `ContinuousActions` | 5 | `Core/flight_types.hpp` | elevator, aileron, rudder, throttle, brake |
+| `MaximumGates` | 11 | `Core/flight_types.hpp` | fixed capacity, no allocation in the step; one holding lap needs 11 |
+| `HoldingTurnSegments` | 4 | `Core/flight_types.hpp` | gates per half circle, one every 45 degrees |
+| `CentrelineLookaheadMeters` | 300 m | `Core/flight_guidance.hpp` | gentle correction near the runway |
+| `InterceptLookaheadMeters` | 1200 m | `Core/flight_guidance.hpp` | aligned well before the threshold; 2000 m in the archived profile |
+| `MaximumInterceptAngleDegrees` | 30 | `Core/flight_guidance.hpp` | bounded angle toward the axis |
+| `MaximumGateLeadDegrees` | 10 | `Core/flight_guidance.hpp` | keeps a turn cheaper than a crash |
+| `GateRadiusMeters`, `GateCorridorMeters` | 300 m, 600 m | `Core/flight_guidance.hpp` | when a gate is passed |
+| `HoldingCaptureMeters` | 500 m | `Core/flight_guidance.cpp` | an error of this size gives a 45-degree correction |
+| `MaximumPathAngleDegrees` | 6 | `Core/flight_guidance.cpp` | twice the glide slope |
+| `MaximumContactSinkMps` | 0.5 m/s | `Core/flight_guidance.cpp` | gentle contact, but not zero |
+| `ContactSinkFractionOfLimit` | 0.5 | `Core/flight_guidance.cpp` | margin if a scenario has a very low sink limit |
+| `FlareSpeedReachedAlongMeters` | -2000 m | `Core/flight_guidance.cpp` | flare speed is reached 2 km before the threshold |
+| `DecelerationLengthMeters` | 700 m | `Core/flight_guidance.cpp` | smooth deceleration from -2.7 to -2 km |
+| `PatternDownwindEndAlongMeters`, `PatternBaseAlongMeters`, `PatternFinalAlongMeters` | -3, -6, -7 km | `Core/flight_config.hpp` | circuit gates; the last is far enough to remove the side offset |
+| `ApproachSpeedStallFactor` | 1.3 | `Core/flight_aircraft_performance.hpp` | reserve above the stall speed |
+| `T6Performance` | 5500 lb, 176 ft2, lift 1.47 | `Core/flight_aircraft_performance.hpp` | from the JSBSim model |
+| `Pc7Performance` | 4443 lb, 178.68 ft2, lift 1.7471 | `Core/flight_aircraft_performance.hpp` | from the JSBSim model; JSBSim trim disabled |
+| `VerticalSpeedErrorScaleMps` | 2 m/s | `Core/flight_reward.hpp` | the potential saturates there |
+| `AirspeedErrorScaleMps` | 10 m/s | `Core/flight_reward.hpp` | the potential saturates there |
+| `TouchdownZoneLengthMeters` | 900 m | `Core/flight_reward.hpp` | length of the standard (ICAO) touchdown zone |
+| `MaximumSpeedPenaltyFraction` | 0.5 | `Core/flight_reward.cpp` | largest loss for a fast touchdown |
+| `StrutCompressionMeters` | 0.001 m | `Simulator/flight_environment.cpp` | a rolling start really touches; height 0 would be ambiguous |
+| `InitialWheelClearanceMeters` | 2.5 m | `Core/flight_spawn.cpp` | height of a rolling start before it is lowered onto its wheels |
+| `ContractVersion` | 8 | `Core/flight_config.cpp` | meaning of inputs, outputs, guidance and rewards |
+| `FeetToMeters`, `KnotsToMetersPerSecond` | 0.3048, 1852/3600 | `Core/flight_types.hpp`, `Simulator/jsbsim_aircraft.cpp` | JSBSim works in feet and knots |
+
+## I want to change X
+
+After any change, run the tests of the last column (`ctest --test-dir build/release -C Release -R FlightControl --output-on-failure`). They check the rules. Only an evaluation on other seeds
+shows whether the agent still flies.
+
+| I want to change | Where | What it implies | Tests |
+|---|---|---|---|
+| A reward weight | `reward.weights` in `scenario.json`, or live in the Studio | the contract string is the same, so checkpoints still load; train more and validate again | `reward`, `core` (`RewardBalance`) |
+| A reward formula | `Core/flight_reward.cpp` | new meaning: raise `ContractVersion` and update `contract` in both `task.json` | `reward`, `simulator` (`ActionLevelPotential`) |
+| A reward channel | `Reward` and `RewardNames` in `Core/flight_types.hpp`, the three `task.json`, scenarios, world row, viewer | read the reward rules of [AGENTS.md](../../AGENTS.md) first | `task_layout`, `reward`, `visualiser` |
+| An input | `Core/flight_observation.*`, `task.json` | the network has another shape: train from zero, raise `ContractVersion` | `core` (`ObservationConditioning`), `task_layout` |
+| Action to controls | `Core/flight_policy.hpp` | the same outputs mean something else: raise `ContractVersion` | `simulator`, `task_layout` |
+| The guidance | `Core/flight_guidance.cpp` | raise `ContractVersion` | `core` (`AimPointOnRunway`, `ApproachDirection`, `FlareTrajectory`, `RouteGuidance`, `HoldingGuidance`) |
+| Landing limits | `mission` in `scenario.json` | easier or harder game; validate again | `core` (`Landing`, `CrashDiagnostics`) |
+| Crash rules | `Core/flight_landing.cpp`, `Crashed` in `Core/flight_mission.cpp` | keep the rule and its diagnosis identical | `core`, `simulator` |
+| A start area | `training.startScale` in `scenario.json` | every corner must be landable | `core` (`Spawns`, `StageStarts`, `StartScaleFeasibility`) |
+| A new last stage | the same, plus one stage in `curriculum.json` | one curriculum stage per level; move `auto_advance: false` to the new last one; resume with `--restart-curriculum` | `core`, `visualiser` |
+| When a level is passed | `promotion` in `curriculum.json` | resume with `--restart-curriculum` | `visualiser` |
+| PPO | `training.json` | keep `ppo.gamma` equal to `training.gamma` of `scenario.json` | none: only an evaluation tells |
+| The network | `network.json` | old checkpoints no longer fit; train from zero | published models |
+| JSBSim access | `Simulator/jsbsim_aircraft.cpp` | units, axes and signs | `simulator` |
+| The aircraft | add its data to `Core/flight_aircraft_performance.hpp`, copy its model in `CMakeLists.txt`, extend `KindOf` and the world row, make a project | run `flight_trim` for its neutral controls; check that its model may fly in parallel (see `ParallelInstances`) | `simulator` |
+| The display | `Visualiser/flight_visualiser.cpp` | read only | `visualiser` (desktop build) |
+
+The trim of a scenario is printed by:
+
+```sh
+flight_trim --config Examples/FlightControl3D/projects/PC7/scenario.json
+```
+
+Copy the converged `elevator` and `throttle` of the line at -3 degrees (the descent of the approach) into `initial.elevatorTrim` and `initial.throttle`. For an aircraft where the `jsbsim` line does not converge, use the `flight` line.
+
+**What the contract protects.** `ppokit-run` refuses a policy whose contract string differs. The string contains the aircraft, `ContractVersion` and the centreline profile. It does *not* contain the limits, the trim or the weights of the scenario: if you change those,
+nothing stops an old policy from flying in a game it does not know. A finer comparison exists in the code (`CompatibleTrainingSignature`), but at present only unit tests use it.
+
+## CI
+
+| Workflow | Starts when | Does |
+|---|---|---|
+| [flight-control.yml](../../.github/workflows/flight-control.yml) | a pull request touches the example, its build or its dependencies; by hand | builds Debug and Release on Linux and Windows, runs CTest and the Python checks |
+| [flight-control-training.yml](../../.github/workflows/flight-control-training.yml) | by hand, or the label `flight-curriculum` on a pull request | trains the T-6 |
+| [flight-control-pc7-training.yml](../../.github/workflows/flight-control-pc7-training.yml) | by hand, or the labels `flight-pc7-curriculum` and `flight-pc7-resume-<run id>` | trains the PC-7 |
+
+A green test workflow says that the code follows its rules. It says nothing about learning.
+
+### Run a T-6 training campaign
+
+1. Open the workflow *FlightControl3D Landing Training* in GitHub Actions and choose the branch.
+2. Choose the inputs:
+
+   | Input | Default | Use |
+   |---|---|---|
+   | `additional_updates` | 10 | updates between two validations |
+   | `max_additional_updates` | 1000 | budget of this run |
+   | `resume_run_id` | empty | continue the checkpoints of an earlier run |
+   | `from_scratch` | off | ignore the checkpoint of the repository and start at update 0; not with `resume_run_id` |
+   | `confirm_only` | off | do not train, only play the 100 confirmation seeds on the latest policy of `resume_run_id` |
+   | `random_seed` | off | draw a new environment seed; off, two runs of the same code can be compared |
+
+3. The job works on a copy of the project. Without `from_scratch` or `resume_run_id`, it starts from the versioned update 870. It trains until a validation passes on the full task, the update budget is used, or 16 800 s have passed.
+4. If a validation reached the goal, the confirmation suite plays 100 other seeds. After a training it only reports; a failure gives a warning. With `confirm_only`, it is the verdict of the job.
+5. Read the job summary, then the log. Exit code 3 means that the campaign ran but did not succeed.
+6. The artifact `flight-control-training-T6` keeps checkpoints and logs for 30 days. To continue, start again with this run number in `resume_run_id`.
+
+The PC-7 workflow is separate: it has its own artifact (`flight-control-pc7-training`), refuses a T-6 artifact, runs the simulator tests first and has no confirmation step. It starts from zero, because the repository has no
+PC-7 training checkpoint. With labels, the values are 10 and 1000.
+
+The run does not change the repository. To publish a new model, copy its checkpoints into the project in a separate pull request and check them with the confirmation suite.
+
+## Glossary
+
+| Term | Meaning |
+|---|---|
+| Actor | the network that chooses the action |
+| Advantage | how much better an action turned out than the critic expected |
+| Aim point | where the glide plane meets the runway, about 286 m after the threshold |
+| Along, cross, height | position in runway axes: along the runway from the threshold, to the right of the axis, above the deck |
+| BEST | policy of the best validation campaign that passed |
+| Bootstrap | use the critic to estimate what follows a flight that was cut |
+| Contract | name of the aircraft and of the meaning of inputs and outputs a policy was trained with |
+| Critic | the network that predicts the reward still to come |
+| Difficulty | position on the start ladder, 0 to 1; 1 is the full task |
+| Gate (route) | a point to pass before the approach |
+| Gate (evaluation) | a condition to pass, for instance `stopped.rate >= 0.92` |
+| Glide plane | line descending at 3 degrees toward the aim point |
+| Goal | extra condition that ends a training: the campaign was on the full task |
+| LATEST | the checkpoint the next training resumes |
+| Potential | height `Phi(s)` given to a situation; the reward is its change |
+| Rollout | two meanings: the ground roll after the touchdown (in this code), or the actions collected for one update (in PPO) |
+| Seed | number that fixes all random draws of an episode or a run |
+| Shaping | extra reward that guides without changing the goal |
+| Stage | one step of `curriculum.json`: a level and its promotion rule |
+| Substep | one physics step of 0.01 s |
+| Termination, truncation | the task ended; the flight was cut by a limit |
+| Threshold | the beginning of the runway |
+| Trim | controls that keep a steady flight without correction |
+| Update | one cycle of collecting flights and training on them |
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

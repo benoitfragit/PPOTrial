@@ -14,10 +14,16 @@
 namespace ppo::examples::cloudbreak {
 namespace {
 
+/** @brief Offsets and names generated from the pilot project's task.json. */
 using Layout = pilot_task::TaskLayout;
 using shared::obsnorm::Observe;
 using shared::obsnorm::SoftSaturate;
 
+/**
+ * @brief Writes one named value of a group of the observation.
+ * @tparam Group The group in the generated layout; the feature must be one of its own, so a
+ *         value cannot be written at the place of another group.
+ */
 template<typename Group>
 void Set(float* out, typename Group::Feature feature, double value) noexcept
 {
@@ -39,6 +45,8 @@ void WritePilotObservation(Unit const& unit, FlightGoal const& goal, FlightDomai
     using Flight = Layout::Observation::Flight;
     using Controls = Layout::Observation::Controls;
     using Goal = Layout::Observation::Goal;
+    // Quantities of the aircraft on the ranges of its type; the bank and the pitch as a sine and
+    // a cosine, which have no jump at the half turn.
     shared::aircraft3d::AircraftState const& flight = unit.flight;
     Set<Flight>(out, Flight::Feature::Airspeed, Observe(flight.airspeed, domains.airspeed));
     Set<Flight>(out, Flight::Feature::Altitude, Observe(flight.altitude, domains.altitude));
@@ -58,6 +66,9 @@ void WritePilotObservation(Unit const& unit, FlightGoal const& goal, FlightDomai
     Set<Controls>(out, Controls::Feature::RollControl, unit.controls.roll);
     Set<Controls>(out, Controls::Feature::YawControl, unit.controls.yaw);
     Set<Controls>(out, Controls::Feature::ThrottleControl, shared::obsnorm::Centre(unit.controls.throttle, {0.0, 1.0}));
+    // The errors the rewards are computed from. The climb and the airspeed of the goal are given
+    // too: an error alone does not say what attitude or power holds the goal once it is reached.
+    // The heading of the goal is not: only the difference matters, whatever the compass says.
     GoalErrors const errors = ErrorsOf(goal, flight);
     Set<Goal>(out, Goal::Feature::HeadingErrorSin, std::sin(errors.heading));
     Set<Goal>(out, Goal::Feature::HeadingErrorCos, std::cos(errors.heading));

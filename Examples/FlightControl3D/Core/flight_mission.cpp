@@ -12,6 +12,9 @@
  * 4. potentials Phi(s') after the outcome update (zero if absorbing), then the shaping
  *    gamma_sub * Phi(s') - Phi(s) is added to each channel.
  *
+ * Why this order: Phi(s) must be evaluated before the mission changes (phase, route gate),
+ * Phi(s') after, so a gate or a touchdown is one step of the potential from s to s'.
+ *
  * Read next: flight_landing.cpp (contact rules), flight_reward.cpp (formulas).
  */
 #include "flight_mission.hpp"
@@ -24,6 +27,7 @@ namespace {
 /** @brief Unweighted value of the Crash event; its weight is non-positive. */
 constexpr double CrashEventValue = 1.0;
 
+/** @brief Stores the weighted value of a channel for this substep. */
 void SetReward(StepResult& result, Config const& config, Reward channel, double value) noexcept
 {
     result.rewards[static_cast<std::size_t>(channel)] = Weight(config.reward, channel) * value;
@@ -55,6 +59,8 @@ void RecordFirstContact(Config const& config, MissionState& mission, AircraftSta
     auto const local = DeckCoordinates(config.runway, contactPoint);
     mission.touchdownFromThreshold = local.north;
     mission.touchdownCrossMeters = local.east;
+    // Sink: worst of before and after, since the solver may already have stopped the descent in
+    // "after". Speed: the value after the substep only.
     auto const velocityBefore = DeckRelativeVelocity(config.runway, before.velocity);
     mission.touchdownSinkMps = std::max(-velocityBefore.up, -guidance.relativeVelocity.up);
     mission.touchdownSpeedMps = std::hypot(guidance.relativeVelocity.north, guidance.relativeVelocity.east);
@@ -69,6 +75,7 @@ bool Crashed(Config const& config, MissionState const& mission, AircraftState co
     {
         return true;
     }
+    // "contact" is also true on every rolling substep, so these rules guard the rollout too.
     bool const onSurface = OnLandingSurface(config.runway, guidance.along, guidance.cross)
         && WheelsInside(config, after);
     // Landing before the last route gate is a shortcut, never a completed mission.
@@ -84,6 +91,7 @@ bool Crashed(Config const& config, MissionState const& mission, AircraftState co
 /** @brief Converts the first safe contact into the rollout phase and pays the touchdown reward. */
 void Touchdown(Config const& config, MissionState& mission, StepResult& result) noexcept
 {
+    // Both factors are frozen here: the quality scales Touchdown now, the area factor Stop later.
     mission.touchedDown = true;
     mission.touchdownQuality = TouchdownQuality(config, mission);
     mission.landingAreaFactor = LandingRewardFactor(config.runway, mission.touchdownFromThreshold,
@@ -177,6 +185,7 @@ void AddShaping(Config const& config, MissionState const& mission, AircraftState
     double const gammaSub = std::pow(config.training.gamma, 1.0
         / static_cast<double>(config.mission.actionSubsteps));
     auto const potentials = ShapingPotentials(config, mission, after);
+    // Non-potential channels have a zero potential, so the loop leaves them unchanged.
     for (std::size_t channel = 0; channel < RewardCount; ++channel)
     {
         result.rewards[channel] += gammaSub * potentials[channel] - previousPotentials[channel];
@@ -204,6 +213,8 @@ StepResult AdvanceMission(Config const& config, MissionState& mission, AircraftS
         result.truncated = mission.outcome == Outcome::Timeout;
         return result;
     }
+    // Contact is recorded before the crash rules so that a fatal first contact keeps its
+    // measurements. A crash takes precedence over the envelope timeout.
     ++mission.steps;
     auto const guidance = Guide(config, mission, after);
     bool const contact = ContactDetected(config, after);

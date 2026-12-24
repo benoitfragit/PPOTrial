@@ -6,7 +6,7 @@
  * @details A ConfigNode is one JSON object and the path that leads to it. Every getter
  * checks the type and the range of the field it reads and throws a ConfigError such as
  *
- *     arena.json: racetrack.turn_radius_m: 0 is outside [200, 5000]
+ *     arena.json: patrol.racetrack.turn_radius_m: 0 is outside [200, 20000]
  *
  * A field nobody read is an error too (Finish): a misspelt key never passes silently.
  */
@@ -71,12 +71,18 @@ public:
     void Finish() const;
 
 private:
+    /** @brief The field `key`, marked as read. @throws ConfigError when it is missing. */
     nlohmann::json const& Field(char const* key);
+    /** @brief Dotted path of the field `key`, or of the object when `key` is empty. */
     std::string PathOf(std::string const& key) const;
 
+    /** @brief The JSON object, owned by the caller's document, which must outlive the node. */
     nlohmann::json const* value_;
+    /** @brief File name, for the errors. */
     std::string file_;
+    /** @brief Dotted path of the object in the file. */
     std::string path_;
+    /** @brief Keys read so far, for Finish. */
     std::set<std::string> read_;
 };
 
@@ -88,6 +94,9 @@ nlohmann::json ReadJsonFile(std::filesystem::path const& file);
 
 /**
  * @brief Checks that the learner of a project discounts as its rewards were built for.
+ * @details A potential-based reward term, gamma * next - current, leaves the best policy
+ * unchanged only with the learner's own gamma; training.json and the reward settings are two
+ * files, so their agreement is checked when the environment loads (decision 24).
  * @param project The PPOKit project: its training.json holds the learner's "ppo.gamma".
  * @param expected The discount the project's potentials telescope with.
  * @param origin Where `expected` comes from, for the message (files and fields).

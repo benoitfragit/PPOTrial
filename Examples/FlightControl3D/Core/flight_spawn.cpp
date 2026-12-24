@@ -53,7 +53,12 @@ Vec3 VelocityAlong(double speed, double heading, double slope) noexcept
 }
 } // namespace
 
-/** @brief Environment seed of a training block: SplitMix64 of the base seed and the update count. */
+/**
+ * @brief Environment seed of a training block: SplitMix64 of the base seed and the update count.
+ *
+ * Why a hash: consecutive update counts give unrelated seeds, while a resumed run at the same
+ * update gets the same one.
+ */
 std::uint32_t TrainingSeed(std::uint32_t base, std::uint64_t updates) noexcept
 {
     constexpr std::uint64_t SplitMixIncrement = 0x9e3779b97f4a7c15ULL;
@@ -143,6 +148,8 @@ AircraftState SampleApproachStart(Config const& config, Runway const& runway, Ap
 
 StartScalePosition ResolveStartScale(StartScaleSettings const& settings, double difficulty) noexcept
 {
+    // Scale axis: [0, approachSteps] interpolates the approach difficulty, each further unit
+    // interval is one stage. A continuous draw therefore mixes the earlier levels too.
     StartScalePosition position{};
     std::size_t const levels = StartLevels(settings);
     if (levels <= 1)
@@ -197,6 +204,8 @@ StageStart SampleApproachStage(Config const& config, Runway const& runway, Stage
     double const alongMeters = -distanceMeters * std::cos(bearingRadians);
     double const crossMeters = distanceMeters * std::sin(bearingRadians);
     double const heightMeters = ApproachPathHeight(config, alongMeters) + Draw(stage.heightMeters, rng);
+    // Unlike the approach levels, the stage draws are not scaled by a difficulty: each stage is
+    // one fixed envelope.
     StageStart start{};
     auto& aircraft = start.aircraft;
     aircraft.position = FromRunway(runway, alongMeters, crossMeters, heightMeters);
@@ -221,6 +230,8 @@ StageStart SamplePatternStage(Config const& config, Runway const& runway, StageS
     double const heightMeters = Draw(stage.heightMeters, rng);
     double const crossMeters = sideSign * downwindOffset;
     constexpr double HalfTurnDegrees = 180.0;
+    // The gates shape the pattern (downwind, base, final) at the start height; the glide plane
+    // is only followed after the last one.
     StageStart start{};
     start.route.start = {alongMeters, crossMeters, heightMeters};
     start.route.gates[0] = {PatternDownwindEndAlongMeters, crossMeters, heightMeters};

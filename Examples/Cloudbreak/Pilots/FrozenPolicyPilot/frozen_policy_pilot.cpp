@@ -3,6 +3,10 @@
 /**
  * @file Examples/Cloudbreak/Pilots/FrozenPolicyPilot/frozen_policy_pilot.cpp
  * @brief Choice, freezing and inference of the frozen opponent.
+ * @details The files are the delicate part: while an environment adopts an opponent, the trainer
+ * may be writing a new LATEST or promoting a new BEST, and other environments of the process
+ * adopt too. Hence the order: choose, copy under a temporary name, hash the copy, check it,
+ * rename it, load it, and only then remove the other copies.
  */
 #include "frozen_policy_pilot.hpp"
 
@@ -26,10 +30,14 @@ namespace ppo::examples::cloudbreak {
 namespace {
 
 namespace fs = std::filesystem;
+/** @brief Offsets and sizes generated from task.json. */
 using Layout = task::TaskLayout;
 
+/** @brief Folder of the BEST in the project's checkpoints. */
 constexpr char BestFolder[] = "best";
+/** @brief Folder of the frozen copies in the project's checkpoints. */
 constexpr char OpponentFolder[] = "opponent";
+/** @brief Name of the policy file in the BEST's folder, which its manifest must name too. */
 constexpr char PolicyFile[] = "policy.ppokit";
 /** @brief A Bernoulli decision of the policy is 1 above this value. */
 constexpr float DecisionThreshold = 0.5F;
@@ -42,7 +50,9 @@ constexpr char PartialExtension[] = ".partial";
 /** @brief What the manifest of a BEST folder records about its policy. */
 struct BestRecord final
 {
+    /** @brief SHA-256 of the policy, in hexadecimal. */
     std::string digest;
+    /** @brief Self-play generation it had reached; 0 when its report does not tell. */
     int generation = 0;
 };
 
@@ -92,6 +102,8 @@ AircraftCommand ReadCommand(float const* row, Unit const& unit, GameSettings con
         action[axis] = row[Layout::Action::Goal::Offset + axis];
     }
     command.goal = GoalOfAction(action, unit.flight, LoadoutOf(game, unit).aircraft.laws, mission);
+    // The goal of the action is taken from the current heading, so it is computed at the decision
+    // and then held: read again later, the same action would ask another heading.
     // No gun for the copilot: its only weapon is the missile.
     command.launch = row[static_cast<std::size_t>(Layout::Action::Component::Missile)] > DecisionThreshold;
     return command;
@@ -110,6 +122,7 @@ void ReadCommands(float const* actions, GameState const& state, Side side, GameS
     }
 }
 
+/** @brief The BEST with its manifest's fingerprint, else the LATEST, else nothing. */
 std::optional<OpponentSource> FindOpponent(fs::path const& project)
 {
     ppokit::schema::Project const files = ppokit::schema::LoadProject(project);
@@ -131,6 +144,7 @@ std::optional<OpponentSource> FindOpponent(fs::path const& project)
     return std::nullopt;
 }
 
+/** @brief Copies the policy, then names the copy by its own SHA-256. */
 FrozenOpponent FreezeOpponent(fs::path const& project, OpponentSource const& source)
 {
     fs::path const folder = ppokit::schema::LoadProject(project).Checkpoints() / OpponentFolder;
@@ -166,6 +180,7 @@ bool FrozenPolicyPilot::Adopt()
         Unload();
         return false;
     }
+    // The SHA-256 tells whether the opponent really changed: the same policy is not loaded twice.
     FrozenOpponent const frozen = FreezeOpponent(project_, *source);
     if (frozen.digest != opponent_.digest)
     {
@@ -236,6 +251,8 @@ void FrozenPolicyPilot::Decide(GameState const& state, Side side, Observer const
     {
         throw std::runtime_error("Cloudbreak: no frozen opponent is loaded");
     }
+    // One row per agent the network can hold: the rows of lost aircraft, and those past the end
+    // of the team, are zeros marked absent, as they were in training.
     Team const& team = state.TeamOf(side);
     std::size_t const rows = available_.size();
     for (std::size_t slot = 0; slot < rows; ++slot)

@@ -24,8 +24,8 @@ namespace ppo::shared::obsnorm {
 /** @brief Domain of a physical quantity, in its own unit; maximum is above minimum. */
 struct Domain final
 {
-    double minimum{};
-    double maximum{};
+    double minimum{}; /**< Lower end of the domain. */
+    double maximum{}; /**< Upper end of the domain. */
 };
 
 /** @brief Whether a domain is finite and not empty. */

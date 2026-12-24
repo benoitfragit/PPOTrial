@@ -4,12 +4,17 @@
  * @file flight_guidance.cpp
  * @brief Construction of the approach reference: aim point, lookahead, gradient, flare and speed.
  *
+ * The reference is a function of the mission and the aircraft state only (no memory), so the
+ * rewards, the observation and the viewer recompute the same value. It depends on the current
+ * velocity only for the gate turn lead, the flare gradient and the reported velocity vectors.
+ *
  * Summary of the guidance law (all quantities in runway axes):
  * - while holding gates remain: follow the straight legs and exact circular arcs using a
  *   tangent vector and position-error correction; other routes retain the gate lead law;
  *   vertical guidance is bounded to +/- tan(6 degrees); the rules below then apply;
  * - horizontal direction: toward the extended centreline a look-ahead L ahead,
- *   L = clamp(aim along - along, 300 m, 1.2 km), at most 30 degrees off the runway axis.
+ *   L = clamp(aim along - along, 300 m, 1.2 km), at most 30 degrees off the runway axis
+ *   (the upper bound is 2 km on the archived profile).
  *   Far out the aircraft intercepts the centreline 1.2 km ahead and is established on it
  *   well before the threshold; on short final it heads for the aim point; near and past
  *   the aim point the target slides 300 m ahead;
@@ -47,7 +52,11 @@ double MaximumPathGradient() noexcept
     return std::tan(MaximumPathAngleDegrees * DegreesToRadians);
 }
 
-/** @brief Cubic smoothstep 3t^2 - 2t^3 of a fraction clamped to [0, 1]. */
+/**
+ * @brief Cubic smoothstep 3t^2 - 2t^3 of a fraction clamped to [0, 1].
+ *
+ * Its slope is zero at both ends, so a blend built on it starts and ends without a kink.
+ */
 double SmoothBlend(double fraction) noexcept
 {
     double const clampedFraction = std::clamp(fraction, 0.0, 1.0);
@@ -98,7 +107,11 @@ double AirborneGradient(Config const& config, double height, double horizontalDi
     double const limit = MaximumPathGradient();
     double const towardTarget = std::clamp(-height / horizontalDistance, -limit, limit);
     // Below the flare height the descent blends toward a gentle, strictly
-    // negative contact sink, so the wheels still meet the deck.
+    // negative contact sink, so the wheels still meet the deck:
+    //   g = g_target + (g_contact - g_target) * S((flareHeight - h) / flareHeight)
+    // where S is SmoothBlend (0 at the flare height, 1 on the deck). A pure line of sight
+    // would command a flat path near h = 0 and never touch. Flooring the speed at the flare
+    // speed bounds the gradient of a slow aircraft and avoids a division by zero.
     double const flareHeight = config.mission.flareHeightMeters;
     double const flare = SmoothBlend((flareHeight - height) / flareHeight);
     double const contactGradient = -ContactSinkMps(config) / std::max(horizontalSpeed,
@@ -106,7 +119,11 @@ double AirborneGradient(Config const& config, double height, double horizontalDi
     return towardTarget + (contactGradient - towardTarget) * flare;
 }
 
-/** @brief Holding capture length: smaller values converge more aggressively to the path. */
+/**
+ * @brief Holding capture length, in metres: smaller values converge more aggressively to the path.
+ *
+ * The command is tangent + error / length, so an error of one length gives a 45-degree intercept.
+ */
 constexpr double HoldingCaptureMeters = 500.0;
 /** @brief Minimum usable length of a commanded horizontal vector. */
 constexpr double MinimumHoldingDirectionLength = 1e-6;
@@ -114,7 +131,9 @@ constexpr double MinimumHoldingDirectionLength = 1e-6;
 /** @brief A point on the active holding leg and its forward unit tangent, in runway axes. */
 struct HoldingProjection final
 {
+    /** @brief Closest point of the leg, (along, cross, height), in metres. */
     Vec3 point{};
+    /** @brief Unit tangent in the direction of flight, (along, right, 0). */
     Vec3 tangent{};
 };
 
@@ -140,6 +159,11 @@ HoldingProjection ProjectHoldingLeg(Route const& route, std::size_t index, Vec3 
         return {{along, gate.crossMeters, gate.heightMeters}, {sign, 0.0, 0.0}};
     }
 
+    // Semicircle from the entry gate to the exit gate. With s = +1 for the turn beyond the
+    // fix (-1 for the far turn) and c = the side of the exit seen from the entry:
+    //   p(a) = (entry.along + s R sin a, centre - c R cos a),  a in [0, pi]
+    // so a = atan2(u, v) with u, v the aircraft offsets in that basis, and the tangent is
+    // dp/da normalized = (s cos a, c sin a). Gate "index" closes the arc piece [lower, upper].
     bool const firstTurn = index <= HoldingTurnSegments;
     std::size_t const entryIndex = firstTurn ? 0 : OutboundGate;
     auto const& entry = route.gates[entryIndex];
@@ -169,6 +193,10 @@ HoldingProjection ProjectHoldingLeg(Route const& route, std::size_t index, Vec3 
 
 /**
  * @brief Geometric holding guidance, independent of the aircraft's instantaneous track.
+ *
+ * A vector field around the racetrack: the tangent of the nearest point of the active leg plus
+ * a correction toward that point. Unlike the gate turn lead, the command on the nominal path is
+ * the exact path direction, on arcs included, whatever the current track.
  * @param config Episode configuration and runway pose.
  * @param mission Active ordered holding route.
  * @param aircraft Current aircraft state.
@@ -195,6 +223,7 @@ ApproachReference HoldingReference(Config const& config, MissionState const& mis
         }
     }
 
+    // Command = tangent + (projection - position) / capture length, then normalized.
     auto const error = Subtract(projection.point, local);
     auto horizontal = Add(projection.tangent,
         Scale(Vec3{error.north, error.east, 0.0}, 1.0 / HoldingCaptureMeters));
@@ -210,6 +239,7 @@ ApproachReference HoldingReference(Config const& config, MissionState const& mis
     }
     horizontal = UnitDirection(horizontal);
 
+    // Vertical channel: proportional capture of the leg height with the same length, bounded.
     double const limit = MaximumPathGradient();
     double const gradient = std::clamp(error.up / HoldingCaptureMeters, -limit, limit);
     auto const world = Add(Add(Scale(RunwayForward(runway), horizontal.north),
@@ -226,7 +256,9 @@ constexpr double MinimumTrackSpeedMps = 1.0;
 /** @brief Horizontal unit direction in runway axes. */
 struct HorizontalDirection final
 {
+    /** @brief Component along the runway. */
     double forward{};
+    /** @brief Component to the right of the runway. */
     double right{};
 };
 
@@ -294,6 +326,8 @@ ApproachReference GateReference(Config const& config, Gate const& gate, Aircraft
 
 bool GatePassed(Route const& route, std::size_t index, double along, double cross) noexcept
 {
+    // Passed = inside the radius, or past the gate plane and inside the corridor. The plane
+    // rule keeps a slightly missed gate from forcing a turn back.
     auto const& gate = route.gates[index];
     double const toAircraftAlong = along - gate.alongMeters;
     double const toAircraftCross = cross - gate.crossMeters;
@@ -356,6 +390,7 @@ ApproachReference ResolveApproachReference(Config const& config, MissionState co
     // ahead. The look-ahead shrinks from 1.2 km far out to the aim point on short
     // final, then to 300 m near and past it, so a lateral offset decays well
     // before the threshold instead of being flown straight to the aim point.
+    // 2000 m is the archived capture, kept for projects whose checkpoints were trained with it.
     double const lookahead = std::clamp(aimAlong - local.north, CentrelineLookaheadMeters,
         config.runtime.legacyCentreline ? 2000.0 : InterceptLookaheadMeters);
     double const targetAlong = local.north + lookahead;
@@ -390,6 +425,8 @@ ApproachReference ResolveApproachReference(Config const& config, MissionState co
 
 double TargetVerticalSpeed(Guidance const& guidance) noexcept
 {
+    // vz = vh * tan(slope) with the current horizontal speed: the reference fixes the path angle,
+    // the airspeed is tracked separately.
     double const horizontalSpeed = std::hypot(guidance.relativeVelocity.north,
         guidance.relativeVelocity.east);
     return horizontalSpeed * std::tan(guidance.targetSlope);

@@ -3,6 +3,9 @@
 /**
  * @file Examples/Cloudbreak/Game/racetrack.cpp
  * @brief Projection on a racetrack and gate-by-gate lap validation.
+ * @details A racetrack is computed in its own frame (along the heading, to the right of it):
+ * the nearest point is on a half circle beyond the ends of the legs, on the nearer leg
+ * otherwise. The world point is turned into that frame and the result turned back.
  */
 #include "racetrack.hpp"
 
@@ -17,22 +20,32 @@ using shared::math3d::Pi;
 /** @brief A point of the track in its own frame, with the direction of flight there. */
 struct LocalTrackPoint final
 {
+    /** @brief Coordinate along the track heading, from the centre, in metres. */
     double along{};
+    /** @brief Coordinate to the right of the track heading, from the centre, in metres. */
     double right{};
+    /** @brief Component of the unit direction of flight along the heading. */
     double tangentAlong{};
+    /** @brief Component of the unit direction of flight to the right. */
     double tangentRight{};
+    /** @brief Arc length from the start of the first leg, in metres. */
     double arc{};
 };
 
 /** @brief World direction of the track's own axes. */
 struct TrackAxes final
 {
+    /** @brief North component of the unit vector along the heading. */
     double alongNorth{};
+    /** @brief East component of the unit vector along the heading. */
     double alongEast{};
+    /** @brief North component of the unit vector to the right. */
     double rightNorth{};
+    /** @brief East component of the unit vector to the right. */
     double rightEast{};
 };
 
+/** @brief The track's axes in the world plane. */
 TrackAxes AxesOf(Racetrack const& track) noexcept
 {
     double const cosine = std::cos(track.heading);
@@ -156,17 +169,20 @@ bool AdvanceLap(LapProgress& progress, Racetrack const& track, TrackProjection c
 {
     double const length = LapLength(track);
     double const gateSpacing = length / rules.gates;
+    // The distance is three dimensional: flying too high or too low leaves the corridor too.
     bool const inCorridor = sample.distance <= rules.corridorHalfWidth;
     bool completed = false;
     if (progress.previousArc >= 0.0)
     {
-        // Forward distance flown along the track since the previous sample. A jump across the
-        // track (a shortcut) shows as a large value and counts for nothing.
+        // Forward distance flown along the track since the previous sample, modulo the lap. A
+        // jump across the track (a shortcut) or a step back shows as a large value and counts
+        // for nothing.
         double forward = sample.arc - progress.previousArc;
         if (forward < 0.0)
         {
             forward += length;
         }
+        // Under one spacing, at most one gate lies between the two samples.
         bool const movedForward = forward > 0.0 && forward < gateSpacing;
         int const before = GateBefore(progress.previousArc, gateSpacing);
         int const after = GateBefore(sample.arc, gateSpacing);

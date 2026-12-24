@@ -18,26 +18,33 @@
 
 namespace ppo::shared::math3d {
 
-inline constexpr double Pi = 3.14159265358979323846;
-inline constexpr double DegreesToRadians = Pi / 180.0;
+inline constexpr double Pi = 3.14159265358979323846; /**< Pi. */
+inline constexpr double DegreesToRadians = Pi / 180.0; /**< Factor from degrees to radians. */
 /** @brief Standard gravity, in metres per second squared. */
 inline constexpr double StandardGravity = 9.80665;
 
 /** @brief Three components, in the world frame or in a body frame (see the file comment). */
 struct Vec3 final
 {
-    double x{};
-    double y{};
-    double z{};
+    double x{}; /**< North, or forward. */
+    double y{}; /**< East, or right. */
+    double z{}; /**< Up. */
 };
 
+/** @brief Component-wise sum. */
 Vec3 operator+(Vec3 first, Vec3 second) noexcept;
+/** @brief Component-wise difference. */
 Vec3 operator-(Vec3 first, Vec3 second) noexcept;
+/** @brief Opposite vector. */
 Vec3 operator-(Vec3 value) noexcept;
+/** @brief Vector scaled by a number. */
 Vec3 operator*(Vec3 value, double scale) noexcept;
+/** @brief Vector scaled by a number. */
 Vec3 operator*(double scale, Vec3 value) noexcept;
 
+/** @brief Scalar product. */
 double Dot(Vec3 first, Vec3 second) noexcept;
+/** @brief Euclidean length. */
 double Norm(Vec3 value) noexcept;
 /** @brief Distance between two points. */
 double Distance(Vec3 first, Vec3 second) noexcept;
@@ -60,9 +67,9 @@ Vec3 DirectionOf(double heading, double elevation) noexcept;
 /** @brief Attitude of a body, in radians (see the file comment for the signs). */
 struct Attitude final
 {
-    double roll{};
-    double pitch{};
-    double heading{};
+    double roll{};    /**< Right wing low positive, radians. */
+    double pitch{};   /**< Nose up positive, radians. */
+    double heading{}; /**< True heading, clockwise from north, radians. */
 };
 
 /** @brief Rotation between a body frame and the world frame, as a direction cosine matrix. */

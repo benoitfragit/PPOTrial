@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
- * @file core_tests.cpp
+ * @file Examples/FlightControl3D/tests/core_tests.cpp
  * @brief Deterministic regressions of Core/: configuration, geometry, guidance, landing,
  *        observation, spawns, the start scale, evaluation plans and display references.
  *
@@ -12,6 +12,9 @@
  * (PPO_FLIGHT_CONFIG); no JSBSim and no network.
  *
  * Read next: reward_tests.cpp, simulator_tests.cpp.
+ *
+ * Why it matters: these pure functions define the task (where to land, what is a good landing,
+ * what is observed); an error there is learned as if it were the rule.
  */
 #include "test_support.hpp"
 #include "flight_landing.hpp"
@@ -62,7 +65,7 @@ double FormerT6FlapLift(double degrees)
     return 0.3+0.005*(degrees-20);
 }
 
-/** @brief The scenario exposes only the retained direct landing task. */
+/** @brief The T-6 scenario holds the expected settings and none of the removed ones. */
 void Configuration()
 {
     auto const c=T6Config();
@@ -776,7 +779,7 @@ void RunwayHeadingOffsetStage()
     }
 }
 
-/** @brief Following the commanded direction from short final flares onto the runway past the aim point. */
+/** @brief Following the commanded direction from short final flares onto the runway. */
 void FlareTrajectory()
 {
     auto c=T6Config();
@@ -952,7 +955,6 @@ void Landing()
     Check(outside.truncated && escaped.outcome==Outcome::Timeout,"leaving the recoverable distance truncates the episode");
 }
 
-/** @brief The elevated deck plane cannot invent contact above the sea; native contacts are authoritative. */
 /** @brief Places the three nominal wheel points, without native contact, at a height above the deck. */
 void PlaceWheels(Config const& c,AircraftState& aircraft,double height)
 {
@@ -985,6 +987,7 @@ void BellyContact()
     Check(!ContactDetected(c,aircraft),"with the gear locked down only the native wheel contacts count");
 }
 
+/** @brief The elevated deck plane cannot invent contact above the sea; native contacts are authoritative. */
 void FiniteSurfaceContacts()
 {
     auto c=T6Config();

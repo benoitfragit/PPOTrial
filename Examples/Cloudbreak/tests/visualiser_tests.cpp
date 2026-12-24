@@ -7,6 +7,9 @@
  * @details A copy of the project whose observer sends to this test's port trains for one
  * update while the test receives its frames; ppokit-run eval --replay then records an
  * episode, which the view shows frame by frame on a recording canvas.
+ *
+ * Why it matters: the view reads the world ports by position only, so a shifted layout would
+ * show a wrong picture without any error.
  */
 #include "check.hpp"
 #include "test_project.hpp"

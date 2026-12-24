@@ -42,10 +42,10 @@ using math3d::Vec3;
 /** @brief Pilot controls of one step (see the file comment for the signs). */
 struct FlightControls final
 {
-    double pitch{};
-    double roll{};
-    double yaw{};
-    double throttle{};
+    double pitch{}; /**< Nose up positive, in [-1, 1]. */
+    double roll{}; /**< Right wing down positive, in [-1, 1]. */
+    double yaw{}; /**< Nose right positive, in [-1, 1]. */
+    double throttle{}; /**< Throttle lever, 0 idle to 1 full power. */
 };
 
 /** @brief Whether every control is finite. */
@@ -57,9 +57,9 @@ bool IsFinite(FlightControls const& controls) noexcept;
  */
 struct LocalAxes final
 {
-    Vec3 north{1.0, 0.0, 0.0};
-    Vec3 east{0.0, 1.0, 0.0};
-    Vec3 up{0.0, 0.0, 1.0};
+    Vec3 north{1.0, 0.0, 0.0}; /**< Local north, world frame unit vector. */
+    Vec3 east{0.0, 1.0, 0.0}; /**< Local east, world frame unit vector. */
+    Vec3 up{0.0, 0.0, 1.0}; /**< Local up, world frame unit vector. */
 };
 
 /** @brief A vector of the world frame expressed in local axes (north, east, up). */
@@ -87,13 +87,13 @@ struct AircraftState final
     Attitude attitude{};
     /** @brief Body rates p (roll), q (pitch), r (yaw), in radians per second. */
     double rollRate{};
-    double pitchRate{};
-    double yawRate{};
+    double pitchRate{}; /**< Body pitch rate q, rad/s. */
+    double yawRate{}; /**< Body yaw rate r, rad/s. */
     /** @brief True airspeed, in metres per second. */
     double airspeed{};
     /** @brief Angle of attack and sideslip, in radians. */
     double angleOfAttack{};
-    double sideslip{};
+    double sideslip{}; /**< Sideslip angle, radians. */
     /** @brief Normal load factor, in g: 1 in level flight, positive when pulling. */
     double loadFactor{};
     /** @brief Engine lever actually applied, in [0, 1]. */
@@ -114,7 +114,7 @@ Vec3 WorldNose(AircraftState const& state) noexcept;
 /** @brief What distinguishes two aircraft types flown by this adapter. */
 struct AircraftModel final
 {
-    /** @brief Name of the JSBSim model: the folder and file under <data root>/aircraft. */
+    /** @brief Name of the JSBSim model: the folder and file under `<data root>`/aircraft. */
     std::string jsbsimModel;
     /** @brief Largest engine lever the aircraft accepts, in (0, 1]: a power variant. */
     double throttleLimit = 1.0;
@@ -131,7 +131,7 @@ struct LevelFlightTrim final
     double pitch{};
     /** @brief Pitch control and throttle that hold the condition. */
     double pitchControl{};
-    double throttle{};
+    double throttle{}; /**< Throttle lever, [0, 1]. */
     /** @brief Roll control that holds the wings level against the propeller's torque. */
     double rollControl{};
 };
@@ -180,18 +180,20 @@ public:
      */
     AircraftState Advance(FlightControls const& controls);
 
+    /** @brief Model and variants given at construction. */
     AircraftModel const& Model() const noexcept;
+    /** @brief JSBSim integration step, in seconds. */
     double TimeStep() const noexcept;
 
 private:
     struct Impl;
-    std::unique_ptr<Impl> impl_;
+    std::unique_ptr<Impl> impl_; /**< JSBSim state, hidden so that only the .cpp includes JSBSim. */
 };
 
 /** @brief Result of FlyLevelTrim. */
 struct TrimSearch final
 {
-    LevelFlightTrim trim{};
+    LevelFlightTrim trim{}; /**< Best estimate, meaningful when converged. */
     /** @brief True when speed, height and controls settled within the tolerances. */
     bool converged{};
 };

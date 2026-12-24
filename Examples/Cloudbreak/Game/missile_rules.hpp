@@ -10,6 +10,12 @@
  * loses the target for good when the target leaves its seeker cone, and it is gone at the end
  * of its lifetime. It harms only the target it locked, and destroys it. An aircraft has at
  * most one missile of its own in flight.
+ *
+ * The rules are deliberately few, so that a shot's outcome can be learned: a shot taken close
+ * and behind tends to hit, a far or crossing target can turn out of the seeker cone. It is the
+ * only weapon of both camps since decision 145. A launch needs a lock (range and cone of the
+ * seeker); the narrower launch distance and cone (ReadyToLaunch) are a reference rule for the
+ * scripted pilots and the assisted launcher, not a limit on the copilot.
  */
 #pragma once
 
@@ -30,6 +36,10 @@ inline constexpr int MissileObjectiveTarget = static_cast<int>(TeamCapacity);
  * @brief Selects a living enemy within the seeker cone and lock range.
  * @details A scripted striker prefers the enemy objective. Every other launcher prefers
  * the aircraft nearest its nose and falls back to the objective if no aircraft qualifies.
+ * @param state Game state.
+ * @param side Camp of the launcher.
+ * @param slot Slot of the launcher.
+ * @param settings Settings of the game.
  * @return Aircraft slot, MissileObjectiveTarget for a standing objective, or NoMissileTarget.
  */
 int LockTarget(GameState const& state, Side side, std::size_t slot, GameSettings const& settings) noexcept;
@@ -56,7 +66,8 @@ bool ReadyToLaunch(GameState const& state, Side side, std::size_t slot, GameSett
  * @brief Launches a missile of the unit at the enemy it locks now.
  * @details Nothing leaves when the unit has no missile left, has one in flight or locks no
  * enemy: a request is never an error. A missile that leaves marks the unit's step events
- * and starts at the aircraft, along its nose, at the missile's speed.
+ * and starts at the aircraft, along its nose, at the missile's speed (the aircraft's own
+ * velocity is not added).
  * @return Whether a missile left.
  */
 bool LaunchMissile(GameState& state, Side side, std::size_t slot, GameSettings const& settings) noexcept;

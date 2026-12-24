@@ -6,6 +6,9 @@
  *        normalization without clamp, role and patrol fields, masks (P = 1, lost teammates,
  *        no enemy), camp symmetry (a Red observes what a Blue observes in the half-turned
  *        game), finite values, and the lidar's obstacles.
+ *
+ * Why it matters: a policy cannot tell a wrong observation from a hard task; camp symmetry is
+ * also what lets a frozen Blue policy fly the Reds.
  */
 #include "observation.hpp"
 

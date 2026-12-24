@@ -17,6 +17,16 @@
  *   controls and rewards (with the episode's reward bars), convergence diagnostics
  *   (actions and observations over the last complete episode) and the last crash reasons.
  *
+ * Drawing passes of one window (FlightView::Render), later ones painting over earlier ones:
+ * 1. clear; until a first frame, only a waiting message;
+ * 2. the 3D pass (DrawScene) with the selected camera: sea, swell, wake, landing surface, runway,
+ *    guidance, aircraft, explosion. During the crash animation it draws CrashFrame() instead;
+ * 3. 2D overlays on the scene: threshold label, deck banner, CRASH or the aircraft tag, camera buttons.
+ *    The labels are placed with Project(), a copy of the viewer's perspective projection;
+ * 4. the approach profile and the panel, always from the latest frame, even during a crash animation.
+ *
+ * The view is an observer: nothing it does goes back to the simulation.
+ *
  * What the desktop showed of the learner (PPO statistics, validation, BEST) is in the
  * PPOKit Studio, which reads the run journal; the panel says so.
  *
@@ -58,6 +68,8 @@ constexpr std::size_t ActionValues = flight::ContinuousActions + 1;
 class FlightWatch final : public ppokit::sdk::Component
 {
 public:
+    /** @brief Ports of flight_watch@3: the nine world groups, the action and the rewards; UDP port and
+     * frame rate. */
     static Manifest Describe()
     {
         Manifest manifest("flight_watch", 3);
@@ -76,6 +88,7 @@ public:
         manifest.Integer("port", 47000, 1024, 65535).Number("rate", 30.0, 1.0, 240.0);
         return manifest;
     }
+    /** @brief Declares the same ports to the frame sender that ships them to ppokit-viewer. */
     FlightWatch(Config const& config, Shapes const&, std::uint64_t)
         : sender_(config, {{"aircraft", world::AircraftSize}, {"airfield", world::AirfieldSize},
                               {"deck", world::DeckSize}, {"guidance", world::GuidanceSize},
@@ -85,10 +98,11 @@ public:
                               {"rewards", flight::RewardCount}})
     {
     }
+    /** @brief Sends the values wired to the ports this step; the component computes nothing. */
     void Forward(Call const& call) override { sender_.Send(call); }
 
 private:
-    ppokit::view::FrameSender sender_;
+    ppokit::view::FrameSender sender_; /**< Publishes frames to the viewer. */
 };
 
 // ---------------------------------------------------------------------------------------
@@ -98,100 +112,108 @@ private:
 /** @brief Run mode, phase and clock of the episode, the last episode and the level of the start scale. */
 struct MissionView final
 {
-    flight::Phase phase{flight::Phase::Approach};
-    flight::Outcome outcome{flight::Outcome::Flying};
-    double elapsedSeconds{};
-    double maximumSeconds{};
-    flight::Outcome lastOutcome{flight::Outcome::Flying};
-    double lastSeconds{};
-    world::AircraftKind aircraft{world::T6Texan2};
-    world::RunMode mode{world::PlayMode};
-    std::size_t curriculumLevel{};
-    std::size_t curriculumLevels{};
-    double difficulty{};
+    flight::Phase phase{flight::Phase::Approach}; /**< Mission phase of the episode. */
+    flight::Outcome outcome{flight::Outcome::Flying}; /**< Outcome, Flying while the episode runs. */
+    double elapsedSeconds{}; /**< Simulated seconds since the episode started. */
+    double maximumSeconds{}; /**< Episode time limit, in simulated seconds. */
+    flight::Outcome lastOutcome{flight::Outcome::Flying}; /**< Outcome of the last finished episode. */
+    double lastSeconds{}; /**< Simulated duration of the last finished episode, in seconds. */
+    world::AircraftKind aircraft{world::T6Texan2}; /**< Aircraft flown. */
+    world::RunMode mode{world::PlayMode}; /**< Training, evaluation or play. */
+    std::size_t curriculumLevel{}; /**< Level of the start scale. */
+    std::size_t curriculumLevels{}; /**< Number of levels of the start scale. */
+    double difficulty{}; /**< Start difficulty, in [0, 1]. */
     /** @brief Filtered physical controls of the last action. */
     flight::Controls applied{};
     /** @brief Episodes finished by the environment of the run, and how they ended. */
     std::size_t episodes{};
-    std::size_t touchdowns{};
-    std::size_t stops{};
-    std::size_t crashes{};
-    std::size_t timeouts{};
+    std::size_t touchdowns{}; /**< Episodes with a touchdown. */
+    std::size_t stops{}; /**< Episodes ended stopped. */
+    std::size_t crashes{}; /**< Episodes ended in a crash. */
+    std::size_t timeouts{}; /**< Episodes cut by a limit (time, distance or altitude). */
 };
 
 /** @brief Touchdown and stop of the current episode once it touched down, else of the last one. */
 struct LandingView final
 {
-    bool touchedDown{};
-    double touchdownFromThreshold{};
-    double groundRoll{};
-    double touchdownSink{};
-    double touchdownSpeed{};
-    double touchdownQuality{};
-    double landingAreaFactor{};
-    flight::Outcome outcome{flight::Outcome::Flying};
-    double stopFromThreshold{};
+    bool touchedDown{}; /**< Whether a touchdown happened; the values below mean nothing otherwise. */
+    double touchdownFromThreshold{}; /**< Touchdown point past the threshold, in metres. */
+    double groundRoll{}; /**< Distance rolled after touchdown, in metres. */
+    double touchdownSink{}; /**< Sink rate at touchdown, in m/s. */
+    double touchdownSpeed{}; /**< Speed at touchdown, in m/s. */
+    double touchdownQuality{}; /**< Touchdown quality factor of the mission rules. */
+    double landingAreaFactor{}; /**< Landing area factor of the mission rules. */
+    flight::Outcome outcome{flight::Outcome::Flying}; /**< Outcome of the episode these values belong to. */
+    double stopFromThreshold{}; /**< Stop point past the threshold, in metres. */
 };
 
 /** @brief The latest crash, kept across episodes. */
 struct CrashView final
 {
-    bool has{};
-    std::uint64_t event{};
-    flight::CrashDiagnostic diagnostic{};
-    flight::AircraftState aircraft{};
-    flight::Runway runway{};
+    bool has{}; /**< Whether any crash was recorded. */
+    std::uint64_t event{}; /**< Crash counter; a change starts the crash animation. */
+    flight::CrashDiagnostic diagnostic{}; /**< Failed conditions with value and limit. */
+    flight::AircraftState aircraft{}; /**< Pose at the crash. */
+    flight::Runway runway{}; /**< Runway pose of the crashed episode. */
 };
 
 /** @brief Convergence diagnostics over the last complete episode, and the live values. */
 struct DiagnosticsView final
 {
-    bool enabled{};
-    double saturationThreshold{};
-    std::uint64_t samples{};
-    std::array<double, flight::ObservationSize> liveObservation{};
-    std::array<double, flight::ContinuousActions> liveRaw{};
-    std::array<double, flight::ObservationSize> observationMean{};
+    bool enabled{}; /**< Diagnostics enabled in the scenario. */
+    double saturationThreshold{}; /**< Fraction of the bound counted as saturated. */
+    std::uint64_t samples{}; /**< Actions in the window (one episode). */
+    std::array<double, flight::ObservationSize> liveObservation{}; /**< Observation of the last action. */
+    std::array<double, flight::ContinuousActions> liveRaw{}; /**< Raw policy action of the last step. */
+    std::array<double, flight::ObservationSize> observationMean{}; /**< Mean absolute value per observation slot. */
+    /** @brief Largest absolute value per observation slot. */
     std::array<double, flight::ObservationSize> observationMaximum{};
+    /** @brief Saturated samples per observation slot. */
     std::array<std::uint64_t, flight::ObservationSize> observationSaturations{};
-    std::array<double, flight::ContinuousActions> rawMean{};
-    std::array<double, flight::ContinuousActions> appliedMean{};
-    std::array<std::uint64_t, flight::ContinuousActions> rawSaturations{};
+    std::array<double, flight::ContinuousActions> rawMean{}; /**< Mean absolute raw action per axis. */
+    std::array<double, flight::ContinuousActions> appliedMean{}; /**< Mean absolute applied control per axis. */
+    std::array<std::uint64_t, flight::ContinuousActions> rawSaturations{}; /**< Saturated raw actions per axis. */
+    /** @brief Saturated applied controls per axis. */
     std::array<std::uint64_t, flight::ContinuousActions> appliedSaturations{};
-    std::array<double, flight::RewardCount> rewardMeans{};
+    std::array<double, flight::RewardCount> rewardMeans{}; /**< Mean reward per action and channel. */
 };
 
 /** @brief One step of the run as the view draws it (the desktop's FlightSnapshot, from the world row). */
 struct Scene final
 {
-    flight::Runway runway{};
-    flight::AircraftState aircraft{};
-    flight::Guidance guidance{};
-    flight::DeckState deck{};
-    double seaHeight{};
-    double aimAlong{};
-    double glideDegrees{};
-    MissionView mission{};
-    LandingView landing{};
-    CrashView crash{};
+    flight::Runway runway{}; /**< Runway of the episode, world frame. */
+    flight::AircraftState aircraft{}; /**< Present aircraft state (the fields the view draws). */
+    flight::Guidance guidance{}; /**< Guidance target and runway-relative position. */
+    flight::DeckState deck{}; /**< Deck motion and heave. */
+    double seaHeight{}; /**< Sea level, in metres. */
+    double aimAlong{}; /**< Aim point past the threshold, in metres. */
+    double glideDegrees{}; /**< Glide slope, in degrees. */
+    MissionView mission{}; /**< Status of the run and of the episode. */
+    LandingView landing{}; /**< Touchdown and stop. */
+    CrashView crash{}; /**< Latest crash. */
+    /** @brief Weighted reward sum per channel since the episode started. */
     std::array<double, flight::RewardCount> episodeSums{};
-    std::array<double, flight::RewardCount> weights{};
-    DiagnosticsView diagnostics{};
-    std::array<double, ActionValues> action{};
-    std::array<double, flight::RewardCount> stepRewards{};
+    std::array<double, flight::RewardCount> weights{}; /**< Active weight per channel. */
+    DiagnosticsView diagnostics{}; /**< Window diagnostics. */
+    std::array<double, ActionValues> action{}; /**< Action of this step: five raw controls, then the gear draw. */
+    std::array<double, flight::RewardCount> stepRewards{}; /**< Reward per channel of this step. */
 };
 
 /** @brief Reads one port of a frame, agent 0. */
 class PortReader final
 {
 public:
+    /** @brief Reads the port named `port` of `frame`; both must outlive the reader. */
     PortReader(ppokit::view::Frame const& frame, char const* port) noexcept : frame_(frame), port_(port) {}
 
+    /** @brief Value at `index`, 0 when absent. */
     double operator()(std::size_t index) const noexcept
     {
         return frame_.Value(port_, 0, static_cast<std::uint32_t>(index), 0.F);
     }
+    /** @brief Value at `index` read as a boolean (above 0.5). */
     bool Flag(std::size_t index) const noexcept { return (*this)(index) > 0.5; }
+    /** @brief Value at `index` as a count, 0 when not positive or NaN. */
     std::size_t Count(std::size_t index) const noexcept
     {
         double const value = (*this)(index);
@@ -201,16 +223,18 @@ public:
         }
         return static_cast<std::size_t>(std::lround(value));
     }
+    /** @brief Three consecutive values as a north, east, up vector. */
     Vec3 Vector(std::size_t first) const noexcept
     {
         return {(*this)(first), (*this)(first + 1), (*this)(first + 2)};
     }
 
 private:
-    ppokit::view::Frame const& frame_;
-    char const* port_;
+    ppokit::view::Frame const& frame_; /**< Frame read. */
+    char const* port_; /**< Port name. */
 };
 
+/** @brief Outcome of its wire number; unknown numbers read as Flying. */
 flight::Outcome OutcomeOf(std::size_t value) noexcept
 {
     switch (value)
@@ -226,6 +250,7 @@ flight::Outcome OutcomeOf(std::size_t value) noexcept
     }
 }
 
+/** @brief Guidance mode of its wire number; unknown numbers read as Approach. */
 flight::GuidanceMode GuidanceModeOf(std::size_t value) noexcept
 {
     switch (value)
@@ -239,6 +264,7 @@ flight::GuidanceMode GuidanceModeOf(std::size_t value) noexcept
     }
 }
 
+/** @brief Run mode of its wire number; unknown numbers read as play. */
 world::RunMode RunModeOf(std::size_t value) noexcept
 {
     switch (value)
@@ -252,11 +278,13 @@ world::RunMode RunModeOf(std::size_t value) noexcept
     }
 }
 
+/** @brief Radians to degrees. */
 double Degrees(double radians) noexcept
 {
     return radians / flight::DegreesToRadians;
 }
 
+/** @brief Fills the aircraft pose, gear and airspeed from the "aircraft" group. */
 void ReadAircraft(PortReader const& values, flight::AircraftState& aircraft) noexcept
 {
     aircraft.position = values.Vector(world::AircraftNorth);
@@ -267,6 +295,7 @@ void ReadAircraft(PortReader const& values, flight::AircraftState& aircraft) noe
     aircraft.airspeed = values(world::AircraftAirspeed);
 }
 
+/** @brief Fills the runway, sea height and deck motion from the "airfield" and "deck" groups. */
 void ReadRunway(PortReader const& airfield, PortReader const& deck, Scene& scene) noexcept
 {
     flight::Runway& runway = scene.runway;
@@ -286,6 +315,7 @@ void ReadRunway(PortReader const& airfield, PortReader const& deck, Scene& scene
     scene.deck.swellAngle = deck(world::SwellAngle);
 }
 
+/** @brief Fills the guidance, aim point and glide slope from the "guidance" group. */
 void ReadGuidance(PortReader const& values, Scene& scene) noexcept
 {
     flight::Guidance& guidance = scene.guidance;
@@ -306,6 +336,7 @@ void ReadGuidance(PortReader const& values, Scene& scene) noexcept
     scene.glideDegrees = values(world::GlideDegrees);
 }
 
+/** @brief Fills the mission status and applied controls from the "mission" group. */
 void ReadMission(PortReader const& values, Scene& scene) noexcept
 {
     MissionView& mission = scene.mission;
@@ -335,6 +366,7 @@ void ReadMission(PortReader const& values, Scene& scene) noexcept
     mission.timeouts = values.Count(world::Timeouts);
 }
 
+/** @brief Fills the touchdown and stop results from the "landing" group. */
 void ReadLanding(PortReader const& values, LandingView& landing) noexcept
 {
     landing.touchedDown = values.Flag(world::TouchedDown);
@@ -348,6 +380,7 @@ void ReadLanding(PortReader const& values, LandingView& landing) noexcept
     landing.stopFromThreshold = values(world::StopFromThreshold);
 }
 
+/** @brief Fills the last crash; the runway dimensions come from the present runway, so read it first. */
 void ReadCrash(PortReader const& values, Scene& scene) noexcept
 {
     CrashView& crash = scene.crash;
@@ -373,6 +406,7 @@ void ReadCrash(PortReader const& values, Scene& scene) noexcept
     crash.runway.headingDegrees = Degrees(values(world::CrashRunwayHeading));
 }
 
+/** @brief Fills the reward sums, weights, step rewards and action. */
 void ReadRewards(PortReader const& values, PortReader const& rewards, PortReader const& action, Scene& scene) noexcept
 {
     for (std::size_t channel = 0; channel < flight::RewardCount; ++channel)
@@ -387,6 +421,7 @@ void ReadRewards(PortReader const& values, PortReader const& rewards, PortReader
     }
 }
 
+/** @brief Fills the live values and window statistics from the "diagnostics" group. */
 void ReadDiagnostics(PortReader const& values, DiagnosticsView& diagnostics) noexcept
 {
     diagnostics.enabled = values.Flag(world::DiagnosticsEnabled);
@@ -432,25 +467,26 @@ Scene Decode(ppokit::view::Frame const& frame)
 // Colors and drawing helpers.
 // ---------------------------------------------------------------------------------------
 
+/** @brief Packs a color as 0xRRGGBBAA. */
 constexpr PpokitColor Rgba(unsigned red, unsigned green, unsigned blue, unsigned alpha = 255U) noexcept
 {
     return (red << 24U) | (green << 16U) | (blue << 8U) | alpha;
 }
 
-constexpr PpokitColor BackgroundColor = Rgba(14, 27, 44);
-constexpr PpokitColor GuidanceColor = Rgba(220, 230, 240);
-constexpr PpokitColor CommandColor = Rgba(0, 228, 48);
-constexpr PpokitColor ThresholdLabelColor = Rgba(255, 220, 80);
-constexpr PpokitColor SwellCrestColor = Rgba(96, 150, 182);
-constexpr PpokitColor WakeColor = Rgba(214, 232, 240);
-constexpr PpokitColor PanelColor = Rgba(9, 20, 31, 228);
+constexpr PpokitColor BackgroundColor = Rgba(14, 27, 44); /**< Window clear color. */
+constexpr PpokitColor GuidanceColor = Rgba(220, 230, 240); /**< Guidance line and target. */
+constexpr PpokitColor CommandColor = Rgba(0, 228, 48); /**< Commanded direction vector. */
+constexpr PpokitColor ThresholdLabelColor = Rgba(255, 220, 80); /**< Threshold marker. */
+constexpr PpokitColor SwellCrestColor = Rgba(96, 150, 182); /**< Swell crest bands. */
+constexpr PpokitColor WakeColor = Rgba(214, 232, 240); /**< Wake foam and deck banner text. */
+constexpr PpokitColor PanelColor = Rgba(9, 20, 31, 228); /**< Translucent panel background. */
 /** @brief The panel and the profile hide the scene behind them. */
 constexpr PpokitColor OpaquePanelColor = Rgba(9, 20, 31);
-constexpr PpokitColor TextColor = Rgba(239, 246, 247);
-constexpr PpokitColor DimTextColor = Rgba(155, 177, 187);
-constexpr PpokitColor HeaderColor = Rgba(101, 217, 235);
-constexpr PpokitColor CrashTextColor = Rgba(255, 115, 102);
-constexpr PpokitColor SeparatorColor = Rgba(68, 93, 105);
+constexpr PpokitColor TextColor = Rgba(239, 246, 247); /**< Normal text. */
+constexpr PpokitColor DimTextColor = Rgba(155, 177, 187); /**< Secondary text. */
+constexpr PpokitColor HeaderColor = Rgba(101, 217, 235); /**< Titles and accents. */
+constexpr PpokitColor CrashTextColor = Rgba(255, 115, 102); /**< Crash reasons. */
+constexpr PpokitColor SeparatorColor = Rgba(68, 93, 105); /**< Rules and button outlines. */
 
 /** @brief The same color with another alpha. */
 constexpr PpokitColor WithAlpha(PpokitColor color, unsigned alpha) noexcept
@@ -461,6 +497,7 @@ constexpr PpokitColor WithAlpha(PpokitColor color, unsigned alpha) noexcept
 /** @brief World metres per render unit: the viewer's far plane (1000 units) is then 100 km away. */
 constexpr double RenderMeters = 100.0;
 
+/** @brief A point in render units. */
 using Point3 = std::array<float, 3>;
 
 /** @brief A world point (north, east, up) in metres, in render units (x east, y up, z south). */
@@ -474,14 +511,17 @@ Point3 Render(Vec3 point) noexcept
 class Draw3d final
 {
 public:
+    /** @brief Draws into the viewer's table `draw`. */
     explicit Draw3d(PpokitDraw const& draw) noexcept : draw_(draw) {}
 
+    /** @brief A line between two world points. */
     void Segment(Vec3 from, Vec3 to, PpokitColor color) const
     {
         Point3 const start = Render(from);
         Point3 const end = Render(to);
         draw_.line3d(draw_.context, start.data(), end.data(), color);
     }
+    /** @brief A triangle of three world points. */
     void Triangle(Vec3 first, Vec3 second, Vec3 third, PpokitColor color) const
     {
         Point3 const a = Render(first);
@@ -503,22 +543,25 @@ public:
     }
 
 private:
-    PpokitDraw const& draw_;
+    PpokitDraw const& draw_; /**< Viewer drawing table. */
 };
 
 /** @brief A pixel rectangle. */
 struct Box final
 {
-    float x{};
-    float y{};
-    float width{};
-    float height{};
+    float x{}; /**< Left, in pixels. */
+    float y{}; /**< Top, in pixels. */
+    float width{}; /**< Width, in pixels. */
+    float height{}; /**< Height, in pixels. */
 
+    /** @brief Whether a pixel is inside, right and bottom edges excluded. */
     bool Contains(float pointX, float pointY) const noexcept
     {
         return pointX >= x && pointX < x + width && pointY >= y && pointY < y + height;
     }
+    /** @brief Right edge, in pixels. */
     float Right() const noexcept { return x + width; }
+    /** @brief Bottom edge, in pixels. */
     float Bottom() const noexcept { return y + height; }
 };
 
@@ -526,29 +569,37 @@ struct Box final
 class Draw2d final
 {
 public:
+    /** @brief Draws into the viewer's table `draw`. */
     explicit Draw2d(PpokitDraw const& draw) noexcept : draw_(draw) {}
 
+    /** @brief Text with its top-left corner at (x, y), pixels. */
     void Text(char const* text, float x, float y, float size, PpokitColor color) const
     {
         draw_.text2d(draw_.context, text, x, y, size, color);
     }
+    /** @brief Width of a text at a font size, in pixels. */
     float Width(char const* text, float size) const { return draw_.measureText(draw_.context, text, size); }
+    /** @brief A 2D line, pixels. */
     void Line(float x0, float y0, float x1, float y1, float thickness, PpokitColor color) const
     {
         draw_.line2d(draw_.context, x0, y0, x1, y1, thickness, color);
     }
+    /** @brief A filled rectangle. */
     void Fill(Box const& box, PpokitColor color) const
     {
         draw_.rectangle2d(draw_.context, box.x, box.y, box.width, box.height, 1, color);
     }
+    /** @brief A rectangle outline. */
     void Outline(Box const& box, PpokitColor color) const
     {
         draw_.rectangle2d(draw_.context, box.x, box.y, box.width, box.height, 0, color);
     }
+    /** @brief A circle, filled or outlined. */
     void Circle(float x, float y, float radius, bool filled, PpokitColor color) const
     {
         draw_.circle2d(draw_.context, x, y, radius, filled ? 1 : 0, color);
     }
+    /** @brief A filled 2D triangle. */
     void Triangle(float x0, float y0, float x1, float y1, float x2, float y2, PpokitColor color) const
     {
         draw_.triangle2d(draw_.context, x0, y0, x1, y1, x2, y2, color);
@@ -566,7 +617,7 @@ public:
     }
 
 private:
-    PpokitDraw const& draw_;
+    PpokitDraw const& draw_; /**< Viewer drawing table. */
 };
 
 /** @brief Clips the segment (x0, y0)-(x1, y1) to `box` (Liang-Barsky); false when nothing is left. */
@@ -615,6 +666,7 @@ bool ClipSegment(Box const& box, float& x0, float& y0, float& x1, float& y1) noe
 // Cameras and projection.
 // ---------------------------------------------------------------------------------------
 
+/** @brief The selectable cameras; CameraModes is their count. */
 enum CameraMode
 {
     AircraftChase,
@@ -623,15 +675,16 @@ enum CameraMode
     CameraModes
 };
 
+/** @brief Button labels, in CameraMode order. */
 constexpr std::array<char const*, CameraModes> CameraNames = {"Aircraft chase", "Runway / flightplan", "Runway"};
 
 /** @brief A camera in render units, as begin3d takes it. */
 struct ViewCamera final
 {
-    Point3 position{};
-    Point3 target{};
-    Point3 up{0.F, 1.F, 0.F};
-    float fovy = 50.F;
+    Point3 position{}; /**< Eye, render units. */
+    Point3 target{}; /**< Point looked at, render units. */
+    Point3 up{0.F, 1.F, 0.F}; /**< Up direction. */
+    float fovy = 50.F; /**< Vertical field of view, in degrees. */
 };
 
 /** @brief World position of a point given in aircraft body axes, in metres. */
@@ -727,13 +780,16 @@ ViewCamera OverviewCamera(Scene const& scene) noexcept
     return camera;
 }
 
+/** @brief A vector in render axes. */
 using Axis3 = std::array<double, 3>;
 
+/** @brief Dot product. */
 double Dot3(Axis3 const& first, Axis3 const& second) noexcept
 {
     return first[0] * second[0] + first[1] * second[1] + first[2] * second[2];
 }
 
+/** @brief Cross product. */
 Axis3 Cross3(Axis3 const& first, Axis3 const& second) noexcept
 {
     return {first[1] * second[2] - first[2] * second[1], first[2] * second[0] - first[0] * second[2],
@@ -1093,6 +1149,7 @@ void DrawSea(Draw3d const& draw, Scene const& scene)
 // Names shown by the panels.
 // ---------------------------------------------------------------------------------------
 
+/** @brief Panel text of an outcome. */
 char const* OutcomeName(flight::Outcome outcome) noexcept
 {
     switch (outcome)
@@ -1109,6 +1166,7 @@ char const* OutcomeName(flight::Outcome outcome) noexcept
     return "Time limit";
 }
 
+/** @brief Panel text of a guidance mode. */
 char const* GuidanceModeName(flight::GuidanceMode mode) noexcept
 {
     switch (mode)
@@ -1123,6 +1181,7 @@ char const* GuidanceModeName(flight::GuidanceMode mode) noexcept
     return "Unknown";
 }
 
+/** @brief Display name of the aircraft. */
 char const* AircraftName(world::AircraftKind kind) noexcept
 {
     if (kind == world::Pc7)
@@ -1146,6 +1205,8 @@ char const* LateralSideName(double cross) noexcept
     return "center";
 }
 
+/** @brief Panel text of each crash condition, in CrashReason order (PitchLow and PitchHigh both read
+ * "Pitch"). */
 constexpr std::array<char const*, flight::CrashReasonCount> CrashLabels{"Invalid aircraft state", "Distance",
     "Altitude", "Outside landing area", "Wheel outside landing area", "Gear extension", "Structural contact",
     "Sink rate (deck-relative)", "Speed (deck-relative)", "Roll", "Pitch", "Pitch", "Heading", "No wheel contact",
@@ -1190,12 +1251,13 @@ void CrashConditionText(
 class Column final
 {
 public:
-    static constexpr float LineHeight = 18.F;
-    static constexpr float FontSize = 15.F;
+    static constexpr float LineHeight = 18.F; /**< Row height, in pixels. */
+    static constexpr float FontSize = 15.F; /**< Font size, in pixels. */
     /** @brief The wide tables (diagnostics) use a smaller font on shorter rows. */
     static constexpr float CompactLineHeight = 16.F;
-    static constexpr float CompactFontSize = 13.F;
+    static constexpr float CompactFontSize = 13.F; /**< Compact font size, in pixels. */
 
+    /** @brief Lays rows from the top of `box`, hiding the first `skip` rows. */
     Column(Draw2d const& draw, Box const& box, std::size_t skip) noexcept
         : draw_(draw), box_(box), y_(box.y), skip_(skip)
     {
@@ -1265,12 +1327,14 @@ public:
         draw_.ProgressBar(
             Box{box_.x, y + 1.F, box_.width, lineHeight_ - 2.F}, fraction, Rgba(26, 38, 48), bar, overlay);
     }
+    /** @brief An empty row. */
     void Space()
     {
         Next();
     }
     /** @brief Rows written so far, the skipped ones included. */
     std::size_t Rows() const noexcept { return row_; }
+    /** @brief Width of the column, in pixels. */
     float Width() const noexcept { return box_.width; }
 
 private:
@@ -1291,15 +1355,16 @@ private:
         return y;
     }
 
-    Draw2d const& draw_;
-    Box box_;
-    float y_;
-    std::size_t skip_;
-    std::size_t row_ = 0;
-    float fontSize_ = FontSize;
-    float lineHeight_ = LineHeight;
+    Draw2d const& draw_; /**< 2D drawing. */
+    Box box_; /**< Area of the column. */
+    float y_; /**< Top of the next visible row, in pixels. */
+    std::size_t skip_; /**< Rows scrolled out above. */
+    std::size_t row_ = 0; /**< Rows requested so far. */
+    float fontSize_ = FontSize; /**< Current font size. */
+    float lineHeight_ = LineHeight; /**< Current row height. */
 };
 
+/** @brief Tabs of the instrument panel; PanelTabs is their count. */
 enum PanelTab
 {
     FlightTab,
@@ -1309,6 +1374,7 @@ enum PanelTab
     PanelTabs
 };
 
+/** @brief Tab labels, in PanelTab order. */
 constexpr std::array<char const*, PanelTabs> TabNames = {"Flight", "Controls", "Diagnostics", "Crash"};
 
 /** @brief Deck-relative sink rate commanded by the guidance, positive down, in m/s. */
@@ -1551,6 +1617,7 @@ void DrawObservationDiagnostics(Column& column, DiagnosticsView const& window)
     }
 }
 
+/** @brief Saturation summary, then the action and observation tables over the last complete episode. */
 void DrawDiagnostics(Column& column, Scene const& scene)
 {
     DiagnosticsView const& window = scene.diagnostics;
@@ -1623,12 +1690,13 @@ void DrawCrashDetails(Column& column, Scene const& scene)
 /** @brief Maps runway-relative metres (along, height) to a pixel box. */
 struct ProfileCanvas final
 {
-    Box box;
-    double alongMin{};
-    double alongMax{};
-    double heightMin{};
-    double heightMax{};
+    Box box; /**< Plot area, in pixels. */
+    double alongMin{}; /**< Left edge, metres past the threshold. */
+    double alongMax{}; /**< Right edge, metres past the threshold. */
+    double heightMin{}; /**< Bottom edge, height in metres. */
+    double heightMax{}; /**< Top edge, height in metres. */
 
+    /** @brief Pixel of a runway-relative point; not clipped. */
     void Point(double along, double height, float& x, float& y) const noexcept
     {
         double const alongFraction = (along - alongMin) / (alongMax - alongMin);
@@ -1759,14 +1827,14 @@ void DrawApproachProfile(Draw2d const& draw, Box const& area, Scene const& scene
 /** @brief Where the window draws: its size, the 3D scene's area, the panel and the profile. */
 struct Layout final
 {
-    float width{};
-    float height{};
-    Box scene;
-    Box panel;
-    Box profile;
-    std::array<Box, CameraModes> cameraButtons{};
-    std::array<Box, PanelTabs> tabs{};
-    Box panelBody;
+    float width{}; /**< Window width, in pixels. */
+    float height{}; /**< Window height, in pixels. */
+    Box scene; /**< 3D view area. */
+    Box panel; /**< Instrument panel, right side. */
+    Box profile; /**< Approach profile, under the 3D view. */
+    std::array<Box, CameraModes> cameraButtons{}; /**< Camera buttons. */
+    std::array<Box, PanelTabs> tabs{}; /**< Panel tab buttons. */
+    Box panelBody; /**< Panel content under the tabs. */
 };
 
 /** @brief The layout of a window of `width` x `height` pixels. */
@@ -1917,13 +1985,19 @@ void DrawButton(Draw2d const& draw, Box const& box, char const* label, bool sele
 // The view.
 // ---------------------------------------------------------------------------------------
 
+/** @brief The viewer's view: keeps the last decoded frame and the interface state (camera, tab, scroll),
+ * handles the mouse and draws. */
 class FlightView final
 {
 public:
+    /** @brief View name declared to ppokit-viewer. */
     static char const* Name() { return "flight"; }
 
+    /** @brief The configuration text is not used. */
     explicit FlightView(std::string const&) {}
 
+    /** @brief Decodes a new frame (frames without a "mission" port are ignored) and starts the crash
+     * animation when the crash counter changes. */
     void Receive(ppokit::view::Frame const& frame)
     {
         if (frame.Find("mission") == nullptr)
@@ -1941,6 +2015,8 @@ public:
         }
     }
 
+    /** @brief Mouse handling: left click selects a camera or tab, left drag turns the chase camera, right
+     * button resets it, wheel zooms or scrolls. */
     void Input(PpokitViewInput const& input)
     {
         Layout const layout = LayoutOf(width_, height_);
@@ -1972,6 +2048,7 @@ public:
         }
     }
 
+    /** @brief Draws the window; see the drawing passes in the file comment. */
     void Render(ppokit::view::Canvas const& canvas)
     {
         width_ = canvas.Width();
@@ -2006,9 +2083,10 @@ public:
     }
 
 private:
+    /** @brief Duration of the crash freeze and explosion, in wall-clock seconds. */
     static constexpr double CrashAnimationSeconds = 1.5;
-    static constexpr double MinimumChaseMeters = 25.0;
-    static constexpr double MaximumChaseMeters = 300.0;
+    static constexpr double MinimumChaseMeters = 25.0; /**< Closest chase distance, in metres. */
+    static constexpr double MaximumChaseMeters = 300.0; /**< Farthest chase distance, in metres. */
 
     /** @brief The scene at the crash: its pose, red, without guidance. */
     Scene CrashFrame() const
@@ -2021,6 +2099,7 @@ private:
         return frame;
     }
 
+    /** @brief Camera of the selected mode for a frame. */
     ViewCamera CameraFor(Scene const& frame) const noexcept
     {
         switch (camera_)
@@ -2034,6 +2113,8 @@ private:
         }
     }
 
+    /** @brief The 3D pass: sea, swell, wake, landing surface, runway, guidance, aircraft, explosion.
+     * `explosion` is the animation progress in [0, 1], negative when none. */
     void DrawScene(PpokitDraw const& raw, Scene const& frame, ViewCamera const& camera, double explosion) const
     {
         Draw3d const draw(raw);
@@ -2056,6 +2137,7 @@ private:
         raw.end3d(raw.context);
     }
 
+    /** @brief The camera buttons and, for the chase camera, its mouse help. */
     void DrawCameraButtons(Draw2d const& draw, Layout const& layout) const
     {
         for (std::size_t mode = 0; mode < CameraModes; ++mode)
@@ -2073,6 +2155,7 @@ private:
         }
     }
 
+    /** @brief The tabs and the rows of the selected one; records the row count used to bound scrolling. */
     void DrawPanel(Draw2d const& draw, Layout const& layout)
     {
         draw.Fill(layout.panel, OpaquePanelColor);
@@ -2112,6 +2195,7 @@ private:
         rows_ = column.Rows();
     }
 
+    /** @brief Selects the camera or tab under the pointer; a press in the 3D view starts an orbit. */
     void Click(Layout const& layout, float x, float y)
     {
         for (std::size_t mode = 0; mode < CameraModes; ++mode)
@@ -2134,6 +2218,7 @@ private:
         orbiting_ = layout.scene.Contains(x, y);
     }
 
+    /** @brief Wheel: scrolls the panel by three rows, or changes the chase distance over the 3D view. */
     void Scroll(Layout const& layout, float x, float y, float wheel)
     {
         if (layout.panel.Contains(x, y))
@@ -2151,22 +2236,22 @@ private:
         }
     }
 
-    Scene scene_{};
-    bool received_ = false;
-    float width_ = 1280.F;
-    float height_ = 720.F;
-    CameraMode camera_ = AircraftChase;
-    double chaseDistance_ = 80.0;
-    double orbitYaw_ = 0.0;
-    double orbitPitch_ = 0.0;
-    bool leftDown_ = false;
-    bool orbiting_ = false;
-    PanelTab tab_ = FlightTab;
-    std::size_t scroll_ = 0;
-    std::size_t rows_ = 0;
-    std::uint64_t shownCrashEvent_ = 0;
-    std::chrono::steady_clock::time_point crashShownAt_{};
-    bool crashAnimating_ = false;
+    Scene scene_{}; /**< Last decoded frame. */
+    bool received_ = false; /**< False until the first frame. */
+    float width_ = 1280.F; /**< Last rendered window width, for mouse hit tests. */
+    float height_ = 720.F; /**< Last rendered window height. */
+    CameraMode camera_ = AircraftChase; /**< Selected camera. */
+    double chaseDistance_ = 80.0; /**< Chase distance, in metres. */
+    double orbitYaw_ = 0.0; /**< Chase orbit yaw, in radians. */
+    double orbitPitch_ = 0.0; /**< Chase orbit pitch, in radians. */
+    bool leftDown_ = false; /**< Left button state at the previous input, to detect a press. */
+    bool orbiting_ = false; /**< A drag that started in the 3D view is in progress. */
+    PanelTab tab_ = FlightTab; /**< Selected panel tab. */
+    std::size_t scroll_ = 0; /**< Panel rows scrolled out. */
+    std::size_t rows_ = 0; /**< Rows of the tab at the last draw. */
+    std::uint64_t shownCrashEvent_ = 0; /**< Crash counter already animated. */
+    std::chrono::steady_clock::time_point crashShownAt_{}; /**< Wall-clock time of the last new crash. */
+    bool crashAnimating_ = false; /**< Whether that crash is to be animated. */
 };
 
 } // namespace

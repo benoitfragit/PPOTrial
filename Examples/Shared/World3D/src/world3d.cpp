@@ -33,9 +33,10 @@ double AxisExitDistance(double position, double direction, double low, double hi
 
 /**
  * @brief Smallest non-negative root of |offset + t direction|^2 = radius^2.
- * @param offset Ray origin minus the centre (the components the shape constrains).
+ * @param offsetSquared Squared length of the ray origin minus the centre (the components the shape constrains).
  * @param quadratic direction . direction over the same components.
  * @param linear offset . direction over the same components.
+ * @param radius Radius of the circle or sphere.
  * @return The distance, 0 when the origin is inside, or a negative number without intersection.
  */
 double FirstCircleCrossing(double offsetSquared, double quadratic, double linear, double radius) noexcept

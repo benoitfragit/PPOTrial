@@ -7,6 +7,9 @@
  *        telescope and stay within their weight, running costs are bounded, the expected
  *        behaviour pays more than its shortcuts, both camps are valued alike, the step
  *        clamp, and the discount shared with training.json.
+ *
+ * Why it matters: the policy optimises exactly what the channels pay; a wrong sign or a potential
+ * that does not telescope creates a behaviour that pays without doing the mission.
  */
 #include "mission_control.hpp"
 #include "rewards.hpp"
@@ -316,7 +319,7 @@ void PotentialsTelescope()
     for (int step = 0; step < 400; ++step)
     {
         Team& team = state.TeamOf(Side::Blue);
-        // An erratic flight: positions, speeds and heights wander in and out of every band.
+        // An erratic flight: positions and speeds vary at every step.
         for (std::size_t slot = 0; slot < team.count; ++slot)
         {
             double const phase = 0.07 * step + 1.7 * static_cast<double>(slot);
@@ -341,9 +344,9 @@ void PotentialsTelescope()
 
 /**
  * @brief With the lap within the learner's horizon, finishing it pays more than orbiting on
- *        the racetrack or flying the same path just above the floor.
+ *        the racetrack or flying the same path above the corridor.
  * @details The comparison uses the discounted return, the quantity PPO maximizes. A lap lasts
- * about two minutes, longer than the discount's horizon, so the three flights start with
+ * longer than the discount's horizon, so the three flights start with
  * every gate but the last already crossed.
  */
 void ExpectedBehaviourPaysMore()
@@ -473,7 +476,7 @@ void BothCampsAreValuedAlike()
     }
 }
 
-/** @brief A two-against-two combat: the first Blue on the first Red's tail, within the reach of its gun. */
+/** @brief A two-against-two combat: the first Blue on the first Red's tail, 500 m behind it. */
 GameState Dogfight()
 {
     GameState state = CombatState(*Settings, 2, 2);
@@ -582,7 +585,7 @@ void PursuitProgress()
     GameState nearer = within;
     nearer.TeamOf(Side::Blue).units[0].flight.position = {12.0, 0.0, 3000.0};
     Check(Near(Pursuit(within, nearer, 0), 0.0, 1e-12), "within the launch distance, coming nearer pays nothing more");
-    // A whole approach pays the distance closed down to the launch distance, whatever the path: about 11 km here.
+    // A whole approach pays the distance closed down to the launch distance, whatever the path.
     std::vector<GameState> approach{far};
     for (int step = 0; step < 1100; ++step)
     {
@@ -854,7 +857,7 @@ void EnergyAdvantage()
         "gaining the advantage pays what losing it costs");
 }
 
-/** @brief EnergyAdvantage telescopes over an erratic combat: no flight earns more than its weight. */
+/** @brief EnergyAdvantage telescopes over an erratic combat: no flight earns more than twice its weight. */
 void EnergyAdvantageTelescopes()
 {
     std::vector<GameState> states;

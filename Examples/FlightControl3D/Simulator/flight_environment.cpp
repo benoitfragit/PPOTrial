@@ -31,6 +31,8 @@ constexpr double StrutCompressionMeters = 0.001;
 /** @brief Probability of the right side for a seeded airborne start. */
 constexpr double SeededRightSideProbability = 0.5;
 
+/** @brief Returns `config` once validated, so that it can be checked in the constructor's initializer
+ * list. */
 Config Checked(Config config)
 {
     Validate(config);
@@ -131,6 +133,7 @@ ApproachSide FlightEnvironment::NextTrainingSide() noexcept
 
 AircraftState FlightEnvironment::ResetOnWheels(AircraftState initial)
 {
+    // JSBSim is not told the height of the wheels under the centre of gravity: it is measured, then used.
     auto const& runway = episodeConfig_.runway;
     // First reset: measure where the native wheels sit relative to the deck.
     auto const measured = fdm_.Reset(initial, Phase::Rollout);
@@ -293,6 +296,8 @@ InitialCommands FlightEnvironment::StartCommands(AircraftState const& initial)
 std::size_t FlightEnvironment::RunSubsteps(Controls const& controls, StepResult& total)
 {
     auto const& mission = config_.mission;
+    // The policy acts every actionSubsteps * physicsDt seconds; physics, filter and mission rules run at
+    // physicsDt, so contacts and crash limits are checked between two decisions.
     // Discrete first-order filter: exact for a constant target over dt.
     double const filterAlpha = -std::expm1(-mission.physicsDt / mission.controlFilterTimeConstantSeconds);
     double const gammaSub = SubstepDiscount(config_);
@@ -308,8 +313,9 @@ std::size_t FlightEnvironment::RunSubsteps(Controls const& controls, StepResult&
         aircraft_ = fdm_.Advance(mission_.filteredControls);
         auto const step = AdvanceMission(episodeConfig_, mission_, previous, aircraft_, previousPotentials,
             &crashDiagnostic_);
-        // Potential terms are discounted inside the action so that they
-        // telescope to gamma * Phi(s_next) - Phi(s_now) for PPO.
+        // Each substep adds gamma_sub * Phi(s') - Phi(s) to a potential channel (AdvanceMission). Weighted
+        // by gamma_sub^k the terms of the action telescope to gamma * Phi(s_next) - Phi(s_now), the
+        // potential-based shaping PPO expects for one transition. Other channels are summed undiscounted.
         for (std::size_t channel = 0; channel < RewardCount; ++channel)
         {
             bool const potential = IsPotentialChannel(static_cast<Reward>(channel));
@@ -390,6 +396,8 @@ StepResult FlightEnvironment::Step(Controls const& action)
             throw std::invalid_argument("FlightControl3D: invalid flight control");
         }
     }
+    // Order: latch the gear, set flap and brake for the phase, bound, then fly the substeps. The phase
+    // is read once, at the start of the action: a touchdown during it changes the mapping next action.
     // The first extension request latches the gear down for the rest of the episode.
     if (action.gear > GearRequestThreshold)
     {

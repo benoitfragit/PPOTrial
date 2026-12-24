@@ -16,6 +16,7 @@ namespace ppo::examples::cloudbreak {
 
 /**
  * @brief Writes the world rows of every blue slot: the scene in the first, each Blue's lidar in its own.
+ * @param state State shown, after the step or the reset.
  * @param observer Scans the lidar of the row's Blue.
  * @param lidar Grid of that lidar, which the rows carry for the Visualiseur.
  * @param world Receives MaximumBlues rows of world::RowValues values.

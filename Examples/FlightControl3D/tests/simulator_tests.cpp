@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
- * @file simulator_tests.cpp
+ * @file Examples/FlightControl3D/tests/simulator_tests.cpp
  * @brief Regressions on the real JSBSim T-6: command filter, phase controls, resets,
  *        native contacts, touchdown and stop, nose-wheel steering and action-level shaping.
  *
@@ -10,6 +10,11 @@
  * the discounting of potentials inside one action, including truncated actions.
  *
  * Read next: Simulator/flight_environment.cpp, Simulator/jsbsim_aircraft.cpp.
+ *
+ * They also cover gear extension, the moving deck and the PC-7 variant.
+ *
+ * Why it matters: a sign or unit error at the JSBSim boundary still produces plausible flight, so only
+ * a test on the real model shows it.
  */
 #include "test_support.hpp"
 #include "flight_mission.hpp"

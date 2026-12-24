@@ -3,11 +3,16 @@
 /**
  * @file Examples/Cloudbreak/Game/settings.hpp
  * @brief Validated settings of a Cloudbreak game, read from the project's JSON files.
- * @details Aircraft types (aircraft/<name>.json), weapons (weapons/<name>.json), scripted
- * red types (red_types/<name>.json) and the arena (config/arena.json) are data: a new
- * aircraft, weapon or red type is a new file. Every loader validates its file and throws a ConfigError
- * naming the file and the faulty field (config_reader.hpp). Units are SI and radians once
- * loaded; the files say their units in the field names (_m, _s, _deg, _mps).
+ * @details Aircraft types (aircraft/\<name\>.json), weapons (weapons/\<name\>.json), scripted
+ * red types (red_types/\<name\>.json) and the arena (config/arena.json) are data: a new
+ * aircraft, weapon or red type is a new file, with no code to change. Every loader validates
+ * its file and throws a ConfigError naming the file and the faulty field (config_reader.hpp).
+ * Units are SI and radians once loaded; the files say their units in the field names (_m, _s,
+ * _deg, _mps).
+ *
+ * Places that follow the arena's size are written as fractions of its half extents, in the blue
+ * layout (north and east from the centre); the red camp is its half turn. A stage can then
+ * change the arena's size. settings.cpp loads and checks; LoadGameSettings is in game.cpp.
  */
 #pragma once
 
@@ -31,14 +36,23 @@ namespace ppo::examples::cloudbreak {
 /** @brief Normalization domains of an aircraft's flight quantities (the flight envelope). */
 struct FlightDomains final
 {
+    /** @brief Airspeed, in m/s. */
     shared::obsnorm::Domain airspeed{};
+    /** @brief Altitude above sea level, in metres. */
     shared::obsnorm::Domain altitude{};
+    /** @brief Angle of attack, in radians. */
     shared::obsnorm::Domain angleOfAttack{};
+    /** @brief Sideslip angle, in radians. */
     shared::obsnorm::Domain sideslip{};
+    /** @brief Load factor, in g. */
     shared::obsnorm::Domain loadFactor{};
+    /** @brief Body roll rate, in rad/s. */
     shared::obsnorm::Domain rollRate{};
+    /** @brief Body pitch rate, in rad/s. */
     shared::obsnorm::Domain pitchRate{};
+    /** @brief Body yaw rate, in rad/s. */
     shared::obsnorm::Domain yawRate{};
+    /** @brief Throttle, in [0, 1]. */
     shared::obsnorm::Domain throttle{};
 };
 
@@ -48,18 +62,23 @@ struct FlightDomains final
  */
 struct FlightLaws final
 {
-    /** @brief Bank asked per radian of heading error, and its limit, in radians. */
+    /** @brief Bank asked per radian of heading error. */
     double bankPerHeadingError{};
+    /** @brief Limit of that bank, in radians. */
     double maximumBank{};
-    /** @brief Roll action per radian of bank error, and per rad/s of roll rate (damping). */
+    /** @brief Roll action per radian of bank error. */
     double rollPerBankError{};
+    /** @brief Roll action removed per rad/s of roll rate (damping). */
     double rollRateDamping{};
-    /** @brief Climb angle asked per metre of altitude error, and its limits up and down, in radians. */
+    /** @brief Climb angle asked per metre of altitude error, in rad/m. */
     double climbPerAltitudeError{};
+    /** @brief Steepest climb asked, in radians. */
     double maximumClimb{};
+    /** @brief Steepest descent asked, in radians, positive. */
     double maximumDive{};
-    /** @brief Pitch action per radian of climb-angle error, and per rad/s of pitch rate (damping). */
+    /** @brief Pitch action per radian of climb-angle error. */
     double pitchPerClimbError{};
+    /** @brief Pitch action removed per rad/s of pitch rate (damping). */
     double pitchRateDamping{};
     /** @brief Largest pitch action it gives, in (0, 1]: bounds the load factor of a pull at speed. */
     double maximumPitchAction{};
@@ -72,7 +91,9 @@ struct FlightLaws final
 /** @brief The level-flight trim of an aircraft at one altitude. */
 struct TrimPoint final
 {
+    /** @brief Altitude above sea level of the point, in metres. */
     double altitude{};
+    /** @brief Level flight at that altitude and the table's airspeed. */
     shared::aircraft3d::LevelFlightTrim trim{};
 };
 
@@ -80,7 +101,7 @@ struct TrimPoint final
  * @brief The level-flight trims of an aircraft at its trim airspeed, by altitude.
  * @details The pitch control, the roll control and the throttle that hold level flight
  * change with the density of the air: one trim is right at one altitude only. The table is
- * computed by the cloudbreak_trim tool and recorded in aircraft/<name>.json.
+ * computed by the cloudbreak_trim tool and recorded in aircraft/\<name\>.json.
  */
 struct TrimTable final
 {
@@ -96,19 +117,24 @@ struct TrimTable final
 /** @brief One aircraft type: its JSBSim model and variants, its trims, its envelope, its hull. */
 struct AircraftType final
 {
+    /** @brief Name of its file, aircraft/\<name\>.json. */
     std::string name;
+    /** @brief JSBSim model, power and fuel variants. */
     shared::aircraft3d::AircraftModel model;
     /** @brief Level flight a start and the zero action hold, at the aircraft's altitude. */
     TrimTable trim{};
+    /** @brief Flight envelope used to normalize observations. */
     FlightDomains domains{};
     /** @brief Radius of the sphere a projectile must cross to hit, in metres. */
     double hitRadius{};
+    /** @brief Hit points: one per bullet hit or per damage interval in a hostile zone; a missile takes them all. */
     int hitPoints{};
+    /** @brief Gains of the flight laws of a scripted or reference pilot. */
     FlightLaws laws{};
 };
 
 /**
- * @brief Reads aircraft/<name>.json of a project.
+ * @brief Reads aircraft/\<name\>.json of a project.
  * @throws ConfigError naming the file and the field.
  */
 AircraftType LoadAircraftType(std::filesystem::path const& project, std::string const& name);
@@ -116,7 +142,9 @@ AircraftType LoadAircraftType(std::filesystem::path const& project, std::string 
 /** @brief One weapon: its gun and bullet, and the table of its lethal range (immutable, shared). */
 struct Weapon final
 {
+    /** @brief Name of its file, weapons/\<name\>.json. */
     std::string name;
+    /** @brief Gun and bullet. */
     shared::ballistics::GunSettings gun{};
     /** @brief Its range table; null for a loadout without a gun. */
     std::shared_ptr<shared::ballistics::RangeTable const> range;
@@ -126,7 +154,9 @@ struct Weapon final
 };
 
 /**
- * @brief Reads weapons/<name>.json of a project and fills its range table.
+ * @brief Reads weapons/\<name\>.json of a project and fills its range table.
+ * @param project Folder of the project.
+ * @param name Name of the weapon file, without extension.
  * @param physicsStep Step of the bullets, in seconds: the table is computed with it.
  * @throws ConfigError naming the file and the field.
  */
@@ -137,11 +167,12 @@ Weapon LoadWeapon(std::filesystem::path const& project, std::string const& name,
  * @details It flies at a constant speed and turns towards the target it locked at launch (an
  * enemy aircraft or the enemy ground objective), by
  * at most a fixed turn rate; it loses its target for good when the target leaves its seeker
- * cone, and it is gone at the end of its lifetime. Near and behind a target it cannot miss;
- * far, or when the target turns hard across its path, the target escapes it.
+ * cone, and it is gone at the end of its lifetime. A shot taken near and behind tends to hit;
+ * from far, or when the target turns hard across its path, the target can escape it.
  */
 struct MissileType final
 {
+    /** @brief Name of its file, weapons/\<name\>.json. */
     std::string name;
     /** @brief Constant speed, in m/s. */
     double speed{};
@@ -174,7 +205,7 @@ struct MissileType final
 };
 
 /**
- * @brief Reads weapons/<name>.json of a project, a missile (schema cloudbreak.missile/1).
+ * @brief Reads weapons/\<name\>.json of a project, a missile (schema cloudbreak.missile/1).
  * @throws ConfigError naming the file and the field.
  */
 MissileType LoadMissileType(std::filesystem::path const& project, std::string const& name);
@@ -182,7 +213,9 @@ MissileType LoadMissileType(std::filesystem::path const& project, std::string co
 /** @brief What an aircraft of the game flies and fires. */
 struct Loadout final
 {
+    /** @brief The aircraft. */
     AircraftType aircraft{};
+    /** @brief Its gun; none when Weapon::Carried is false. */
     Weapon weapon{};
     /** @brief Its missiles; none when `missile.rounds` is 0. */
     MissileType missile{};
@@ -197,7 +230,7 @@ enum class Tactic : std::uint8_t
     Patrol,
     /** @brief Patrols, and attacks a Blue that comes within its pursuit range or fires at its team. */
     Fighter,
-    /** @brief Attacks the enemy's ground objective by gunfire; a fighter where there is none. */
+    /** @brief Attacks the enemy's ground objective, which its lock prefers; a fighter where there is none. */
     Striker,
 };
 
@@ -214,7 +247,9 @@ enum class Coordination : std::uint8_t
 /** @brief Behaviour of a scripted Red: precision, reactivity, aggressiveness. */
 struct ScriptedBehaviour final
 {
+    /** @brief What it does. */
     Tactic tactic = Tactic::Passive;
+    /** @brief How it works with its patrol. */
     Coordination coordination = Coordination::None;
     /** @brief Airspeed it holds, in m/s. */
     double cruiseSpeed{};
@@ -239,13 +274,17 @@ struct ScriptedBehaviour final
 /** @brief One type of scripted Red: what it flies and fires, and how it behaves. */
 struct RedType final
 {
+    /** @brief Name of its file, red_types/\<name\>.json. */
     std::string name;
+    /** @brief What it flies and fires. */
     Loadout loadout{};
+    /** @brief How its script behaves. */
     ScriptedBehaviour behaviour{};
 };
 
 /**
- * @brief Reads every red_types/*.json of a project, in name order.
+ * @brief Reads every file red_types/\<name\>.json of a project, in name order.
+ * @param project Folder of the project.
  * @param physicsStep Step of the bullets, in seconds.
  * @throws ConfigError naming the file and the field.
  */
@@ -256,6 +295,7 @@ struct TimingSettings final
 {
     /** @brief JSBSim integration step, in seconds. */
     double physicsStep{};
+    /** @brief Physics steps per decision step (physics_hz / decision_hz). */
     int substeps{};
 
     /** @brief Time between two decisions of the pilots, in seconds. */
@@ -265,8 +305,9 @@ struct TimingSettings final
 /** @brief Where and how a camp's aircraft start, in the blue layout (red: its half turn). */
 struct StartSettings final
 {
-    /** @brief Start box, as fractions of the arena's half extents. */
+    /** @brief North range of the start box, as fractions of the arena's north half extent. */
     shared::obsnorm::Domain northFraction{};
+    /** @brief East range of the start box, as fractions of the arena's east half extent. */
     shared::obsnorm::Domain eastFraction{};
     /** @brief Start heights, in metres. */
     shared::obsnorm::Domain altitude{};
@@ -292,34 +333,40 @@ struct ControlSettings final
 /** @brief Where a patrol's racetrack is, in the blue layout (red: its half turn). */
 struct TrackPlacement final
 {
-    /** @brief Centre of the track, as fractions of the arena's half extents. */
+    /** @brief North of the track's centre, as a fraction of the arena's half extent. */
     double northFraction{};
+    /** @brief East of the track's centre, as a fraction of the arena's half extent. */
     double eastFraction{};
-    /** @brief True heading of the first leg, in radians, and height of the track, in metres. */
+    /** @brief True heading of the first leg, in radians. */
     double heading{};
+    /** @brief Height of the track, in metres. */
     double altitude{};
 };
 
-/** @brief Patrols: one racetrack each, a wedge behind the leader, a mode the leader chooses. */
+/** @brief Patrols: one racetrack each, a wedge behind the leader. */
 struct PatrolSettings final
 {
-    /** @brief Length of each straight leg and radius of each turn, in metres. */
+    /** @brief Length of each straight leg of a configured racetrack, in metres. */
     double straight{};
+    /** @brief Radius of its turns, in metres. */
     double turnRadius{};
-    /** @brief Ranges of the leg and of the turn radius drawn for a racetrack of a patrol mission, in metres. */
+    /** @brief Range of the leg drawn for a racetrack of a patrol mission, in metres. */
     shared::obsnorm::Domain drawnStraight{};
+    /** @brief Range of the turn radius drawn for it, in metres. */
     shared::obsnorm::Domain drawnTurnRadius{};
+    /** @brief Gates and corridor that validate a lap. */
     LapRules lap{};
     /** @brief Laps each living leader must validate for a patrol mission to succeed. */
     int lapsRequired{};
     /** @brief Racetrack of each patrol of a team, in patrol order. */
     std::array<TrackPlacement, MaximumPatrols> tracks{};
-    /** @brief Place of a wingman behind and beside its leader, in metres. */
+    /** @brief Distance of a wedge row behind the row ahead of it, in metres (WedgePlace). */
     double wedgeBack{};
+    /** @brief Sideways distance of a wedge row from the leader's line, per row, in metres. */
     double wedgeSide{};
     /**
      * @brief Distance ahead of the point a patrol aims at, in metres: along the racetrack for a
-     *        leader, along the leader's heading from the wedge place for a wingman. One source
+     *        leader, along the leader's path from the wedge place for a wingman. One source
      *        for the observation (PatrolGuidance) and the rewards (PatrolTracking, FormationKeeping).
      */
     double lookahead{};
@@ -328,7 +375,9 @@ struct PatrolSettings final
 /** @brief The lidar every aircraft carries, and the safety sphere it sees around a teammate. */
 struct LidarConfiguration final
 {
+    /** @brief Rays and range of the lidar. */
     shared::sensors3d::LidarSettings lidar{};
+    /** @brief Radius of the sphere a teammate appears as to the lidar, in metres. */
     double mateEnvelope{};
 };
 
@@ -348,11 +397,13 @@ struct ObservationScales final
 /** @brief The ground objective of a camp: where it stands (blue layout), what destroys it, what threatens it. */
 struct ObjectiveSettings final
 {
-    /** @brief Place of the blue objective, as fractions of the arena's half extents. */
+    /** @brief North of the blue objective, as a fraction of the arena's half extent (not positive). */
     double northFraction{};
+    /** @brief East of the blue objective, as a fraction of the arena's half extent. */
     double eastFraction{};
-    /** @brief Radius of the sphere a bullet must cross to hit it, in metres. */
+    /** @brief Radius of the sphere a projectile must cross to hit it, in metres. */
     double hitRadius{};
+    /** @brief Bullet hits that destroy it; one missile destroys it. */
     int hitPoints{};
     /** @brief Distance around it within which an enemy aircraft is a threat, in metres. */
     double threatRadius{};
@@ -361,13 +412,16 @@ struct ObjectiveSettings final
 /** @brief Place of a hostile zone (blue layout), as fractions of the arena's half extents. */
 struct ZonePlace final
 {
+    /** @brief North of the zone's axis, as a fraction of the arena's half extent. */
     double northFraction{};
+    /** @brief East of the zone's axis, as a fraction of the arena's half extent. */
     double eastFraction{};
 };
 
 /** @brief The hostile zones a stage can switch on: vertical cylinders that wear an aircraft down. */
 struct HostileZoneSettings final
 {
+    /** @brief Radius of every zone, in metres. */
     double radius{};
     /** @brief Time inside a hostile zone that costs one hit point, in seconds. */
     double damageInterval{};
@@ -378,10 +432,11 @@ struct HostileZoneSettings final
 /** @brief What every scripted pilot uses to stay in the arena, follow a track and hold a formation. */
 struct ScriptedPilotSettings final
 {
-    /** @brief Time ahead at which it looks for a limit of the arena, in seconds. */
+    /** @brief Time ahead at which it looks for a side wall, in seconds. */
     double lookahead{};
-    /** @brief Distance to a wall, and to the floor or the ceiling, under which it turns back, in metres. */
+    /** @brief Distance to a wall under which it turns back, in metres. */
     double wallMargin{};
+    /** @brief Distance to the floor or the ceiling under which it moves away, in metres. */
     double altitudeMargin{};
     /** @brief Climb angle it takes to move away from the floor or the ceiling, in radians. */
     double recoveryClimb{};
@@ -389,46 +444,56 @@ struct ScriptedPilotSettings final
     double trackLead{};
     /** @brief Distance ahead of its wedge place at which a wingman aims, in metres. */
     double formationLead{};
-    /** @brief Speed a wingman adds per metre it trails its place, and the most it adds or removes, in m/s. */
+    /** @brief Speed a wingman adds per metre it trails its place, in (m/s)/m. */
     double formationSpeedGain{};
+    /** @brief Most speed it adds or removes for that, in m/s. */
     double formationSpeedRange{};
     /** @brief Time ahead at which it looks for the floor or the ceiling, in seconds. */
     double altitudeLookahead{};
-    /**
-     * @brief A striker's pass, in metres: its approach height, the distance to the objective
-     *        at which it dives, the one at which it breaks away, and the one it flies away to
-     *        before it comes back.
-     */
+    /** @brief Altitude of a striker's approach, in metres. */
     double strikeAltitude{};
+    /** @brief Distance to the objective at which a striker dives, in metres. */
     double strikeDistance{};
+    /** @brief Distance at which it breaks away, in metres. */
     double strikeBreak{};
+    /** @brief Distance it flies away to before it comes back, in metres. */
     double strikeEgress{};
     /** @brief Sideways offset of a pincer's wingmen from the line to their target, in metres. */
     double pincerOffset{};
-    /** @brief Distance to a teammate under which two pilots part, one climbing and one descending, in metres. */
+    /** @brief Distance to a teammate under which two pilots part, one climbing, one descending, in metres. */
     double mateSeparation{};
 };
 
 /** @brief config/arena.json: limits, timing, starts, controls and patrols common to every stage. */
 struct ArenaSettings final
 {
+    /** @brief Physics and decision rates. */
     TimingSettings timing{};
-    /** @brief Lowest and highest allowed heights, in metres. */
+    /** @brief Lowest allowed altitude, in metres. */
     double floor{};
+    /** @brief Highest allowed altitude, in metres. */
     double ceiling{};
+    /** @brief Start box and distances of the starts. */
     StartSettings start{};
+    /** @brief Control filter and yaw authority. */
     ControlSettings control{};
+    /** @brief Racetracks, laps and wedge. */
     PatrolSettings patrol{};
+    /** @brief Lidar of every aircraft. */
     LidarConfiguration lidar{};
+    /** @brief Observation scales. */
     ObservationScales observation{};
+    /** @brief Settings shared by the scripted pilots. */
     ScriptedPilotSettings scriptedPilot{};
+    /** @brief Ground objective of a camp. */
     ObjectiveSettings objective{};
+    /** @brief Hostile zones a stage can switch on. */
     HostileZoneSettings hostileZones{};
-    /** @brief Aircraft type (aircraft/<name>.json) of the learned team. */
+    /** @brief Aircraft type (aircraft/\<name\>.json) of the learned team. */
     std::string blueAircraft;
-    /** @brief Gun of the learned team (weapons/<name>.json); empty for none. */
+    /** @brief Gun of the learned team (weapons/\<name\>.json); empty for none. */
     std::string blueWeapon;
-    /** @brief Missile of the learned team (weapons/<name>.json); empty for none. */
+    /** @brief Missile of the learned team (weapons/\<name\>.json); empty for none. */
     std::string blueMissile;
     /** @brief Two aircraft closer than this are both lost, in metres. */
     double collisionDistance{};
@@ -466,6 +531,8 @@ Racetrack PlacedRacetrack(PatrolSettings const& settings, shared::world3d::Arena
 
 /**
  * @brief Checks that the patrols' racetracks and the hostile zones of a stage fit in an arena.
+ * @param settings Settings of the arena.
+ * @param arena Arena of the stage.
  * @details A racetrack fits when its turns, its corridor and as much again stay inside the
  * limits: an aircraft at the edge of the corridor is still a corridor away from the wall. The
  * largest racetrack drawn for a patrol mission must fit at the centre, whatever its heading.
@@ -488,6 +555,7 @@ shared::world3d::CylinderZone MakeHostileZone(HostileZoneSettings const& setting
 /** @brief Everything a game needs that no step changes; shared between games. */
 struct GameSettings final
 {
+    /** @brief config/arena.json. */
     ArenaSettings arena{};
     /** @brief What the learned team flies and fires. */
     Loadout blue{};

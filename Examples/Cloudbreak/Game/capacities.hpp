@@ -4,7 +4,9 @@
  * @file Examples/Cloudbreak/Game/capacities.hpp
  * @brief Fixed capacities of a Cloudbreak game: every per-step buffer is sized by them.
  * @details AGENTS.md keeps 1..9 Blues and 0..10 Reds. Blues are the learned team; in
- * self-play the Reds are played by a frozen blue policy and are at most as many as the Blues.
+ * self-play the Reds are played by a frozen blue policy, which can fly at most MaximumBlues
+ * aircraft. Fixed capacities let the state live in plain arrays: it is copied at every step and
+ * the rules need no allocation.
  */
 #pragma once
 
@@ -26,10 +28,11 @@ inline constexpr std::size_t PatrolSize = 3;
  *        Blues this is the patrol of PatrolSize.
  */
 inline constexpr std::size_t BluePatrolSize = MaximumBlues;
-/** @brief Patrols of the largest team: ceil(TeamCapacity / PatrolSize). */
+/** @brief Most patrols a team can have: ceil(TeamCapacity / PatrolSize), the size of every per-patrol array. */
 inline constexpr std::size_t MaximumPatrols = (TeamCapacity + PatrolSize - 1) / PatrolSize;
-/** @brief Hostile zones a stage can place, and zones of a game once each has its image for the other camp. */
+/** @brief Hostile zones a stage can place. */
 inline constexpr std::size_t MaximumZonePlaces = 4;
+/** @brief Zones of a game: in self-play each placed zone also has its image, hostile to the other camp. */
 inline constexpr std::size_t MaximumZones = 2 * MaximumZonePlaces;
 /** @brief Bullets one aircraft can have in flight: a weapon's lifetime holds at most that many shots. */
 inline constexpr std::size_t BulletsPerAircraft = 16;

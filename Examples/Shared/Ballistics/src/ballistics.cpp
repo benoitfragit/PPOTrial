@@ -13,12 +13,14 @@
 namespace ppo::shared::ballistics {
 namespace {
 
+/** @brief At least two samples over a finite, increasing interval. */
 bool IsValid(Sampling const& sampling) noexcept
 {
     return sampling.count >= 2 && std::isfinite(sampling.minimum) && std::isfinite(sampling.maximum)
         && sampling.maximum > sampling.minimum;
 }
 
+/** @brief Value of sample `index`. */
 double Sample(Sampling const& sampling, std::size_t index) noexcept
 {
     double const share = static_cast<double>(index) / static_cast<double>(sampling.count - 1);
@@ -28,10 +30,11 @@ double Sample(Sampling const& sampling, std::size_t index) noexcept
 /** @brief Where a value falls between two samples: the lower sample and the share towards the next. */
 struct Bracket final
 {
-    std::size_t lower{};
-    double share{};
+    std::size_t lower{}; /**< Index of the sample below. */
+    double share{}; /**< Share towards the next sample, in [0, 1]. */
 };
 
+/** @brief Bracket of a value, clamped to the sampled interval. */
 Bracket Locate(Sampling const& sampling, double value) noexcept
 {
     double const clamped = std::clamp(value, sampling.minimum, sampling.maximum);
@@ -41,6 +44,7 @@ Bracket Locate(Sampling const& sampling, double value) noexcept
     return {lower, position - static_cast<double>(lower)};
 }
 
+/** @brief Linear interpolation from `first` (share 0) to `second` (share 1). */
 double Mix(double first, double second, double share) noexcept
 {
     return first + share * (second - first);

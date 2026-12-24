@@ -11,7 +11,12 @@
  *
  * Frames: positions and velocities are expressed in runway axes, attitudes relative to the
  * runway heading, and direction vectors in body axes, so the observation does not depend on
- * the randomized runway pose. Every slot lies in [-1, 1].
+ * the randomized runway pose (tested in core_tests). Every slot lies in [-1, 1].
+ *
+ * The guidance reaches the network through the commanded direction, the airspeed error and
+ * the vertical-speed error. There is no slot for the route gates, their index or the deck
+ * motion: a route is seen through the commanded direction, a moving deck through the
+ * deck-relative positions and velocities.
  *
  * Not here: diagnostics of the observation statistics (Environment/flight_environment_library.cpp).
  *
@@ -31,41 +36,77 @@ namespace ppo::examples::flight {
  */
 enum class ObservationIndex : std::size_t
 {
+    /** @brief Distance past the threshold, signed logarithm. */
     Along,
+    /** @brief Offset right of the centreline, signed logarithm. */
     Cross,
+    /** @brief Height above the deck, signed logarithm. */
     Height,
+    /** @brief Height minus the glide-plane height, signed logarithm (positive above the plane). */
     GlidePathError,
+    /** @brief (runway length - along) / runway length; saturates at 1 before the threshold. */
     RunwayRemaining,
+    /** @brief Deck-relative velocity along the runway, scaled. */
     VelocityForward,
+    /** @brief Deck-relative velocity to the right of the runway, scaled. */
     VelocityRight,
+    /** @brief Deck-relative vertical velocity, positive up, scaled. */
     VelocityUp,
+    /** @brief Calibrated airspeed minus the reference speed, scaled. */
     AirspeedError,
+    /** @brief Vertical speed minus the commanded one, scaled. */
     VerticalSpeedError,
+    /** @brief Sine of the bank angle. */
     RollSin,
+    /** @brief Cosine of the bank angle. */
     RollCos,
+    /** @brief Sine of the pitch angle. */
     PitchSin,
+    /** @brief Sine of the heading relative to the runway. */
     HeadingSin,
+    /** @brief Cosine of the heading relative to the runway. */
     HeadingCos,
+    /** @brief Body roll rate p, scaled. */
     RollRate,
+    /** @brief Body pitch rate q, scaled. */
     PitchRate,
+    /** @brief Body yaw rate r, scaled. */
     YawRate,
+    /** @brief Commanded unit direction, along the aircraft nose. */
     TargetDirectionForward,
+    /** @brief Commanded unit direction, along the right wing. */
     TargetDirectionRight,
+    /** @brief Commanded unit direction, toward the canopy. */
     TargetDirectionUp,
+    /** @brief Deck-relative velocity direction, along the aircraft nose. */
     VelocityDirectionForward,
+    /** @brief Deck-relative velocity direction, along the right wing (sideslip side). */
     VelocityDirectionRight,
+    /** @brief Deck-relative velocity direction, toward the canopy. */
     VelocityDirectionUp,
+    /** @brief 1 when any wheel carries weight. */
     WeightOnWheels,
+    /** @brief 1 in the rollout phase; this slot activates the brake action. */
     Rollout,
+    /** @brief Stopped time over stoppedHoldSeconds. */
     StopProgress,
+    /** @brief Episode time over maxSeconds. */
     Elapsed,
+    /** @brief Gear extension, 0 up to 1 down and locked. */
     GearPosition,
+    /** @brief 1 once the extension is latched; this slot disables the gear action. */
     GearCommanded,
+    /** @brief Filtered elevator command applied by the simulator. */
     Elevator,
+    /** @brief Filtered aileron command. */
     Aileron,
+    /** @brief Filtered rudder command (airborne authority already applied). */
     Rudder,
+    /** @brief Filtered throttle. */
     Throttle,
+    /** @brief Filtered brake. */
     Brake,
+    /** @brief Number of slots, not a slot. */
     Count
 };
 static_assert(static_cast<std::size_t>(ObservationIndex::Count) == ObservationSize,

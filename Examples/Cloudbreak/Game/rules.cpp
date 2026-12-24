@@ -18,10 +18,13 @@ constexpr double TimeTolerance = 1e-6;
 /** @brief Slots of patrol `patrol`: [first, last). */
 struct SlotRange final
 {
+    /** @brief First slot of the patrol. */
     std::size_t first{};
+    /** @brief One past its last slot, never beyond the team. */
     std::size_t last{};
 };
 
+/** @brief The slots of a patrol of a team, by its patrol size. */
 SlotRange SlotsOf(std::size_t patrol, Team const& team) noexcept
 {
     return {patrol * team.patrolSize, std::min(team.count, (patrol + 1) * team.patrolSize)};
@@ -55,6 +58,7 @@ void SetLeader(Team& team, std::size_t patrol, int slot) noexcept
     }
 }
 
+/** @brief Whether a slot holds the living leader of its patrol. */
 bool IsLivingLeader(Team const& team, std::size_t slot) noexcept
 {
     if (slot >= team.count || !team.units[slot].alive)
@@ -205,6 +209,7 @@ std::optional<Vec3> WedgePlace(Team const& team, std::size_t slot, PatrolSetting
     // The wedge is level and follows the leader's heading, not its roll or pitch.
     double const cosine = std::cos(lead.attitude.heading);
     double const sine = std::sin(lead.attitude.heading);
+    // Heading frame to world: forward = (cos, sin), right = (-sin, cos) in (north, east).
     return Vec3{lead.position.x - back * cosine - side * sine,
         lead.position.y - back * sine + side * cosine, lead.position.z};
 }
@@ -231,10 +236,13 @@ shared::aircraft3d::AircraftState const& LeaderFlight(Team const& team, std::siz
 /** @brief Horizontal offset of a place from its leader, in the leader's heading frame (forward, right). */
 struct WedgeOffset final
 {
+    /** @brief Metres ahead of the leader (negative behind). */
     double forward{};
+    /** @brief Metres to the right of the leader (negative to the left). */
     double right{};
 };
 
+/** @brief A world place seen in the leader's heading frame (the inverse of WedgePlace's turn). */
 WedgeOffset OffsetFromLeader(Vec3 place, shared::aircraft3d::AircraftState const& lead) noexcept
 {
     double const cosine = std::cos(lead.attitude.heading);
@@ -353,7 +361,8 @@ void ResolveCollisions(GameState& state, double distance) noexcept
             }
         }
     }
-    // Losses are applied after every pair was looked at: three aircraft may collide together.
+    // Losses are applied after every pair was looked at: three aircraft may collide together,
+    // and the result does not depend on the order of the slots.
     for (std::size_t team = 0; team < state.teams.size(); ++team)
     {
         for (std::size_t slot = 0; slot < state.teams[team].count; ++slot)
@@ -395,6 +404,8 @@ void TrackLaps(Team& team, PatrolSettings const& settings) noexcept
             continue;
         }
         Unit& leader = team.units[static_cast<std::size_t>(patrol.leader)];
+        // One sample per decision step. The wingmen are not looked at: the leader's lap does not
+        // depend on the formation or its losses.
         TrackProjection const sample = ProjectOnTrack(patrol.track, leader.flight.position);
         int const crossedBefore = patrol.lap.gatesCrossed;
         bool const completed = AdvanceLap(patrol.lap, patrol.track, sample, settings.lap);
@@ -441,6 +452,8 @@ void DecideOutcome(GameState& state, PatrolSettings const& settings) noexcept
     Objective const& redObjective = state.objectives[TeamIndex(Side::Red)];
     bool const blueObjectiveLost = blueObjective.present && !shared::world3d::Alive(blueObjective.target);
     bool const redObjectiveLost = redObjective.present && !shared::world3d::Alive(redObjective.target);
+    // The order of the tests is the precedence: a loss on the last step beats a win, and a
+    // mission accomplished on the last step beats the time limit.
     if (LivingCount(blue) == 0 || blueObjectiveLost)
     {
         // Both teams out at the same step is a defeat: nobody is left to hold the sky.

@@ -4,7 +4,20 @@
  * @file Examples/Cloudbreak/Environment/environment.cpp
  * @brief The Cloudbreak environment DLL for ppokit-run: the only place that assembles the
  *        game, the observation, the rewards and the adaptation to PPOKit.
- * @details Rows of agents are the blue slots 0..8; the first `blue` of the stage are the
+ * @details One decision of the chain, in the order of Step:
+ *
+ * 1. the state of the decision is copied (GameState is a value);
+ * 2. each Blue row's action becomes a goal and a missile launch (ReadCommands, MissionControl);
+ * 3. FlyMacroStep runs "pilot_steps" steps of the game: the Reds decide, the camp's pilot flies
+ *    the goals, Game::Step applies physics and rules, the rewards compare before and after;
+ * 4. the discounted sums of rewards and channels are written, then the next observations and
+ *    availability, then the world rows.
+ *
+ * The rules, the observation and the rewards know nothing of PPOKit, so the tests and the tools
+ * of Tools/ call the same code without it. Read Game/game.hpp, MissionControl/mission_control.hpp,
+ * Observation/observation.hpp and Rewards/rewards.hpp next.
+ *
+ * Rows of agents are the blue slots 0..8; the first `blue` of the stage are the
  * episode's Blues, and a lost Blue stops being available until the episode ends. The Reds
  * live in the environment: they are not PPOKit agents.
  *
@@ -15,14 +28,15 @@
  *   all the environments at the same update and between two episodes. A training episode of
  *   a self-play stage meets the frozen opponent (the scripted Reds come back with the
  *   rehearsed stages); an evaluation alternates frozen and scripted matches, so one suite
- *   holds both gates. A self-play stage without any policy file plays its scripted Reds.
+ *   measures both. A self-play stage without any policy file plays its scripted Reds.
  *
  * - Stages: ppokit-run owns the curriculum; the environment applies the payload it is given
  *   (apply_curriculum_stage) between two episodes. Without one it plays the default stage of
  *   config/arena.json.
- * - Episode ends: a defeat, an accomplished mission and the time limit terminate the team's
- *   episode. The copilots see the clock and are paid Timeout at the limit: nothing follows it,
- *   so the learner bootstraps no value there.
+ * - Episode ends: a defeat, a victory, an accomplished mission and the time limit terminate the
+ *   team's episode. The copilots observe the time remaining, and a stage with a mission pays
+ *   Timeout at the limit: nothing follows it, so the learner bootstraps no value there
+ *   (decision 142; Step gives the reason).
  * - Copilot and pilot: a row's action is a copilot's decision (goal and missile launch;
  *   MissionControl/mission_control.hpp). It is flown for config/mission_control.json
  *   "pilot_steps" steps of the game by the camp's pilot (FlightControl/goal_pilot.hpp: the
@@ -70,6 +84,7 @@
 namespace {
 
 using namespace ppo::examples::cloudbreak;
+/** @brief Layout generated from task.json of the copilots' project. */
 using Layout = task::TaskLayout;
 
 /** @brief Episode metrics, in the order of task.json "metrics". */
@@ -103,26 +118,36 @@ enum class Metric : std::size_t
     Count
 };
 
+/** @brief Rows of the learned team: one per blue slot, whatever the stage fields. */
 constexpr std::size_t Agents = MaximumBlues;
+/** @brief Sizes of a row, from the layout generated from task.json. */
 constexpr std::size_t ObservationValues = Layout::Observation::Size;
-constexpr std::size_t ActionValues = Layout::Action::Size;
-constexpr std::size_t Channels = Layout::Reward::Count;
+constexpr std::size_t ActionValues = Layout::Action::Size; ///< Values of one action.
+constexpr std::size_t Channels = Layout::Reward::Count; ///< Reward channels of a row.
+/** @brief Values of one world row (World/world_ports.hpp). */
 constexpr std::size_t WorldValues = world::RowValues;
+/** @brief Format of TrainingState; RestoreTrainingState refuses any other. */
 constexpr char TrainingStateSchema[] = "cloudbreak.training_state/2";
 /** @brief Score of a match against the frozen opponent: a win, a draw, a loss. */
 constexpr double DuelWin = 1.0;
-constexpr double DuelDraw = 0.5;
-constexpr double DuelLoss = 0.0;
+constexpr double DuelDraw = 0.5; ///< Duel score of a time limit.
+constexpr double DuelLoss = 0.0; ///< Duel score of a defeat.
 /** @brief Multiplier that spreads an evaluation seed before its episode index is added. */
 constexpr std::uint32_t EvaluationSeedSpread = 0x9e3779b9U;
 
 static_assert(Layout::MaximumAgents == Agents, "task.json agents.max is the largest blue team");
 
+/**
+ * @brief One Cloudbreak environment as ppokit-run drives it: reset, step, stage, weights,
+ *        metrics and saved state (the interface PPOKIT_ENVIRONMENT binds).
+ */
 class CloudbreakEnvironment final
 {
 public:
+    /** @brief Sizes and traits read by the SDK. */
     static constexpr std::size_t Agents = ::Agents;
-    static constexpr std::size_t MetricCount = static_cast<std::size_t>(Metric::Count);
+    static constexpr std::size_t MetricCount = static_cast<std::size_t>(Metric::Count); ///< Metrics of an episode.
+    /** @brief Instances share no state a reset or a step changes: they may run on several threads. */
     static constexpr bool ParallelInstances = true;
 
     /**
@@ -149,6 +174,8 @@ public:
             "config/rewards.json gamma to the power of config/mission_control.json pilot_steps");
     }
 
+    /** @brief Starts a training episode from the environment's generator, against the frozen
+     *         opponent when one is loaded, and writes its first observations. */
     void Reset(float* observations, std::uint8_t* available, float* world)
     {
         StartEpisode(random_, frozenPilot_.Loaded());
@@ -168,6 +195,16 @@ public:
         WriteTeam(observations, available, world);
     }
 
+    /**
+     * @brief Flies one copilot decision of the team.
+     * @param actions Agents rows of ActionValues.
+     * @param observations Receives Agents rows of ObservationValues.
+     * @param available Receives, per row, 1 for a living Blue of the episode.
+     * @param world Receives the world rows; may be null.
+     * @param rewards Receives, per row, the decision's reward.
+     * @param rewardChannels Receives, per row, its Channels weighted channels.
+     * @return Running, or Terminated for every way an episode ends, the time limit included.
+     */
     ppokit::runtime::StepEnd Step(float const* actions, float* observations, std::uint8_t* available, float* world,
         double* rewards, double* rewardChannels)
     {
@@ -182,7 +219,7 @@ public:
         switch (game_.State().outcome)
         {
         case Outcome::Running: return ppokit::runtime::StepEnd::Running;
-        // The copilots see the clock and are paid Timeout at the limit: the limit is an end of
+        // The copilots see the clock and, with a mission, are paid Timeout: the limit is an end of
         // the mission like the others, with nothing after it. Reported as a truncation, the
         // critic would be asked the value of a state it never trains on (no time left), and
         // would chain its own estimate to the penalty update after update, without bound.
@@ -202,6 +239,9 @@ public:
         Team const& red = state.TeamOf(Side::Red);
         std::fill(metrics, metrics + MetricCount, std::numeric_limits<double>::quiet_NaN());
         auto const set = [metrics](Metric metric, double value) { metrics[static_cast<std::size_t>(metric)] = value; };
+        // NaN stays for what the stage cannot measure (no zone, no objective, no Red), so that it
+        // is not read as a zero. Success: a fly stage asks only that every Blue survives, any
+        // other mission asks a victory or the accomplished mission.
         std::size_t const living = LivingCount(blue);
         bool const flightHeld = living == blue.count;
         bool const won = state.outcome == Outcome::MissionSuccess || state.outcome == Outcome::Victory;
@@ -211,8 +251,8 @@ public:
         set(Metric::Draw, state.outcome == Outcome::TimeLimit ? 1.0 : 0.0);
         set(Metric::Defeat, state.outcome == Outcome::Defeat ? 1.0 : 0.0);
         set(Metric::FlightHeld, flightHeld ? 1.0 : 0.0);
-        // One suite holds the gates of every stage. Outside self-play the duel's gate holds
-        // and the generation is 0; in a self-play stage a match counts for the gate of its
+        // One suite serves every stage. Outside self-play the duel is 1, so that its gate holds,
+        // and the generation is 0; in a self-play stage a match counts for the metric of its
         // kind of Reds only, and the generation is the opponent's, plus 1.
         bool const selfplay = game_.Stage().frozenOpponent;
         if (!state.frozenOpponent)
@@ -289,6 +329,8 @@ public:
         }
     }
 
+    /** @brief Replaces the channel weights (task.json by default).
+     *         @throws std::invalid_argument on a non-finite one. */
     void SetWeights(double const* weights)
     {
         for (std::size_t channel = 0; channel < Channels; ++channel)
@@ -301,6 +343,7 @@ public:
         std::copy(weights, weights + Channels, weights_.begin());
     }
 
+    /** @brief Copies the current channel weights. */
     void Weights(double* weights) const { std::copy(weights_.begin(), weights_.end(), weights); }
 
     /** @brief Applies the payload of a stage of curriculum.json; the next call is a reset. */
@@ -367,20 +410,22 @@ private:
     /** @brief The pilot that flies the goals: "reference", or the SHA-256 of the neural pilot's policy. */
     std::string PilotIdentity() const { return pilot_.Neural() ? pilot_.Digest() : std::string(ReferencePilotName); }
 
-    /** @brief What the learned team did with its missiles during the episode, for the metrics. */
+    /** @brief Hits and missiles of the learned team during the episode, for the metrics. */
     struct EpisodeCounts final
     {
+        /** @brief Sums of the Blues' step events: hits dealt and taken. */
         int hitsDealt = 0;
-        int hitsTaken = 0;
+        int hitsTaken = 0; ///< Hits received by the Blues.
         /** @brief Missiles launched, and enemies they destroyed. */
         int missiles = 0;
-        int missileHits = 0;
+        int missileHits = 0; ///< Enemies destroyed by those missiles.
     };
 
     /** @brief The scripted Reds decide at every step of the game, as they always did. */
     class ScriptedReds final : public OpponentPilot
     {
     public:
+        /** @brief Keeps a reference to the pilot, owned by the environment. */
         explicit ScriptedReds(ScriptedPilot& pilot) noexcept : pilot_(pilot) {}
         void Command(GameState const& state, int /*substep*/, TeamCommands& commands) override
         {
@@ -388,7 +433,7 @@ private:
         }
 
     private:
-        ScriptedPilot& pilot_;
+        ScriptedPilot& pilot_; ///< Pilot the commands come from.
     };
 
     /**
@@ -398,6 +443,7 @@ private:
     class FrozenReds final : public OpponentPilot
     {
     public:
+        /** @brief Keeps references only; the environment owns all four. */
         FrozenReds(FrozenPolicyPilot& policy, GoalPilot& pilot, Observer const& observer,
             MissionControlSettings const& mission) noexcept
             : policy_(policy), pilot_(pilot), observer_(observer), mission_(mission)
@@ -415,10 +461,10 @@ private:
         }
 
     private:
-        FrozenPolicyPilot& policy_;
-        GoalPilot& pilot_;
-        Observer const& observer_;
-        MissionControlSettings const& mission_;
+        FrozenPolicyPilot& policy_; ///< The frozen policy.
+        GoalPilot& pilot_; ///< Pilot the commands come from.
+        Observer const& observer_; ///< Observer the policy reads through.
+        MissionControlSettings const& mission_; ///< Decision settings of the copilots.
         /** @brief The commands of the current decision. */
         TeamCommands held_{};
     };
@@ -427,7 +473,9 @@ private:
     class ShotCounter final : public StepWatcher
     {
     public:
+        /** @brief Adds into `counts`, which the environment owns and clears at each episode. */
         explicit ShotCounter(EpisodeCounts& counts) noexcept : counts_(counts) {}
+        /** @brief Read at every step of the game: a step's events are gone at the next one. */
         void Stepped(GameState const& state) override
         {
             Team const& blue = state.TeamOf(Side::Blue);
@@ -442,7 +490,7 @@ private:
         }
 
     private:
-        EpisodeCounts& counts_;
+        EpisodeCounts& counts_; ///< Where the counts go.
     };
 
     /**
@@ -472,6 +520,7 @@ private:
 
     /**
      * @brief Starts an episode of the game and of the pilots of its Reds, with the same generator.
+     * @param random Generator of the episode: the training one, or an evaluation's own.
      * @param frozenReds The frozen opponent flies the Reds; else the scripted pilots do.
      */
     void StartEpisode(std::mt19937& random, bool frozenReds)
@@ -517,32 +566,33 @@ private:
         }
     }
 
+    /** @brief Project settings, shared by the game, the observer and the pilots. */
     std::shared_ptr<GameSettings const> settings_;
-    MissionControlSettings mission_;
-    Game game_;
-    Observer observer_;
+    MissionControlSettings mission_; ///< Decision rate, goal ranges and the pilot chosen.
+    Game game_;                      ///< Physics and rules.
+    Observer observer_;              ///< Observations and lidar.
     /** @brief The pilot of the copilots' goals, the Blues' and a frozen opponent's. */
     GoalPilot pilot_;
     /** @brief The scripted pilots of this environment's Reds. */
     ScriptedPilot redPilot_;
     /** @brief The frozen opponent of a self-play stage; not loaded outside one. */
     FrozenPolicyPilot frozenPilot_;
-    ScriptedReds scriptedReds_;
-    FrozenReds frozenReds_;
-    ShotCounter shotCounter_;
+    ScriptedReds scriptedReds_; ///< OpponentPilot view of redPilot_.
+    FrozenReds frozenReds_;     ///< OpponentPilot view of frozenPilot_.
+    ShotCounter shotCounter_;   ///< Feeds episode_ during the macro step.
     /** @brief For each self-play stage applied so far, the opponent's generation at its start. */
     std::map<std::string, int> stageStartGenerations_;
-    EpisodeCounts episode_{};
-    RewardSettings rewards_;
+    EpisodeCounts episode_{}; ///< Counts of the episode in progress.
+    RewardSettings rewards_;  ///< config/rewards.json.
     /** @brief State of the decision in progress, and before the step of the game in progress. */
     GameState before_{};
-    GameState stepBefore_{};
+    GameState stepBefore_{}; ///< Scratch of FlyMacroStep, a member so that a step does not build one.
     /** @brief Rewards of the decision in progress. */
     MacroStepRewards macro_{};
-    std::uint32_t seed_;
+    std::uint32_t seed_; ///< Restores a fresh run when the saved state is empty.
     /** @brief Generator of the training episodes; an evaluation episode uses its own. */
     std::mt19937 random_;
-    std::array<double, Channels> weights_;
+    std::array<double, Channels> weights_; ///< Current channel weights.
 };
 
 } // namespace

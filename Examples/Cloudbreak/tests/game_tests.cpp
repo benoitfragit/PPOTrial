@@ -7,6 +7,9 @@
  *        generator giving the same episode bit for bit, losses at the arena's limits, the
  *        time limit, the racetracks drawn for a patrol mission, and a patrol mission
  *        accomplished by flying the racetrack.
+ *
+ * Why it matters: training and evaluation assume that the game is reproducible from its seed and
+ * that doing nothing is level flight.
  */
 #include "game.hpp"
 

@@ -7,6 +7,10 @@
  * @details None of these functions flies an aircraft or knows a learner: they read and write
  * a GameState, so each rule is tested on states built by hand. The Game calls them in order
  * (game.cpp). They are the same for both camps.
+ *
+ * A patrol has one leader, who flies its racetrack, and wingmen who hold a wedge behind it.
+ * Only the leader's laps count. LivingCount, PendingCount and LostCount (state.hpp) are
+ * defined with these rules. Shots and missiles are in combat_rules.hpp and missile_rules.hpp.
  */
 #pragma once
 
@@ -20,16 +24,17 @@ namespace ppo::examples::cloudbreak {
 
 /**
  * @brief Forms the patrols of a team at the start of an episode.
- * @details Patrol p holds slots 3p, 3p+1 and 3p+2 that are present; `leaderDraws[p]` in
- * [0, 1) draws its leader among them, and it flies `racetracks[p]`. Every patrol starts in
- * patrol mode on its racetrack.
+ * @details Patrol p holds the next Team::patrolSize slots (the last patrol what is left);
+ * `leaderDraws[p]` in [0, 1) draws its leader among them, and it flies `racetracks[p]`. The
+ * drawn leader may still be pending: the caller then calls PromoteLeaders.
  */
 void FormPatrols(Team& team, std::array<Racetrack, MaximumPatrols> const& racetracks,
     std::array<double, MaximumPatrols> const& leaderDraws) noexcept;
 
 /**
- * @brief Replaces the lost leaders: the living wingman of smallest slot takes over and
- *        starts a new lap from nothing (no lap is validated for a lost leader).
+ * @brief Replaces the leaders that are not alive: the living wingman of smallest slot takes
+ *        over and starts from nothing (no lap progress and no lap is kept from a lost leader,
+ *        so that the mission is flown by the aircraft that leads it).
  */
 void PromoteLeaders(Team& team) noexcept;
 
@@ -45,15 +50,18 @@ bool HasAssistedGun(GameState const& state, Unit const& unit) noexcept;
 /**
  * @brief Whether the unit's request for a shot is read and can matter now: its gun is not
  *        assisted, and the episode has enemies (the opposing team is not empty).
- * @details The copilot has no gun to fire (cloudbreak@5): this rule of the engine's gun is
- * kept for a contract that would give it one.
+ * @details The copilot has no gun to fire (since cloudbreak@5): this rule of the engine's gun
+ * is kept for a contract that would give it one.
  */
 bool FireAvailable(GameState const& state, Side side, std::size_t slot) noexcept;
 
 /**
- * @brief Place a wingman holds in its patrol's wedge: behind its leader, on the left for the
- *        first living wingman of the patrol and on the right for the second, at the leader's
- *        height. Nothing for a leader, a lost unit or a patrol without a living leader.
+ * @brief Place a wingman holds in its patrol's wedge: rows of two behind its leader, at the
+ *        leader's height. Nothing for a leader, a lost unit or a patrol without a living leader.
+ * @details With r the rank of the wingman among the living wingmen of its patrol (by slot),
+ * the row is r / 2 + 1; it stands row * wedgeBack behind and row * wedgeSide to the left for
+ * an even r, to the right for an odd r. The places close up when a wingman is lost. The wedge
+ * follows the leader's heading, not its roll or pitch.
  */
 std::optional<Vec3> WedgePlace(Team const& team, std::size_t slot, PatrolSettings const& settings) noexcept;
 
@@ -96,15 +104,15 @@ void LoseUnit(Team& team, std::size_t slot, LossCause cause) noexcept;
 void ResolveCollisions(GameState& state, double distance) noexcept;
 
 /**
- * @brief A living aircraft outside the arena, or whose flight state is not finite, is lost:
+ * @brief A living aircraft outside the arena, or whose flight state is not finite, is lost,
  *        past a wall (when the stage has walls), under the floor or over the ceiling, measured
  *        on its altitude.
  */
 void ResolveArenaLimits(GameState& state) noexcept;
 
 /**
- * @brief Samples each living leader's position on its racetrack; a patrol that completes a
- *        lap records it (Unit::events, Patrol::laps).
+ * @brief Samples each living leader's position on its racetrack; the gates it validates or
+ *        forfeits go to its events, and a completed lap to Patrol::laps.
  */
 void TrackLaps(Team& team, PatrolSettings const& settings) noexcept;
 
@@ -112,9 +120,10 @@ void TrackLaps(Team& team, PatrolSettings const& settings) noexcept;
 bool PatrolMissionAccomplished(Team const& team, PatrolSettings const& settings) noexcept;
 
 /**
- * @brief Sets the outcome of the episode after a step: defeat when the learned team is
- *        entirely lost, victory in combat when no Red is left alive or pending (or the Reds'
- *        objective is destroyed), mission success for a patrol mission, time limit, else running.
+ * @brief Sets the outcome of the episode after a step, the first that applies: defeat when
+ *        the learned team is entirely lost or its objective destroyed; victory in combat when no
+ *        Red is left alive or pending (or the Reds' objective is destroyed); mission success for
+ *        a patrol mission; time limit; else running.
  */
 void DecideOutcome(GameState& state, PatrolSettings const& settings) noexcept;
 

@@ -9,6 +9,24 @@ Cette documentation accompagne les sources C++17 et les projets PPOKit :
 - **RLMission** : démonstrateur PPO 2D.
 - **Blue MAPPO** : démonstrateur MA-PPO 2D.
 - **FlightControl3D** : démonstrateur PPO 3D.
+- **Cloudbreak** : pilote PPO et copilote MAPPO, en 3D.
+
+## Guides illustrés (en anglais)
+
+- [FlightControl3D: learning to land](docs/flightcontrol3d/README.md)
+- [Cloudbreak: the game](docs/cloudbreak/README.md), [the pilot](docs/cloudbreak/pilot.md),
+  [the copilot](docs/cloudbreak/copilot.md), [training](docs/cloudbreak/training.md)
+
+\htmlonly
+<table>
+<tr><td><video src="../videos/t6-landing.mp4" controls muted loop playsinline width="400"></video><br>T-6: from the circuit to the stop</td>
+<td><video src="../videos/t6-moving-deck.mp4" controls muted loop playsinline width="400"></video><br>T-6: a deck that moves</td></tr>
+<tr><td><video src="../videos/cloudbreak-pilot-goals.mp4" controls muted loop playsinline width="400"></video><br>Cloudbreak pilot: following goals</td>
+<td><video src="../videos/cloudbreak-patrol.mp4" controls muted loop playsinline width="400"></video><br>Cloudbreak copilot: the patrol</td></tr>
+<tr><td><video src="../videos/cloudbreak-1v1.mp4" controls muted loop playsinline width="400"></video><br>Cloudbreak copilot: one against one</td>
+<td><video src="../videos/cloudbreak-3v3.mp4" controls muted loop playsinline width="400"></video><br>Cloudbreak copilot: three against three</td></tr>
+</table>
+\endhtmlonly
 
 Les pages d'architecture complètent les commentaires Doxygen des sources. La
 référence générée comprend les corps de fonctions. Les diagrammes d'architecture

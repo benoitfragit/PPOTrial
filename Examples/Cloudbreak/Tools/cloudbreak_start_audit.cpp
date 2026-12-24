@@ -12,7 +12,12 @@
  * whether the nearest Blue is the Blue of its slot; the share of start draws drawn again. The
  * delayed episodes give the table of the arrival instants; `--flown N` flies the first N
  * delayed episodes with the zero action (level flight) up to their last arrival and adds the
- * arrivals to their own table.
+ * arrivals to their own table. In a flown episode both camps take the zero command, the Reds too.
+ *
+ * Output: percentages of the Reds per column. Read it to check that the stage's starts are spread
+ * as intended (every bearing and heading sector, the three height families, every side), and that
+ * the start generator does not have to redraw often. It judges the geometry only, not how hard
+ * the fight is: cloudbreak_reward_audit does that.
  *
  * @verbatim
  * cloudbreak_start_audit --project DIR --stage NAME [--draws N] [--flown N]
@@ -37,35 +42,40 @@ namespace {
 
 using namespace ppo::examples::cloudbreak;
 
+/** @brief Alias of the shared constant. */
 constexpr double Pi = ppo::shared::math3d::Pi;
-constexpr std::size_t Sectors = 8;
+constexpr std::size_t Sectors = 8; ///< Sectors of 45 degrees.
+/** @brief Height difference (m) beyond which a Red counts as above or below. */
 constexpr double FamilyHeight = 500.0;
+/** @brief Upper bounds of the distance bins, m; one more bin beyond the last. */
 constexpr std::array<double, 5> DistanceBounds{{2000.0, 3000.0, 4000.0, 6000.0, 8000.0}};
-constexpr std::size_t ArrivalBins = 5;
+constexpr std::size_t ArrivalBins = 5; ///< Fifths of the arrival window.
 
 /** @brief Counts of the starts of a sample. */
 struct StartTable final
 {
-    std::uint64_t reds = 0;
-    std::array<std::uint64_t, Sectors> bearing{};
-    std::array<std::uint64_t, Sectors> heading{};
+    std::uint64_t reds = 0; ///< Reds counted.
+    std::array<std::uint64_t, Sectors> bearing{}; ///< Red seen from the nearest Blue's nose.
+    std::array<std::uint64_t, Sectors> heading{}; ///< Red's heading relative to that Blue's.
     /** @brief Above, level, below. */
     std::array<std::uint64_t, 3> family{};
-    std::array<std::uint64_t, DistanceBounds.size() + 1> distance{};
+    std::array<std::uint64_t, DistanceBounds.size() + 1> distance{}; ///< To the nearest living Blue.
     /** @brief North, east, south, west. */
     std::array<std::uint64_t, 4> side{};
     /** @brief The nearest Blue is the Blue of the Red's slot (slot modulo the Blues), or another. */
     std::array<std::uint64_t, 2> slotBlue{};
 };
 
+/** @brief Command line of the tool. */
 struct Options final
 {
-    std::string project;
-    std::string stage;
-    std::uint64_t draws = 10000;
-    int flown = 0;
+    std::string project; ///< Project folder.
+    std::string stage; ///< Stage of curriculum.json.
+    std::uint64_t draws = 10000; ///< Reds present at the start to collect.
+    int flown = 0; ///< Delayed episodes to fly to see the arrivals.
 };
 
+/** @brief Reads the "--name value" pairs. @throws std::invalid_argument on an unknown or missing option. */
 Options ReadOptions(int argc, char** argv)
 {
     Options options{};
@@ -182,6 +192,7 @@ void PrintRow(char const* name, std::array<std::uint64_t, Size> const& counts, s
     std::cout << '\n';
 }
 
+/** @brief All the rows of one table of starts. */
 void PrintTable(char const* title, StartTable const& table)
 {
     std::cout << title << ": " << table.reds << " Reds, % per column\n";
@@ -193,6 +204,11 @@ void PrintTable(char const* title, StartTable const& table)
     PrintRow("blue of slot/other", table.slotBlue, table.reds);
 }
 
+/**
+ * @brief Draws episodes and prints the tables.
+ * @details Loops until enough Reds are present at a start, so a stage whose Reds are always
+ * delayed would not end.
+ */
 void Audit(Options const& options)
 {
     auto const settings = std::make_shared<GameSettings const>(LoadGameSettings(options.project));
@@ -278,6 +294,7 @@ void Audit(Options const& options)
 
 } // namespace
 
+/** @brief Runs the audit; 1 on any error. */
 int main(int argc, char** argv)
 {
     try

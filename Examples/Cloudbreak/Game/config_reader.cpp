@@ -21,6 +21,7 @@ std::string NumberText(double value)
     return stream.str();
 }
 
+/** @brief "[minimum, maximum]", for the error texts. */
 std::string RangeText(double minimum, double maximum)
 {
     return "[" + NumberText(minimum) + ", " + NumberText(maximum) + "]";

@@ -47,7 +47,7 @@ enum Airfield : std::size_t
     AirfieldSize
 };
 
-/** @brief "deck": glide references of the runway, the sea and the motion of the deck. */
+/** @brief "deck": glide references of the runway, the sea and deck motion (m, s, m/s; swell angle in radians). */
 enum Deck : std::size_t
 {
     ThresholdHeight,
@@ -63,7 +63,10 @@ enum Deck : std::size_t
     DeckSize
 };
 
-/** @brief "guidance": the reference the policy and the rewards follow (Guidance), in world metres. */
+/**
+ * @brief "guidance": the reference the policy and the rewards follow (Guidance), in world metres,
+ *        m/s and radians (GlideDegrees in degrees).
+ */
 enum GuidanceValues : std::size_t
 {
     GuidanceMode,
@@ -219,13 +222,21 @@ enum Diagnostics : std::size_t
 
 /** @brief Offset of each group in the row. */
 inline constexpr std::size_t AircraftAt = 0;
+/** @brief Offset of "airfield". */
 inline constexpr std::size_t AirfieldAt = AircraftAt + AircraftSize;
+/** @brief Offset of "deck". */
 inline constexpr std::size_t DeckAt = AirfieldAt + AirfieldSize;
+/** @brief Offset of "guidance". */
 inline constexpr std::size_t GuidanceAt = DeckAt + DeckSize;
+/** @brief Offset of "mission". */
 inline constexpr std::size_t MissionAt = GuidanceAt + GuidanceSize;
+/** @brief Offset of "landing". */
 inline constexpr std::size_t LandingAt = MissionAt + MissionSize;
+/** @brief Offset of "crash". */
 inline constexpr std::size_t CrashAt = LandingAt + LandingSize;
+/** @brief Offset of "episode_rewards". */
 inline constexpr std::size_t EpisodeRewardsAt = CrashAt + CrashSize;
+/** @brief Offset of "diagnostics". */
 inline constexpr std::size_t DiagnosticsAt = EpisodeRewardsAt + EpisodeRewardsSize;
 /** @brief Values of one world row. */
 inline constexpr std::size_t Size = DiagnosticsAt + DiagnosticsSize;

@@ -5,6 +5,8 @@
  * @brief Regressions of the guns' rules on states built by hand: the rate of fire the
  *        simulation imposes, bullets that hit, miss and end, friendly fire, a shot-down
  *        aircraft, the reach of a gun, and the outcomes of a combat.
+ *
+ * Why it matters: the gun rules decide every hit, loss and outcome the rewards are paid on.
  */
 #include "combat_rules.hpp"
 

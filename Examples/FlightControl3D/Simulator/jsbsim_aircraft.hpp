@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file jsbsim_aircraft.hpp
- * @brief Adapter that owns the native JSBSim T-6 flight dynamics model.
+ * @brief Adapter that owns the native JSBSim flight dynamics model (T-6 or PC-7, Config::aircraft).
  *
  * Role in the chain: **JSBSim** -> mission. This is the only translation unit that talks
  * to JSBSim. It converts between the SI local tangent frame of FlightControl3D
@@ -57,7 +57,7 @@ struct TrimCondition final
 /** @brief Controls and attitude of a steady flight condition. */
 struct TrimResult final
 {
-    /** @brief True when JSBSim's longitudinal trim converged. */
+    /** @brief True when the trim (JSBSim's, or the flown one of FlyTrim) converged. */
     bool converged{};
     /** @brief Elevator command equivalent to the trimmed pitch-trim command, in [-1, 1]. */
     double elevator{};
@@ -134,10 +134,11 @@ public:
 
 private:
     struct Impl;
+    /** @brief JSBSim executive and handles, hidden so that only the .cpp includes JSBSim. */
     std::unique_ptr<Impl> impl_;
 };
 
-/** @brief JSBSim data directory copied next to the build by CMake (PPO_JSBSIM_DATA_ROOT). */
+/** @brief JSBSim data directory CMake fills in the build tree (PPO_JSBSIM_DATA_ROOT). */
 std::filesystem::path DefaultDataRoot();
 
 } // namespace ppo::examples::flight

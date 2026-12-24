@@ -24,6 +24,8 @@
  *   (random engine, next approach side). ppokit-run saves it with each checkpoint of the run
  *   and gives it back when the run resumes, so the weights and the stream of starts resume
  *   together; a fresh run gets the empty state (the full task, until a stage is applied).
+ * - Inference (ResetInference): the mix of a campaign at full difficulty, whatever the level. A packaged
+ *   actor's state "flight.evaluation_level/1" is accepted when not learning and only sets the level.
  * - Evaluation (the suites of eval/): an episode of a campaign is seeded and its start is
  *   spread over the campaign, Reset(seed, EvaluationStart(episode, episodes, rolling share,
  *   difficulty of the level)). Its metrics (task.json "metrics", in this order): stopped,
@@ -55,18 +57,27 @@
 #include <string>
 #include <string_view>
 
+// The DLL protocol. ppokit-run loads this library and calls a C API: PPOKIT_ENVIRONMENT (end of file)
+// generates its environment/1 entry points from FlightEnvironmentLibrary, and four optional symbols are
+// written by hand below it (run profile, inference reset, scenario editor). The caller owns every buffer:
+// observation ObservationSize floats, action ActionSize floats, world world::Size floats (may be null),
+// reward channels RewardCount doubles, weights RewardCount doubles. One episode is Reset (or
+// ResetEvaluation / inference reset) then Step until it returns Terminated or Truncated. The SDK turns
+// every C++ exception into an error text, so none crosses the C boundary.
 namespace {
 
 namespace flight = ppo::examples::flight;
 
+/** @brief Values of an action: the Gaussian controls, then the gear. */
 constexpr std::size_t ActionSize = flight::ContinuousActions + 1;
-constexpr std::size_t GearAction = flight::ContinuousActions;
+constexpr std::size_t GearAction = flight::ContinuousActions; /**< Index of the gear draw in an action. */
 namespace world = flight::world;
 /** @brief Schema of the training state text. */
 constexpr char const* TrainingStateSchema = "flight.training_state/1";
 /** @brief A binary observation flag is set above this value. */
 constexpr float FlagThreshold = 0.5F;
 
+/** @brief Degrees to radians. */
 double Radians(double degrees) noexcept
 {
     return degrees * flight::Pi / 180.0;
@@ -100,20 +111,25 @@ world::AircraftKind KindOf(std::string const& aircraft) noexcept
 }
 
 /**
- * @brief The convergence diagnostics over one window of actions (here an episode): absolute sums, maxima and saturation counts of the observations and actions,
- *        and the reward sums.
+ * @brief The convergence diagnostics over one window of actions (here an episode): absolute sums,
+ *        maxima and saturation counts of the observations and actions, and the reward sums.
  */
 struct DiagnosticWindow final
 {
-    std::uint64_t samples{};
+    std::uint64_t samples{}; /**< Actions recorded. */
+    /** @brief Sum of absolute values per observation slot. */
     std::array<double, flight::ObservationSize> observationAbsoluteSums{};
-    std::array<double, flight::ObservationSize> observationMaximumAbsolute{};
+    std::array<double, flight::ObservationSize> observationMaximumAbsolute{}; /**< Largest absolute value per slot. */
+    /** @brief Actions at or above the threshold per slot. */
     std::array<std::uint64_t, flight::ObservationSize> observationSaturations{};
-    std::array<double, flight::ContinuousActions> rawAbsoluteSums{};
+    std::array<double, flight::ContinuousActions> rawAbsoluteSums{}; /**< Sum of absolute raw actions per axis. */
+    /** @brief Sum of absolute applied controls per axis. */
     std::array<double, flight::ContinuousActions> appliedAbsoluteSums{};
+    /** @brief Saturated raw actions per axis, active axes only. */
     std::array<std::uint64_t, flight::ContinuousActions> rawSaturations{};
+    /** @brief Saturated applied controls per axis, active axes only. */
     std::array<std::uint64_t, flight::ContinuousActions> appliedSaturations{};
-    std::array<double, flight::RewardCount> rewardSums{};
+    std::array<double, flight::RewardCount> rewardSums{}; /**< Sum of each weighted reward channel. */
 
     /**
      * @brief Adds one action to the window.
@@ -162,11 +178,11 @@ struct DiagnosticWindow final
 /** @brief Episodes finished by one environment, and how they ended. */
 struct EpisodeCounters final
 {
-    std::uint64_t episodes{};
-    std::uint64_t touchdowns{};
-    std::uint64_t stops{};
-    std::uint64_t crashes{};
-    std::uint64_t timeouts{};
+    std::uint64_t episodes{}; /**< Episodes finished. */
+    std::uint64_t touchdowns{}; /**< Episodes with a touchdown (rolling starts included). */
+    std::uint64_t stops{}; /**< Episodes ended stopped. */
+    std::uint64_t crashes{}; /**< Episodes ended in a crash. */
+    std::uint64_t timeouts{}; /**< Episodes truncated: time, distance or altitude limit. */
 };
 
 /** @brief Indices of the episode metrics, in the order of task.json "metrics". */
@@ -183,6 +199,7 @@ enum Metric : std::size_t
     MetricTotal,
 };
 
+/** @brief 1 for true, 0 for false. */
 double Flag(bool value) noexcept
 {
     return value ? 1.0 : 0.0;
@@ -240,9 +257,11 @@ flight::Config CheckedContract(std::filesystem::path const& project, flight::Con
     return config;
 }
 
+/** @brief The environment class behind the C API of the DLL (PPOKIT_ENVIRONMENT): one aircraft, one agent. */
 class FlightEnvironmentLibrary final
 {
 public:
+    /** @brief Number of episode metrics, as task.json "metrics". */
     static constexpr std::size_t MetricCount = MetricTotal;
     /**
      * @brief Several flights may step on different threads.
@@ -254,6 +273,10 @@ public:
      */
     static constexpr bool ParallelInstances = true;
 
+    /** @brief Loads the scenario of the project and JSBSim; starts at the full task.
+     * @param project Project folder (project.json, task.json).
+     * @param seed Seed of the training stream.
+     * @throws std::runtime_error for a missing scenario or a task contract that does not match it. */
     FlightEnvironmentLibrary(std::filesystem::path const& project, std::uint64_t seed)
         : config_(CheckedContract(project, flight::LoadConfig(SettingsOf(project)))),
           environment_(config_, flight::DefaultDataRoot(), static_cast<std::uint32_t>(seed)),
@@ -262,6 +285,9 @@ public:
         environment_.SetDifficulty(Difficulty());
     }
 
+    /** @brief Starts the next training or play episode from the continuous stream.
+     * @param observation Receives ObservationSize values.
+     * @param world Receives world::Size values, or null. */
     void Reset(float* observation, float* world)
     {
         evaluating_ = false;
@@ -331,6 +357,7 @@ public:
         ResetSeeded(seed, episode, episodes, flight::FullTaskDifficulty, observation, world);
     }
 
+    /** @brief Metrics of the finished episode, MetricCount values in Metric order. */
     void EpisodeMetrics(double* metrics) const
     {
         flight::MissionState const& mission = environment_.Mission();
@@ -346,6 +373,14 @@ public:
         metrics[AirborneStoppedMetric] = ValueIf(environment_.StartedAirborne(), Flag(stopped));
     }
 
+    /** @brief One policy action. Order: map the action with the flags of the observation it was chosen on,
+     * simulate, record, write the new observation and rewards, close the episode, then write the world
+     * row, so that the row of a last step already holds that episode's results.
+     * @param action ActionSize values.
+     * @param observation Receives the new observation.
+     * @param world Receives the world row, or null.
+     * @param rewardChannels Receives the weighted value of each reward channel.
+     * @return Terminated, Truncated or Running. */
     ppokit::runtime::StepEnd Step(float const* action, float* observation, float* world, double* rewardChannels)
     {
         flight::PolicyAction const policy = ToPolicyAction(action);
@@ -379,6 +414,7 @@ public:
         environment_.SetRewardSettings(config_.reward);
     }
 
+    /** @brief Copies the active weight of each reward channel. */
     void Weights(double* weights) const
     {
         std::copy(config_.reward.weights.begin(), config_.reward.weights.end(), weights);
@@ -474,6 +510,7 @@ private:
         return learning_ ? world::TrainMode : world::PlayMode;
     }
 
+    /** @brief Fills the world row in the layout of Core/flight_world.hpp; does nothing for a null row. */
     void WriteWorld(float* row) const noexcept
     {
         if (row == nullptr)
@@ -490,6 +527,7 @@ private:
         WriteDiagnostics(row + world::DiagnosticsAt);
     }
 
+    /** @brief Writes the "aircraft" group. */
     void WriteAircraft(float* values) const noexcept
     {
         flight::AircraftState const& aircraft = environment_.Aircraft();
@@ -529,6 +567,7 @@ private:
         values[world::SwellAngle] = Value(deck.swellAngle);
     }
 
+    /** @brief Writes the "guidance" group, plus the aim point and glide slope. */
     void WriteGuidance(float* values) const noexcept
     {
         flight::Guidance const guidance = environment_.CurrentGuidance();
@@ -557,6 +596,7 @@ private:
         values[world::GlideDegrees] = Value(config_.mission.glideDegrees);
     }
 
+    /** @brief Writes the "mission" group: phase, clocks, applied controls, level and episode counters. */
     void WriteMission(float* values) const noexcept
     {
         flight::MissionState const& mission = environment_.Mission();
@@ -607,6 +647,7 @@ private:
         values[world::StopFromThreshold] = Value(result.stopFromThreshold);
     }
 
+    /** @brief Writes the latest crash: every condition with its value and limit, the pose and the runway. */
     void WriteCrash(float* values) const noexcept
     {
         values[world::HasCrash] = Value(Flag(hasCrash_));
@@ -632,6 +673,7 @@ private:
         values[world::CrashRunwayHeading] = Value(Radians(crashRunway_.headingDegrees));
     }
 
+    /** @brief Writes the reward sums of the episode and the active weights. */
     void WriteRewards(float* values) const noexcept
     {
         for (std::size_t channel = 0; channel < flight::RewardCount; ++channel)
@@ -693,6 +735,7 @@ private:
         environment_.SetDifficulty(Difficulty());
     }
 
+    /** @brief Name of an approach side in the training state. */
     static char const* SideName(flight::ApproachSide side) noexcept
     {
         if (side == flight::ApproachSide::Right)
@@ -702,6 +745,8 @@ private:
         return "left";
     }
 
+    /** @brief Approach side of its name.
+     * @throws std::runtime_error for another name. */
     static flight::ApproachSide ParseSide(std::string const& name)
     {
         if (name == "left")
@@ -762,11 +807,11 @@ private:
         SetLevel(level);
     }
 
-    flight::Config config_;
-    flight::FlightEnvironment environment_;
+    flight::Config config_; /**< Scenario, with the current reward weights. */
+    flight::FlightEnvironment environment_; /**< Simulation and training stream. */
     /** @brief Level of the start scale the episodes start up to: a curriculum stage, else the last one. */
     std::size_t level_;
-    flight::Observation current_{};
+    flight::Observation current_{}; /**< Observation the next action is chosen on. */
     /** @brief The episode belongs to an evaluation campaign (the world's run mode). */
     bool evaluating_ = false;
     /** @brief ppokit-run trains (set_learning 1, the default) or plays. */
@@ -777,17 +822,17 @@ private:
     flight::MissionState lastEpisode_{};
     /** @brief Diagnostics of the episode in progress, and of the last complete one (shown). */
     DiagnosticWindow window_{};
-    DiagnosticWindow lastWindow_{};
+    DiagnosticWindow lastWindow_{}; /**< Window of the last complete episode, the one shown. */
     /** @brief Observation and raw action of the last action. */
     flight::Observation liveObservation_{};
-    std::array<double, flight::ContinuousActions> liveRaw_{};
-    EpisodeCounters counters_{};
+    std::array<double, flight::ContinuousActions> liveRaw_{}; /**< Raw continuous action of the last step. */
+    EpisodeCounters counters_{}; /**< Episodes finished so far. */
     /** @brief The latest crash: its conditions, and its pose when it was finite (counted by crashEvent_). */
     bool hasCrash_ = false;
-    std::uint64_t crashEvent_ = 0;
-    flight::CrashDiagnostic crash_{};
-    flight::AircraftState crashAircraft_{};
-    flight::Runway crashRunway_{};
+    std::uint64_t crashEvent_ = 0; /**< Count of crashes with a finite pose. */
+    flight::CrashDiagnostic crash_{}; /**< Conditions of the latest crash. */
+    flight::AircraftState crashAircraft_{}; /**< Pose of the latest finite crash. */
+    flight::Runway crashRunway_{}; /**< Runway of that pose. */
 };
 
 } // namespace
@@ -795,7 +840,12 @@ private:
 PPOKIT_ENVIRONMENT(FlightEnvironmentLibrary, "flight_control_3d", ppo::examples::flight::ObservationSize, ActionSize,
     ppo::examples::flight::RewardCount, ppo::examples::flight::world::Size)
 
-/** @brief Resolve runner defaults from the same validated scenario used by the simulator. */
+/**
+ * @brief Resolve runner defaults from the same validated scenario used by the simulator.
+ * @details Takes the project folder and the completed updates of the run (they change the training
+ * seed, flight::TrainingSeed); fills `profile` with the training target, checkpoint period, seeds and
+ * inference campaign. Returns 0, or 1 with the message in `error` (`errorSize` bytes).
+ */
 extern "C" PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_run_profile_v1(char const* project, std::uint64_t update,
     PpokitRunProfileV1* profile, char* error, std::size_t errorSize)
 {
@@ -819,7 +869,12 @@ extern "C" PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_run_profile_v1(char 
     return 1;
 }
 
-/** @brief Declare the existing flight scenario editor's allowed fields in the provider. */
+/**
+ * @brief Declare the existing flight scenario editor's allowed fields in the provider.
+ * @param pointer JSON pointer of a value of the scenario.
+ * @return 1 for the initial, mission, runway, runwayRandomization and start scale values, except the
+ *         number of levels; 0 otherwise.
+ */
 extern "C" PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_scenario_editable_v1(char const* pointer)
 {
     std::string_view const key(pointer);

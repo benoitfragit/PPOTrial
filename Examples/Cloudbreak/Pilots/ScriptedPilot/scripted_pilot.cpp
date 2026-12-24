@@ -3,6 +3,10 @@
 /**
  * @file Examples/Cloudbreak/Pilots/ScriptedPilot/scripted_pilot.cpp
  * @brief Tactics of the scripted pilots: hold a course, fly the patrol, attack, break away from a missile.
+ * @details Every tactic returns an Intent, a goal and whether its gun is aimed; Decide chooses
+ * the tactic, then corrects the goal in a fixed order. Places, lines and noses are in the world
+ * frame; a heading or a climb to fly is always read in the local horizon of the aircraft (Seen),
+ * the one its flight laws measure against.
  */
 #include "scripted_pilot.hpp"
 
@@ -109,6 +113,8 @@ ScriptedPilot::Intent ScriptedPilot::HoldCourse(Unit const& unit, Memory const& 
 ScriptedPilot::Intent ScriptedPilot::FlyPatrol(GameState const& state, Side side, std::size_t slot,
     ScriptedBehaviour const& behaviour) const noexcept
 {
+    // Both roles chase a point kept ahead of them, not the nearest one: aiming at a point one is
+    // almost on makes the heading swing from side to side.
     ScriptedPilotSettings const& pilot = settings_->arena.scriptedPilot;
     Team const& team = state.TeamOf(side);
     Unit const& unit = team.units[slot];
@@ -117,7 +123,7 @@ ScriptedPilot::Intent ScriptedPilot::FlyPatrol(GameState const& state, Side side
     if (place)
     {
         // A wingman flies to a point ahead of its place, along its leader's course, and
-        // catches up or waits with its speed.
+        // catches up or waits with its speed: leader's speed + gain * metres it trails, bounded.
         Unit const& leader = team.units[static_cast<std::size_t>(team.patrols[unit.patrol].leader)];
         Vec3 const course = shared::aircraft3d::WorldNose(leader.flight);
         Vec3 const ahead = *place + course * pilot.formationLead - unit.flight.position;
@@ -139,7 +145,8 @@ ScriptedPilot::Intent ScriptedPilot::AimAt(Unit const& unit, Vec3 targetPosition
     Intent intent{};
     if (!type.loadout.weapon.Carried())
     {
-        // Without a gun it points its nose at the target, where its missile locks.
+        // Without a gun it points its nose at the target, where its missile locks: no lead, the
+        // missile steers itself.
         Vec3 const line = Seen(unit, targetPosition - unit.flight.position);
         intent.goal = {HeadingOf(line), ElevationOf(line), type.behaviour.cruiseSpeed};
         return intent;
@@ -152,6 +159,8 @@ ScriptedPilot::Intent ScriptedPilot::AimAt(Unit const& unit, Vec3 targetPosition
     double const noseAbovePath = unit.flight.angleOfAttack * std::cos(unit.flight.attitude.roll);
     intent.goal.climbAngle = ElevationOf(aim) + memory.aimErrorUp - noseAbovePath;
     intent.goal.airspeed = type.behaviour.cruiseSpeed;
+    // A shot is worth it when the nose is on the aim point, the bullet has had time to arm and
+    // the target is well within the reach of the gun at this speed, slope and air density.
     // The distance a bullet travels to the target's surface.
     double const distance = Distance(unit.flight.position, targetPosition) - targetRadius;
     double const range = type.loadout.weapon.range->MaximumRange(unit.flight.airspeed, ElevationOf(aim),
@@ -190,6 +199,8 @@ ScriptedPilot::Intent ScriptedPilot::Strike(Unit const& unit, shared::world3d::G
     Vec3 const offset = objective.position - unit.flight.position;
     double const distance = shared::math3d::HorizontalNorm(offset);
     // After a pass it flies straight on, climbing back, until it is far enough to come back.
+    // Two distances, not one: with a single limit it would turn back as soon as it had crossed
+    // it, too close to aim again.
     if (distance < pilot.strikeBreak)
     {
         memory.breakingAway = true;
@@ -231,7 +242,8 @@ int ScriptedPilot::ChooseTarget(GameState const& state, Side side, std::size_t s
     Team const& team = state.TeamOf(side);
     Team const& enemies = state.TeamOf(shared::world3d::Opponent(side));
     // A coordinated patrol measures the threat from its leader: its wingmen take the leader's
-    // target (pincer) or attack what comes near it (cover).
+    // target (pincer) or attack what comes near it (cover). A lost leader is replaced by the
+    // rules of the game, so the reference is a living aircraft.
     Unit const* reference = &team.units[slot];
     int const leader = team.patrols[reference->patrol].leader;
     if (behaviour.coordination != Coordination::None && leader >= 0)
@@ -271,6 +283,7 @@ void ScriptedPilot::AvoidMates(Team const& team, std::size_t slot, FlightGoal& g
         }
         if (Distance(team.units[slot].flight.position, team.units[other].flight.position) < pilot.mateSeparation)
         {
+            // The slots decide who climbs: both aircraft come to opposite answers without a word.
             goal.climbAngle += slot < other ? pilot.recoveryClimb : -pilot.recoveryClimb;
             return;
         }
@@ -310,6 +323,12 @@ ScriptedPilot::Correction ScriptedPilot::KeepInside(GameState const& state, Unit
 
 void ScriptedPilot::Decide(GameState const& state, Side side, TeamCommands& commands) noexcept
 {
+    // Order of the rules, each able to overrule the ones before it:
+    //   1. the tactic gives a goal (strike, attack, hold a course, patrol);
+    //   2. a missile in pursuit replaces it;
+    //   3. a teammate too close changes its climb;
+    //   4. the limits of the arena have the last word: a pilot lost at a wall fights no more.
+    // Only then are the trigger, the bank limit and the controls worked out, from the final goal.
     Team const& team = state.TeamOf(side);
     Team const& enemies = state.TeamOf(shared::world3d::Opponent(side));
     for (std::size_t slot = 0; slot < enemies.count; ++slot)
@@ -382,7 +401,8 @@ void ScriptedPilot::Decide(GameState const& state, Side side, TeamCommands& comm
         memory.aimHeld = intent.aimed ? memory.aimHeld + step : 0.0;
         AircraftCommand& command = commands[slot];
         command = AircraftCommand{};
-        // In a fight a red type may bank less than its aircraft allows; never to turn back from a wall.
+        // In a fight a red type may bank less than its aircraft allows, which makes a wide-turning,
+        // easier opponent of the same aircraft; never to evade or to turn back from a wall.
         FlightLaws laws = type.loadout.aircraft.laws;
         if (target >= 0 && !evading && !correction.turnedBack && type.behaviour.attackBank > 0.0)
         {

@@ -1,50 +1,37 @@
 # Cloudbreak
 
-Jeu vidéo 3D arcade d'avions, sur une dynamique JSBSim, entièrement piloté par PPOKit
-(`ppokit-run`, `ppokit-studio`, `ppokit-viewer`). Une équipe de Bleus apprise en MAPPO
-affronte des Rouges scriptés, puis, au dernier bloc du curriculum, le BEST bleu figé
-(self-play), de 2v0 jusqu'à 4v4. C'est uniquement de la simulation de jeu, pour apprendre
-PPO et MAPPO : aucun matériel réel, aucune donnée réelle.
+A 3D arcade air-combat video game on JSBSim flight models, driven by the PPOKit programs. A team of Blue aircraft learns
+with MAPPO to patrol and fight; a pilot learned with PPO flies the goals the team asks for. It is game simulation made
+to learn PPO and MAPPO: no real hardware, no real data.
 
-Le cahier des charges est le prompt `claude/cloudbreak-prompt.md` du projet (version du
-3 décembre 2026, relevée sur `master` au commit `309810d`).
+## Documentation
 
-## Copilote MAPPO sous `cloudbreak@9`
+| Page | Content |
+|---|---|
+| [Overview](../../docs/cloudbreak/README.md) | rules, one step, opponents, code map, tools, tests, how to run and watch |
+| [Pilot](../../docs/cloudbreak/pilot.md) | PPO: one aircraft follows a heading, climb and speed goal |
+| [Copilot](../../docs/cloudbreak/copilot.md) | MAPPO: the team chooses the goals and when to fire |
+| [Training](../../docs/cloudbreak/training.md) | curriculum, CI workflow, retention rules, reference measurements |
 
-Le copilote repart de zéro avec `team.pressure` (décision 186). Le contrat d'observation
-change pour l'acteur et le critique. Les anciens BEST 810 et LATEST 61 sous `cloudbreak@8`
-restent accessibles avec leur code au commit `9fbba69`. Le pilote PPO `cloudbreak-pilot@3`
-reste figé (`CloudbreakPilot/checkpoints/latest/policy.ppokit`, SHA-256
-`da1f760adec366a42f59a82d93f59ab2f033e84a372f5bf41c7eab49f5c875c4`).
+## Quick start
 
-Pour entraîner jusqu'à la consolidation 3v3 avec le workflow Cloudbreak Training, choisir
-`project=Cloudbreak`, `mode=train`, `from_scratch=true`, `curriculum=complet`,
-`stage=3v3-consolidation`, `segment_minutes=30` et `max_minutes=300`. Seul le premier
-segment repart de zéro. Les suivants reprennent le dernier checkpoint du même run.
+From the root of the repository:
 
-## Avancement
+```bash
+cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_CLOUDBREAK=ON
+cmake --build build/release
+cmake --install build/release --component projects
+ctest --test-dir build/release -R "Shared|Cloudbreak" --output-on-failure
+build/release/_deps/ppostudio_source-build/ppokit-run play --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 3v3
+```
 
-| Jalon | Contenu | État | Vérifié |
-|---|---|---|---|
-| M0 | Squelette `ppokit-new`, CMake, JSBSim épinglé | fait | Release Linux : `ppokit-run train --updates 2` puis `play --episodes 1` sur une copie du projet |
-| M1 | Math3D, ObsNorm, World3D, Aircraft3D, Sensors3D (lidar), hippodrome, configurations validées | fait | Debug et Release Linux, CTest entier (106 tests) : repère et signes, saturation douce, rayons, trim JSBSim tenu, reset identique bit à bit, erreurs de configuration nommant le champ, tour validé par portes |
-| M2 | `task.json` `cloudbreak@1`, état du jeu, règles (patrouilles, wedge, mode engagé, succession, collisions, limites, tours), observation par camp, `network.json`, environnement sans rewards | fait | Debug et Release Linux, CTest entier (109 tests) : repère avion, symétrie des camps valeur par valeur, masques (P = 1, équipier perdu, sans ennemi), valeurs finies et bornées, même graine = même épisode bit à bit ; `ppokit-run train --updates 2` sur une copie |
-| M3 | Rewards (un canal = une fonction des états avant et après le pas), stages du bloc A (`1v0-fly`, `1v0-patrol`, `2v0`, `3v0`), suite `validation`, smokes sous `ppokit-run`, `play` et `eval` à un stage choisi | fait | Debug et Release Linux, CTest entier (115 tests) : un test par canal, cohérence des rewards, checkpoints identiques avec 1 et 2 threads, reprise, évaluation, inférence, smoke de chaque stage ; TSan (2 environnements, 2 threads, 3v0) sans alerte ; smoke local : `1v0-fly` appris et promu en 15 updates |
-| M4 | Visualiser 3D (observateur `cloudbreak_watch` et vue `cloudbreak`), trois caméras, replays génériques (`ppokit-run eval --replay`, `ppokit-viewer --replay`) | fait | Debug et Release Linux, CTest entier (116 tests) : la vue reçoit les trames d'un entraînement, rejoue le replay d'une évaluation, change de caméra à la souris (table de dessin enregistreuse) ; format du replay, compaction et lecteur testés dans `PPOKitViewTests` et `PPOKitRunTests`. **Non vérifié : le rendu à l'écran** (`ppokit-viewer` ne se construit que sous Windows ; sa compilation est vérifiée par la CI) |
-| M5 | Workflow CI `cloudbreak-training.yml` (smoke et entraînement reprenable en trois jobs), script `tools/cloudbreak/train_segment.sh` commun à la CI et au local | fait | Script lancé en local (Release Linux) : mode `smoke` (stage `3v0`, 3 updates puis reprise), deux segments enchaînés d'une minute avec reprise par les checkpoints du précédent (promotion `1v0-fly` → `1v0-patrol`, verdict des gates), `confirm_only`, refus des demandes incohérentes. Job `smoke` sur GitHub : **vert** (label `cloudbreak-smoke`, run 47147835288 : build et tests Linux, smoke du stage `3v0`, artefact publié) |
-| M6 | Ballistics (balle, `TracerGun`, `RangeTable`), Combat (segment contre sphères), règles du tir dans le jeu, `ScriptedPilot` (tactiques et lois de pilotage), types de Rouges `drone`, `sentinel`, `fighter`, rewards de combat, observation des ennemis et du canon, stages B (`1v1`, `2v1`, `2v2`) | fait | Debug et Release Linux, CTest entier (123 tests) : balistique (avantage de l'altitude et de la vitesse, traînée, armement, létalité), cadence imposée, touches, tir ami, avion abattu, portée du canon, lois de pilotage sur le vrai modèle de vol (tenue, virage, montée, domaine de vol), tactiques (qui tire et quand, poursuite, riposte, retour dans l'arène), épisodes entiers, un test par canal de combat, cohérence des poids, symétrie des camps (observation et rewards), erreurs de configuration des armes et des types ; smoke de chaque stage ; TSan (`2v2`, 2 environnements, 2 threads) sans alerte après correction (décision 49) |
-| M7 | Objectif au sol détruit au tir, zones hostiles (`ZoneHazard`), tactique `striker`, coordinations `pincer` et `cover`, PC-7 et arme légère, types `striker`, `escort`, `wolf`, `slow_fighter`, stages C à E (de `2v2-objective` à `9v9`, arène et durée selon la taille), rewards d'objectif et de zone, observation des objectifs, lidar des zones, métriques ; **trim par altitude** et propulsion stabilisée au départ ; 26 portes par tour | fait | Debug et Release Linux, CTest entier : règles de l'objectif et des zones, validation des placements, un test par canal, symétrie des camps, frappes d'objectif et coordinations sur le vrai modèle de vol (domaine de vol tenu), trim tenu à toute altitude pour le T-6 et le PC-7, smoke de chacun des 23 stages dont `9v9` ; pas par seconde mesurés (voir Mesures) |
-| M8 | Self-play : `FrozenPolicyPilot` (BEST figé, sinon LATEST figé), objectif par camp et zones symétriques, suite de promotion à deux gates, métriques `duel`, `scripted_success`, `selfplay_generation`, `selfplay_stage_generation`, stages F (`sp-3v3`, `sp-6v6`, `sp-9v9`) | fait | Debug et Release Linux, CTest entier (143 tests) : payload `frozen`, disposition symétrique contre le figé, choix et gel de l'adversaire sur fichiers, puis de bout en bout avec une politique entraînée par `ppokit-run` (empreinte dans l'état des deux environnements, décisions déterministes et symétriques entre les camps, changement d'adversaire quand un BEST apparaît, refus d'un BEST modifié, d'une politique d'un autre contrat et d'un fichier quelconque, rapport d'évaluation). Smoke des 26 stages, `sp-9v9` compris. TSan : `sp-3v3` (2 environnements, 2 threads, adversaire figé), `3v3-zones`, le smoke d'entraînement et le test de self-play, sans alerte. `ppokit-run play --curriculum-stage sp-9v9` joue un épisode |
-| Fin | LATEST du smoke local du bloc A commité, « Tester sans entraîner », prise en main en quatre commandes | fait | Les trois commandes de « Tester sans entraîner » à partir de la deuxième (build, puis `play` d'un 9v9), `play` d'un `sp-9v9`, et la reprise de l'entraînement sur une copie du projet tel qu'il est commité (sans `best/`) |
-
-Non vérifié à ce stade : ouverture dans `ppokit-studio` et rendu dans `ppokit-viewer` (ces
-deux programmes ne se construisent que sous Windows dans ce dépôt ; la CI les compile, mais
-personne n'a encore regardé l'écran).
+`train` writes into the project's `checkpoints/`, which hold the versioned models: see
+[Run it](../../docs/cloudbreak/README.md#run-it) before training.
 
 ## Journal des décisions
 
-Choix pris sans validation, à relire (règle du §1 du prompt : valeur par défaut du §16, sinon
-l'option la plus simple et réversible).
+This table, in French, records the choices made while building Cloudbreak (§ refers to its original specification):
+later decisions supersede earlier ones, and files, sections or values named in old rows may no longer exist.
 
 | # | Jalon | Décision | Raison |
 |---|---|---|---|
@@ -235,323 +222,6 @@ l'option la plus simple et réversible).
 | 185 | Entraînement | **Critique à cible normalisée (`value_normalization: running` dans `training.json`, accord de Benoît du 19 décembre).** Cause mesurée du plafond et de l'oubli en consolidation : le tronc tanh du critique sature à mesure qu'il apprend des retours bruts de ±20 (35 % à l'update 100 du run de zéro, 62 % à 200, 75 % à 810 ; un critique tanh neuf repasse de 0 à 30 % en 50 updates), la variance expliquée tombe (0,94 → 0,60) et les avantages deviennent du bruit (marche aléatoire de l'acteur). La normalisation de PPOStudio (moments cumulés des cibles, sans PopArt) garde les cibles vers ±1. `checkpoints/latest/` = acteur et optimiseur de l'acteur de l'update 810 greffés sur un critique neuf (checkpoint neuf d'une update, puis `ppokit-run transfer`), 10 updates de chauffe du critique (LR de l'acteur 1e-7) puis 50 updates de `3v3-consolidation`. `checkpoints/best/` reste l'update 810 (politique inchangée ; son `training.ppokit` reçoit des statistiques de valeur vides, l'identité, pour se recharger à l'identique sous `running` : empreinte `1e98eafd0020…` dans le manifeste) | Essai local, 300 graines appariées avec le 810 : `2v2` 78,0 → 82,7 % (nuls 21 → 8, p 0,10), `3v3` 70,3 → 73,7 % (p 0,26) ; saturation du critique 3 % à l'update 60 (30 % sans normalisation). Témoins sans effet : critique neuf tanh seul, ReLU seul ; ReLU + normalisation : 84-88 % de neurones éteints. Run CI de consolidation 300 updates depuis ce LATEST (qualification 300 graines à la fin) |
 | 186 | Copilote et jeu | Le contrat `cloudbreak@9` ajoute la pression globale de défense au groupe `team`. Le `striker` scripté privilégie l'objectif ennemi verrouillable. Les autres privilégient un avion. | Le risque maximal doit être accessible avant l'agrégation des pistes. Un objectif mieux aligné ne doit pas détourner le tir d'un chasseur qui peut verrouiller un avion. |
 | 187 | Observation | `team.pressure` donne le risque maximal sur l'objectif du camp observateur. | Un combat rapproché loin de la base saturait l'entrée à 1. La distance entre avions intervient toujours dans la tenue de formation. |
-
-## Carte des modules (état M8)
-
-```
-Examples/Shared/            briques 3D sans RL ni PPOKit
-  Math3D      vecteurs, attitude, matrice de rotation, demi-tour entre les camps
-  ObsNorm     (x - min) / (max - min) et saturation douce, sans clamp dur
-  World3D     camps, arène, zones cylindriques, objectifs au sol, requêtes de rayons
-  Aircraft3D  un avion JSBSim : seul endroit qui parle à JSBSim (pieds, NED, géodésie)
-  Sensors3D   lidar 3D azimut x site sur une scène World3D
-  Ballistics  balle (gravité, traînée selon la densité, létalité), canon à cadence imposée,
-              table de portée (le projet n'emporte plus de canon : gardé pour les tests du moteur)
-  Combat      ce qu'une balle touche pendant un pas (segment contre sphères) et ce que coûte
-              une zone hostile
-Examples/Cloudbreak/
-  Game/         réglages validés (arène, avions, armes, types de Rouges), hippodrome, état
-                (données simples), règles (fonctions de l'état, tir compris), Game (avions
-                JSBSim + règles dans l'ordre, les mêmes pour les deux camps), payload d'un stage
-  FlightControl/ lois de vol de référence (FlyTowards), cours du pilote PPO (consignes,
-                récompenses, sécurité), son observation, sa DLL cloudbreak_pilot_environment,
-                GoalPilot (référence ou pilote neuronal figé qui vole un FlightGoal)
-  MissionControl/ consigne <-> action du copilote, macro-pas (pilot_steps sous-pas)
-  Pilots/       ScriptedPilot : une tactique par type de Rouge, qui donne une consigne de vol
-                et les gouvernes de FlyTowards ;
-                FrozenPolicyPilot : le self-play, une politique figée de l'équipe apprise
-                (API d'inférence de PPOKit) qui observe et commande depuis le camp rouge
-  Observation/  les groupes de task.json du point de vue d'un camp
-  Rewards/      un canal = une fonction (état avant, état après, réglages)
-  Environment/  la DLL pour ppokit-run : seul assembleur (reset, pas, fins, rewards par canal,
-                métriques, état sauvé, lignes world pour les observateurs)
-  World/        la disposition des ports world : seul fichier partagé entre l'environnement
-                et le Visualiseur
-  Visualiser/   la DLL cloudbreak_visualiser : l'observateur cloudbreak_watch de network.json
-                et la vue 3D cloudbreak de ppokit-viewer (elle ne lit que les ports world)
-  Tools/        cloudbreak_benchmark : pas par seconde de l'environnement, Rouges scriptés
-                cloudbreak_reward_audit : ce que rapportent des comportements types, canal par canal (n° 115, 126)
-                cloudbreak_pilot_audit : la même chose pour le pilote (n° 126)
-                ou politique figée ;
-                cloudbreak_trim : la table de trims d'un avion, à enregistrer dans son fichier
-  projects/Cloudbreak/   le copilote : task.json (contrat cloudbreak@5), network.json,
-                         training.json, curriculum.json, eval/, config/ (mission_control.json :
-                         le pilote qui vole les consignes), aircraft/, weapons/, red_types/
-  projects/CloudbreakPilot/ le pilote : task.json (cloudbreak-pilot@3), config/pilot.json
-                         (consignes, tolérances, jeu du projet voisin), curriculum de 16 étapes,
-                         eval/ (validation, rappel, confirmation), checkpoints/ (le pilote @3
-                         entraîné, qui vole par défaut, n° 172)
-tools/cloudbreak/train_segment.sh          un segment reprenable d'entraînement (CI et Linux)
-.github/workflows/cloudbreak-training.yml  le run CI : prepare, puis jusqu'à dix segments, du copilote ou du pilote
-.github/actions/cloudbreak-segment/        les étapes d'un segment (runtime, artefact, script)
-```
-
-Dépendances dans un seul sens : Shared ← Game ← (Observation, Rewards, Pilots) ← Environment.
-Le Game ne connaît ni observation, ni reward, ni pilote ; l'observation, les rewards et les
-pilotes scriptés s'ignorent. Le pilote figé lit l'observation de son camp, comme le fait
-l'équipe apprise, et il est le seul module du jeu à parler à l'inférence de PPOKit.
-
-Repère monde : plan tangent (nord, est, haut) en mètres, origine au centre de l'arène, au
-sol. Repère avion : (avant, droite, haut). Le copilote observe dans le repère à plat de son cap
-(avant et droite horizontaux, haut vertical), lidar compris : il ne voit ni roulis ni tangage (décision 145). Le camp rouge est l'image du camp bleu par un
-demi-tour autour de l'axe vertical passant par l'origine ; un Rouge observe exactement ce
-qu'observe un Bleu dans le jeu retourné (testé valeur par valeur).
-
-Le contrat `cloudbreak@9` fournit 373 valeurs par avion (vol 7, soi 8, patrouille 22,
-horloge 1, équipe 3, équipiers 8 × 10, ennemis 10 × 11, objectifs 2 × 7, lidar 8 × 16).
-Il conserve les quatre actions et les 18 canaux de récompense. L'objectif à défendre
-reste dans le groupe `objectives`. La pression de l'équipe est décrite dans `ARCHITECTURE.md`.
-
-Le verrouillage respecte la portée et le cône du capteur. Le `striker` scripté privilégie
-l'objectif ennemi encore debout. Les autres appareils, y compris en self-play, privilégient
-l'avion ennemi verrouillable le mieux aligné. Ils peuvent encore tirer au sol si aucun
-avion ennemi ne peut être verrouillé.
-
-## Tester sans entraîner
-
-Après compilation et installation, `ctest --test-dir build/release -R
-'^Cloudbreak(Observation|Rewards|Missile)Tests$' --output-on-failure` vérifie les règles
-sans checkpoint du copilote. Pour jouer, `play` exige un BEST ou un LATEST compatible
-avec `cloudbreak@9`.
-
-## Prise en main
-
-```
-cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_CLOUDBREAK=ON
-cmake --build build/release
-cmake --install build/release --component projects
-build/release/_deps/ppostudio_source-build/ppokit-run train --project Examples/Cloudbreak/projects/Cloudbreak
-build/release/_deps/ppostudio_source-build/ppokit-run play  --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 3v0
-```
-
-`train` reprend le LATEST du projet (`--fresh` repart de zéro) ; `eval` joue la suite
-`validation` et écrit son rapport dans `checkpoints/`.
-
-`train` suit `curriculum.json` (31 stages, de la patrouille `1v0` au self-play `sp-6v6`) et
-écrit le LATEST dans `checkpoints/latest/` ; `--threads auto|N` règle la collecte. `play` et
-`eval` jouent le stage où en est l'entraînement, ou celui nommé par `--curriculum-stage`.
-Sous Windows, les mêmes commandes avec le build bureau (`build/release`), ou depuis
-`ppokit-studio` en ouvrant `Examples/Cloudbreak/projects/Cloudbreak`.
-
-### Voir un épisode, voir un replay
-
-Sous Windows (build bureau), le Visualiseur est la DLL `cloudbreak_visualiser`. En direct,
-`ppokit-viewer` écoute le port de l'observateur `watch` de `network.json` (47002) pendant
-qu'un `play` ou un `train` tourne ; le Studio l'ouvre de lui-même.
-
-```
-ppokit-run play --project Examples/Cloudbreak/projects/Cloudbreak --realtime
-ppokit-viewer --view build/release/Examples/Cloudbreak/Release/cloudbreak_visualiser.dll --port 47002
-```
-
-Un replay s'enregistre pendant une évaluation et se rejoue sans rien lancer d'autre :
-
-```
-ppokit-run eval --project Examples/Cloudbreak/projects/Cloudbreak --replay
-ppokit-viewer --view build/release/Examples/Cloudbreak/Release/cloudbreak_visualiser.dll --replay Examples/Cloudbreak/projects/Cloudbreak/checkpoints/evaluation_validation.ppkr
-```
-
-Dans la vue : bouton droit pour changer de caméra (ensemble, poursuite, libre), clic gauche
-sur un avion pour le suivre, glisser pour tourner, molette pour le zoom. La poursuite d'un
-Bleu montre son lidar. Dans un replay : Espace pour la pause, Droite et Gauche image par
-image, Haut et Bas pour la vitesse, Début pour recommencer.
-
-### Entraîner sur la CI, passer de la CI au local et retour
-
-Le workflow `.github/workflows/cloudbreak-training.yml` (onglet Actions, « Run workflow »)
-travaille sur une copie du projet et ne pousse rien. Ses entrées :
-
-| Entrée | Rôle |
-|---|---|
-| `mode` | `train` : le curriculum, reprenable ; `smoke` : 3 updates à un stage puis une reprise |
-| `project` | `Cloudbreak` (le copilote, par défaut) ou `CloudbreakPilot` (le pilote) |
-| `max_minutes` | budget d'entraînement du run (900 au plus, et au plus dix jobs de `segment_minutes`) |
-| `segment_minutes` | minutes d'entraînement d'un job (30 à 300, 300 par défaut) : chaque job finit par une évaluation et un journal lisible, le suivant reprend |
-| `from_scratch` | repartir de rien au lieu du LATEST du dépôt |
-| `start_stage` | commencer à cette porte avec les poids de `resume_run_id` (sinon du dépôt), même si `curriculum.json` a changé ; les stades protégés par la règle de rétention le restent |
-| `start_model` | avec `start_stage` : le point de départ transféré, `BEST` (défaut) ou `LATEST` |
-| `resume_run_id` | reprendre l'artefact `cloudbreak-training-<projet>` d'un run précédent du même projet |
-| `confirm_only` | ne pas entraîner : jouer la suite `validation` sur le LATEST |
-| `stage` | `train` : dernier stage à franchir (vide : tout le curriculum) ; `smoke` : le stage (vide : le dernier) |
-| `environments` | environnements de collecte (0 : ceux de `training.json`) |
-| `curriculum` | `complet` (défaut) : `curriculum.json` jusqu'à `stage` ; `strategique` : le curriculum stratégique du copilote, de `1v0` à `6v6-consolidation`, en `train` ou `confirm_only`, depuis un copilote neuf sauf `resume_run_id` (un autre `stage` est refusé) |
-| `threshold` | copilote : seuil de promotion de tous les stages `success.rate`, en pourcentage (75 par défaut, de 1 à 100), comme `threshold_percent` de BlueDefense. Il fait partie du plan : une reprise doit garder le même, sinon le moteur la refuse |
-
-L'artefact `cloudbreak-training-<projet>` contient `<projet>/checkpoints/` (`latest/`, `best/` et
-`best/stages/`, rapports, `metrics.jsonl`, `curriculum-status.json` pour le stage atteint,
-replay de l'évaluation, rapports des rappels dans `rappel/`) et les journaux. Le job échoue
-sur une valeur non finie, si le run se termine sans tenir les gates de `validation`, ou si
-la règle de rétention l'arrête (code 4). Un budget épuisé avant la fin du curriculum est
-écrit comme tel dans le résumé, jamais comme une convergence.
-
-- **CI → CI** : relancer avec `resume_run_id` = numéro du run précédent.
-- **CI → local** : télécharger l'artefact et remplacer `projects/Cloudbreak/checkpoints/` par
-  son `Cloudbreak/checkpoints/`, puis `ppokit-run train --project … --resume --until-curriculum`
-  (ou le Studio).
-- **Local → CI** : commiter ensemble `checkpoints/latest/`, `generation.json`,
-  `environment_state/` et `curriculum-status.json` ; sans `from_scratch` ni `resume_run_id`,
-  le workflow repart de ce LATEST.
-- **Le même segment en local (Linux)** : `MAX_MINUTES=30 tools/cloudbreak/train_segment.sh`
-  (variables décrites en tête du script ; `MODE=smoke STAGE=2v0` pour un smoke). Il travaille
-  dans `build/cloudbreak-training/`.
-
-Avant la fusion, le label `cloudbreak-smoke` posé sur la PR lance le mode `smoke`.
-
-### Curriculum stratégique jusqu'à 6v6 (décisions 148 à 155, 164)
-
-`curriculum=strategique` entraîne un copilote neuf (pilote entraîné `@3` de
-`config/mission_control.json` figé, n° 172 ; Rouges scriptés)
-sur 28 stades, sans jamais plus de Rouges que de Bleus au départ, ni renfort :
-
-| Phase | Stades | Départ des Rouges |
-|---|---|---|
-| A patrouille et premier combat | `1v0`, `1v1`, `2v0`, `3v0`, `4v0` | aucun Rouge ; `1v1` face à face |
-| B assistée | `2v1` | face à face, présents dès le départ (inchangé) |
-| C libre | `1v1-free`, `2v1-free` | répartis (ci-dessous) |
-| D chasseurs | `1v1-fighter`, `2v1-fighter`, `2v2-rookie`, `2v2` | répartis |
-| E objectif | `2v2-objective`, `3v2`, `3v3`, `3v3-zones` | répartis |
-| F confirmation | `4v0-confirmation` | aucun Rouge |
-| G | `4v3`, `4v4`, `4v4-consolidation` (300 mises à jour) | répartis |
-| H cinq avions | `5v0`, `5v4`, `5v5`, `5v5-consolidation` (300 mises à jour) | aucun Rouge en `5v0`, puis répartis |
-| I six avions | `6v0`, `6v5`, `6v6`, `6v6-consolidation` (300 mises à jour) | aucun Rouge en `6v0`, puis répartis |
-
-`sp-3v3` reste le dernier stade du curriculum `complet`. La phase A mélange tôt les deux
-missions (n° 154) : `1v1` s'apprend avec un bloc de `1v0` sur deux, puis `2v0`, `3v0` et `4v0`
-avec trois blocs de `1v1` sur huit à dix. Rappels de chaque stade de combat suivant,
-en blocs de 2 mises à jour (10 jusqu'au n° 175) sur 20 : `1v0` à `4v0` un bloc chacun, le stade de combat
-précédent 2, les deux d'avant 1, le stade courant le reste (12 dès `2v1-free`). Les blocs se
-comptent depuis le début du run (`"rehearsal_clock": "run"`, n° 174) : une promotion ne remet
-plus le cycle à zéro, et chaque rappel garde sa part même quand les stades s'enchaînent en
-quelques blocs. Après `4v0-confirmation`, de `4v3` à `6v6-consolidation`, `1v0` a trois blocs
-(n° 173), et `2v1-free`, `1v1-fighter`, `2v1-fighter` et `2v2-objective` un bloc chacun
-(n° 174) : le stade courant garde 39 à 50 % des blocs. En `4v4-consolidation`, `2v0`, `3v0` et
-`4v0` ont deux blocs chacun et le stade 9 (n° 177) : 35 % des blocs. Avec des blocs de 2 mises
-à jour (n° 175), un cycle de `4v4-consolidation` dure 52 mises à jour au lieu de 260 : chaque
-patrouille revient au plus tard 33 mises à jour après son dernier passage (`1v0` 23), chaque
-autre rappel au plus tard 51.
-
-« Répartis », dès la phase C, c'est trois options du payload :
-- `"red_arrival": {"delayed_share": 0.5, "window_s": [10, 60]}` : dans la moitié des
-  épisodes, chaque Rouge arrive à son propre instant tiré entre 10 et 60 s (arrivées
-  successives ou simultanées) ; dans l'autre moitié, ils sont là dès le départ. Un Rouge en
-  attente n'est ni vivant ni perdu : il n'est dans aucune règle, observation, masque,
-  métrique ni image (`Unit::pending`). Avant son arrivée, les Bleus patrouillent (les canaux
-  de patrouille paient tant qu'aucun ennemi n'est vivant, n° 145) ; la victoire exige qu'aucun
-  Rouge ne soit vivant ni en attente. Il est placé à son arrivée, par rapport aux Bleus de cet
-  instant, avec un générateur semé au départ de l'épisode : le même épisode se rejoue à
-  l'identique. La reprise d'un entraînement se fait entre épisodes, jamais au milieu.
-- `"red_start": {"merge": 1, "around": 1}` : chaque Rouge tire son départ, `merge` (moitié
-  des Rouges, face aux Bleus) ou `around` (près d'un Bleu vivant tiré au hasard, dans l'un des
-  11 cas horizontaux, au-dessus, au même niveau ou en dessous à parts égales, tiré à nouveau
-  au lieu d'être poussé contre un mur).
-- `"rotate_layout": true` : toute la disposition (départs, hippodromes, objectif, zones)
-  tourne d'un quart de tour tiré : les Rouges viennent du nord, de l'est, du sud ou de l'ouest.
-
-Sans ces clés, un payload garde ses épisodes et l'ordre de ses tirages.
-
-Chaque segment du copilote (`train` et `confirm_only`) finit par ses **rappels** : la suite
-`rappel` (26 graines dès 940001, sans gate ni BEST) jouée par le LATEST et le BEST de `1v0` à
-`6v0` et à chaque stade de combat franchi, en tableau dans le résumé ; ceux du pilote (n° 170)
-à chacune de ses étapes franchies. Règle de
-rétention (n° 155) : un stade déjà promu devient protégé la première fois que le LATEST y
-fait 24 sur 26 ; avant, et pour un stade encore à apprendre, son rappel est seulement
-montré. Un stade protégé qui retombe à 23 ou moins est rejoué sur la suite `confirmation`
-(100 graines dès 960001) ; le run ne s'arrête (code 4) que s'il n'y tient plus le seuil de
-promotion (`threshold`, sinon la gate `success.rate` de la suite `validation`, 92 % pour le
-pilote, sinon 75 %), pour analyse, rien n'est corrigé tout seul. Un stade franchi que le LATEST
-n'a jamais tenu à 24 sur 26 n'est pas protégé : le résumé le nomme, sa chute n'arrête pas le run.
-Une fois le curriculum `strategique` terminé, et à chaque `confirm_only` du copilote, la suite
-`final` (100 graines dès 950001, jamais utilisées pour une promotion) est jouée par le LATEST et
-le BEST de `1v0` à `6v0` et à chaque stade de combat franchi. Un modèle n'est déclaré qualifié
-qu'après la consolidation et cette suite.
-
-Le premier segment sans `resume_run_id` crée un copilote neuf (n° 154) ; les suivants, et un
-run relancé avec `resume_run_id` et les mêmes options, reprennent le même plan.
-
-```
-mode=train project=Cloudbreak curriculum=strategique threshold=75 segment_minutes=90 max_minutes=900
-```
-
-Qualification du générateur (`cloudbreak_start_audit --stage <stade> --flown 100`, 10 000
-Rouges au départ de leur épisode, graines 1, 2…), Rouges vus du Bleu le plus proche :
-
-| Stade | Épisodes différés | Retirages | Gisement : nez ±22° / arrière (3 secteurs) | Au-dessus / niveau / dessous | Côté N / E / S / O | Bleu du slot / autre |
-|---|---:|---:|---|---|---|---|
-| `1v1-free` | 50,2 % | 9,0 % | 49 % / 12 % | 18 / 65 / 17 | 26 / 24 / 24 / 26 | 100 / 0 |
-| `2v2` | 49,6 % | 7,9 % | 49 % / 12 % | 18 / 65 / 17 | 25 / 25 / 25 / 25 | 50 / 50 |
-| `3v3` | 49,1 % | 8,3 % | 48 % / 13 % | 17 / 66 / 17 | 25 / 25 / 25 / 25 | 33 / 67 |
-| `4v4` | 50,3 % | 8,2 % | 48 % / 12 % | 17 / 66 / 16 | 26 / 25 / 25 / 24 | 25 / 75 |
-
-Les instants d'arrivée remplissent la fenêtre par cinquièmes (20 % ± 1). Aucune famille ne
-manque ; le nez et le niveau restent majoritaires parce que la moitié `merge` part toujours
-de face et entre 1 300 et 1 900 m, comme les Bleus. Les tableaux complets (cap relatif,
-distances, arrivées en vol) sont dans la PR.
-
-### Smoke d'un stage
-
-Un stage se vérifie sur une copie du projet, avec un petit rollout, sans toucher aux poids
-du dépôt. CTest le fait pour chaque stage de `curriculum.json` :
-
-```
-ctest --test-dir build/release -R "Cloudbreak_stage_smoke|Cloudbreak_train_smoke" --output-on-failure
-```
-
-À la main : copier le projet, réduire `rollout_steps` et `epochs` dans `training.json`, puis
-`ppokit-run train --project <copie> --fresh --curriculum-stage <stage> --one-curriculum-stage --updates 2`,
-suivi de `ppokit-run train --project <copie> --resume --updates 1`.
-
-### Self-play (bloc F)
-
-Dans un stage `sp-*`, les Rouges sont une politique figée de l'équipe apprise : le BEST du
-projet, vérifié contre son manifeste, sinon le LATEST figé au moment où le stage est
-appliqué. Le jeu est alors le même pour les deux camps, à un demi-tour près : même avion,
-même arme, un objectif par camp, des zones symétriques.
-
-- L'adversaire ne change qu'à l'application d'un stage, pour tous les environnements au même
-  update. Son empreinte (SHA-256) est dans l'état sauvé de chaque environnement.
-- La suite `validation` alterne un match contre le figé et un match contre les Rouges
-  scriptés du stage. Un nouveau BEST demande sa gate `duel.mean >= 0.56` (score =
-  (victoires + 0,5 × nuls) / matchs), toujours tenue hors self-play (n° 149).
-- Le BEST promu porte `selfplay_generation` = génération de l'adversaire battu + 1, et
-  devient l'adversaire. Après trois générations gagnées dans le stage, le curriculum passe au
-  suivant.
-- Un fichier qui n'est pas une politique du contrat du projet est refusé avec la raison de
-  la bibliothèque réseau ; l'adversaire précédent reste en place.
-
-```
-ppokit-run play --project <projet> --curriculum-stage sp-3v3     # le LATEST contre lui-même tant qu'il n'y a pas de BEST
-cloudbreak_benchmark --project <projet> --blue 9 --red 9 --opponent frozen
-```
-
-### Mesures (conteneur Linux à 2 cœurs, Release)
-
-`cloudbreak_benchmark --project <projet> --blue N [--red N [--opponent frozen]] --threads T` :
-pas de décision par seconde du travail de l'environnement (snapshot, pilotes des Rouges, pas
-de jeu à 120 Hz avec les balles en vol, observations, rewards). Avec des Rouges, les Bleus
-tirent en continu.
-
-| Équipe | 1 thread | 2 threads (total) | Par environnement, en temps réel |
-|---|---|---|---|
-| 1v0 | 11 000 à 14 000 pas/s | 28 200 pas/s | × 1 100 à × 1 400 |
-| 4v4 (Rouges `fighter`) | 2 020 pas/s | 3 710 pas/s | × 200 |
-| 9v9 (Rouges `fighter`) | 660 pas/s | 1 210 pas/s | × 65 |
-
-| 9v9 en self-play (`--opponent frozen`) | 460 pas/s | 930 pas/s | × 46 |
-
-Le 9v9 en self-play compte l'inférence de la politique figée des neuf Rouges (M8) ;
-`ppokit-run play --curriculum-stage sp-9v9`, qui ajoute l'inférence des Bleus, joue 1 613 pas
-en 4,4 s sur un cœur, soit 37 fois le temps réel.
-
-Mesures de M7 (les valeurs de M3, sans Rouges ni balles, étaient 14 500 pas/s à 1v0 et
-1 650 à 9v0). Un 9v9 tourne donc à 65 fois le temps réel sur un seul cœur : le jouer en
-temps réel avec le viewer ne dépend pas du nombre de cœurs. Cette dernière affirmation
-reste à constater sous Windows avec `ppokit-viewer`.
-
-Smoke local du bloc A (`training.json` du dépôt, 16 environnements, 2 threads, 270 s) :
-11 updates, `1v0-fly` promu à l'update 4 (le LATEST commité à la fin du bloc A). Les mesures
-sur l'apprentissage du tour d'hippodrome sont aux n° 82 à 85 du journal.
-
-Tests de l'exemple : `ctest --test-dir build/release -R "Shared|Cloudbreak"`.
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

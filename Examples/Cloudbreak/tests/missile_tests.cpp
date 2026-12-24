@@ -6,6 +6,9 @@
  *        one missile in flight per aircraft, a target that cannot escape, one that escapes by
  *        turning or by distance, a missile whose target is gone, the warning, the assisted
  *        launcher's stage key, and the break of a scripted pilot that a missile chases.
+ *
+ * Why it matters: a missile is the only weapon whose outcome comes several seconds after the
+ * decision; the copilots learn from it only if locking, escape and warning behave as stated.
  */
 #include "missile_rules.hpp"
 
@@ -74,7 +77,7 @@ void FlyUntilMissilesEnd(GameState& state, double breakTurn)
     }
 }
 
-/** @brief The missile of the repository is the arcade one the README describes. */
+/** @brief The missile of the repository is the arcade one docs/cloudbreak/README.md describes. */
 void LoadedMissile()
 {
     Check(Dart.Carried() && Dart.rounds == 8, "the Blues carry eight missiles");

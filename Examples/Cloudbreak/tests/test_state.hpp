@@ -3,6 +3,9 @@
 /**
  * @file Examples/Cloudbreak/tests/test_state.hpp
  * @brief Game states built by hand for the tests of the rules, the observation and the rewards.
+ *
+ * Why it matters: a hand-built state isolates one rule or channel, with no flight model to steer
+ * into the wanted situation.
  */
 #pragma once
 
