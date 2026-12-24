@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Airspace/Agents/Bindings/data/prodagent.hpp
  * @brief Production agent: a fixed policy drives a domain model.

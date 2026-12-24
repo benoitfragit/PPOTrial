@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # ppokit-run evaluates projects/T6 (environment and network DLLs) on a copy: master's BEST
 # record of the same checkpoint (update 870): 19 stops of 20, mean stop distance 546.87 m.
 # The T-6 policy copied into the PC-7 project by mistake is refused (another aircraft).

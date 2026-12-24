@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Airspace/Agents/Bindings/data/graph_network.hpp
  * @brief PPOKit graph networks of the domain agents: task.json + graph.json -> learner.

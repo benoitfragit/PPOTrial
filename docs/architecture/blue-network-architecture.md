@@ -76,3 +76,5 @@ flowchart LR
 Les dimensions exactes, le mapping des 15 rewards et les points d'entrée du
 code sont détaillés dans le [guide d'adaptation de l'agent Blue](../adapter-agent-blue.md).
 
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/World3D/src/world3d.hpp
  * @brief The static 3D world of a two-camp game: camps, arena, zones, ground objectives,

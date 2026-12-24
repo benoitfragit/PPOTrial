@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Evaluation/generalized_evaluation_case.hpp
  * @brief The reset of a case of the BlueDefense evaluation suite: its seed, patrol side and

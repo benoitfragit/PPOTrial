@@ -61,3 +61,6 @@ Studio ne les exécute pas. Les contraintes de reprise sont décrites dans
 - `Evaluation/Cases/RLMission.json`, `RLSNA.json` : ensembles de tests historiques; `Evaluation/InitialStates.json` : états initiaux nommés.
 
 Les fichiers JSON de chaque projet se trouvent dans son dossier sous `Examples`.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

@@ -264,3 +264,6 @@ ou lorsque le budget est atteint. La reprise utilise les artefacts PPOKit du pro
 
 Ces vérifications ne démontrent aucune convergence PPO : une politique doit être
 jugée sur des évaluations à graines indépendantes.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

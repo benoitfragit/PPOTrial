@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file tests/published_models_tests.cpp
  * @brief Exercise repository checkpoints through the actual runtime network ABI.

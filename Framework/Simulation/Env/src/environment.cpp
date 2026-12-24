@@ -1,10 +1,10 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
 * @file Env/src/environment.cpp
 * @brief Implementation of the caller-driven ECS world.
 * @author PPOTrial
 * @date 2026-03-29
-* @copyright Copyright (c) 2026 PPOTrial
-* @license MIT
 */
 #include "environment.hpp"
 #include "ppo/core/multi_agent.hpp"

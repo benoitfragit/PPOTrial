@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Agents/BluePatrol/Core/patrol_config.hpp
  * @brief Chargement JSON et validation des réglages de patrouille et MAPPO.

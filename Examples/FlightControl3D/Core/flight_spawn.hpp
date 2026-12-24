@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file flight_spawn.hpp
  * @brief Episode starts: runway pose, airborne approaches, rolling starts and evaluation plans.

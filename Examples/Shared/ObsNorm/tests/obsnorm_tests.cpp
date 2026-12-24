@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/ObsNorm/tests/obsnorm_tests.cpp
  * @brief Regressions of the normalization: values at the domain's ends, identity inside,

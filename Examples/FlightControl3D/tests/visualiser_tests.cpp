@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/FlightControl3D/tests/visualiser_tests.cpp
  * @brief The FlightControl3D Visualiseur end to end, and the level a curriculum stage sets.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Agents/BluePatrol/Training/generalized_advantage.hpp
  * @brief Implémentation des calculs et contrats d'entraînement generalized advantage.

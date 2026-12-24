@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # Normalization of physical quantities by their domain, with a soft saturation. Header-only.
 add_library(SharedObsNorm INTERFACE)
 target_compile_features(SharedObsNorm INTERFACE cxx_std_17)

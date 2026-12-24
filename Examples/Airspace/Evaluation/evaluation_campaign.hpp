@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Airspace/Evaluation/evaluation_campaign.hpp
  * @brief The cases of an Airspace evaluation, one step at a time: what the evaluator plays

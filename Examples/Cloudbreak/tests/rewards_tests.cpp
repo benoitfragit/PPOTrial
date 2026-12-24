@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/tests/rewards_tests.cpp
  * @brief Regressions of the reward channels on states built by hand: one test per channel

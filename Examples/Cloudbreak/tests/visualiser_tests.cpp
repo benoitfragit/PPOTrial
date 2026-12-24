@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/tests/visualiser_tests.cpp
  * @brief The Cloudbreak Visualiseur end to end: a training sends world frames to the view,

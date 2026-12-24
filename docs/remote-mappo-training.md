@@ -195,3 +195,6 @@ is created and RLMission, physics, actions and rewards are not changed.
 5. Before merging, require successful VS2022 Release compilation, CTest,
    a short headless training smoke run that creates new files, and a follow-up
    run restoring those files. No change to RLMission inference or weights.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

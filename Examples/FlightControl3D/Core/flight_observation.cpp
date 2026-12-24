@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file flight_observation.cpp
  * @brief Fills the observation slots from the guidance, the attitude and the filtered controls.

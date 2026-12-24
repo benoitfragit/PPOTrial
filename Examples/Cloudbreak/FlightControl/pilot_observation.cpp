@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/FlightControl/pilot_observation.cpp
  * @brief The groups of the pilot's observation, in task.json order.

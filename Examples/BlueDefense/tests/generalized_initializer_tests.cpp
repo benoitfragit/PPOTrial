@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/tests/generalized_initializer_tests.cpp
  * @brief Tests et assertions déterministes pour generalized initializer tests.

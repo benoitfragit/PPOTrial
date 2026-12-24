@@ -1,4 +1,6 @@
 @echo off
+rem SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+rem SPDX-License-Identifier: LicenseRef-AllRightsReserved
 rem ppokit-studio (PPOStudio): open, create, train and run PPOKit projects.
 rem Without argument: the start screen (open a folder, new project, recent projects).
 rem A project folder as argument opens it directly.

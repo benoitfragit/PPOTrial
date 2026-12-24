@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/FlightControl/pilot_environment.cpp
  * @brief The environment DLL of the CloudbreakPilot project: single-agent PPO on the pilot's

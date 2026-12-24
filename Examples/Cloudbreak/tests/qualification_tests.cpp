@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/tests/qualification_tests.cpp
  * @brief What must hold before a training is worth launching: every gate of the two

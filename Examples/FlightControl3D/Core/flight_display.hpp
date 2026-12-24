@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/FlightControl3D/Core/flight_display.hpp
  * @brief Pure display helpers of the Visualiseur, kept header-only so they are unit-tested

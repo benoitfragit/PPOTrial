@@ -82,3 +82,6 @@ Le détail des commandes Debug, Release, CTest et Python figure dans la
 description de la PR et dans `PPOKit/PROGRESS.md`. Les tests C++ ne valent pas
 preuve de convergence : aucune politique n’a été réentraînée et les campagnes
 indépendantes restent requises pour qualifier les poids.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

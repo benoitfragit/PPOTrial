@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/Sensors3D/src/lidar3d.cpp
  * @brief Ray grid of the lidar and its scan of a World3D scene.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Airspace/Agents/Bindings/tests/training_agent_tests.cpp
  * @brief TrainingAgent driven from outside (as rlmission_environment drives it) and ProdAgent.

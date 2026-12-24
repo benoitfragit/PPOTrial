@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/Ballistics/src/ballistics.hpp
  * @brief A bullet under gravity and air drag, the gun that fires it at a bounded rate, and

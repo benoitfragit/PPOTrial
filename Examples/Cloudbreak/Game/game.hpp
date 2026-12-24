@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/Game/game.hpp
  * @brief A Cloudbreak game: the aircraft, the rules applied in order, the state they produce.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file flight_trim_tool.cpp
  * @brief Command-line tool: prints the JSBSim trim of a scenario's nominal approach.

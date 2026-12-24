@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/Testing/check.hpp
  * @brief Minimal assertion helpers of the shared 3D bricks' tests (no test framework).

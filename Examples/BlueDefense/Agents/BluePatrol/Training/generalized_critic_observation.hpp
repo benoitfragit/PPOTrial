@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Agents/BluePatrol/Training/generalized_critic_observation.hpp
  * @brief Entrées conditionnées du critic centralisé pour chaque participant.

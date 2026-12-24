@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 cmake_minimum_required(VERSION 3.19)
 project(TopPPO LANGUAGES CXX)
 

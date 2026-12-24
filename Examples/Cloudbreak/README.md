@@ -552,3 +552,6 @@ Smoke local du bloc A (`training.json` du dépôt, 16 environnements, 2 threads,
 sur l'apprentissage du tour d'hippodrome sont aux n° 82 à 85 du journal.
 
 Tests de l'exemple : `ctest --test-dir build/release -R "Shared|Cloudbreak"`.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

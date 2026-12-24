@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Airspace/Agents/Bindings/data/trainingagent_def.hpp
  * @brief Implementation of TrainingAgent.

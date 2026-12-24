@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file flight_reward_tuning.hpp
  * @brief Editing of the existing reward channel weights while a run trains.

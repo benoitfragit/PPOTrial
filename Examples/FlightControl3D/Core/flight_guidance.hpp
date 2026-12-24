@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file flight_guidance.hpp
  * @brief Approach, flare and rollout reference shared by rewards, observations and rendering.

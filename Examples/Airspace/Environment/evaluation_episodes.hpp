@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Airspace/Environment/evaluation_episodes.hpp
  * @brief The evaluator's cases as evaluation episodes of an environment DLL (ppokit-run's

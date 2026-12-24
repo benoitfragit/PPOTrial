@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/Combat/tests/combat_tests.cpp
  * @brief Regressions of the bullet's path against spheres: hit, miss, nearest first, a

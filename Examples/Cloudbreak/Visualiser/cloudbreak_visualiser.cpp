@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/Visualiser/cloudbreak_visualiser.cpp
  * @brief The Cloudbreak Visualiseur: an observer block of network.json that sends the world

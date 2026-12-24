@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # The agent contract of the ECS world (IAgent); no optimizer or ECS dependencies.
 add_library(LegacyAgentAPI INTERFACE)
 target_sources(LegacyAgentAPI INTERFACE

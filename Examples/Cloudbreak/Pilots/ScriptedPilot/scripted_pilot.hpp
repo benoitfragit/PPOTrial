@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/Pilots/ScriptedPilot/scripted_pilot.hpp
  * @brief The scripted pilots of a team: a tactic chooses what each aircraft does, the flight

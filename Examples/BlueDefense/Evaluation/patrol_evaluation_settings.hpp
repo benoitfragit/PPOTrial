@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Evaluation/patrol_evaluation_settings.hpp
  * @brief Évaluation, campagnes et indicateurs patrol evaluation settings.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Airspace/tests/policy_checkpoint_tests.cpp
  * @brief The red agents' production policies and training networks load from the repository.

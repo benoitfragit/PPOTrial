@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file serializer_load_tests.cpp
  * @brief The settings loader: a file that fails to load leaves its callbacks uncalled,

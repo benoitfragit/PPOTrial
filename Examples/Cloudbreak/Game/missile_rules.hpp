@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/Game/missile_rules.hpp
  * @brief Rules of the missiles: what a launch locks, how a missile flies and what it hits.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Agents/BluePatrol/Training/generalized_attention_actor.hpp
  * @brief Shared Blue actor: rl_tools parameter storage, computed by the PPOKit block graph.

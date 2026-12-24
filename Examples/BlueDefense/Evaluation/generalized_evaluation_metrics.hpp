@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Evaluation/generalized_evaluation_metrics.hpp
  * @brief Comptabilisation des scores et métriques par épisode et campagne.

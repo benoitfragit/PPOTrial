@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Airspace/Environment/rlsna_environment.cpp
  * @brief RLSNA (interception) as an environment DLL for ppokit-run: training, inference and

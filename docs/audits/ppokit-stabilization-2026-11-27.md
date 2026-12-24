@@ -51,3 +51,6 @@ demande du mainteneur.
   répété avec succès. Le CTest global n'est donc pas déclaré complet.
 - CTest Release global et logs CI de la PR : non exécutés. La branche n'a pas été poussée
   par cette validation locale ; aucune conclusion CI n'est revendiquée.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

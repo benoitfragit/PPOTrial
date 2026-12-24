@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/Pilots/FrozenPolicyPilot/frozen_policy_pilot.cpp
  * @brief Choice, freezing and inference of the frozen opponent.

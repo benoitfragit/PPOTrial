@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/tests/mission_control_tests.cpp
  * @brief The copilot's interface: goal actions, the macro step of a decision and its rewards.

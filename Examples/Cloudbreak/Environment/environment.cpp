@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/Environment/environment.cpp
  * @brief The Cloudbreak environment DLL for ppokit-run: the only place that assembles the

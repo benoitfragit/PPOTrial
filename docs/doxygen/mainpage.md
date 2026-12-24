@@ -36,3 +36,6 @@ Résultat : `docs/generated/html/index.html`. Les avertissements (dont API sans 
 Doxygen extrait les déclarations et définitions qu'il reconnaît et fournit les
 sources navigables. Les pages d'architecture décrivent les responsabilités et
 les contrats qui ne se déduisent pas des signatures.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

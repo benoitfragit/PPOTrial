@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Agents/BluePatrol/Training/generalized_actor_graph.hpp
  * @brief Computation of the Blue actor: the PPOKit block graph of graph_blocks.json.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file jsbsim_aircraft.cpp
  * @brief JSBSim adapter: unit and frame conversions, deck ground callback, reset and stepping.

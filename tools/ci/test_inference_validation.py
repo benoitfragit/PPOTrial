@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 """Deterministic contract tests for the read-only validation runner."""
 from __future__ import annotations
 

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 """Deterministic smoke tests for the dependency-free MAPPO telemetry report."""
 import csv
 import json

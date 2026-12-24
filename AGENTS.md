@@ -86,3 +86,6 @@ repository. Adapted from the MFDStudio AGENTS.md engineering conventions.
 - Work on the current feature branch and existing PR; never force-push
   unrelated changes or overwrite master.
 - State exactly which builds/tests ran and which remain unverified.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Scenario/bluedefenseexample.hpp
  * @brief Loads a BlueDefense scenario for the environment DLL (blue_environment): its

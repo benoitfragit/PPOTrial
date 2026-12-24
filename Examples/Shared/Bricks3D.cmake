@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # The shared 3D bricks (Math3D, ObsNorm, World3D, Aircraft3D, Sensors3D, Ballistics, Combat):
 # small static libraries without reinforcement learning or PPOKit, for 3D examples.
 # An example includes this file once; SharedAircraft3D needs the libJSBSim target, which the

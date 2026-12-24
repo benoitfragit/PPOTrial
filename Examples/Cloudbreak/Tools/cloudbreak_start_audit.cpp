@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/Tools/cloudbreak_start_audit.cpp
  * @brief Qualifies the start generator of a stage of the copilots' curriculum before any

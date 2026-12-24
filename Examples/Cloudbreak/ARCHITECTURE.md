@@ -346,3 +346,6 @@ validation ne donne que le retour total).
   épisode (décision 146), ni à `4v0`.
 - Que l'horizon de γ = 0,998 par 0,2 s (~100 s) suffise : un `Timeout` à 300 s ne pèse que
   γ^1500 ≈ 0,05 dans le retour actualisé.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

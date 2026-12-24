@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/tests/scripted_pilot_tests.cpp
  * @brief Regressions of the scripted pilots: the flight laws on the real flight model of

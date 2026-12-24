@@ -25,3 +25,6 @@ leurs poids sont conservés dans `Examples/Airspace/models`.
 
 Blue MAPPO réutilise la politique RLMission de production pour les Rouges ;
 l'apprentissage multi-agent des Bleus reste séparé.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

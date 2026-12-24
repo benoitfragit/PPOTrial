@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Agents/BluePatrol/Training/generalized_artifact.hpp
  * @brief Blue MAPPO checkpoints in the PPOKit artifact format (`.ppokit`).

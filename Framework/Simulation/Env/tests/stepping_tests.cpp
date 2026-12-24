@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file stepping_tests.cpp
  * @brief The world driven step by step by its caller (Environment::BeginStep / EndStep), as

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # One aircraft flown by a native JSBSim model: the only code that talks to JSBSim.
 add_library(SharedAircraft3D STATIC src/aircraft3d.hpp src/aircraft3d.cpp)
 target_compile_features(SharedAircraft3D PUBLIC cxx_std_17)

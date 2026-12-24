@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 add_subdirectory(Agents/BluePatrol Defenders)
 
 add_library(PPOBlueDefenseSpawn STATIC

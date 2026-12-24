@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file generalized_patrol_waypoint_sequencer.hpp
  * @brief Allocation-free RALLY/FOLLOW sequencer for one 26-waypoint patrol lap.

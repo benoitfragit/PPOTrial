@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /** @file
  * @brief Deterministic v10 references, physical laps and V3 reward regressions.
  */

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/tests/world_settings_tests.cpp
  * @brief The world of the environment DLL (LoadExternalScenario) steps with the time step and

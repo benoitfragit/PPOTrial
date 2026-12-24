@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/Aircraft3D/tests/aircraft3d_tests.cpp
  * @brief Regressions of the JSBSim adapter on the real T-6 and PC-7 models: world frame and

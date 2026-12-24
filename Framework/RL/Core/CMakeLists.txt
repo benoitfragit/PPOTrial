@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # The policy, agent-contract and multi-agent step contracts of the ECS world.
 add_library(GenericRLCore INTERFACE)
 target_sources(GenericRLCore INTERFACE

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/World2D/data/restrictedzonegeometry.hpp
  * @brief Interface ou implémentation du composant restrictedzonegeometry.

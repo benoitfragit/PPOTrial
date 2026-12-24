@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Framework/RL/Core/include/ppo/core/environment.hpp
  * @brief Observation, action and policy values shared by the agents of the ECS world.

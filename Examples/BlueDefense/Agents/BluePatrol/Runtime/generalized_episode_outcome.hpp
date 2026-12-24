@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file generalized_episode_outcome.hpp
  * @brief Shared episode termination contract for the runtime and regressions.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file scenario_config_tests.cpp
  * @brief Verify the single V2 scenario/catalog/cases contract.

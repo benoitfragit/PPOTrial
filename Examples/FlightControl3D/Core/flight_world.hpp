@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/FlightControl3D/Core/flight_world.hpp
  * @brief Layout of the FlightControl3D world row (task.json "world"): what the environment

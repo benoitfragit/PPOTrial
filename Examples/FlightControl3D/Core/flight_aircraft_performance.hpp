@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file flight_aircraft_performance.hpp
  * @brief Stall-speed envelopes of the pinned JSBSim aircraft models.

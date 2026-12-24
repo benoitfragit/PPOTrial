@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # Dependency-free generalized MAPPO regressions for the headless core CI.
 foreach(test IN ITEMS RewardEvaluation RewardShaping RuntimeState Advantage PatrolReference PatrolWaypoint EpisodeOutcome UnifiedGuidance)
     if(test STREQUAL "RewardEvaluation")

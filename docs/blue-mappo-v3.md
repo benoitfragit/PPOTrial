@@ -153,3 +153,6 @@ des tâches. Exécuter Debug/Release et CTest ; vérifier la CI VS2022 avant
 fusion. Seule une évaluation de politiques entraînées sur des graines
 indépendantes pourra établir leur convergence. RLMission et ses poids ne
 sont pas modifiés.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

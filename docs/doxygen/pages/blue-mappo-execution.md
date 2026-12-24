@@ -90,3 +90,6 @@ La suite `eval/validation.json` du projet est jouée par `ppokit-run` (pendant l
 | « Invalid training buffer » | `GeneralizedPatrolLearner::Observe` et `GeneralizedOptimizationGuard`; vérifier P actions / P retours. |
 | Évaluation dégradée | `generalized_evaluation_metrics.hpp` -> `generalized_evaluation_case.hpp` -> `eval/validation.json` et rapport de `ppokit-run`. |
 | Modèle non repris | `generalized_training_checkpoint.hpp` -> `generalized_checkpoint.hpp` -> `blue_network.cpp` (chargement du learner ou de l'acteur). |
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

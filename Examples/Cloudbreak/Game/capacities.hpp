@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/Game/capacities.hpp
  * @brief Fixed capacities of a Cloudbreak game: every per-step buffer is sized by them.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Agents/BluePatrol/Core/generalized_cooperative_reward.hpp
  * @brief Quinze canaux de récompenses coopératives et individuelles, avec masques et normalisation P/N.

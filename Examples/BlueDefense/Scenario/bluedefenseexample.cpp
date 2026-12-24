@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Scenario/bluedefenseexample.cpp
  * @brief Chargement BlueDefense et BluePatrol et composition des entités et agents.

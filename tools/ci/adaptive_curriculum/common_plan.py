@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 """Translate historical Blue gate/profile configuration to PPOKit's common plan.
 
 This module is a configuration client only: it does not train, evaluate, promote,

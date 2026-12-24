@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/Aircraft3D/src/aircraft3d.hpp
  * @brief One aircraft flown by a native JSBSim model, in the world frame of Math3D.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /** @file
  * @brief Integrated waypoint/lap, terminal reward and PPO timeout regressions.
  */

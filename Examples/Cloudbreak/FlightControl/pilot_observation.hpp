@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/FlightControl/pilot_observation.hpp
  * @brief The pilot's observation (CloudbreakPilot task.json): its flight, its controls, its

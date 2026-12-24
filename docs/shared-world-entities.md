@@ -67,3 +67,6 @@ against hostile red mobiles are retained unchanged.
 
 The TwoVsTwo adapter consumes this shared sensor without changing the 61-bin
 layout or either legacy RLMission model format.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

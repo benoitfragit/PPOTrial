@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/Tools/cloudbreak_benchmark.cpp
  * @brief Measures how fast Cloudbreak environments step: decision steps per second, with

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/Math3D/src/math3d.hpp
  * @brief Vectors, attitudes and frame changes of the shared 3D bricks.

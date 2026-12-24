@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # Vectors, attitudes and frame changes shared by the 3D bricks. No dependency.
 add_library(SharedMath3D STATIC src/math3d.hpp src/math3d.cpp)
 target_compile_features(SharedMath3D PUBLIC cxx_std_17)

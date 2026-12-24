@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 """The pull-request triggers of the workflows that build the C++ follow what they build.
 
 A change of the shared engine (PPOKit) or of the Framework must start the validations of

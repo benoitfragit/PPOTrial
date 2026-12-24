@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/Sensors3D/src/lidar3d.hpp
  * @brief A 3D lidar: a fixed grid of rays, azimuth by elevation, in the carrier's body frame.

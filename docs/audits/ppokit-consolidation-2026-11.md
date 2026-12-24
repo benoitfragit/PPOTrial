@@ -965,3 +965,6 @@ Les budgets `max_seconds` sont des limites de client par invocation ; ils
 n’entrent pas dans la décision mathématique de promotion et ne prétendent pas
 mesurer une convergence. La qualification d’un modèle reste une évaluation
 indépendante multi-seed.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

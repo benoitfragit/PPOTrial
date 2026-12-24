@@ -503,3 +503,6 @@ Les régressions doivent couvrir au minimum P=1, N=0, plusieurs Rouges,
 plusieurs pistes, collisions, masques, valeurs finies, bornes et distinction
 terminaison/troncature. Une CI verte valide les contrats testés, pas la
 convergence. La convergence exige des évaluations multi-seed indépendantes.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

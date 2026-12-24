@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/World2D/data/restrictedzonelidar.hpp
  * @brief Échantillonnage des rayons de pseudo-LiDAR à proximité des zones.

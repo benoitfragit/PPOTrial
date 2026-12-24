@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # One resumable segment of a Cloudbreak training run, for the CI workflow
 # (.github/workflows/cloudbreak-training.yml) and, with the same result, for a Linux shell.
 #

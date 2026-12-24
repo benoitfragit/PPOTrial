@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 """The canonical gate schedule of the BlueDefense MAPPO curriculum (gates.json).
 
 validate_gates checks the schedule; select_curriculum takes the prefix a team size trains.

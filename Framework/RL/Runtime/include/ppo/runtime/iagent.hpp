@@ -1,10 +1,10 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
 * @file Runtime/include/ppo/runtime/iagent.hpp
 * @brief The agent contract of the ECS world: what the environment calls each step.
 * @author PPOTrial
 * @date 2026-03-29
-* @copyright Copyright (c) 2026 PPOTrial
-* @license MIT
 */
 #pragma once
 

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/MissionControl/mission_control.hpp
  * @brief The copilot's side of the interface with the pilot: what a copilot action asks, how

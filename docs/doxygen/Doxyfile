@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 DOXYFILE_ENCODING       = UTF-8
 PROJECT_NAME            = "PPOTrial"
 PROJECT_BRIEF           = "Référence exhaustive C++17 : API, sources .cpp, entraînement et simulation"

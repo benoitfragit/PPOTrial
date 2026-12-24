@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # Reusable two-dimensional entities and their original motion/zone semantics.
 # Airspace and new examples depend on this library, never the other way round.
 add_library(SharedWorld STATIC

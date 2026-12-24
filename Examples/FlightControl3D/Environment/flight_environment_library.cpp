@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/FlightControl3D/Environment/flight_environment_library.cpp
  * @brief The FlightControl3D simulation as an environment DLL for ppokit-run.

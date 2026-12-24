@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/ObsNorm/src/obsnorm.hpp
  * @brief Normalization of physical quantities by their domain, with a soft saturation.

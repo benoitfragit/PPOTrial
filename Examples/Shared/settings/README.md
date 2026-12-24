@@ -79,3 +79,6 @@ Les types canoniques sont `Mobile`, `RestrictedZone` et `Objective`.
 Les noms historiques de scénarios `Aircraft` et `SAM` restent acceptés :
 ils instancient respectivement `Mobile` et `RestrictedZone` sans
 changer les valeurs ECS ni les modèles existants.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/Tools/cloudbreak_trim.cpp
  * @brief Computes the trim table of an aircraft type: the level-flight trim at its trim

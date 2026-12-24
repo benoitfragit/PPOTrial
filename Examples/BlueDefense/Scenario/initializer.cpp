@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Scenario/initializer.cpp
  * @brief Initialisation des épisodes, objectifs, rôles et générateur de dispositions.

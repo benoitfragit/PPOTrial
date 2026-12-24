@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # Smoke of one curriculum stage of Cloudbreak under ppokit-run, on a copy of the project with
 # a small rollout, EPISODES evaluation episodes and short episodes: a fresh training of a few updates at that
 # stage, without a non-finite value, then a resumed one. CTest runs it for every stage of curriculum.json.

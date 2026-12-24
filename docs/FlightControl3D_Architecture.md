@@ -321,3 +321,5 @@ Toutes les valeurs sont dans [−1, 1]. `SignedLog(x, r, M) = sign(x)·log(1 + |
 | Changer la correspondance action → commandes | `Core/flight_policy.hpp` | **Change le contrat** : `simulator_tests`, `task_layout_tests` |
 | Changer l'affichage | `Visualiser/flight_visualiser.cpp` | lecture seule de la ligne de monde ; `visualiser_tests` (build desktop) |
 
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

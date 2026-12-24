@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 """Header checks of Blue MAPPO checkpoints: PPOKit artifacts and the former V7/V10 files."""
 from __future__ import annotations
 

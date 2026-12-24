@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Airspace/tests/airspace_world_rules_tests.cpp
  * @brief Tests et assertions déterministes pour airspace world rules tests.

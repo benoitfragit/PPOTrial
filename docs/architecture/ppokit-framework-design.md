@@ -1718,3 +1718,6 @@ font que lire.
 
 **Ce qui reste en série.** L'évaluation, l'inférence (`play`) et les
 campagnes pendant l'entraînement utilisent un environnement.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

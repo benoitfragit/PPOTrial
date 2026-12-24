@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_patrol_team_agent.hpp
  * @brief The blue team's controller in the ECS world, driven from outside (ppokit-run,

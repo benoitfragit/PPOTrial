@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/Aircraft3D/src/aircraft3d.cpp
  * @brief JSBSim adapter: unit and frame conversions, start in flight, stepping, trim search.

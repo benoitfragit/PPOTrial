@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file simulator_tests.cpp
  * @brief Regressions on the real JSBSim T-6: command filter, phase controls, resets,

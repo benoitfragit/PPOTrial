@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Airspace/Environment/training_scenario.hpp
  * @brief The training scenario of an Airspace agent, stepped by an environment DLL: the world

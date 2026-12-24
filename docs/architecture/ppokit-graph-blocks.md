@@ -388,3 +388,6 @@ Le modèle (`PPOKit::Editor`, `GraphDocument`) ne dépend pas d'ImGui ; la vue
 4. Learner PPO sur le moteur de graphe (même interface que
    `GaussianMlpLearner`), têtes gaussiennes et Bernoulli.
 5. Parité avec l'acteur Blue, puis éditeur.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

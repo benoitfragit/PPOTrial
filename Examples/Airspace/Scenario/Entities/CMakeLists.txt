@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # Legacy Airspace target kept as a compatibility boundary.
 # Shared model implementations are built only once in SharedWorld.
 add_library(AirspaceEntities INTERFACE)

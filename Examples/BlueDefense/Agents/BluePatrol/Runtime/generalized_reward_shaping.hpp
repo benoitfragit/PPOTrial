@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_reward_shaping.hpp
  * @brief Façonnage dense de patrouille, formation, proximité, frontière et basse vitesse.

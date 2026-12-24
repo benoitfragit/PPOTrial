@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/tests/visualiser_tests.cpp
  * @brief The BlueDefense Visualiseur end to end: play and training send world frames to BlueView.

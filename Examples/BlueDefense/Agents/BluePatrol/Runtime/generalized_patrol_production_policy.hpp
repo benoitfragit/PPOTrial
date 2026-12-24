@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file generalized_patrol_production_policy.hpp
  * @brief Lightweight deterministic runner for the promoted blue MAPPO actor.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Framework/RL/Core/include/ppo/core/agent_contract.hpp
  * @brief Interface ou implémentation du composant agent contract.

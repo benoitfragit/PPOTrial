@@ -289,3 +289,13 @@ des rewards avec guidage figé.
 - [Architecture du séquenceur de dix waypoints](docs/architecture/blue-patrol-waypoint-sequencer.md)
 
 Le curriculum **V3 depuis zéro** et le contrat d’observation v10 sont décrits dans [docs/blue-mappo-v3.md](docs/blue-mappo-v3.md).
+
+## Licence
+
+**Tous droits réservés.** Ce dépôt se lit, mais ne s'utilise pas, ne se copie pas et ne se redistribue pas sans
+l'accord écrit de l'auteur, même sans but commercial : voir [LICENSE](LICENSE). Pour demander une autorisation,
+[ouvrez une issue](https://github.com/benoitfragit/PPOTrial/issues/new). Les données de tiers gardent leur licence :
+[THIRD_PARTY_ASSETS.md](THIRD_PARTY_ASSETS.md).
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

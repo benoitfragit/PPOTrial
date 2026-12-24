@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/Ballistics/tests/ballistics_tests.cpp
  * @brief Regressions of the bullet (drag, gravity, lethality, arming), of the advantage of

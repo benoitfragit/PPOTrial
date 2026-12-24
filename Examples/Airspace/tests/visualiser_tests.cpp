@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Airspace/tests/visualiser_tests.cpp
  * @brief The Airspace Visualiseur end to end: ppokit-run plays RLSNA and RLMission, the world

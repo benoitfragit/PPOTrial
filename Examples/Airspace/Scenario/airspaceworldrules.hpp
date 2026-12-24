@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Airspace/Scenario/airspaceworldrules.hpp
  * @brief Construction, données et arbitrage du scénario airspaceworldrules.

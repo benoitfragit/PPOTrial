@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Agents/BluePatrol/Training/patrol_rltools.hpp
  * @brief Configuration RLtools de l'acteur partagé et des hyperparamètres PPO Blue.

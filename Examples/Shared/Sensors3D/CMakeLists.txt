@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # A 3D lidar over a World3D scene. Depends on World3D only.
 add_library(SharedSensors3D STATIC src/lidar3d.hpp src/lidar3d.cpp)
 target_compile_features(SharedSensors3D PUBLIC cxx_std_17)

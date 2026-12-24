@@ -58,3 +58,6 @@ celles des fichiers livrés, pas la preuve qu'une politique a convergé.
 Les tests de parité et les contrôles d'empreinte vérifient les contrats et les
 conversions couverts ; ils ne remplacent pas une évaluation indépendante sur
 des graines distinctes.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # Packs the Linux Release runtime of Cloudbreak into one archive, for the CI workflow
 # (.github/workflows/cloudbreak-training.yml) and, with the same result, for a Linux shell.
 #

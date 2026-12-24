@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Airspace/Environment/tactical_world.hpp
  * @brief The world row of the Airspace environment DLLs: what the former PPO.exe's tactical minimap

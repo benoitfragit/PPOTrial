@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file generalized_patrol_waypoint_sequencer_tests.cpp
  * @brief Deterministic RALLY/FOLLOW, waypoint, wedge and timeout regressions.

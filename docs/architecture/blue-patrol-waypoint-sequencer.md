@@ -150,3 +150,6 @@ bonus avant WPT10 ou sans tour qualifié, la troncature exacte au pas 2400,
 la priorité d'un vrai terminal sur le timeout et le bootstrap GAE correspondant.
 Les régressions numériques de guidage figé couvrent P=1/3 sur piste, à proximité,
 hors piste et en récupération, ainsi que le changement de waypoint après physique.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

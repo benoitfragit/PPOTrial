@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/Tools/cloudbreak_pilot_audit.cpp
  * @brief Qualifies a stage of the pilot's curriculum before any training: what reference and

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 """Regression tests for opt-in MAPPO rehearsal profiles and CI wiring."""
 from __future__ import annotations
 

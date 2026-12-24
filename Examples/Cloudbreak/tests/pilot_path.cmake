@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # Included by the smokes that copy a project: in a copy of projects/Cloudbreak, names the neural
 # pilot of config/mission_control.json by its path in the repository, since the project's
 # relative path ("../CloudbreakPilot") does not lead to it from the copy.

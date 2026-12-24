@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Visualiser/blue_visualiser.cpp
  * @brief The BlueDefense Visualiseur: an observer that sends the blue team's world after

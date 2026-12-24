@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
 * @file sharedworldcomponents.hpp
 * @brief Shared 2D world states; field layout and defaults preserved for legacy models.

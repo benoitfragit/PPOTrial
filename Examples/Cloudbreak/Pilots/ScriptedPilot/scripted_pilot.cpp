@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/Pilots/ScriptedPilot/scripted_pilot.cpp
  * @brief Tactics of the scripted pilots: hold a course, fly the patrol, attack, break away from a missile.

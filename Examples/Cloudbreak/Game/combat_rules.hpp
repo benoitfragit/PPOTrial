@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/Game/combat_rules.hpp
  * @brief Rules of the guns: when a shot leaves, how bullets fly, what they hit and what a

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /** @file
  * @brief Exercises leader loss through the real ECS controller, driven as ppokit-run drives
  *        it (PrepareExternalStep, the actions in the exchange, the world's step).

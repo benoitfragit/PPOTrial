@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/Sensors3D/tests/lidar3d_tests.cpp
  * @brief Regressions of the lidar: ray layout, walls, floor, zones and spheres seen at the

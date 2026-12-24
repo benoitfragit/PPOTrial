@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 add_library(BlueDefenseDefenderBackend INTERFACE)
 target_compile_features(BlueDefenseDefenderBackend INTERFACE cxx_std_17)
 target_include_directories(BlueDefenseDefenderBackend INTERFACE

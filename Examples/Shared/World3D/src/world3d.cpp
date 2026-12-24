@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/World3D/src/world3d.cpp
  * @brief Arena, zone and objective predicates, and the ray queries of the sensors.

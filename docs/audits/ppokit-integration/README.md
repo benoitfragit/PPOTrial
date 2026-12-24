@@ -344,3 +344,6 @@ python3 tools/ppokit/compare_flight_campaign.py \
 ```
 
 La régression Python est enregistrée dans CTest sous `FlightControl_campaign_comparison`. La vue ImGui exerce l’arrivée et le retrait du rapport, la restauration d’une archive modifiée, la promotion d’un BEST et le rejet de poids corrompus. Les essais utilisent les répertoires Debug et Release prescrits. Les comparaisons utilisent les deux acteurs historiques et leurs profils de validation déclarés.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

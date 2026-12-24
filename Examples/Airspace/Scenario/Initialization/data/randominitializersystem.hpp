@@ -1,10 +1,10 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
 * @file Initializer/data/randominitializersystem.hpp
 * @brief Declarations for randominitializersystem.
 * @author PPOTrial
 * @date 2026-03-29
-* @copyright Copyright (c) 2026 PPOTrial
-* @license MIT
 */
 #pragma once
 

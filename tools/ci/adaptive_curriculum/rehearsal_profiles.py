@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 """Versioned rehearsal schedules for progressive Blue MAPPO.
 
 Legacy stays the 2v2 default. For team sizes 3 and 4, legacy automatically

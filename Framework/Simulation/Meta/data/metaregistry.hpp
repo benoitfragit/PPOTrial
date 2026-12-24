@@ -1,10 +1,10 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
 * @file Meta/data/metaregistry.hpp
 * @brief The factory tables of the scenarios: entity and agent types by scenario name.
 * @author PPOTrial
 * @date 2026-03-29
-* @copyright Copyright (c) 2026 PPOTrial
-* @license MIT
 */
 #pragma once
 

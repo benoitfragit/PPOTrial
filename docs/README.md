@@ -39,3 +39,5 @@ dépôt, elle se régénère avec :
 tools/generatedoc.ps1 -NoOpen
 ```
 
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

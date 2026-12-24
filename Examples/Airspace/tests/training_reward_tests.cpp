@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Airspace/tests/training_reward_tests.cpp
  * @brief The reward RLMission and RLSNA train on under ppokit-run: the last-step mission failure is

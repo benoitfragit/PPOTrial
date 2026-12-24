@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 """Read-only deterministic MAPPO evaluation across the reduced curriculum gates.
 
 Operates only on the current CI checkout. It never calls a trainer and never

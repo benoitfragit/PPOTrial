@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 """Tests for one canonical MAPPO schedule and CI max_team_size selection."""
 from __future__ import annotations
 

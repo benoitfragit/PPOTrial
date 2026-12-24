@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 """Deterministic equivalence tests for the common curriculum configuration client."""
 
 from __future__ import annotations

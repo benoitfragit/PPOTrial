@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file core_tests.cpp
  * @brief Deterministic regressions of Core/: configuration, geometry, guidance, landing,

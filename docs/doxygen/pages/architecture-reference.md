@@ -82,3 +82,6 @@ L'`Environment` n'a ni thread propre, ni snapshots, ni pause : les DLL d'environ
 `ppokit-run` (PPOStudio) -> `Examples/BlueDefense/Environment/blue_environment.cpp` -> `Examples/BlueDefense/Scenario/bluedefenseexample.cpp` -> `Framework/Simulation/Env/src/environment.cpp` -> `Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_patrol_team_agent.cpp` -> `Core/generalized_cooperative_reward.hpp` -> `Evaluation/generalized_evaluation_case.hpp`.
 
 Pour un diagnostic de frontière, LiDAR ou vitesse, consulter `bluedefenserules.cpp`, `generalized_reward_shaping.hpp`, `generalized_runtime_state.hpp`, `restrictedzonelidar.cpp`, `flightmodelsystem.cpp`.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

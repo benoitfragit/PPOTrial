@@ -138,3 +138,6 @@ rendu seulement), et l'entrée `confirm_only` la rejoue seule sur le LATEST d'un
 
 Aucun de ces fichiers n'est un doublon à supprimer : chacun est désigné par un chemin
 qu'un projet, un test ou un workflow utilise.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

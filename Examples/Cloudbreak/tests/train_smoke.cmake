@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # Cloudbreak under ppokit-run, on copies of the project with a small rollout:
 # - a training of a few updates of the first stage runs without a non-finite value;
 # - its result does not depend on the number of collection threads (same checkpoints with

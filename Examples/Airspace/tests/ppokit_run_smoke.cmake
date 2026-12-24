@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # RLMission and RLSNA under ppokit-run (evaluation, play, training), on a copy of the Airspace
 # projects: the repository's checkpoints are never written. Each project versions its LATEST
 # (checkpoints/latest: what training resumes and overwrites) and its BEST (checkpoints/best).

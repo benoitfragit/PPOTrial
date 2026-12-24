@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 """Blue checkpoint texts for the Python tests: valid headers of both formats.
 
 Only the header lines that blue_checkpoint reads are real; the tensors are

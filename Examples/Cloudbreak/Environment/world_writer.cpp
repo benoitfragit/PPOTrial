@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/Environment/world_writer.cpp
  * @brief Fills the world rows: the scene in the first row, each Blue's own lidar in its row.

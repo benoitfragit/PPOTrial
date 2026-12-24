@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # Camps, arena, zones, ground objectives and their ray queries. Depends on Math3D only.
 add_library(SharedWorld3D STATIC src/world3d.hpp src/world3d.cpp)
 target_compile_features(SharedWorld3D PUBLIC cxx_std_17)

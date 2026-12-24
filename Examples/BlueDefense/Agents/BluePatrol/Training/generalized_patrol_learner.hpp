@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Agents/BluePatrol/Training/generalized_patrol_learner.hpp
  * @brief Collecte de transitions multi-agents, optimisation PPO et sérialisation des états d'entraînement.

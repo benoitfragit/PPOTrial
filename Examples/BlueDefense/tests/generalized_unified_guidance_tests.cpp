@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file generalized_pvs0_corrections_tests.cpp
  * @brief Deterministic unified physical-slot, feasibility and reward tests.

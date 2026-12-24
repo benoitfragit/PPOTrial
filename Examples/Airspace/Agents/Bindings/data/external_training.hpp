@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Airspace/Agents/Bindings/data/external_training.hpp
  * @brief A training agent driven from outside the world (an environment DLL for ppokit-run).

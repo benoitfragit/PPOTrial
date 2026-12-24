@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/FlightControl3D/Visualiser/flight_visualiser.cpp
  * @brief The FlightControl3D Visualiseur: an observer that sends the world row of each step

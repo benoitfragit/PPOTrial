@@ -75,3 +75,6 @@ application (October 2026): the `IEnvironment` / `ILearner` / `EpisodeRunner`
 contracts, the learner bridge of the former PPO backend and the evaluator
 thread. All of them were removed when PPOKit took over training, evaluation and
 promotion. That text is in the git history of this file.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

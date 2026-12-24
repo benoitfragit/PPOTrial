@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/Math3D/tests/math3d_tests.cpp
  * @brief Regressions of the frame conventions: signs of roll, pitch and heading, the

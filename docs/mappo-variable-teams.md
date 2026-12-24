@@ -165,3 +165,6 @@ The GUI reports the latest **raw, unweighted** per-channel team values
 rather than placeholder zeros. The displayed scaling is applied only when
 computing the PPO scalar reward. The channel values are reset at each episode
 initialization; stale values are not retained across episode boundaries.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

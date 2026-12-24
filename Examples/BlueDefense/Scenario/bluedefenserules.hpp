@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Scenario/bluedefenserules.hpp
  * @brief Règles de monde ECS : collisions, zones, destruction et activation des menaces.

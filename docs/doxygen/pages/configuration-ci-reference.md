@@ -72,3 +72,6 @@ générés par défaut. La documentation se génère sans compiler le projet.
 La rubrique **Files** présente les sources analysées et leurs corps. Une
 documentation générée ne démontre ni la compilation du binaire ni la convergence
 d'un modèle.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

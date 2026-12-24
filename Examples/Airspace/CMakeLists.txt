@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 add_subdirectory(Scenario/Entities Entities)
 add_subdirectory(Scenario/Initialization Initializer)
 add_subdirectory(Evaluation)

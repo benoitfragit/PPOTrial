@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 include(FetchContent)
 
 # JSBSim 1.3.3, immutable release commit and native T-6 and PC-7 data.

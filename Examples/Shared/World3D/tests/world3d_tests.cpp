@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/World3D/tests/world3d_tests.cpp
  * @brief Regressions of the arena, the zones, the objectives, the camp symmetry and the

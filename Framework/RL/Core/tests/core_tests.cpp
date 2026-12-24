@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Framework/RL/Core/tests/core_tests.cpp
  * @brief Tests et assertions déterministes pour core tests.

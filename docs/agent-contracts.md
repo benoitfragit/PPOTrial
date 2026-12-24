@@ -108,3 +108,6 @@ supports team identity, per-agent state masking, termination/truncation and
 synchronous P-agent rollout collection. Future extensions must preserve the
 active generalized and RLMission schemas, without restoring a fixed-two
 blue controller.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

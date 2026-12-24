@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Airspace/Environment/rlmission_environment.cpp
  * @brief The Airspace world as an environment DLL for ppokit-run: the RLMission training

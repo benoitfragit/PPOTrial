@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 """Blue MAPPO checkpoints of BluePatrol: their file names and their header checks.
 
 The checkpoints are PPOKit artifacts (``.ppokit``), as written by ppokit-run and

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/tests/task_layout_tests.cpp
  * @brief The PPOKit layout generated from BluePatrol/task.json matches the v10 observation,

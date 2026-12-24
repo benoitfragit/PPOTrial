@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Airspace/Visualiser/airspace_visualiser.cpp
  * @brief The Airspace Visualiseur: an observer that sends the world row of rl_mission or

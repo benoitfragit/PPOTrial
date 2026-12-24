@@ -99,3 +99,6 @@ s'enregistre dans `Examples/BlueDefense/projects/BluePatrol/checkpoints/latest`.
 Un résultat de CI ou de CTest vert démontre la validité du build et des
 contrats testés, pas la convergence de la politique. Cette dernière
 requiert des évaluations multi-seed indépendantes.
+
+<!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # Domain-to-policy templates stay at the integration edge: training agents are driven by
 # the environment DLL (ppokit-run learns), production agents run a policy given by their domain.
 add_library(GenericRLBindings INTERFACE)

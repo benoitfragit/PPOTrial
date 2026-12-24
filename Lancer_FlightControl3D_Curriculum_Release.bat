@@ -1,4 +1,6 @@
 @echo off
+rem SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+rem SPDX-License-Identifier: LicenseRef-AllRightsReserved
 rem T-6 landing (FlightControl3D) under PPOKit: the studio opens the T6 project.
 rem Train, Evaluate and Inference run ppokit-run; View opens ppokit-viewer on the flight.
 rem The programs come from the PPOStudio release that configuring build/release downloads;

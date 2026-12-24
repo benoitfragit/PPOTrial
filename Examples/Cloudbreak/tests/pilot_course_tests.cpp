@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Cloudbreak/tests/pilot_course_tests.cpp
  * @brief The pilot's course (CloudbreakPilot): goals, safety, measures, rewards, observation.

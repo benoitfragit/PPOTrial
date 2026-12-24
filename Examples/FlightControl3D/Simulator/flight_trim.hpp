@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file flight_trim.hpp
  * @brief Trim by simulated flight, for aircraft whose engine JSBSim's FGTrim cannot trim.
