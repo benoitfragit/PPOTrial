@@ -119,7 +119,7 @@ alors uniquement avec l'ID de ce nouveau run V3, son empreinte JSON et ses
 checkpoints. Le runtime ne migre automatiquement aucun ancien poids.
 L'acteur est policy.ppokit ; l'état complet est training.ppokit, artefacts
 PPOKit avec observation 10 (anciennement blue_patrol_generalized_v10.txt et
-blue_patrol_generalized_training_v7.txt, enveloppe V7, toujours lisibles).
+blue_patrol_generalized_training_v7.txt, enveloppe V7, qui ne se chargent plus).
 Les anciens candidats restent sous leurs anciens noms.
 
 Les journaux contiennent MAPPO_PATROL_EPISODE (distance, distance qualifiée,

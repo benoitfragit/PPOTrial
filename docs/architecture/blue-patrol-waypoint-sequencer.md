@@ -104,8 +104,8 @@ est neutralisé au même pas qu'une sortie de limite avec objectif et Bleu survi
 - état complet : artefact PPOKit `training.ppokit`.
 
 Les anciens fichiers `blue_patrol_generalized_v10.txt` (`BLUE_TEAM_MAPPO_V10`)
-et `blue_patrol_generalized_training_v7.txt` (`BLUE_TEAM_TRAINING_V7`) restent
-lisibles par contenu, avec les mêmes contrôles de contrat.
+et `blue_patrol_generalized_training_v7.txt` (`BLUE_TEAM_TRAINING_V7`) ne
+se chargent plus.
 
 Le changement de version est volontaire malgré des dimensions identiques. Le
 premier entraînement V10 doit repartir de zéro. Une reprise ultérieure exige

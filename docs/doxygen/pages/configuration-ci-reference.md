@@ -15,7 +15,6 @@ FlightControl3D PPO 3D dans `Examples/FlightControl3D/projects/T6` et `PC7`,
 RLMission PPO 2D dans `Examples/Airspace/projects/RLMission`, et l'exemple
 complémentaire RLSNA dans `Examples/Airspace/projects/RLSNA`. Ils utilisent
 `ppokit_graph_network` et leurs DLL d'environnement et de visualisation propres.
-Le projet Blue historique utilisé par la CI conserve `blue_network`.
 
 Un entraînement `ppokit-run train` n'ouvre aucune fenêtre ; la vue est un processus `ppokit-viewer` séparé. Il écrit ses checkpoints et le journal `metrics.jsonl` du projet ; les campagnes des suites `eval/*.json` marquées `during_training` vont au journal et au store BEST. En CI, `tools/ci/adaptive_curriculum/common_plan.py` traduit le calendrier de gates (`gates.json`) en curriculum, que `ppokit-run train` exécute sur BluePatrol ; un checkpoint complet de reprise est exigé pour déclarer le job réussi. Aucune recompilation entre deux phases du curriculum n'est requise : le moteur de curriculum applique chaque étape à l'environnement. La CI Windows compile toujours le binaire au début du job selon sa configuration.
 

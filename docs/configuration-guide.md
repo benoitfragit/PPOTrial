@@ -135,7 +135,7 @@ Sous `ppokit-run`, la section `ppo` de `training.json` du projet accepte aussi `
 
 `sequence_length` (16 par défaut) ne sert qu'aux réseaux qui ont une mémoire (un bloc `gru` dans `network.json`) : c'est le nombre de pas consécutifs d'un épisode à travers lesquels la mémoire apprend. Le rollout est coupé en séquences de cette longueur et un minibatch est fait de séquences entières (`minibatch / sequence_length`, une au moins). Un réseau sans mémoire l'ignore. En équipe (MAPPO), la mémoire se met dans l'acteur (un état par agent) et `sequence_length` ne dépasse pas `minibatch`. Voir `docs/architecture/ppokit-graph-blocks.md`, « Mémoire ».
 
-### Patrouille bleue MAPPO/RLTools
+### Patrouille bleue MAPPO
 
 `blue_patrol_training.json` du projet BluePatrol
 (`Examples/BlueDefense/projects/BluePatrol/`) décrit aussi la géométrie de la
@@ -295,7 +295,7 @@ remplacée par la pénétration déterministe exacte pour les bleus.
 `ppokit-run train` et `ppokit-run play` chargent tous deux le `scenario.json`
 du projet BluePatrol, avec P=4/N=4 par défaut. Dans les deux cas,
 `GeneralizedPatrolMappoAgent` pilote les Bleus dans le monde depuis la DLL
-`blue_environment` ; le premier entraîne le learner MAPPO de `blue_network`,
+`blue_environment` ; le premier entraîne le learner MAPPO de `ppokit_graph_network`,
 le second utilise uniquement son acteur de production, sans capacité
 d'apprentissage. Les effectifs sont
 déclarés sous `blueDefense` :

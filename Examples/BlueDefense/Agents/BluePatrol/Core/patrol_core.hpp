@@ -674,7 +674,7 @@ inline Observation Observe(Parameters const& p, State const& state) noexcept
     // Reserved: a target-slot index is incompatible with invariant pooling.
     obs[ObservationLayout::GlobalOffset + 1] = 0.F;
 
-    // CTDE contract: the actor masks this suffix in AttentionActor, while the
+    // CTDE contract: the actor does not receive this suffix, while the
     // critic receives the complete team state during MAPPO optimization.
     k = ObservationLayout::CentralOffset;
     auto writeCentralMobile = [&](Mobile const& mobile) {

@@ -15,12 +15,12 @@ flowchart LR
     REDS --> RED_ATT["Attention rouge masquée<br/>encodeur tanh 13 → 8<br/>contexte + moyenne + maximum = 24"]
     TEAM --> TEAM_ATT["Attention alliés/objectif masquée<br/>encodeur tanh 9 → 6<br/>contexte + moyenne + maximum = 18"]
 
-    DIRECT --> COMPACT["Observation acteur compacte<br/>156 float"]
+    DIRECT --> COMPACT["Observation acteur compacte<br/>124 float"]
     RED_ATT --> COMPACT
     TEAM_ATT --> COMPACT
 
     subgraph EXEC["Acteur partagé · exécution décentralisée"]
-        ACTOR["GeneralizedAttentionActor<br/>MLP gaussien partagé<br/>156 → 128 ReLU → 128 ReLU → 2 linéaires"]
+        ACTOR["Acteur de network.json<br/>MLP gaussien partagé<br/>124 → 128 ReLU → 128 ReLU → 2 linéaires"]
         POLICY["Sorties politique<br/>μ rotation · μ accélération<br/>+ log_std appris en entraînement"]
         SELECT["Entraînement : échantillon gaussien<br/>Inférence : moyenne μ"]
     end
@@ -30,7 +30,7 @@ flowchart LR
     CLAMP --> COMMANDS["Commandes ECS<br/>m_rotSpeedCmd · m_accCmd"]
     COMMANDS --> PHYSICS["FlightModelSystem<br/>accélérations physiques"]
 
-    COMPACT --> OWN["Observation compacte<br/>du Bleu évalué · 156"]
+    COMPACT --> OWN["Observation compacte<br/>du Bleu évalué<br/>124, complétée à 156"]
     COMPACT -->|"P observations compactes"| POOL["Pooling des Bleus vivants<br/>moyenne 156 + maximum 156"]
     ECS --> FRACTIONS["Fraction vivante + P initial<br/>2 valeurs"]
 
@@ -39,10 +39,10 @@ flowchart LR
     FRACTIONS --> CRITIC_INPUT
 
     subgraph TRAIN["Critic et apprentissage · entraînement uniquement"]
-        CRITIC["GeneralizedCriticConfig::Network<br/>MLP de valeur centralisé<br/>470 → 256 ReLU → 256 ReLU → 1 linéaire"]
+        CRITIC["Critic de network.json<br/>MLP de valeur centralisé<br/>470 → 256 ReLU → 256 ReLU → 1 linéaire"]
         VALUE["V(équipe, blue_i)<br/>1 valeur par trajectoire"]
         ROLLOUT["Rollout<br/>actions · log-probabilités · valeurs<br/>reward total · terminal/troncature"]
-        PPO["GeneralizedPatrolLearner<br/>PPO / MAPPO · GAE"]
+        PPO["ppokit_graph_network<br/>PPO / MAPPO · GAE"]
     end
 
     CRITIC_INPUT --> CRITIC --> VALUE --> ROLLOUT
@@ -64,9 +64,9 @@ flowchart LR
 
 ## Lecture rapide
 
-- **Acteur** : `GeneralizedAttentionActor`, attention masquée suivie d'un MLP
-  gaussien partagé. Il reçoit 156 valeurs et produit deux commandes normalisées.
-- **Critic** : `GeneralizedCriticConfig::Network`, MLP centralisé conditionné par
+- **Acteur** : partie `actor` de `network.json`, attention masquée suivie d'un MLP
+  gaussien partagé. Il reçoit 124 valeurs et produit deux commandes normalisées.
+- **Critic** : partie `critic` de `network.json`, MLP centralisé conditionné par
   le Bleu évalué. Il reçoit 470 valeurs et produit une estimation de valeur.
 - **Type d'apprentissage** : MAPPO avec CTDE, donc critic centralisé pendant
   l'entraînement et acteur décentralisé pendant l'exécution.

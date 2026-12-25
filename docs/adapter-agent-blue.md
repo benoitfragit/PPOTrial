@@ -41,8 +41,8 @@ Scénario JSON
 Le contrôleur n'a pas de modes d'exécution : il est toujours piloté depuis
 l'extérieur du monde. La DLL d'environnement `blue_environment` fait avancer le
 monde et échange observations, actions, rewards et issue d'épisode avec lui ; le
-learner MAPPO et l'acteur de production du projet principal sont dans la DLL réseau
-`ppokit_graph_network` ; `blue_network` reste utilisé par le projet historique de la CI ;
+learner MAPPO et l'acteur de production sont dans la DLL réseau
+`ppokit_graph_network` de PPOStudio, qui lit leurs réseaux dans `network.json` ;
 le journal, les checkpoints, la promotion et les suites d'évaluation sont dans
 `ppokit-run`. Les anciennes entrées `blue-defense`, `blue-defense-inference` et
 `blue-defense-evaluation` de PPO.exe ont été supprimées avec lui.
@@ -191,8 +191,9 @@ aucun contrôleur externe ne lui attribue une cible rouge.
 
 ## Compactage et acteur partagé
 
-[`GeneralizedAttentionActor`](../Examples/BlueDefense/Agents/BluePatrol/Training/generalized_attention_actor.hpp)
-transforme les 295 valeurs en **156 valeurs** avant le MLP.
+L'acteur décrit dans [`network.json`](../Examples/BlueDefense/projects/BluePatrol/network.json)
+transforme les 295 valeurs en **124 valeurs** avant le MLP. Pour le critic, ces
+124 valeurs sont complétées par des zéros jusqu'à 156 (`team_critic.pad_features`).
 
 | Bloc compact | Indices | Traitement |
 | --- | ---: | --- |
@@ -201,10 +202,9 @@ transforme les 295 valeurs en **156 valeurs** avant le MLP.
 | pistes rouges | 68–91 | attention + moyenne + maximum, embedding de largeur 8 |
 | effectifs P/N | 92–93 | copie des deux effectifs normalisés |
 | alliés + objectif | 94–111 | attention + moyenne + maximum, embedding de largeur 6 |
-| guidage | 112–121 | copie des dix valeurs |
-| global | 122 | ratio historique |
-| slot de formation | 123 | copie du slot normalisé |
-| suffixe central historique | 124–155 | zéro pour l'acteur |
+| guidage | 112–120 | copie de neuf des dix valeurs (`patrol_kept`) |
+| rôle | 121–122 | copie du rôle et du slot de formation normalisé |
+| global | 123 | ratio historique |
 
 Pour chaque ensemble de pistes, l'encodeur `tanh` produit un embedding. Une
 requête calculée depuis les sept valeurs propres pondère les pistes valides.
@@ -212,10 +212,9 @@ Le contexte d'attention, la moyenne et le maximum sont concaténés. L'ordre des
 pistes ne doit donc pas changer le résultat, et les slots masqués ne doivent
 pas contribuer.
 
-L'acteur dense est configuré dans
-[`patrol_rltools.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Training/patrol_rltools.hpp) :
+L'acteur dense est dans le même `network.json` :
 
-- entrée : 156 valeurs ;
+- entrée : 124 valeurs ;
 - deux couches cachées de 128 neurones, activation ReLU ;
 - sortie : 2 moyennes, activation identité ;
 - distribution d'entraînement : gaussienne diagonale avec écart-type appris ;
@@ -230,15 +229,13 @@ Le critic sert uniquement pendant l'apprentissage. Son entrée contient
 
 | Bloc | Taille | Contenu |
 | --- | ---: | --- |
-| observation propre compacte | 156 | zéro si le Bleu évalué est détruit |
+| observation propre compacte (124 valeurs, puis des zéros) | 156 | zéro si le Bleu évalué est détruit |
 | moyenne des Bleus vivants | 156 | agrégation invariante à l'ordre |
 | maximum des Bleus vivants | 156 | agrégation invariante à l'ordre |
 | fraction vivante | 1 | survivants / 9 |
 | fraction initiale | 1 | P / 9 |
 
-Le réseau défini dans
-[`generalized_critic_network.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Training/generalized_critic_network.hpp)
-possède deux couches cachées de 256 neurones ReLU et une sortie scalaire à
+Le réseau défini dans la partie `critic` de `network.json` possède deux couches cachées de 256 neurones ReLU et une sortie scalaire à
 activation identité. Il estime `V(équipe, blue_i)` pour chaque trajectoire.
 
 Cette séparation réalise le contrat CTDE : entraînement centralisé par le
@@ -339,8 +336,8 @@ multiplie pas `stepRewardScale`; un poids inférieur à 1 réduit le signal.
 
 ## PPO et rollout
 
-La collecte et l'optimisation sont dans
-[`generalized_patrol_learner.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Training/generalized_patrol_learner.hpp).
+La collecte et l'optimisation sont dans `ppokit_graph_network` (PPOStudio). Leurs réglages sont
+dans [`training.json`](../Examples/BlueDefense/projects/BluePatrol/training.json).
 
 | Paramètre | Valeur compilée ou configurée |
 | --- | ---: |
@@ -385,14 +382,14 @@ sépare explicitement terminaison et troncature.
 | Changer P/N, les spawns ou les zones | [`BlueDefense.json`](../Examples/BlueDefense/projects/BluePatrol/scenario.json), [`spawn_config.cpp`](../Examples/BlueDefense/Scenario/spawn_config.cpp), [`initializer.cpp`](../Examples/BlueDefense/Scenario/initializer.cpp) |
 | Changer la dynamique du véhicule | [`defender_car.json`](../Examples/Shared/settings/Platforms/Mobile/defender_car.json), [`flightmodelsystem.cpp`](../Examples/Shared/World2D/src/flightmodelsystem.cpp), [`patrol_config.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/patrol_config.hpp) |
 | Changer la géométrie ou les poids existants | [`BluePatrol.json`](../Examples/BlueDefense/projects/BluePatrol/blue_patrol_training.json), [`patrol_config.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/patrol_config.hpp) |
-| Changer une feature d'observation | [`generalized_observation.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/generalized_observation.hpp), [`generalized_runtime_state.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_runtime_state.hpp), [`generalized_attention_actor.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Training/generalized_attention_actor.hpp) |
+| Changer une feature d'observation | [`generalized_observation.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/generalized_observation.hpp), [`generalized_runtime_state.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_runtime_state.hpp), [`network.json`](../Examples/BlueDefense/projects/BluePatrol/network.json) |
 | Changer le rôle ou les slots wedge | [`blue_team_roles.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/blue_team_roles.hpp), [`patrol_geometry.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/patrol_geometry.hpp), [`generalized_runtime_state.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_runtime_state.hpp) |
 | Changer les actions | [`patrol_core.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/patrol_core.hpp), [`generalized_patrol_team_agent.cpp`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_patrol_team_agent.cpp), [`flightmodelsystem.cpp`](../Examples/Shared/World2D/src/flightmodelsystem.cpp) |
-| Changer l'acteur | [`patrol_rltools.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Training/patrol_rltools.hpp), [`generalized_attention_actor.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Training/generalized_attention_actor.hpp) |
-| Changer le critic | [`generalized_critic_observation.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Training/generalized_critic_observation.hpp), [`generalized_critic_network.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Training/generalized_critic_network.hpp), [`generalized_patrol_learner.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Training/generalized_patrol_learner.hpp) |
+| Changer l'acteur | [`network.json`](../Examples/BlueDefense/projects/BluePatrol/network.json) |
+| Changer le critic | [`generalized_critic_observation.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Training/generalized_critic_observation.hpp), [`network.json`](../Examples/BlueDefense/projects/BluePatrol/network.json) |
 | Changer un reward existant | [`generalized_reward_shaping.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_reward_shaping.hpp), [`generalized_cooperative_reward.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/generalized_cooperative_reward.hpp), [`generalized_patrol_team_agent.cpp`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_patrol_team_agent.cpp) |
 | Changer succès, échec ou timeout | [`generalized_episode_outcome.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_episode_outcome.hpp), [`generalized_patrol_team_agent.cpp`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_patrol_team_agent.cpp) |
-| Changer sauvegarde ou compatibilité | [`generalized_checkpoint.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Training/generalized_checkpoint.hpp), [`generalized_training_checkpoint.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Training/generalized_training_checkpoint.hpp) |
+| Changer sauvegarde ou compatibilité | PPOStudio (`ppokit-run`, `ppokit_graph_network`) : le projet n'écrit plus lui-même ses checkpoints |
 | Changer les cas ou le score d'évaluation | [`generalized_evaluation_case.hpp`](../Examples/BlueDefense/Evaluation/generalized_evaluation_case.hpp), [`generalized_evaluation_metrics.hpp`](../Examples/BlueDefense/Evaluation/generalized_evaluation_metrics.hpp), `StartExternalEvaluationCase` du contrôleur ; la suite, l'agrégation et la promotion sont dans `ppokit-run` (`eval/validation.json`) |
 
 ## Procédures d'adaptation
@@ -417,7 +414,7 @@ une justification suffisante pour reprendre son optimiseur.
 
 1. modifier `GeneralizedObservationLayout` et documenter l'index ;
 2. écrire la valeur et son masque dans `BuildGeneralizedObservations` ;
-3. adapter le compactage de `GeneralizedAttentionActor` ;
+3. adapter les blocs de l'acteur dans `network.json` ;
 4. adapter l'entrée du critic si la feature doit être centralisée ;
 5. incrémenter la version sémantique d'observation et les formats concernés ;
 6. rejeter explicitement les anciens checkpoints ou écrire une migration
@@ -481,13 +478,13 @@ Tests ciblés selon la modification :
 
 | Modification | Tests principaux |
 | --- | --- |
-| observation, masques, P/N | `BlueDefenseGeneralizedRuntimeStateTests`, `BlueDefenseGeneralizedActorTests` |
+| observation, masques, P/N | `BlueDefenseGeneralizedRuntimeStateTests`, `BlueDefenseTaskLayoutTests` |
 | rewards | `BlueDefenseGeneralizedRewardEvaluationTests`, `BlueDefenseGeneralizedRewardShapingTests` |
 | GAE, terminal/troncature | `BlueDefenseGeneralizedAdvantageTests`, `BlueDefenseGeneralizedEpisodeOutcomeTests` |
 | patrouille et waypoints | `BlueDefenseGeneralizedPatrolReferenceTests`, `BlueDefenseGeneralizedPatrolWaypointTests`, `BlueDefenseGeneralizedUnifiedGuidanceTests` |
-| acteur, critic, rollout | `BlueDefenseAttentionTests`, `BlueDefenseGeneralizedLearnerTests` |
+| acteur, critic, rollout | `PPOKitPublishedModels_BluePatrol` ; les blocs et le learner sont testés dans PPOStudio |
 | configuration et scène | `BlueDefenseGeneralizedInitializerTests`, `BlueDefenseWorldSettingsTests`, `BlueDefenseGeneralizedLeaderRuntimeTests` |
-| checkpoint | `PolicyCheckpointTests` |
+| checkpoint | `PPOKitPublishedModels_BluePatrol` |
 
 Les builds x64 doivent réutiliser exclusivement les répertoires imposés :
 

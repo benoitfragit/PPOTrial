@@ -12,7 +12,7 @@ the common ``ppokit_graph_network`` DLL::
     actor ...
 
 Artifacts of earlier CI runs (champions, restart seeds, resume artifacts) are in
-the former formats, which the C++ loaders still read by content:
+the former formats. No program loads them any more; their headers are still checked:
 
     BLUE_TEAM_TRAINING_V7 7 10 295 156 2 128 3 470 256 3 <P> <N> 9 10 8 1 61 UNIFIED_PHYSICAL_GUIDANCE_V1
     BLUE_TEAM_MAPPO_V10 10 10 295 156 2 128 3 <P> <N> 9 10 8 1 61 UNIFIED_PHYSICAL_GUIDANCE_V1
