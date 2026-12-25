@@ -15,7 +15,7 @@
 # (ppokit-run, ppokit_graph_network...) and nlohmann_json::nlohmann_json, and
 # the CMake helpers of PPOKitTask.cmake (ppokit_bind_task_contract, ppokit_register_program...).
 set(PPO_PPOSTUDIO_DIR "" CACHE PATH "Installed PPOStudio to use instead of building a Git reference")
-set(PPO_PPOSTUDIO_SOURCE_REF "v1.2.0" CACHE STRING
+set(PPO_PPOSTUDIO_SOURCE_REF "v2.0.0" CACHE STRING
     "PPOStudio Git reference to build with FetchContent")
 
 if (PPO_PPOSTUDIO_DIR AND PPO_PPOSTUDIO_SOURCE_REF)
@@ -61,11 +61,10 @@ else()
 endif()
 
 if (NOT _ppostudio_from_source)
-    # The package and its two dependencies come from the chosen root, also when
+    # The package and its dependency come from the chosen root, also when
     # PPO_PPOSTUDIO_DIR changes in an existing build: their cached locations are dropped first.
     unset(PPOStudio_DIR CACHE)
     unset(nlohmann_json_DIR CACHE)
-    unset(RLtools_DIR CACHE)
     find_package(PPOStudio CONFIG REQUIRED PATHS "${_ppostudio_root}" NO_DEFAULT_PATH)
     message(STATUS "PPOStudio ${PPOStudio_VERSION}: ${_ppostudio_root}")
     # The installed programs, for the launchers, the workflows and the tests that run them.

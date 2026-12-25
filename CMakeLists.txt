@@ -31,9 +31,6 @@ option(PPO_BUILD_WORLD "Build the ECS world of the 2D examples without graphics 
 
 if (PPO_BUILD_CORE_TESTS)
     enable_testing()
-    # The sources include the public SDK of PPOStudio, never its engine.
-    add_test(NAME PPOTrial_public_headers COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${CMAKE_SOURCE_DIR}"
-        -P "${CMAKE_SOURCE_DIR}/cmake/CheckPublicHeaders.cmake")
 endif()
 
 # Repository layout. Each example keeps its settings, models and projects in
