@@ -58,14 +58,14 @@ add_library(rlmission_environment SHARED Environment/rlmission_environment.cpp)
 target_link_libraries(rlmission_environment PRIVATE PPOAirspaceExample PPOKit::Core PPOKit::Schema)
 set_target_properties(rlmission_environment PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
     PREFIX "")
-ppokit_bind_task_contract(TARGET rlmission_environment TASK Agents/Mission/task.json)
+ppokit_bind_task_contract(TARGET rlmission_environment TASK projects/RLMission/task.json)
 ppokit_register_program(rlmission_environment)
 # RLSNA trains on its scenario (Scenarios/RLSNATraining.json), plays and evaluates on the evaluator's cases.
 add_library(rlsna_environment SHARED Environment/rlsna_environment.cpp)
 target_link_libraries(rlsna_environment PRIVATE PPOAirspaceExample PPOKit::Core PPOKit::Schema)
 set_target_properties(rlsna_environment PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
     PREFIX "")
-ppokit_bind_task_contract(TARGET rlsna_environment TASK Agents/Interception/task.json)
+ppokit_bind_task_contract(TARGET rlsna_environment TASK projects/RLSNA/task.json)
 ppokit_register_program(rlsna_environment)
 # The Airspace Visualiseur: an observer block of network.json (both projects) and a 2D tactical view.
 add_library(airspace_visualiser MODULE Visualiser/airspace_visualiser.cpp)

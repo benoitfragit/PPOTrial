@@ -480,7 +480,7 @@ Tests ciblés selon la modification :
 | --- | --- |
 | observation, masques, P/N | `BlueDefenseGeneralizedRuntimeStateTests`, `BlueDefenseTaskLayoutTests` |
 | rewards | `BlueDefenseGeneralizedRewardEvaluationTests`, `BlueDefenseGeneralizedRewardShapingTests` |
-| GAE, terminal/troncature | `BlueDefenseGeneralizedAdvantageTests`, `BlueDefenseGeneralizedEpisodeOutcomeTests` |
+| terminal/troncature | `BlueDefenseGeneralizedEpisodeOutcomeTests` ; le GAE est testé dans PPOStudio |
 | patrouille et waypoints | `BlueDefenseGeneralizedPatrolReferenceTests`, `BlueDefenseGeneralizedPatrolWaypointTests`, `BlueDefenseGeneralizedUnifiedGuidanceTests` |
 | acteur, critic, rollout | `PPOKitPublishedModels_BluePatrol` ; les blocs et le learner sont testés dans PPOStudio |
 | configuration et scène | `BlueDefenseGeneralizedInitializerTests`, `BlueDefenseWorldSettingsTests`, `BlueDefenseGeneralizedLeaderRuntimeTests` |

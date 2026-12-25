@@ -1020,7 +1020,7 @@ Une **sonde** se pose sur n'importe quel point observable :
 | Séquenceur RALLY/FOLLOW, `guidancePose` | `generalized_patrol_waypoint_sequencer.hpp` | Hook fournisseur de références | Entièrement client |
 | Géométrie de l'hippodrome | `patrol_geometry.hpp` | — | Client |
 | Fin d'épisode (succès, échec, timeout) et pertes individuelles | `generalized_episode_outcome.hpp` | `StepEnd` + `AgentEnds` | Décision de fin |
-| GAE MAPPO (float) | `generalized_advantage.hpp` | `core` GAE `<float>` | — |
+| GAE MAPPO (float) | — | `core` GAE `<float>` | — |
 | Collecte, PPO, minibatches | `generalized_patrol_learner.hpp` | `core` + `runtime` | — |
 | Configuration RLtools, hyperparamètres | `patrol_rltools.hpp`, `patrol_training_settings.hpp`, `patrol_config.hpp` | `backend` + `train.json` | — |
 | Checkpoints acteur, training V7, production | `generalized_checkpoint.hpp`, `generalized_training_checkpoint.hpp`, `patrol_*checkpoint.hpp` | `artifacts` (training, policy, promoted) + convertisseur | — |

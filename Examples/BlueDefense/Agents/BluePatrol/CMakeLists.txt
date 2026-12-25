@@ -71,12 +71,6 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     target_compile_features(BlueDefenseGeneralizedEpisodeOutcomeTests PRIVATE cxx_std_17)
     add_test(NAME BlueDefenseGeneralizedEpisodeOutcomeTests
         COMMAND BlueDefenseGeneralizedEpisodeOutcomeTests)
-    add_executable(BlueDefenseGeneralizedAdvantageTests
-        ../../tests/generalized_advantage_tests.cpp)
-    target_link_libraries(BlueDefenseGeneralizedAdvantageTests PRIVATE
-        BlueDefenseDefenderBackend)
-    add_test(NAME BlueDefenseGeneralizedAdvantageTests
-        COMMAND BlueDefenseGeneralizedAdvantageTests)
 endif()
 
 # One generalized MAPPO IAgent owns all P blue ECS mobiles per step.
@@ -98,13 +92,12 @@ add_library(BlueDefensePatrolRuntime STATIC
     Runtime/generalized_reward_shaping.hpp
     Runtime/generalized_patrol_team_agent.cpp
     Training/generalized_critic_observation.hpp
-    Training/generalized_advantage.hpp
     Training/patrol_training_settings.hpp)
 target_compile_features(BlueDefensePatrolRuntime PUBLIC cxx_std_17)
 target_include_directories(BlueDefensePatrolRuntime PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Scenario")
 target_link_libraries(BlueDefensePatrolRuntime PUBLIC
-    PPOKit::Training BlueDefenseDefenderBackend GenericEnv SharedWorld LegacyAgentAPI
+    PPOKit::Core BlueDefenseDefenderBackend GenericEnv SharedWorld LegacyAgentAPI
     nlohmann_json::nlohmann_json)
 
 

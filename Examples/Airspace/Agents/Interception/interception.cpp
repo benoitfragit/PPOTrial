@@ -7,6 +7,7 @@
 * @date 2026-03-29
 */
 #include "interception.hpp"
+#include "network_policy.hpp"
 #include "airspacecomponents.hpp"
 #include "entity.hpp"
 #include "utils.hpp"
@@ -161,21 +162,16 @@ SNATrainingAgent::RewardFunction(void) noexcept
 }
 
 
-ppo::model::GraphNetworkFiles InterceptionNetworkFiles()
-{
-    std::filesystem::path const folder{RL_SNA_NETWORK_DIR};
-    return {folder / "task.json", folder / "graph.json"};
-}
-
 std::unique_ptr<ppo::core::IPolicy> MakeInterceptionPolicy(std::string const& version)
 {
     constexpr std::size_t ObservationSize = std::tuple_size<StatesAndActions::STATES>::value;
     constexpr std::size_t ActionSize = std::tuple_size<StatesAndActions::ACTIONS>::value;
-    std::filesystem::path const folder = std::filesystem::path(RESOURCE_RLSNAMODEL_PATH) / version;
-    if (std::filesystem::exists(folder / "policy.ppokit"))
+    std::filesystem::path const project{RLSNA_PROJECT};
+    std::filesystem::path const checkpoint = project / "checkpoints" / version / "policy.ppokit";
+    if (std::filesystem::exists(checkpoint))
     {
-        return std::make_unique<ppo::model::GraphPolicy<ObservationSize, ActionSize>>(
-            InterceptionNetworkFiles(), folder / "policy.ppokit");
+        return std::make_unique<ppo::model::NetworkPolicy>(
+            project, checkpoint, ObservationSize, ActionSize);
     }
     return nullptr;
 }

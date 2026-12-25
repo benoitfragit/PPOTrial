@@ -8,7 +8,6 @@
 */
 #pragma once
 #include "aircraft.hpp"
-#include "graph_network.hpp"
 #include "trainingagent.hpp"
 #include "prodagent.hpp"
 #include "ppo/core/agent_contract.hpp"
@@ -111,9 +110,6 @@ struct StatesAndActions
     */
     ppo::model::BaseEntity m_entity{ nullptr };
 };
-
-/** @brief task.json and graph.json of the RLSNA networks (PPOKit training). */
-ppo::model::GraphNetworkFiles InterceptionNetworkFiles();
 
 /**
  * @brief Production policy of a model version ("best" or "latest").

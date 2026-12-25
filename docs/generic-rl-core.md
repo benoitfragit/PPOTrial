@@ -42,11 +42,14 @@ list, score or checkpoint file.
 
 ## Policies of the Airspace agents
 
-The production agents implement `IPolicy` with a PPOKit graph policy
-(`GraphPolicy`, `Examples/Airspace/Agents/Bindings/data/graph_network.hpp`). It
-is built from the agent's `task.json` and `graph.json` and reads the
-`policy.ppokit` of the agent's project: `checkpoints/best/` for the production
-agents, `checkpoints/latest/` for the entity under evaluation. The training
+The production agents implement `IPolicy` with `NetworkPolicy`
+(`Examples/Airspace/Agents/Bindings/data/network_policy.hpp`), a client of the
+network library `ppokit_graph_network` through the public SDK of PPOStudio. It
+opens the agent's project (`projects/RLMission`, `projects/RLSNA`) and reads its
+`policy.ppokit`: `checkpoints/best/` for the production agents,
+`checkpoints/latest/` for the entity under evaluation. The library is taken
+beside the environment DLL or the program that plays the agent, then where
+`ppokit-run` looks for it: beside the project, then in the build. The training
 agents have no learner of their own: the environment DLL drives them from
 outside the world and the network DLL of the project learns.
 

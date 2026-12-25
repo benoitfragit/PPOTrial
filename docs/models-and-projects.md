@@ -9,14 +9,12 @@ Ce document fixe la source de référence de chaque fichier des cinq exemples. I
 | Dossier | Responsabilité | Lu par |
 |---|---|---|
 | `Examples/<Exemple>/projects/<Nom>/` | Le **projet PPOKit** : `project.json`, `task.json`, `network.json`, `training.json`, `eval/` et ses poids versionnés, dans `checkpoints/`. C'est ce que le Studio ouvre et ce que `ppokit-run` exécute. | Studio, `ppokit-run`, CI, agents de production |
-| `Examples/<Exemple>/Agents/<Agent>/` | Le **code C++ de l'agent** (observations, récompenses, contrôleur) et, pour les anciens learners, leur graphe d'entraînement `graph.json`. Aucun poids. | Compilation des DLL d'environnement, tests |
+| `Examples/<Exemple>/Agents/<Agent>/` | Le **code C++ de l'agent** (observations, récompenses, contrôleur). Ni réseau, ni poids. | Compilation des DLL d'environnement, tests |
 
 `task.json` a une seule source par projet : celle du dossier `projects/`. La DLL
 d'environnement est compilée avec ce fichier (`ppokit_bind_task_contract`), et c'est lui
-que BlueDefense embarque. Exception documentée : les contrôleurs rouges d'Airspace, gelés
-par `AGENTS.md`, chargent `task.json` à côté de leur graphe d'entraînement ; la copie de
-`Agents/Mission` et `Agents/Interception` est donc conservée, et
-`PPOKitRepositoryProjectsTests` vérifie qu'elle reste identique à celle du projet.
+que BlueDefense embarque. Les contrôleurs rouges d'Airspace lisent eux aussi leur tâche,
+leurs réseaux et leurs poids dans leur projet.
 
 ## Deux modèles versionnés par projet : LATEST et BEST
 

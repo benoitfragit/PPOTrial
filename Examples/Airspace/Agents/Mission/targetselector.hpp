@@ -12,7 +12,6 @@
 #include "prodagent.hpp"
 #include "ppo/core/agent_contract.hpp"
 #include "missionlayout.hpp"
-#include "graph_network.hpp"
 #include "evaluation_campaign.hpp"
 
 namespace rl {
@@ -145,9 +144,6 @@ struct StatesAndActionsForMission
     */
     ppo::model::BaseEntity m_entity{ nullptr };
 };
-
-/** @brief task.json and graph.json of the RLMission networks (PPOKit training). */
-ppo::model::GraphNetworkFiles MissionNetworkFiles();
 
 /**
  * @brief Production policy of a model version ("best" or "latest").

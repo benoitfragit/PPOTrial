@@ -7,6 +7,7 @@
 * @date 2026-03-29
 */
 #include "targetselector.hpp"
+#include "network_policy.hpp"
 #include "missiontrackfilter.hpp"
 #include "airspacecomponents.hpp"
 #include "utils.hpp"
@@ -627,19 +628,14 @@ TargetSelectorProdAgent::Init()
     stateActions.Init();
 }
 
-ppo::model::GraphNetworkFiles MissionNetworkFiles()
-{
-    std::filesystem::path const folder{RL_MISSION_NETWORK_DIR};
-    return {folder / "task.json", folder / "graph.json"};
-}
-
 std::unique_ptr<ppo::core::IPolicy> MakeMissionPolicy(std::string const& version)
 {
-    std::filesystem::path const folder = std::filesystem::path(RESOURCE_RLMISSIONMODEL_PATH) / version;
-    if (std::filesystem::exists(folder / "policy.ppokit"))
+    std::filesystem::path const project{RLMISSION_PROJECT};
+    std::filesystem::path const checkpoint = project / "checkpoints" / version / "policy.ppokit";
+    if (std::filesystem::exists(checkpoint))
     {
-        return std::make_unique<ppo::model::GraphPolicy<MissionObservationLayout::kStateDimension,
-            MissionObservationLayout::kActionCount>>(MissionNetworkFiles(), folder / "policy.ppokit");
+        return std::make_unique<ppo::model::NetworkPolicy>(project, checkpoint,
+            MissionObservationLayout::kStateDimension, MissionObservationLayout::kActionCount);
     }
     return nullptr;
 }

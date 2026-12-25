@@ -31,6 +31,9 @@ option(PPO_BUILD_WORLD "Build the ECS world of the 2D examples without graphics 
 
 if (PPO_BUILD_CORE_TESTS)
     enable_testing()
+    # The sources include the public SDK of PPOStudio, never its engine.
+    add_test(NAME PPOTrial_public_headers COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${CMAKE_SOURCE_DIR}"
+        -P "${CMAKE_SOURCE_DIR}/cmake/CheckPublicHeaders.cmake")
 endif()
 
 # Repository layout. Each example keeps its settings, models and projects in
@@ -43,7 +46,7 @@ target_compile_definitions(PPOLayout INTERFACE
     PPO_FLIGHT_T6_PROJECT="${CMAKE_SOURCE_DIR}/Examples/FlightControl3D/projects/T6"
     PPO_FLIGHT_PC7_PROJECT="${CMAKE_SOURCE_DIR}/Examples/FlightControl3D/projects/PC7")
 
-# PPOStudio (PPOKit programs and SDK, nlohmann_json, rl_tools), from its release, is shared by
+# PPOStudio (PPOKit programs and SDK, nlohmann_json), from its release, is shared by
 # every build flavour.
 include(${CMAKE_SOURCE_DIR}/cmake/PPOStudio.cmake)
 

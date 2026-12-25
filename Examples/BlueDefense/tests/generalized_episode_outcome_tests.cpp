@@ -6,7 +6,6 @@
 #include "generalized_episode_outcome.hpp"
 #include "generalized_reward_shaping.hpp"
 #include "generalized_cooperative_reward.hpp"
-#include "generalized_advantage.hpp"
 #include "generalized_leader_succession.hpp"
 
 #include <cmath>
@@ -166,9 +165,7 @@ bool CompleteLap(int const direction, std::size_t const blueCount,
     blue::GeneralizedPatrolWaypointSequencer incomplete{};
     return !episode::EvaluateOutcome(before, false, incomplete,
             roles.LeaderPhysicalIndex(), true,
-            settings, parameters.dt, steps, 4096U).patrolCompleted
-        && blue::GeneralizedMissionAdvantage(2.F, 3.F, 4.F, 100.F,
-            0.9F, 0.8F, success.terminated, success.truncated) == -1.F;
+            settings, parameters.dt, steps, 4096U).patrolCompleted;
 }
 
 /** @brief Times out at exactly 480 simulated seconds without a success bonus. */
@@ -198,10 +195,7 @@ bool TimeoutAndFailure()
             || !TerminalRewards(roles, state, state, outcome, 0.F,
                 step == 2400U ? -1.F : 0.F))
             return false;
-        if (step == 2400U
-            && (std::strcmp(outcome.DiagnosticCause(), "timeout") != 0
-                || std::abs(blue::GeneralizedMissionAdvantage(2.F, 3.F, 4.F, 100.F,
-                    0.9F, 0.8F, outcome.terminated, outcome.truncated) - 2.6F) > 1.e-5F))
+        if (step == 2400U && std::strcmp(outcome.DiagnosticCause(), "timeout") != 0)
             return false;
     }
     auto const before = state;
@@ -359,11 +353,8 @@ bool LeaderSuccession(std::size_t const count, bool const activeRed)
                     != (activeRed ? 1.F : 0.F))
                 return false;
         }
-        float const advantage = blue::GeneralizedMissionAdvantage(
-            2.F, 3.F, 4.F, 5.F, 0.9F, 0.8F,
-            outcome.terminated, outcome.truncated);
-        if (std::abs(advantage - (lastLost ? -1.F : 6.2F)) > 1.e-5F)
-            return false; // Relief keeps bootstrap and trace; last loss stops both.
+        if (outcome.terminated != lastLost || outcome.truncated)
+            return false; // The learner goes on through a relief; only the last loss stops it.
     }
     return true;
 }

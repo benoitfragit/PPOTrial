@@ -25,7 +25,7 @@
 #include "environment.hpp"
 #include "tactical_world.hpp"
 
-#include "ppokit/runtime/rollout.hpp"
+#include "ppokit/environment/sdk.hpp"
 #include "ppokit/schema/project.hpp"
 
 #include <algorithm>

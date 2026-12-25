@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 # SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # Dependency-free generalized MAPPO regressions for the headless core CI.
-foreach(test IN ITEMS RewardEvaluation RewardShaping RuntimeState Advantage PatrolReference PatrolWaypoint EpisodeOutcome UnifiedGuidance)
+foreach(test IN ITEMS RewardEvaluation RewardShaping RuntimeState PatrolReference PatrolWaypoint EpisodeOutcome UnifiedGuidance)
     if(test STREQUAL "RewardEvaluation")
         set(source generalized_reward_evaluation_tests.cpp)
     elseif(test STREQUAL "RewardShaping")
@@ -14,10 +14,8 @@ foreach(test IN ITEMS RewardEvaluation RewardShaping RuntimeState Advantage Patr
         set(source generalized_patrol_waypoint_sequencer_tests.cpp)
     elseif(test STREQUAL "UnifiedGuidance")
         set(source generalized_unified_guidance_tests.cpp)
-    elseif(test STREQUAL "EpisodeOutcome")
-        set(source generalized_episode_outcome_tests.cpp)
     else()
-        set(source generalized_advantage_tests.cpp)
+        set(source generalized_episode_outcome_tests.cpp)
     endif()
     # A build with the ECS world (PPO_BUILD_WORLD) already has them from Agents/BluePatrol.
     if (TARGET BlueDefenseGeneralized${test}Tests)

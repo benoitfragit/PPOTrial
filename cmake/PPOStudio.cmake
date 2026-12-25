@@ -12,7 +12,7 @@
 #                       follows the upstream default branch.
 #
 # After this file: the PPOKit::<Name> libraries, the imported programs under their own names
-# (ppokit-run, ppokit_graph_network...), nlohmann_json::nlohmann_json and RLtools::Core, and
+# (ppokit-run, ppokit_graph_network...) and nlohmann_json::nlohmann_json, and
 # the CMake helpers of PPOKitTask.cmake (ppokit_bind_task_contract, ppokit_register_program...).
 set(PPO_PPOSTUDIO_DIR "" CACHE PATH "Installed PPOStudio to use instead of building a Git reference")
 set(PPO_PPOSTUDIO_SOURCE_REF "v1.2.0" CACHE STRING
