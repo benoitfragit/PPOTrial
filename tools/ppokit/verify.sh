@@ -7,7 +7,7 @@
 #   tools/ppokit/verify.sh            build Debug and Release, run all guards
 #   tools/ppokit/verify.sh release    one configuration only
 #
-# CTest includes the BlueDefense actor and attention tests with PPO_BUILD_WORLD enabled.
+# CTest includes the BlueDefense tests with PPO_BUILD_WORLD enabled.
 # The studio's own tests run in PPOStudio's CI.
 #
 # The first configuration builds JSBSim (about 15 minutes on two cores).

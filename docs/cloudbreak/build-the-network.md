@@ -48,12 +48,12 @@ Remove-Item Examples/Cloudbreak/projects/MyCopilot/network.json
 ```
 
 **Linux**: the desktop build of this repository is for Windows, so install PPOStudio first, then build Cloudbreak with
-it. The commands below take version 1.2.0, the one that this repository uses. Studio also needs the X11 and OpenGL
+it. The commands below take version 2.0.0, the one that this repository uses. Studio also needs the X11 and OpenGL
 headers; on Debian or Ubuntu: `sudo apt-get install -y libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev
 libxi-dev libgl1-mesa-dev`. From the root of the repository:
 
 ```bash
-git clone --depth 1 --branch v1.2.0 https://github.com/benoitfragit/PpoStudio.git ../PpoStudio
+git clone --depth 1 --branch v2.0.0 https://github.com/benoitfragit/PpoStudio.git ../PpoStudio
 cmake -S ../PpoStudio -B ../PpoStudio/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/ppostudio"
 cmake --build ../PpoStudio/build -j 4 && cmake --install ../PpoStudio/build
 cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CLOUDBREAK=ON \

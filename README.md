@@ -234,14 +234,12 @@ Les modèles du projet partagé se trouvent sous
 complet d'apprentissage ; `best/policy.ppokit` et `best/training.ppokit` pour le BEST
 (politique évaluée et checkpoint d'entraînement du même update, décrits par `best/validation.json`).
 Les anciens fichiers `blue_patrol_generalized_v10.txt`
-et `blue_patrol_generalized_training_v7.txt` (formats V10/V7) restent lisibles :
-les chargeurs reconnaissent le format au contenu, et la CI place ceux des runs
-précédents sous les nouveaux noms.
+et `blue_patrol_generalized_training_v7.txt` (formats V10/V7) ne se chargent plus :
+seuls les outils de la CI en lisent encore l'en-tête.
 
 Le guidage de patrouille de l'observation V10 n'a plus la sémantique V9 : les
 checkpoints du run 22 restent archivés, mais ne sont ni chargés ni migrés vers
-V10. Un nouvel entraînement est requis. Les lecteurs historiques conservés ne
-réactivent pas d'ancien agent ou entraînement 2v2.
+V10. Un nouvel entraînement est requis.
 Les règles RLMission et les modèles des Rouges restent inchangés.
 
 ## Vues

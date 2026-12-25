@@ -43,7 +43,7 @@ target_compile_definitions(PPOLayout INTERFACE
     PPO_FLIGHT_T6_PROJECT="${CMAKE_SOURCE_DIR}/Examples/FlightControl3D/projects/T6"
     PPO_FLIGHT_PC7_PROJECT="${CMAKE_SOURCE_DIR}/Examples/FlightControl3D/projects/PC7")
 
-# PPOStudio (PPOKit programs and SDK, nlohmann_json, rl_tools), from its release, is shared by
+# PPOStudio (PPOKit programs and SDK, nlohmann_json), from its release, is shared by
 # every build flavour.
 include(${CMAKE_SOURCE_DIR}/cmake/PPOStudio.cmake)
 

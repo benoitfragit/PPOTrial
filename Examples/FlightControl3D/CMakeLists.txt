@@ -42,7 +42,7 @@ target_link_libraries(flight_trim PRIVATE FlightControlSimulator)
 
 # The example provides the simulation; ppokit_graph_network reads the project topology.
 add_library(flight_environment SHARED Environment/flight_environment_library.cpp)
-target_link_libraries(flight_environment PRIVATE FlightControlSimulator PPOKit::Training)
+target_link_libraries(flight_environment PRIVATE FlightControlSimulator PPOKit::Schema)
 set_target_properties(flight_environment PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON PREFIX "")
 ppokit_bind_task_contract(TARGET flight_environment TASK task.json)
 ppokit_register_program(flight_environment)

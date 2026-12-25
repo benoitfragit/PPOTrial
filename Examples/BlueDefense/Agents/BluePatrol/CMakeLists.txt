@@ -8,17 +8,7 @@ target_include_directories(BlueDefenseDefenderBackend INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/Runtime"
     "${CMAKE_CURRENT_SOURCE_DIR}/Training")
 target_link_libraries(BlueDefenseDefenderBackend INTERFACE
-    RLtools::Core PPOKit::Core PPOKit::Artifacts PPOKit::Schema)
-# The task contract has one source: the task.json of the BluePatrol project.
-set(_blue_patrol_task "${CMAKE_CURRENT_SOURCE_DIR}/../../projects/BluePatrol/task.json")
-# The centralized critic is generated from graph.json (PPOKit).
-ppokit_generate_networks(TARGET BlueDefenseDefenderBackend
-    TASK "${_blue_patrol_task}" GRAPH graph.json HEADER blue_patrol_networks.hpp)
-# The attention actor is the block graph of graph_blocks.json, embedded with its task so
-# that loading a checkpoint never depends on the working directory.
-ppokit_embed_files(TARGET BlueDefenseDefenderBackend HEADER blue_actor_graph_files.hpp
-    NAMESPACE ppo::examples::bluedefense::defenders::embedded
-    FILES BlueTaskJson "${_blue_patrol_task}" BlueGraphBlocksJson graph_blocks.json)
+    PPOKit::Core)
 
 if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     add_executable(BlueDefenseTeamDomainTests ../../tests/team_domain_tests.cpp)
@@ -45,17 +35,6 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     target_link_libraries(BlueDefensePatrolGeometryTests PRIVATE
         BlueDefenseDefenderBackend nlohmann_json::nlohmann_json PPOLayout)
     add_test(NAME BlueDefensePatrolGeometryTests COMMAND BlueDefensePatrolGeometryTests)
-    add_executable(BlueDefenseAttentionTests ../../tests/attention_tests.cpp)
-    target_link_libraries(BlueDefenseAttentionTests PRIVATE BlueDefenseDefenderBackend)
-    target_compile_features(BlueDefenseAttentionTests PRIVATE cxx_std_17)
-    add_test(NAME BlueDefenseAttentionTests COMMAND BlueDefenseAttentionTests)
-    add_executable(BlueDefenseGeneralizedActorTests
-        ../../tests/generalized_actor_tests.cpp)
-    target_link_libraries(BlueDefenseGeneralizedActorTests PRIVATE
-        BlueDefenseDefenderBackend)
-    target_compile_features(BlueDefenseGeneralizedActorTests PRIVATE cxx_std_17)
-    add_test(NAME BlueDefenseGeneralizedActorTests
-        COMMAND BlueDefenseGeneralizedActorTests)
     add_executable(BlueDefenseGeneralizedRuntimeStateTests
         ../../tests/generalized_runtime_state_tests.cpp)
     add_executable(BlueDefenseGeneralizedRewardShapingTests
@@ -92,12 +71,6 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     target_compile_features(BlueDefenseGeneralizedEpisodeOutcomeTests PRIVATE cxx_std_17)
     add_test(NAME BlueDefenseGeneralizedEpisodeOutcomeTests
         COMMAND BlueDefenseGeneralizedEpisodeOutcomeTests)
-    add_executable(BlueDefenseGeneralizedAdvantageTests
-        ../../tests/generalized_advantage_tests.cpp)
-    target_link_libraries(BlueDefenseGeneralizedAdvantageTests PRIVATE
-        BlueDefenseDefenderBackend)
-    add_test(NAME BlueDefenseGeneralizedAdvantageTests
-        COMMAND BlueDefenseGeneralizedAdvantageTests)
 endif()
 
 # One generalized MAPPO IAgent owns all P blue ECS mobiles per step.
@@ -114,27 +87,17 @@ add_library(BlueDefensePatrolRuntime STATIC
     ../../Evaluation/generalized_evaluation_metrics.hpp
     ../../Evaluation/patrol_evaluation_settings.hpp
     Runtime/generalized_patrol_team_agent.hpp
-    Runtime/generalized_patrol_production_policy.hpp
     Runtime/generalized_runtime_state.hpp
     Runtime/generalized_episode_outcome.hpp
     Runtime/generalized_reward_shaping.hpp
     Runtime/generalized_patrol_team_agent.cpp
-    Training/attention_actor.hpp
-    Training/generalized_attention_actor.hpp
     Training/generalized_critic_observation.hpp
-    Training/generalized_critic_network.hpp
-    Training/generalized_checkpoint.hpp
-    Training/generalized_patrol_learner.hpp
-    Training/generalized_advantage.hpp
-    Training/generalized_training_checkpoint.hpp
-    Training/patrol_checkpoint.hpp
-    Training/patrol_training_checkpoint.hpp
     Training/patrol_training_settings.hpp)
 target_compile_features(BlueDefensePatrolRuntime PUBLIC cxx_std_17)
 target_include_directories(BlueDefensePatrolRuntime PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Scenario")
 target_link_libraries(BlueDefensePatrolRuntime PUBLIC
-    PPOKit::Training BlueDefenseDefenderBackend GenericEnv SharedWorld LegacyAgentAPI
+    PPOKit::Core BlueDefenseDefenderBackend GenericEnv SharedWorld LegacyAgentAPI
     nlohmann_json::nlohmann_json)
 
 

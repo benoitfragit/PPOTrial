@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Airspace/tests/policy_checkpoint_tests.cpp
- * @brief The red agents' production policies and training networks load from the repository.
+ * @brief The red agents' production policies load from the repository.
  * @details Read-only: the policies of best/ and latest/ run through the same helpers as the
- * production agents (MakeMissionPolicy, MakeInterceptionPolicy), and the training networks
- * of task.json and graph.json build and decide one action. Nothing is trained or saved.
+ * production agents (MakeMissionPolicy, MakeInterceptionPolicy). Nothing is trained or saved:
+ * the training networks of these projects are covered by PPOKitPublishedModels_*.
  */
 #include "interception.hpp"
 #include "missionlayout.hpp"
@@ -57,23 +57,6 @@ void CheckPolicy(std::unique_ptr<ppo::core::IPolicy> const& policy, std::string 
     std::cout << "Production policy OK: " << label << std::endl;
 }
 
-/** @brief The PPOKit training networks of task.json and graph.json build and decide. */
-template<std::size_t ObservationSize, std::size_t ActionSize>
-void CheckTrainingNetwork(ppo::model::GraphNetworkFiles const& files, std::string const& label)
-{
-    // The critic shares the actor's trunk: one Adam, one learning rate (as the training agent sets).
-    ppokit::core::PpoSettings settings;
-    settings.criticLearningRate = settings.actorLearningRate;
-    auto network = ppo::model::LoadGraphNetwork<ObservationSize, ActionSize>(files, settings);
-    typename decltype(network)::Learner::Observation observation{};
-    ppo::core::Observation const values = MakeObservation(ObservationSize);
-    std::copy(values.begin(), values.end(), observation.begin());
-    auto const decision = network.learner->Decide(observation);
-    if (!std::isfinite(decision.logProbability) || !std::isfinite(decision.value))
-        throw std::runtime_error(label + ": training network decides non-finite values");
-    std::cout << "Training network OK: " << label << std::endl;
-}
-
 } // namespace
 
 /** @brief Training and production agents keep the historical sizes and layouts. */
@@ -115,8 +98,6 @@ int main()
             CheckPolicy(rl::MakeMissionPolicy(version), std::string("RLMission/") + version, missionObservation,
                 missionActions);
         }
-        CheckTrainingNetwork<6, 2>(rl::InterceptionNetworkFiles(), "RLSNA");
-        CheckTrainingNetwork<missionObservation, missionActions>(rl::MissionNetworkFiles(), "RLMission");
     }
     catch (std::exception const& error)
     {

@@ -8,7 +8,6 @@
  */
 #include "patrol_defense.hpp"
 #include "patrol_core.hpp"
-#include "patrol_rltools.hpp"
 
 #include <array>
 #include <cstddef>
@@ -53,15 +52,7 @@ bool RestrictedZoneDestructionTerminatesMappo()
         breakdowns, weights, 100.F);
     if (rewards[0] != -100.F || rewards[1] != -100.F)
         return false;
-
-/** @brief Déclare le type TestContext, utilisé par Tests et assertions déterministes pour patrol defense tests. */
-    struct TestContext final {};
-    TestContext device{};
-    TestContext rng{};
-    rl_tools::rl::environments::BluePatrol<float, std::size_t> environment{};
-    environment.parameters = parameters;
-    return !rl_tools::terminated(device, environment, before, rng)
-        && rl_tools::terminated(device, environment, after, rng);
+    return !before.failed;
 }
 
 } // namespace

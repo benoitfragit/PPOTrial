@@ -6,7 +6,7 @@
 
 `GeneralizedPatrolMappoAgent` représente **un contrôleur commun pour les Bleus** et implémente `IAgent`. `TeamCapacity` fixe **P=1..9** Bleus et **N=0..10** Rouges, avec tableaux de capacité fixe. Les Rouges instanciés portent chacun le contrôleur de production historique `RLMission`; la politique rouge n'est pas modifiée par l'apprentissage bleu.
 
-L'entraînement et l'inférence utilisent la même scène, le `scenario.json` du projet BluePatrol (par défaut P=4, N=4) : `ppokit-run train` entraîne le learner MAPPO partagé de `ppokit_graph_network`, tandis que `ppokit-run play --model PROD` joue uniquement l'acteur de production déterministe, sans rollout, optimiseur ni évaluation périodique. `blue_template`, `red_template`, `blue_objective` et les zones fournissent les paramètres d'entités. Le contrôleur n'a pas de modes d'exécution : `LoadExternalScenario` (`bluedefenseexample.cpp`) instancie les agents avec `BlueDefenseWorldRules` pour la DLL `blue_environment`, qui pilote le contrôleur depuis l'extérieur du monde. Le backend `blue_network` reste utilisé par le projet historique de la CI.
+L'entraînement et l'inférence utilisent la même scène, le `scenario.json` du projet BluePatrol (par défaut P=4, N=4) : `ppokit-run train` entraîne le learner MAPPO partagé de `ppokit_graph_network`, tandis que `ppokit-run play --model PROD` joue uniquement l'acteur de production déterministe, sans rollout, optimiseur ni évaluation périodique. `blue_template`, `red_template`, `blue_objective` et les zones fournissent les paramètres d'entités. Le contrôleur n'a pas de modes d'exécution : `LoadExternalScenario` (`bluedefenseexample.cpp`) instancie les agents avec `BlueDefenseWorldRules` pour la DLL `blue_environment`, qui pilote le contrôleur depuis l'extérieur du monde.
 
 ## Reset et rôles de formation
 
@@ -21,7 +21,7 @@ L'entraînement et l'inférence utilisent la même scène, le `scenario.json` du
 - Objectif séparé, géométrie de patrouille, variables globales, effectifs P/N normalisés.
 - Les pistes sont normalisées et validées; l'attention n'est pas censée prendre en compte les slots masqués.
 
-Le tableau brut v10 et le compactage du réseau sont définis par les constantes du code, **pas** par un réarrangement arbitraire de JSON. En N=0, le guidage passe irréversiblement de RALLY à une séquence figée de dix waypoints ; la projection instantanée reste la mesure d'écart à l'hippodrome. `Training/generalized_attention_actor.hpp` construit des résumés invariants à l'ordre (attention masquée, moyenne et maximum) avant le réseau acteur. Le critic est centralisé et utilise des informations d'équipe et l'identité de l'agent, via `generalized_critic_observation.hpp`.
+Le tableau brut v10 et le compactage du réseau sont définis par les constantes du code, **pas** par un réarrangement arbitraire de JSON. En N=0, le guidage passe irréversiblement de RALLY à une séquence figée de dix waypoints ; la projection instantanée reste la mesure d'écart à l'hippodrome. L'acteur de `network.json` construit des résumés invariants à l'ordre (attention masquée, moyenne et maximum) avant le réseau acteur. Le critic est centralisé et utilise des informations d'équipe et l'identité de l'agent, via `generalized_critic_observation.hpp`.
 
 ## Actions et boucle d'entraînement
 
@@ -30,8 +30,8 @@ Le tableau brut v10 et le compactage du réseau sont définis par les constantes
 Le learner emploie l'acteur partagé et un critic centralisé. Les masques distinguent participation historique de l'épisode et disponibilité physique courante ; les transitions des agents morts ne deviennent pas automatiquement des actions entraînables. `rollout_steps` est exprimé en **pas d'équipe synchronisés** ; la collecte s'achève sur une frontière d'optimisation. Une frontière PPO ne termine **pas nécessairement** un épisode ECS (important lorsque N=0 et qu'un épisode dépasse la taille du rollout).
 
 Le projet partagé utilise `ppokit/graph/team_graph_learner.hpp` et
-`ppokit/runtime/hosted_trainer.hpp` (PPOKit, release PPOStudio). Les implémentations Blue
-historiques restent utilisées par le backend de la CI et les tests de parité.
+`ppokit/runtime/hosted_trainer.hpp`, compilés dans `ppokit_graph_network` (PPOStudio). Les anciennes
+implémentations Blue de l'acteur, du critic et du learner ont été retirées.
 
 ## Conditions de fin réellement codées
 
@@ -77,7 +77,7 @@ La suite `eval/validation.json` du projet est jouée par `ppokit-run` (pendant l
 ## Checkpoints et reprise
 
 `latest/policy.ppokit` : poids acteur d'inférence.
-`latest/training.ppokit` : état d'entraînement complet (artefact PPOKit `training` : acteur, critic, Adam, RNG, compteur ; l'ancien format `BLUE_TEAM_TRAINING_V7` reste lisible). `best/policy.ppokit` et `best/training.ppokit` : le BEST, remplacé par une campagne mieux classée. Le contenu du rollout incomplet n'est pas sérialisé. Les poids V9 du run 22 sont incompatibles avec la nouvelle sémantique de guidage et ne sont pas repris. Ne pas mélanger les checkpoints MAPPO et RLMission.
+`latest/training.ppokit` : état d'entraînement complet (artefact PPOKit `training` : acteur, critic, Adam, RNG, compteur). `best/policy.ppokit` et `best/training.ppokit` : le BEST, remplacé par une campagne mieux classée. Le contenu du rollout incomplet n'est pas sérialisé. Les poids V9 du run 22 sont incompatibles avec la nouvelle sémantique de guidage et ne sont pas repris. Ne pas mélanger les checkpoints MAPPO et RLMission.
 
 ## Diagnostic guidé par le code
 
@@ -87,9 +87,9 @@ La suite `eval/validation.json` du projet est jouée par `ppokit-run` (pendant l
 | Mauvais nombre d'agents | `team_capacity.hpp` -> `spawn_config.cpp` -> `initializer.cpp` -> `BuildGeneralizedObservations`. |
 | Faible vitesse / fuel | `flightmodelsystem.cpp` -> `bluedefenserules.cpp` -> logs `MAPPO_EVAL_LOSS` -> `lowSpeedRisk`. |
 | Dépassement frontière | `GeneralizedBoundaryRisk` -> `GeneralizedBlueTeamFailed` -> `BlueDefenseWorldRules`. |
-| « Invalid training buffer » | `GeneralizedPatrolLearner::Observe` et `GeneralizedOptimizationGuard`; vérifier P actions / P retours. |
+| « Invalid training buffer » | `blue_environment` et `ppokit_graph_network` ; vérifier P actions / P retours. |
 | Évaluation dégradée | `generalized_evaluation_metrics.hpp` -> `generalized_evaluation_case.hpp` -> `eval/validation.json` et rapport de `ppokit-run`. |
-| Modèle non repris | `generalized_training_checkpoint.hpp` -> `generalized_checkpoint.hpp` -> `blue_network.cpp` (chargement du learner ou de l'acteur). |
+| Modèle non repris | message de `ppokit-run` (il nomme ce qui a changé) -> `task.json` et `network.json` du projet. |
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

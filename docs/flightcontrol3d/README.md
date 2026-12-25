@@ -66,7 +66,7 @@ There are two separate jobs in this repository:
 
 - **FlightControl3D** supplies the game: physics, guidance, observation, reward and starts. It is a library named
   `flight_environment` and contains no learning code.
-- **PPOStudio** (v1.2.0) supplies the learning: the networks, PPO, the curriculum engine, the evaluations and the
+- **PPOStudio** (v2.0.0) supplies the learning: the networks, PPO, the curriculum engine, the evaluations and the
   checkpoints. The program is `ppokit-run`.
 
 The split means that the rules can be tested without a network, and that the learner is the same as in the other examples.

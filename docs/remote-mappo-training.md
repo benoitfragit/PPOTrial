@@ -7,7 +7,7 @@ under `ppokit-run` (environment DLL `blue_environment`, team network DLL
 `ppokit_graph_network`), without changing the red production `RLMission` agent. The
 former `PPO.exe` headless training mode has been removed.
 
-- Blue team: RLTools generalized shared MAPPO actor and centralized critic.
+- Blue team: generalized shared MAPPO actor and centralized critic.
 - Red team: unchanged `RLMission` production weights (`policy.ppokit`, converted from the original model).
 - Simulator: the BlueDefense ECS physics, world rules, observations, actions and
   episode resets of the former desktop mode, now stepped only by the

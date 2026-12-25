@@ -88,7 +88,7 @@ verified instead of inferring convergence from motion alone.
   the fixed-waypoint guidance semantics. V9 and older weights are rejected;
   V10 requires a fresh training run.
 - **Full generalized training state**: the PPOKit training artifact
-  (`training.ppokit`; formerly V7, `BLUE_TEAM_TRAINING_V7`, still readable)
+  (`training.ppokit`; formerly V7, `BLUE_TEAM_TRAINING_V7`, no longer loaded)
   contains the 470-input/256-wide critic and requires the waypoint-guidance
   observation contract V10.
   Same architecture can resume across different P/N episode counts.

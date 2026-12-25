@@ -355,6 +355,8 @@ Chaque erreur nomme le nœud et le port, comme pour les autres fichiers :
    par ce graphe (stockage rl_tools inchangé, donc checkpoints, migrations et
    modèle de production compatibles sans conversion) ; l'ancien code est
    gardé comme oracle de test dans `Examples/BlueDefense/tests/reference/`.
+   **Retiré depuis** : l'acteur, le critic et le learner écrits pour BlueDefense, avec
+   `graph_blocks.json` ; BluePatrol s'entraîne et joue par `ppokit_graph_network`.
 5. Éditeur : imnodes affiche ces nœuds et ports, et la même validation
    s'exécute en direct.
 6. Lots : égalité stricte entre un lot et ses lignes une par une, pour

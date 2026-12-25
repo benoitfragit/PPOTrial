@@ -3,8 +3,7 @@
 cmake_minimum_required(VERSION 3.15)
 project(Mission LANGUAGES CXX)
 
-# RLMission agent: production policy from the PPOKit graph,
-# training on the PPOKit graph of task.json and graph.json.
+# RLMission agent: its task, networks and weights are those of the project projects/RLMission.
 add_library(${PROJECT_NAME} STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/missionlayout.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/targetselector.hpp
@@ -18,5 +17,4 @@ target_link_libraries(${PROJECT_NAME}
         GenericRLBindings)
 
 target_compile_definitions(${PROJECT_NAME} PUBLIC
-    RESOURCE_RLMISSIONMODEL_PATH="${CMAKE_SOURCE_DIR}/Examples/Airspace/projects/RLMission/checkpoints"
-    RL_MISSION_NETWORK_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    RLMISSION_PROJECT="${CMAKE_SOURCE_DIR}/Examples/Airspace/projects/RLMission")

@@ -151,6 +151,14 @@ int main()
         return 4;
     }
 
+    // Un masque de piste vaut 0 ou 1 : toute autre valeur est refusée.
+    auto badMask = observations[0U];
+    badMask.values[blue::GeneralizedTrackMaskIndex(
+        blue::GeneralizedObservationLayout::RedOffset, 0U,
+        blue::GeneralizedObservationLayout::RedFeatures)] = 0.5F;
+    if (!blue::Valid(observations[0U]) || blue::Valid(badMask))
+        return 25;
+
     blue::Parameters equivalentParameters{};
     equivalentParameters.cruiseSpeed = 300.F;
     equivalentParameters.maxSpeed = 750.F;

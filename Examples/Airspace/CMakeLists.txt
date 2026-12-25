@@ -50,6 +50,7 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     target_compile_features(AirspaceMetaTests PRIVATE cxx_std_17)
     target_link_libraries(AirspaceMetaTests PRIVATE PPOAirspaceExample)
     add_test(NAME AirspaceMetaTests COMMAND AirspaceMetaTests)
+    ppo_requires_installed_projects(AirspaceMetaTests)
 endif()
 
 # ppokit-run: the Airspace world with its RLMission training agent driven from outside
@@ -58,14 +59,14 @@ add_library(rlmission_environment SHARED Environment/rlmission_environment.cpp)
 target_link_libraries(rlmission_environment PRIVATE PPOAirspaceExample PPOKit::Core PPOKit::Schema)
 set_target_properties(rlmission_environment PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
     PREFIX "")
-ppokit_bind_task_contract(TARGET rlmission_environment TASK Agents/Mission/task.json)
+ppokit_bind_task_contract(TARGET rlmission_environment TASK projects/RLMission/task.json)
 ppokit_register_program(rlmission_environment)
 # RLSNA trains on its scenario (Scenarios/RLSNATraining.json), plays and evaluates on the evaluator's cases.
 add_library(rlsna_environment SHARED Environment/rlsna_environment.cpp)
 target_link_libraries(rlsna_environment PRIVATE PPOAirspaceExample PPOKit::Core PPOKit::Schema)
 set_target_properties(rlsna_environment PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
     PREFIX "")
-ppokit_bind_task_contract(TARGET rlsna_environment TASK Agents/Interception/task.json)
+ppokit_bind_task_contract(TARGET rlsna_environment TASK projects/RLSNA/task.json)
 ppokit_register_program(rlsna_environment)
 # The Airspace Visualiseur: an observer block of network.json (both projects) and a 2D tactical view.
 add_library(airspace_visualiser MODULE Visualiser/airspace_visualiser.cpp)
@@ -73,6 +74,9 @@ target_link_libraries(airspace_visualiser PRIVATE PPOKit::ComponentSdk PPOKit::L
 set_target_properties(airspace_visualiser PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
     PREFIX "")
 ppokit_register_program(airspace_visualiser)
+# An agent that plays a policy of these projects, such as a Red of BlueDefense, opens their network.json,
+# which names the Visualiseur: a build of one example only must have it too.
+add_dependencies(NetworkPolicy airspace_visualiser)
 ppo_install_beside_project(PROJECT projects/RLMission TARGETS rlmission_environment airspace_visualiser)
 ppo_install_beside_project(PROJECT projects/RLSNA TARGETS rlsna_environment airspace_visualiser)
 
@@ -115,6 +119,7 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     add_test(NAME AirspaceTrainingRewardTests_RLSNA COMMAND AirspaceTrainingRewardTests
         "$<TARGET_FILE:rlsna_environment>" "${CMAKE_CURRENT_SOURCE_DIR}/projects/RLSNA"
         "${CMAKE_CURRENT_SOURCE_DIR}/settings/Training/RLSNA.json")
+    ppo_requires_installed_projects(AirspaceTrainingRewardTests AirspaceTrainingRewardTests_RLSNA)
 
     # ppokit-run evaluates RLMission and RLSNA, then plays and trains RLMission.
     add_test(NAME Airspace_ppokit_run_smoke
@@ -131,4 +136,5 @@ if (PPO_BUILD_CHECKPOINT_TESTS)
     target_link_libraries(PolicyCheckpointTests PRIVATE Interception Mission GenericRLBindings)
     target_compile_features(PolicyCheckpointTests PRIVATE cxx_std_17)
     add_test(NAME PolicyCheckpointTests COMMAND PolicyCheckpointTests)
+    ppo_requires_installed_projects(PolicyCheckpointTests)
 endif()

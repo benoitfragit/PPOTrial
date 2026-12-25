@@ -106,7 +106,7 @@ An arcade example: in a racing game you take a corner a little earlier than usua
 faster than you expected. You will take it a little earlier next time. You do not decide, from one
 lap, to always turn as early as possible.
 
-The PPO engine is PPOKit, from PPOStudio v1.2.0. Cloudbreak uses it as it is and supplies the game,
+The PPO engine is PPOKit, from PPOStudio v2.0.0. Cloudbreak uses it as it is and supplies the game,
 the observation, the rewards and the course.
 
 ## What the pilot sees
