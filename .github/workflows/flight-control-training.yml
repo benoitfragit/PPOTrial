@@ -1,0 +1,190 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
+name: FlightControl3D Landing Training
+
+on:
+  # Before merge, explicitly adding the 'flight-curriculum' label starts training.
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      additional_updates:
+        description: "PPO updates per independent validation (repeated until pass or budget)"
+        required: true
+        type: number
+        default: 10
+      max_additional_updates:
+        description: "Maximum additional PPO updates in this CI run"
+        required: true
+        type: number
+        default: 1000
+      resume_run_id:
+        description: "Optional previous FlightControl3D training run ID"
+        required: false
+        type: string
+        default: ""
+      from_scratch:
+        description: "Start from nothing: ignore the repository's checkpoint (not with resume_run_id)"
+        required: false
+        type: boolean
+        default: false
+      confirm_only:
+        description: "Do not train: replay the confirmation suite (100 other seeds) on the LATEST of resume_run_id"
+        required: false
+        type: boolean
+        default: false
+      random_seed:
+        description: "Draw a new environment seed (scenario.json default). Off: fixed seed, a reproducible non-regression test"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: flight-control-training-${{ github.ref }}-T6
+  cancel-in-progress: false
+
+jobs:
+  train:
+    if: ${{ github.event_name != 'pull_request' || github.event.label.name == 'flight-curriculum' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      # The PC-7 trains in its own workflow (flight-control-pc7-training.yml).
+      FLIGHT_PROJECT: T6
+    steps:
+      - name: Checkout exact training sources
+        uses: actions/checkout@v4
+
+      - name: Configure Release headless runtime
+        run: >-
+          cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
+          -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON
+          -DPPO_BUILD_CHECKPOINT_TESTS=OFF -DPPO_BUILD_FLIGHT_CONTROL=ON
+
+      - name: Build the FlightControl3D libraries
+        run: >-
+          cmake --build build/release --config Release
+          --target flight_environment flight_visualiser --parallel 2
+
+      # The project is the entry point: its DLLs go beside its project.json (copied with it).
+      - name: Install the project DLLs
+        run: cmake --install build/release --config Release --component projects
+
+      # The run works on a copy of the project, from the repository's checkpoint.
+      - name: Prepare the project
+        env:
+          FROM_SCRATCH: ${{ inputs.from_scratch || false }}
+          CONFIRM_ONLY: ${{ inputs.confirm_only || false }}
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+          RANDOM_SEED: ${{ inputs.random_seed || false }}
+        run: |
+          if [ "$FROM_SCRATCH" = "true" ] && [ -n "$RESUME_RUN_ID" ]; then
+            echo "::error::from_scratch starts from nothing: it cannot be combined with resume_run_id"
+            exit 1
+          fi
+          if [ "$CONFIRM_ONLY" = "true" ] && { [ "$FROM_SCRATCH" = "true" ] || [ -z "$RESUME_RUN_ID" ]; }; then
+            echo "::error::confirm_only replays an earlier run: it needs resume_run_id and excludes from_scratch"
+            exit 1
+          fi
+          mkdir -p build/flight-training
+          cp -r "Examples/FlightControl3D/projects/$FLIGHT_PROJECT" "build/flight-training/$FLIGHT_PROJECT"
+          # From scratch, the first ~100 updates decide whether the landing is ever found, and a
+          # few environment seeds trap the policy there with any PPO core (run 50746518314).
+          # Unless random_seed is set, the run uses the scenario's fixed seed so that two runs
+          # of the same code compare.
+          if [ "$RANDOM_SEED" != "true" ]; then
+            sed -i 's/"randomizeEnvironmentSeed": true/"randomizeEnvironmentSeed": false/' \
+              "build/flight-training/$FLIGHT_PROJECT/scenario.json"
+            grep -q '"randomizeEnvironmentSeed": false' "build/flight-training/$FLIGHT_PROJECT/scenario.json"
+          fi
+
+      # Checkpoints of an earlier workflow run replace the repository's ones.
+      - name: Restore previous training artifact
+        if: ${{ inputs.resume_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: flight-control-training-T6
+          run-id: ${{ inputs.resume_run_id }}
+          github-token: ${{ github.token }}
+          path: build/flight-training/restored
+
+      - name: Use the restored checkpoints
+        if: ${{ inputs.resume_run_id != '' }}
+        run: |
+          rm -rf "build/flight-training/$FLIGHT_PROJECT/checkpoints"
+          mv "build/flight-training/restored/$FLIGHT_PROJECT/checkpoints" "build/flight-training/$FLIGHT_PROJECT/checkpoints"
+
+      # Every ADDITIONAL_UPDATES updates (and at the end of the budget) the validation suite
+      # (eval/validation.json) plays 20 independent episodes; the run ends at the first one
+      # that passes its gates and reaches its goal (full task). Exit code 3: not validated.
+      # from_scratch: --fresh archives the repository's LATEST and BEST (checkpoints/archive/)
+      # and the run starts at update 0, curriculum level 0; the first validation that passes
+      # its gates then becomes the BEST of this run.
+      - name: Train FlightControl3D until validated or bounded
+        if: ${{ !inputs.confirm_only }}
+        shell: bash
+        env:
+          ADDITIONAL_UPDATES: ${{ inputs.additional_updates || '10' }}
+          MAX_ADDITIONAL_UPDATES: ${{ inputs.max_additional_updates || '1000' }}
+          FROM_SCRATCH: ${{ inputs.from_scratch || false }}
+        run: |
+          set -o pipefail
+          status=0
+          start=()
+          if [ "$FROM_SCRATCH" = "true" ]; then start=(--fresh); fi
+          build/release/ppostudio/bin/ppokit-run train --project "build/flight-training/$FLIGHT_PROJECT" \
+            --updates "$MAX_ADDITIONAL_UPDATES" --until-passed validation \
+            --evaluate-every "$ADDITIONAL_UPDATES" --max-seconds 16800 "${start[@]}" \
+            | tee build/flight-training/training.log || status=$?
+          {
+            echo "### FlightControl3D $FLIGHT_PROJECT training"
+            if [ "$FROM_SCRATCH" = "true" ]; then echo "Started from scratch (update 0)."; fi
+            grep -E "^Training environment seed|^Resuming|^evaluation 'validation'|^Suite 'validation'|^Time budget" build/flight-training/training.log || true
+            if [ "$status" -eq 0 ]; then
+              echo "Landing policy validated by an independent evaluation."
+            else
+              echo "Not validated (exit $status): resume by supplying this workflow run ID as resume_run_id."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      # The validation suite decides on 20 episodes: one more or one less success changes its
+      # verdict. The confirmation suite (eval/confirmation.json) replays the same criteria on
+      # 100 other seeds. After a training it only reports; with confirm_only it is the verdict.
+      - name: Confirm the policy on 100 independent seeds
+        shell: bash
+        env:
+          CONFIRM_ONLY: ${{ inputs.confirm_only || false }}
+        run: |
+          set -o pipefail
+          status=0
+          build/release/ppostudio/bin/ppokit-run eval --project "build/flight-training/$FLIGHT_PROJECT" \
+            --suite confirmation --model LATEST \
+            | tee build/flight-training/confirmation.log || status=$?
+          {
+            echo "### FlightControl3D $FLIGHT_PROJECT confirmation (100 independent seeds)"
+            grep -E "^SHA-256|^evaluation 'confirmation'" build/flight-training/confirmation.log || true
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Exit code 3: the suite ran and did not pass. Anything else is a failure of the run.
+          if [ "$status" -eq 3 ] && [ "$CONFIRM_ONLY" != "true" ]; then
+            echo "::warning::The validated policy does not pass the confirmation suite."
+            exit 0
+          fi
+          exit "$status"
+
+      - name: Publish resumable checkpoint and telemetry
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flight-control-training-T6
+          path: |
+            build/flight-training/T6/checkpoints/**
+            !build/flight-training/T6/checkpoints/archive/**
+            build/flight-training/training.log
+            build/flight-training/confirmation.log
+          if-no-files-found: warn
+          retention-days: 30

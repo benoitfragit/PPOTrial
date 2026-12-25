@@ -1,0 +1,22 @@
+{
+  "schema": "cloudbreak.qualification/1",
+  "measure": "cloudbreak_pilot_audit --project projects/CloudbreakPilot --stage <stage>: success and kept flights of the reference pilot (FlyTowards) over the episodes of eval/validation.json, drawn as ppokit-run draws them (EvaluationSeed), in free flight from the centre of the course (\"walls\": false), the flight read in the aircraft's local horizon",
+  "stages": {
+    "level": {"reference": "FlyTowards", "success": 1.0, "flight_held": 1.0, "qualified": true},
+    "speed": {"reference": "FlyTowards", "success": 1.0, "flight_held": 1.0, "qualified": true},
+    "climb": {"reference": "FlyTowards", "success": 1.0, "flight_held": 1.0, "qualified": true},
+    "heading-45": {"reference": "FlyTowards", "success": 1.0, "flight_held": 1.0, "qualified": true},
+    "heading": {"reference": "FlyTowards", "success": 1.0, "flight_held": 1.0, "qualified": true},
+    "heading-340": {"reference": "FlyTowards", "success": 1.0, "flight_held": 1.0, "qualified": true},
+    "heading-350": {"reference": "FlyTowards", "success": 1.0, "flight_held": 1.0, "qualified": true},
+    "heading-360": {"reference": "FlyTowards", "success": 1.0, "flight_held": 1.0, "qualified": true},
+    "heading-380": {"reference": "FlyTowards", "success": 1.0, "flight_held": 1.0, "qualified": true},
+    "heading-400": {"reference": "FlyTowards", "success": 1.0, "flight_held": 1.0, "qualified": true},
+    "heading-420": {"reference": "FlyTowards", "success": 1.0, "flight_held": 1.0, "qualified": true},
+    "heading-fast": {"reference": "FlyTowards", "success": 1.0, "flight_held": 1.0, "qualified": true},
+    "combined": {"reference": "FlyTowards", "success": 0.923, "flight_held": 1.0, "qualified": true},
+    "waypoints": {"reference": "FlyTowards", "success": 1.0, "flight_held": 1.0, "qualified": true},
+    "varied": {"reference": "FlyTowards", "success": 1.0, "flight_held": 1.0, "qualified": true},
+    "cadence": {"reference": "FlyTowards", "success": 1.0, "flight_held": 1.0, "qualified": true}
+  }
+}

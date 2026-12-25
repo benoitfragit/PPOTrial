@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
+name: Desktop VS2022 build
+
+on:
+  pull_request:
+    branches:
+      - master
+    # Everything the Windows build compiles, generates or reads in its tests: sources and C
+    # headers, CMake helpers, and the projects' JSON (task, graph, network, scenario and
+    # settings files generate layouts and pin behaviour, e.g. the evaluation scores).
+    paths:
+      - 'Framework/**'
+      - 'Examples/**'
+      - '**/CMakeLists.txt'
+      - '**/*.cmake'
+      - '.github/workflows/desktop-windows.yml'
+  workflow_dispatch:
+
+jobs:
+  desktop:
+    runs-on: windows-2022
+    # Debug builds and tests in about 30 minutes (the smokes run the ppokit-run of the PPOStudio
+    # release; 55 minutes when it was built in Debug): the limit keeps room for a slower runner.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - configuration: Debug
+            build_dir: build/debug
+          - configuration: Release
+            build_dir: build/release
+    name: desktop (${{ matrix.configuration }})
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure x64 (VS2022)
+        run: >-
+          cmake -S . -B ${{ matrix.build_dir }} -G "Visual Studio 17 2022" -A x64
+          -DCMAKE_CONFIGURATION_TYPES=${{ matrix.configuration }}
+          -DPPO_BUILD_DESKTOP=ON -DPPO_BUILD_CORE_TESTS=ON
+          -DPPO_BUILD_CHECKPOINT_TESTS=ON
+      - name: Build ${{ matrix.configuration }}
+        run: cmake --build ${{ matrix.build_dir }} --config ${{ matrix.configuration }} --parallel 2
+      - name: CTest ${{ matrix.configuration }}
+        run: ctest --test-dir ${{ matrix.build_dir }} -C ${{ matrix.configuration }} --output-on-failure

@@ -1,0 +1,18 @@
+{
+  "schema": "cloudbreak.weapon/1",
+  "muzzle_speed_mps": 400,
+  "lethal_speed_mps": 300,
+  "lifetime_s": 3,
+  "drag_factor_m2_per_kg": 0.00042,
+  "shot_interval_s": 0.2,
+  "rounds": 150,
+  "arming_distance_m": 50,
+  "range_table": {
+    "shooter_speed_mps": [40, 160],
+    "speed_samples": 7,
+    "elevation_rad": [-1.2, 1.2],
+    "elevation_samples": 13,
+    "air_density_kgm3": [0.75, 1.25],
+    "density_samples": 6
+  }
+}

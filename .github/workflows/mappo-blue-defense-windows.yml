@@ -1,0 +1,398 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
+name: Blue Defense (Windows Release)
+
+on:
+  workflow_dispatch:
+    inputs:
+      curriculum_enabled:
+        description: "Enable staged curriculum (fresh or resumed)"
+        required: true
+        type: boolean
+        default: true
+      curriculum_version:
+        description: "V3 complete training (observation v10); V1 and V2 were removed"
+        required: true
+        type: choice
+        default: v3
+        options:
+          - v3
+      curriculum_warm_start:
+        description: "One-time V3 import of a V10 checkpoint from resume_run_id (NOT for subsequent V3 resumes)"
+        required: true
+        type: boolean
+        default: false
+      max_seconds:
+        description: "Training time budget in seconds (leave headroom for build/artifacts)"
+        required: true
+        type: number
+        default: 14400
+      save_every_updates:
+        description: "Save actor and complete training state every N PPO updates"
+        required: true
+        type: number
+        default: 1
+      resume_run_id:
+        description: "Previous workflow run ID for optimizer and gate continuation"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: mappo-blue-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  train:
+    runs-on: windows-2022
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout exact training sources
+        uses: actions/checkout@v4
+
+      - name: Restore previous training checkpoint (optional)
+        if: ${{ inputs.resume_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: blue-mappo-checkpoints
+          run-id: ${{ inputs.resume_run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/blue-resume
+
+      - name: Restore common graph checkpoints from the selected run
+        if: ${{ inputs.resume_run_id != '' }}
+        run: |
+          $source = Join-Path $env:RUNNER_TEMP "blue-resume"
+          $training = Join-Path $source "latest/training.ppokit"
+          $actor = Join-Path $source "latest/policy.ppokit"
+          python tools/ci/blue_checkpoint.py check --graph-only --kind training $training
+          if ($LASTEXITCODE -ne 0) { throw "Selected run has no common graph training checkpoint; convert legacy archives explicitly" }
+          python tools/ci/blue_checkpoint.py check --graph-only --kind policy $actor
+          if ($LASTEXITCODE -ne 0) { throw "Selected run has no matching common graph policy" }
+          $destination = "Examples/BlueDefense/projects/BluePatrol/checkpoints/shared"
+          # Resume the run: its LATEST, its BEST and their state.
+          Get-ChildItem -LiteralPath $source | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination $destination -Recurse -Force
+          }
+
+      - name: Verify the RLMission BEST played by the red agents
+        run: |
+          $red = "Examples/Airspace/projects/RLMission/checkpoints/best/policy.ppokit"
+          if (-not (Test-Path -LiteralPath $red -PathType Leaf)) {
+            throw "The BEST policy of RLMission, played by the red agents, is missing: $red"
+          }
+
+      - name: Restore Release runtime cache (PPOStudio and the BluePatrol DLLs)
+        id: runtime_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/release/ppostudio/bin/ppokit-run.exe
+            Examples/BlueDefense/projects/BluePatrol/*.dll
+            Examples/Airspace/projects/RLMission/*.dll
+          key: ppokit-blue-runtime-${{ runner.os }}-x64-msvc2022-Release-${{ github.sha }}
+
+      - name: Validate runtime cache
+        id: runtime_probe
+        run: |
+          $usable = "${{ steps.runtime_cache.outputs.cache-hit }}" -eq "true"
+          foreach ($file in @("build/release/ppostudio/bin/ppokit-run.exe",
+                              "Examples/BlueDefense/projects/BluePatrol/blue_environment.dll",
+                              "Examples/BlueDefense/projects/BluePatrol/ppokit_graph_network.dll",
+                              "Examples/BlueDefense/projects/BluePatrol/blue_visualiser.dll",
+                              "Examples/Airspace/projects/RLMission/ppokit_graph_network.dll",
+                              "Examples/Airspace/projects/RLMission/airspace_visualiser.dll")) {
+            if (-not (Test-Path $file -PathType Leaf)) { $usable = $false }
+          }
+          "usable=$($usable.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+
+      - name: Configure MSVC 2022 x64 Release
+        if: steps.runtime_probe.outputs.usable != 'true'
+        run: |
+          # Download the PPOStudio programs (build/release/ppostudio) and build BlueDefense without graphics.
+          cmake -S . -B build/release -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_CONFIGURATION_TYPES=Release `
+            -DPPO_BUILD_DESKTOP=OFF `
+            -DPPO_BUILD_WORLD=ON `
+            -DPPO_BUILD_CORE_TESTS=OFF `
+            -DPPO_BUILD_CHECKPOINT_TESTS=OFF
+          if ($LASTEXITCODE -ne 0) { throw "CMake configure failed" }
+
+      - name: Compile the BlueDefense DLLs (Release)
+        if: steps.runtime_probe.outputs.usable != 'true'
+        run: |
+          cmake --build build/release --config Release --parallel 2 `
+            --target blue_environment blue_visualiser
+          if ($LASTEXITCODE -ne 0) { throw "Release build failed" }
+          # The project is the entry point: its DLLs go beside its project.json.
+          cmake --install build/release --config Release --component projects
+          if ($LASTEXITCODE -ne 0) { throw "Installing the project DLLs failed" }
+
+      - name: Verify Blue Defense runtime and dependencies
+        run: |
+          # One episode of the committed BEST actor: both DLLs load and the world steps.
+          $smoke = Join-Path $env:RUNNER_TEMP "runtime-smoke"
+          New-Item -ItemType Directory -Path $smoke -Force | Out-Null
+          $actor = Join-Path $smoke "policy.ppokit"
+          # The committed bytes (a pipe in PowerShell would rewrite the line endings).
+          cmd /c "git show HEAD:Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/best/policy.ppokit > `"$actor`""
+          if ($LASTEXITCODE -ne 0) { throw "Cannot extract the committed BEST actor" }
+          & build/release/ppostudio/bin/ppokit-run.exe play --episodes 1 `
+            --project Examples/BlueDefense/projects/BluePatrol/project.json --policy $actor
+          if ($LASTEXITCODE -ne 0) { throw "ppokit-run runtime validation failed" }
+
+      - name: Cache validated Release binaries
+        if: steps.runtime_probe.outputs.usable != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/release/ppostudio/bin/ppokit-run.exe
+            Examples/BlueDefense/projects/BluePatrol/*.dll
+            Examples/Airspace/projects/RLMission/*.dll
+          key: ppokit-blue-runtime-${{ runner.os }}-x64-msvc2022-Release-${{ github.sha }}
+
+      - name: Validate MAPPO telemetry report logic
+        run: |
+          python -m unittest discover -s tools/ci -p "test_mappo_metrics.py" -v
+          if ($LASTEXITCODE -ne 0) { throw "MAPPO telemetry tests failed" }
+
+      - name: Validate the common curriculum clients
+        run: |
+          python -m unittest discover -s tools/ci -p "test_blue_checkpoint.py" -v
+          if ($LASTEXITCODE -ne 0) { throw "Blue checkpoint tests failed" }
+          python -m unittest discover -s tools/ci/adaptive_curriculum -p "test_*.py" -v
+          if ($LASTEXITCODE -ne 0) { throw "MAPPO gate schedule and curriculum plan tests failed" }
+
+      - name: Configure independent frequent checkpoints
+        env:
+          SAVE_EVERY_UPDATES: ${{ inputs.save_every_updates }}
+        run: |
+          $value = 0L
+          if (-not [long]::TryParse($env:SAVE_EVERY_UPDATES, [ref]$value) -or $value -lt 1) {
+            throw "save_every_updates must be a positive integer"
+          }
+          $path = "Examples/BlueDefense/projects/BluePatrol/blue_patrol_training.json"
+          $config = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+          $config.training | Add-Member -MemberType NoteProperty -Name saveEveryUpdates -Value $value -Force
+          $config | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath $path -Encoding utf8
+          Write-Host "Checkpoint every $value update(s); evaluation cadence unchanged."
+          # Each run reports its own telemetry: the journal lines of the resumed runs are skipped.
+          $journal = "Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/metrics.jsonl"
+          $lines = 0
+          if (Test-Path -LiteralPath $journal -PathType Leaf) {
+            $lines = @(Get-Content -LiteralPath $journal).Count
+          }
+          Set-Content -LiteralPath ".mappo-journal-start" -Value $lines -Encoding ascii
+          # Must be newer than any restored checkpoint to reject no-op training.
+          New-Item -Path ".mappo-training-start" -ItemType File -Force | Out-Null
+          (Get-Item ".mappo-training-start").LastWriteTimeUtc = [DateTime]::UtcNow
+
+      - name: Train MAPPO without GUI
+        if: ${{ !inputs.curriculum_enabled }}
+        env:
+          SCENARIO: blue-defense
+          MAX_SECONDS: ${{ inputs.max_seconds }}
+        run: |
+          $seconds = 0
+          if (-not [int]::TryParse($env:MAX_SECONDS, [ref]$seconds) -or $seconds -lt 1 -or $seconds -gt 18000) {
+            throw "max_seconds must be an integer in [1, 18000]"
+          }
+          & build/release/ppostudio/bin/ppokit-run.exe train `
+            --project Examples/BlueDefense/projects/BluePatrol/project.json `
+            --no-curriculum --max-seconds $seconds
+          if ($LASTEXITCODE -ne 0) { throw "Headless training exited with code $LASTEXITCODE" }
+
+      - name: Train staged MAPPO curriculum without recompiling between levels
+        if: ${{ inputs.curriculum_enabled }}
+        env:
+          MAX_SECONDS: ${{ inputs.max_seconds }}
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+          CURRICULUM_VERSION: ${{ inputs.curriculum_version }}
+          WARM_START: ${{ inputs.curriculum_warm_start }}
+        run: |
+          $seconds = 0
+          if (-not [int]::TryParse($env:MAX_SECONDS, [ref]$seconds) -or $seconds -lt 1 -or $seconds -gt 18000) {
+            throw "max_seconds must be an integer in [1, 18000]"
+          }
+          $fresh = @()
+          if ($env:WARM_START -eq "true") {
+            if ($env:CURRICULUM_VERSION -ne "v3" -or
+                [string]::IsNullOrWhiteSpace($env:RESUME_RUN_ID)) {
+              throw "V3 warm start requires curriculum_version=v3 and resume_run_id"
+            }
+          }
+          if ([string]::IsNullOrWhiteSpace($env:RESUME_RUN_ID)) {
+            $fresh = @("--fresh")
+          } else {
+            $fresh = @("--resume")
+          }
+          if ($env:CURRICULUM_VERSION -ne "v3") {
+            throw "Only curriculum_version=v3 remains (V1 and V2 were removed)"
+          }
+          $curriculumConfig = "Examples/BlueDefense/curricula/BluePatrolCurriculumV3.json"
+          Write-Host "Curriculum version=$env:CURRICULUM_VERSION config=$curriculumConfig"
+          & build/release/ppostudio/bin/ppokit-run.exe train `
+            --project Examples/BlueDefense/projects/BluePatrol/project.json `
+            --curriculum $curriculumConfig --until-curriculum --max-seconds $seconds @fresh
+          if ($LASTEXITCODE -ne 0) { throw "MAPPO curriculum failed with code $LASTEXITCODE" }
+
+      - name: Validate resumable checkpoint
+        env:
+          SCENARIO: blue-defense
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+        run: |
+          $root = "Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/latest"
+          $training = Join-Path $root "training.ppokit"
+          $actor = Join-Path $root "policy.ppokit"
+          $start = (Get-Item ".mappo-training-start").LastWriteTimeUtc
+          $progressive = $env:SCENARIO -eq "progressive-blue-defense"
+          $resume = $progressive -and (-not [string]::IsNullOrWhiteSpace($env:RESUME_RUN_ID))
+          foreach ($path in @($training, $actor)) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+              throw "Checkpoint missing: $path"
+            }
+            $file = Get-Item -LiteralPath $path
+            if ($file.Length -le 0) {
+              throw "Empty Blue checkpoint: $path"
+            }
+            if ($file.LastWriteTimeUtc -le $start) {
+              if (-not $resume) {
+                throw "No new checkpoint during this run: $path"
+              }
+              Write-Warning "Gate unfinished without a fresh PPO update; preserving prior valid checkpoint: $path"
+            }
+            Write-Host "$path : $($file.Length) bytes"
+          }
+          # Check the common graph header; ppokit-run validates the complete artifact.
+          python tools/ci/blue_checkpoint.py check --graph-only --kind training $training
+          if ($LASTEXITCODE -ne 0) {
+            throw "Unexpected full-training checkpoint format"
+          }
+          if ($progressive) {
+            python tools/ci/blue_checkpoint.py check --graph-only --kind policy $actor
+            if ($LASTEXITCODE -ne 0) {
+              throw "Progressive checkpoint is not a unified-guidance actor with full optimizer"
+            }
+            $progressPath = "Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/curriculum-status.json"
+            if (-not (Test-Path $progressPath -PathType Leaf)) {
+              throw "Progressive checkpoint is missing its gate state"
+            }
+          }
+
+      - name: Publish Blue MAPPO checkpoints (including after training failure)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: blue-mappo-checkpoints
+          path: |
+            Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/latest/**
+            Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/best/**
+            Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/metrics.jsonl
+            Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/generation.json
+            Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/environment_state/**
+            Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/curriculum-status.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Summarize MAPPO telemetry and render progress charts
+        if: always()
+        env:
+          MAPPO_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PYTHONIOENCODING: utf-8
+          CURRICULUM: ${{ inputs.curriculum_enabled }}
+        run: |
+          $log = "build/mappo-telemetry/mappo-training.log"
+          if ($env:CURRICULUM -eq "true") {
+            # Cross-level scores are NOT comparable; report only the current level.
+            $stageLogs = @(Get-ChildItem "build/mappo-telemetry/curriculum" -Filter "training.log" -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName)
+            if ($stageLogs.Count -gt 0) { $log = $stageLogs[-1].FullName }
+            $curriculumSummary = "build/mappo-telemetry/curriculum-summary.md"
+            if (Test-Path $curriculumSummary) {
+              Get-Content $curriculumSummary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            }
+          }
+          if (Test-Path "tools/ci/mappo_metrics.py") {
+            $from = 0
+            if (Test-Path ".mappo-journal-start") { $from = [int](Get-Content ".mappo-journal-start" -TotalCount 1) }
+            python tools/ci/mappo_metrics.py `
+              --journal Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/metrics.jsonl `
+              --journal-from-line $from `
+              --log $log `
+              --out build/mappo-telemetry `
+              --summary $env:GITHUB_STEP_SUMMARY
+            if ($LASTEXITCODE -ne 0) { Write-Warning "MAPPO telemetry report generation failed" }
+          } else {
+            Write-Warning "MAPPO telemetry script unavailable (checkout failed?)"
+          }
+
+      - name: Record reproducible diagnostic manifest
+        if: always()
+        env:
+          SCENARIO: blue-defense
+          CURRICULUM_ENABLED: ${{ inputs.curriculum_enabled }}
+          CURRICULUM_VERSION: ${{ inputs.curriculum_version }}
+          CURRICULUM_WARM_START: ${{ inputs.curriculum_warm_start }}
+          MAX_SECONDS: ${{ inputs.max_seconds }}
+          SAVE_EVERY_UPDATES: ${{ inputs.save_every_updates }}
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+        run: |
+          New-Item -ItemType Directory -Path "build/mappo-telemetry" -Force | Out-Null
+          $hashes = [ordered]@{}
+          foreach ($path in @(
+            "Examples/BlueDefense/projects/BluePatrol/blue_patrol_training.json",
+            "Examples/BlueDefense/projects/BluePatrol/eval/validation.json",
+            "Examples/BlueDefense/curricula/BluePatrolCurriculumV3.json",
+            "Examples/BlueDefense/projects/BluePatrol/scenario.json"
+          )) {
+            if (Test-Path -LiteralPath $path -PathType Leaf) {
+              $hashes[$path] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+          }
+          $manifest = [ordered]@{
+            schema_version = 1
+            repository = "${{ github.repository }}"
+            run_id = [long]"${{ github.run_id }}"
+            run_number = [long]"${{ github.run_number }}"
+            run_attempt = [long]"${{ github.run_attempt }}"
+            head_sha = "${{ github.sha }}"
+            ref = "${{ github.ref }}"
+            generated_utc = [DateTime]::UtcNow.ToString("o")
+            inputs = [ordered]@{
+              scenario = $env:SCENARIO
+              curriculum_enabled = ($env:CURRICULUM_ENABLED -eq "true")
+              curriculum_version = $env:CURRICULUM_VERSION
+              curriculum_warm_start = ($env:CURRICULUM_WARM_START -eq "true")
+              max_seconds = [long]$env:MAX_SECONDS
+              save_every_updates = [long]$env:SAVE_EVERY_UPDATES
+              resume_run_id = $env:RESUME_RUN_ID
+            }
+            configuration_sha256 = $hashes
+          }
+          $manifest | ConvertTo-Json -Depth 8 | Set-Content `
+            -LiteralPath "build/mappo-telemetry/run-manifest.json" -Encoding utf8
+
+      - name: Publish MAPPO telemetry journal and SVG curves
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: blue-mappo-telemetry
+          path: |
+            Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/metrics.jsonl
+            build/mappo-telemetry/mappo-summary.md
+            build/mappo-telemetry/mappo-progress.svg
+            build/mappo-telemetry/mappo-losses.csv
+            build/mappo-telemetry/mappo-optimizer.csv
+            build/mappo-telemetry/mappo-training.log
+            build/mappo-telemetry/run-manifest.json
+            build/mappo-telemetry/curriculum-summary.md
+            build/mappo-telemetry/curriculum/**
+          if-no-files-found: warn
+          retention-days: 30
+

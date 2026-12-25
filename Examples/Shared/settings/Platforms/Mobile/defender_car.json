@@ -1,0 +1,21 @@
+{
+    "formatVersion": 2,
+    "parameters": {
+        "FlightModel": {
+            "CruiseSpeed": 300,
+            "MaxAcceleration": 100,
+            "MaxFuel": 2000000,
+            "MaxRotAcceleration": 0.8,
+            "MaxSpeed": 750,
+            "MinSpeed": 10
+        },
+        "SNA": {
+            "MaxMissile": 8,
+            "MaxNoEscapeZoneRange": 5000,
+            "MaxShootAngle": 3.1471980571746827
+        },
+        "SNAControl": {
+            "Available": true
+        }
+    }
+}

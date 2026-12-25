@@ -1,0 +1,308 @@
+# SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-AllRightsReserved
+name: Blue Defense - Inference Validation (Windows Release)
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - '.github/workflows/mappo-inference-validation-windows.yml'
+      - 'tools/ci/inference_validation.py'
+      - 'tools/ci/test_inference_validation.py'
+      - 'tools/ci/blue_checkpoint.py'
+      - 'tools/ci/test_blue_checkpoint.py'
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: "Source run ID with common PPOKit graph artifacts"
+        required: true
+        type: string
+      model_gate:
+        description: "Read-only BEST policy: BEST of the furthest gate (validation) or BEST kept for one gate"
+        required: true
+        type: choice
+        default: "validation"
+        options:
+          - validation
+          - 1v0
+          - 2v0
+          - 1v1
+          - 2v1
+          - 2v2
+      evaluate_gate:
+        description: "Inference profile: all, patrol (Pvs0), combat (PvsN), or one gate"
+        required: true
+        type: choice
+        default: "all"
+        options:
+          - all
+          - patrol
+          - combat
+          - 1v0
+          - 2v0
+          - 1v1
+          - 2v1
+          - 2v2
+      evaluation_episodes:
+        description: "Independent evaluation cases per gate (1-100)"
+        required: true
+        type: number
+        default: 20
+      evaluation_seed:
+        description: "First holdout seed, distinct from the training seeds"
+        required: true
+        type: number
+        default: 2004242
+      success_percent:
+        description: "Minimum model success per gate for the final grade"
+        required: true
+        type: number
+        default: 90
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: mappo-inference-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate read-only inference scripts
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run isolated deterministic regression tests
+        run: |
+          python -m unittest discover -s tools/ci -p "test_inference_validation.py" -v
+          python -m unittest discover -s tools/ci -p "test_blue_checkpoint.py" -v
+
+  infer:
+    if: github.event_name == 'workflow_dispatch'
+    name: Immutable BEST actor - five-gate evaluation
+    runs-on: windows-2022
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout evaluation sources
+        uses: actions/checkout@v4
+
+      - name: Validate input run ID and evaluation parameters
+        env:
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          MODEL_GATE: ${{ inputs.model_gate }}
+          EVALUATE_GATE: ${{ inputs.evaluate_gate }}
+          CASES: ${{ inputs.evaluation_episodes }}
+          SEED: ${{ inputs.evaluation_seed }}
+          THRESHOLD: ${{ inputs.success_percent }}
+        run: |
+          $id = 0L
+          if (-not [long]::TryParse($env:SOURCE_RUN_ID, [ref]$id) -or $id -le 0) {
+            throw "source_run_id must be a positive GitHub workflow run ID"
+          }
+          if ($env:MODEL_GATE -notin @('validation','1v0','2v0','1v1','2v1','2v2')) {
+            throw "Unsupported model gate"
+          }
+          if ($env:EVALUATE_GATE -notin @('all','patrol','combat','1v0','2v0','1v1','2v1','2v2')) {
+            throw "Unsupported evaluation gate"
+          }
+          $cases = 0
+          $seed = 0L
+          $threshold = 0.0
+          if (-not [int]::TryParse($env:CASES, [ref]$cases) -or
+              $cases -lt 1 -or $cases -gt 100) {
+            throw "evaluation_episodes must be in [1,100]"
+          }
+          if (-not [long]::TryParse($env:SEED, [ref]$seed) -or
+              $seed -lt 1 -or $seed -gt (4294967295 - $cases)) {
+            throw "evaluation_seed must fit within uint32 limits"
+          }
+          if (-not [double]::TryParse($env:THRESHOLD,
+              [System.Globalization.NumberStyles]::Float,
+              [System.Globalization.CultureInfo]::InvariantCulture,
+              [ref]$threshold) -or $threshold -lt 0 -or $threshold -gt 100) {
+            throw "success_percent must be in [0,100]"
+          }
+
+      - name: Download source run checkpoints (read-only source)
+        uses: actions/download-artifact@v4
+        with:
+          name: blue-mappo-checkpoints
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/blue-source
+
+      - name: Verify BEST provenance, then stage actor locally
+        env:
+          MODEL_GATE: ${{ inputs.model_gate }}
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "blue-source"
+          if (Test-Path (Join-Path $root "shared") -PathType Container) {
+            $root = Join-Path $root "shared"
+          }
+          # best/ holds the BEST of the furthest gate the run reached; the BEST of each gate
+          # it has left is kept whole in best/stages/<gate>/.
+          $best = Join-Path $root "best"
+          $metadataFile = Join-Path $best "validation.json"
+          if (-not (Test-Path -LiteralPath $metadataFile -PathType Leaf)) {
+            throw "Selected run has no common validation BEST manifest"
+          }
+          $manifest = Get-Content -LiteralPath $metadataFile -Raw | ConvertFrom-Json
+          $gateSelected = $env:MODEL_GATE -ne "validation"
+          if ($gateSelected -and $manifest.report.curriculum.name -ne $env:MODEL_GATE) {
+            $best = Join-Path $root "best/stages/$env:MODEL_GATE"
+            $metadataFile = Join-Path $best "validation.json"
+            if (-not (Test-Path -LiteralPath $metadataFile -PathType Leaf)) {
+              throw "Selected run has no BEST for the requested gate; select validation for the BEST of the furthest gate"
+            }
+            $manifest = Get-Content -LiteralPath $metadataFile -Raw | ConvertFrom-Json
+            # Gate-specific selection is never substituted by the BEST of another gate.
+            if ($manifest.report.curriculum.name -ne $env:MODEL_GATE) {
+              throw "The BEST kept for the requested gate was evaluated at another gate"
+            }
+          }
+          if ($manifest.schema -ne "ppokit.best/2" -or $manifest.suite -ne "validation" -or
+              $manifest.report.suite -ne "validation" -or $manifest.update -lt 1 -or
+              [string]::IsNullOrWhiteSpace($manifest.policy) -or
+              [IO.Path]::GetFileName($manifest.policy) -ne $manifest.policy) {
+            throw "Invalid common validation BEST manifest"
+          }
+          $actor = Join-Path $best $manifest.policy
+          $expected = $manifest.sha256
+          if ($gateSelected) {
+            # A gate BEST is certified with the training checkpoint of its update.
+            if ([string]::IsNullOrWhiteSpace($manifest.training) -or
+                [IO.Path]::GetFileName($manifest.training) -ne $manifest.training) {
+              throw "Missing certified gate training checkpoint"
+            }
+            $training = Join-Path $best $manifest.training
+            if (-not (Test-Path -LiteralPath $training -PathType Leaf)) {
+              throw "Missing certified gate training checkpoint"
+            }
+            $trainingHash = (Get-FileHash -LiteralPath $training -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($trainingHash -ne $manifest.training_sha256) {
+              throw "Invalid gate BEST training checksum"
+            }
+            python tools/ci/blue_checkpoint.py check --graph-only --kind training $training
+            if ($LASTEXITCODE -ne 0) { throw "The gate BEST training checkpoint is not a common graph artifact" }
+          }
+          if (-not (Test-Path -LiteralPath $actor -PathType Leaf) -or
+              [string]::IsNullOrWhiteSpace($expected) -or
+              (Get-FileHash -LiteralPath $actor -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
+            throw "Missing or invalid certified BEST actor"
+          }
+          python tools/ci/blue_checkpoint.py check --graph-only --kind policy $actor
+          if ($LASTEXITCODE -ne 0) { throw "BEST must be a common graph policy; convert legacy archives explicitly" }
+          # Stage separately from the committed BEST.
+          $destination = "Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/inference/policy.ppokit"
+          New-Item -ItemType Directory -Path (Split-Path $destination) -Force | Out-Null
+          Copy-Item -LiteralPath $actor -Destination $destination -Force
+          if ((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
+            throw "Staged inference actor does not match the certified BEST"
+          }
+          New-Item -ItemType Directory "build/inference-validation" -Force | Out-Null
+          $manifest | ConvertTo-Json -Depth 100 |
+            Set-Content "build/inference-validation/selected-best.json" -Encoding utf8
+          Write-Host "Verified immutable BEST actor for $env:MODEL_GATE"
+
+      - name: Verify the RLMission BEST played by the red agents
+        run: |
+          if (-not (Test-Path "Examples/Airspace/projects/RLMission/checkpoints/best/policy.ppokit" -PathType Leaf)) {
+            throw "Missing BEST policy of RLMission, played by the red agents"
+          }
+
+      - name: Restore matching Windows x64 Release runtime cache
+        id: runtime_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/release/ppostudio/bin/ppokit-run.exe
+            Examples/BlueDefense/projects/BluePatrol/*.dll
+            Examples/Airspace/projects/RLMission/*.dll
+          key: ppokit-blue-runtime-${{ runner.os }}-x64-msvc2022-Release-${{ github.sha }}
+
+      - name: Validate runtime cache
+        id: runtime_probe
+        run: |
+          $usable = "${{ steps.runtime_cache.outputs.cache-hit }}" -eq "true"
+          foreach ($file in @("build/release/ppostudio/bin/ppokit-run.exe",
+                              "Examples/BlueDefense/projects/BluePatrol/blue_environment.dll",
+                              "Examples/BlueDefense/projects/BluePatrol/ppokit_graph_network.dll",
+                              "Examples/BlueDefense/projects/BluePatrol/blue_visualiser.dll",
+                              "Examples/Airspace/projects/RLMission/ppokit_graph_network.dll",
+                              "Examples/Airspace/projects/RLMission/airspace_visualiser.dll")) {
+            if (-not (Test-Path $file -PathType Leaf)) { $usable = $false }
+          }
+          "usable=$($usable.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+
+      - name: Configure x64 Release using existing build directory
+        if: steps.runtime_probe.outputs.usable != 'true'
+        run: |
+          # Download the PPOStudio programs (build/release/ppostudio) and build BlueDefense without graphics.
+          cmake -S . -B build/release -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_CONFIGURATION_TYPES=Release `
+            -DPPO_BUILD_DESKTOP=OFF `
+            -DPPO_BUILD_WORLD=ON `
+            -DPPO_BUILD_CORE_TESTS=OFF `
+            -DPPO_BUILD_CHECKPOINT_TESTS=OFF
+          if ($LASTEXITCODE -ne 0) { throw "Release configure failed" }
+
+      - name: Compile the BlueDefense DLLs (Release)
+        if: steps.runtime_probe.outputs.usable != 'true'
+        run: |
+          cmake --build build/release --config Release --parallel 2 `
+            --target blue_environment blue_visualiser
+          if ($LASTEXITCODE -ne 0) { throw "Release build failed" }
+          # The project is the entry point: its DLLs go beside its project.json.
+          cmake --install build/release --config Release --component projects
+          if ($LASTEXITCODE -ne 0) { throw "Installing the project DLLs failed" }
+
+      - name: Cache validated Release binaries
+        if: steps.runtime_probe.outputs.usable != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/release/ppostudio/bin/ppokit-run.exe
+            Examples/BlueDefense/projects/BluePatrol/*.dll
+            Examples/Airspace/projects/RLMission/*.dll
+          key: ppokit-blue-runtime-${{ runner.os }}-x64-msvc2022-Release-${{ github.sha }}
+
+      - name: Unit-test inference validation and reporting
+        run: |
+          python -m unittest discover -s tools/ci -p "test_inference_validation.py" -v
+          if ($LASTEXITCODE -ne 0) { throw "Inference validation unit tests failed" }
+
+      - name: Evaluate immutable actor on selected gates
+        env:
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          EVALUATE_GATE: ${{ inputs.evaluate_gate }}
+          CASES: ${{ inputs.evaluation_episodes }}
+          SEED: ${{ inputs.evaluation_seed }}
+          THRESHOLD: ${{ inputs.success_percent }}
+        run: |
+          python -u tools/ci/inference_validation.py `
+            --ppokit-run build/release/ppostudio/bin/ppokit-run.exe `
+            --source-run-id $env:SOURCE_RUN_ID `
+            --gate $env:EVALUATE_GATE `
+            --episodes $env:CASES `
+            --seed-base $env:SEED `
+            --threshold $env:THRESHOLD `
+            --timeout-seconds 1200
+          if ($LASTEXITCODE -ne 0) { throw "Read-only inference validation failed" }
+
+      - name: Publish inference reports only (no model artifacts)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: blue-mappo-inference-report
+          path: |
+            build/inference-validation/*.json
+            build/inference-validation/*.csv
+            build/inference-validation/*.md
+            build/inference-validation/*.log
+          if-no-files-found: warn
+          retention-days: 30

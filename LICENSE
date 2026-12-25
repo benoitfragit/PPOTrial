@@ -1,0 +1,41 @@
+PPOTrial - Tous droits réservés / All rights reserved
+Copyright (c) 2026 benoitfragit (https://github.com/benoitfragit)
+
+FRANÇAIS
+
+Ce dépôt (code, modèles entraînés, réglages, données et documentation) est publié pour être
+lu, rien de plus. Aucune licence n'est accordée. Sans l'accord écrit préalable de l'auteur, il
+est interdit, à titre commercial ou non, de l'utiliser, de l'exécuter, de le copier, de le
+modifier, de le redistribuer, de le vendre, d'en intégrer tout ou partie dans un autre
+projet, ou d'entraîner un modèle avec son contenu.
+
+Restent réservés les droits que la loi accorde malgré cette interdiction, et ceux que les
+conditions d'utilisation de GitHub donnent à ses utilisateurs sur un dépôt public (le voir et
+en faire un fork sur GitHub).
+
+Demande d'autorisation : https://github.com/benoitfragit/PPOTrial/issues
+
+Les composants et données de tiers gardent leur propre licence : voir THIRD_PARTY_ASSETS.md.
+PPOStudio, que ce dépôt utilise, a la sienne : https://benoitfragit.github.io/ppostudio-production/
+
+LE CONTENU EST FOURNI « EN L'ÉTAT », SANS GARANTIE D'AUCUNE SORTE. DANS LES LIMITES DE LA LOI,
+L'AUTEUR N'EST RESPONSABLE D'AUCUN DOMMAGE LIÉ À CE CONTENU.
+
+ENGLISH
+
+This repository (code, trained models, settings, data and documentation) is published to be
+read, nothing more. No license is granted. Without the prior written permission of the author,
+you may not, for commercial or noncommercial purposes, use, run, copy, modify, redistribute or
+sell it, include any part of it in another project, or train a model on its content.
+
+This does not limit the rights that the law grants despite this prohibition, nor those that
+the GitHub Terms of Service give to GitHub users on a public repository (to view it and to
+fork it on GitHub).
+
+Permission requests: https://github.com/benoitfragit/PPOTrial/issues
+
+Third-party components and data keep their own licenses: see THIRD_PARTY_ASSETS.md.
+PPOStudio, which this repository uses, has its own: https://benoitfragit.github.io/ppostudio-production/
+
+THE CONTENT IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. AS FAR AS THE LAW ALLOWS, THE
+AUTHOR IS NOT LIABLE FOR ANY DAMAGE RELATED TO IT.
