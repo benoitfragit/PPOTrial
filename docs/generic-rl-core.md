@@ -47,9 +47,9 @@ The production agents implement `IPolicy` with `NetworkPolicy`
 network library `ppokit_graph_network` through the public SDK of PPOStudio. It
 opens the agent's project (`projects/RLMission`, `projects/RLSNA`) and reads its
 `policy.ppokit`: `checkpoints/best/` for the production agents,
-`checkpoints/latest/` for the entity under evaluation. The library is taken
-beside the environment DLL or the program that plays the agent, then where
-`ppokit-run` looks for it: beside the project, then in the build. The training
+`checkpoints/latest/` for the entity under evaluation. The DLLs of
+these projects must be installed beside them (`cmake --install <build>
+--component projects`), also to play BlueDefense, whose Reds use RLMission. The training
 agents have no learner of their own: the environment DLL drives them from
 outside the world and the network DLL of the project learns.
 

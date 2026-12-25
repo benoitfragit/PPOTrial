@@ -459,7 +459,7 @@ inline float FormationReward(Parameters const& p, State const& state,
 }
 
 static_assert(std::is_trivially_copyable_v<State>,
-    "RLtools stores patrol state in a matrix of trivially copyable values");
+    "the patrol state is copied as plain values");
 
 // Build a deterministic initial team state. The embedded MAPPO controller
 // advances both defenders; controlledRole remains useful to the single-role

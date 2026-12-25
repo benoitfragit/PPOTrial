@@ -68,6 +68,8 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     target_link_libraries(BlueDefenseWorldSettingsTests PRIVATE PPOBlueDefenseExample GenericEnv PPOLayout
         nlohmann_json::nlohmann_json)
     add_test(NAME BlueDefenseWorldSettingsTests COMMAND BlueDefenseWorldSettingsTests)
+    # Its Reds play the policy of RLMission.
+    ppo_requires_installed_projects(BlueDefenseWorldSettingsTests)
 
     # The Visualiseur end to end: BluePatrol play and training send frames to BlueView.
     add_executable(BlueDefenseVisualiserTests tests/visualiser_tests.cpp)

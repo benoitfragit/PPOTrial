@@ -222,6 +222,7 @@ jobs:
           path: |
             build/release/ppostudio-runtime/bin/ppokit-run.exe
             Examples/BlueDefense/projects/BluePatrol/*.dll
+            Examples/Airspace/projects/RLMission/*.dll
           key: ppokit-blue-runtime-${{ runner.os }}-x64-msvc2022-Release-${{ github.sha }}
 
       - name: Validate runtime cache
@@ -231,7 +232,9 @@ jobs:
           foreach ($file in @("build/release/ppostudio-runtime/bin/ppokit-run.exe",
                               "Examples/BlueDefense/projects/BluePatrol/blue_environment.dll",
                               "Examples/BlueDefense/projects/BluePatrol/ppokit_graph_network.dll",
-                              "Examples/BlueDefense/projects/BluePatrol/blue_visualiser.dll")) {
+                              "Examples/BlueDefense/projects/BluePatrol/blue_visualiser.dll",
+                              "Examples/Airspace/projects/RLMission/ppokit_graph_network.dll",
+                              "Examples/Airspace/projects/RLMission/airspace_visualiser.dll")) {
             if (-not (Test-Path $file -PathType Leaf)) { $usable = $false }
           }
           "usable=$($usable.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
@@ -268,6 +271,7 @@ jobs:
           path: |
             build/release/ppostudio-runtime/bin/ppokit-run.exe
             Examples/BlueDefense/projects/BluePatrol/*.dll
+            Examples/Airspace/projects/RLMission/*.dll
           key: ppokit-blue-runtime-${{ runner.os }}-x64-msvc2022-Release-${{ github.sha }}
 
       - name: Unit-test inference validation and reporting

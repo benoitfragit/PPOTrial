@@ -5,7 +5,7 @@
 # A production policy is a client of the network library of its PPOKit project.
 add_library(NetworkPolicy STATIC data/network_policy.hpp data/network_policy.cpp)
 target_include_directories(NetworkPolicy PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/data")
-target_link_libraries(NetworkPolicy PUBLIC GenericRLCore PRIVATE PPOKit::Network PPOKit::Schema ${CMAKE_DL_LIBS})
+target_link_libraries(NetworkPolicy PUBLIC GenericRLCore PRIVATE PPOKit::Network PPOKit::Schema)
 target_compile_features(NetworkPolicy PUBLIC cxx_std_17)
 target_compile_definitions(NetworkPolicy PRIVATE
     PPO_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")

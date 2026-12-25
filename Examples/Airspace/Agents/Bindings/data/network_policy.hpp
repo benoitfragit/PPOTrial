@@ -21,8 +21,10 @@ namespace ppo::model {
 /**
  * @brief Deterministic production policy: Gaussian means, Bernoulli logit > 0.
  * @details A client of the project's network library (ppokit_graph_network), the one ppokit-run
- *          trains and plays the project with. The library is taken beside the program or the
- *          environment DLL that runs this code, then where ppokit-run looks for it.
+ *          trains and plays the project with. The project folder must hold its installed DLLs
+ *          (cmake --install <build> --component projects): the library, and the Visualiseur that
+ *          network.json names, which PPOStudio opens with the networks.
+ *          The networks of RLMission and RLSNA have no memory: nothing to reset between episodes.
  */
 class NetworkPolicy final : public ppo::core::IPolicy
 {

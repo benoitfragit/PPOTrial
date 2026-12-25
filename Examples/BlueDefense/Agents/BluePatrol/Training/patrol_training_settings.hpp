@@ -19,7 +19,7 @@
 namespace ppo::examples::bluedefense::defenders {
 
 /**
- * @brief Returns whether a rollout length has a compiled RLtools backend.
+ * @brief Returns whether a rollout length is one of the supported presets.
  * @param steps Number of ECS team steps requested per MAPPO update.
  * @return True for supported power-of-two rollout presets.
  */

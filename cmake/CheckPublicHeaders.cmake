@@ -29,7 +29,7 @@ set(public_headers
 
 set(patterns)
 foreach(folder IN ITEMS Examples Framework tests tools)
-    foreach(extension IN ITEMS h hpp hxx inl c cc cpp cxx)
+    foreach(extension IN ITEMS h hh hpp hxx inl ipp tpp c cc cpp cxx in)
         list(APPEND patterns "${SOURCE}/${folder}/*.${extension}")
     endforeach()
 endforeach()
@@ -40,7 +40,7 @@ endif()
 
 set(refused 0)
 foreach(source IN LISTS sources)
-    file(STRINGS "${SOURCE}/${source}" lines REGEX "^[ \t]*#[ \t]*include[ \t]*[<\"][^>\"]*(ppokit|rl_tools)/")
+    file(STRINGS "${SOURCE}/${source}" lines REGEX "^[ \t]*#[ \t]*include[ \t]*[<\"][^>\"]*(ppokit/|rl_tools[/.])")
     foreach(line IN LISTS lines)
         string(REGEX REPLACE "^[^<\"]*[<\"]([^>\"]*)[>\"].*$" "\\1" header "${line}")
         if (NOT header IN_LIST public_headers)
