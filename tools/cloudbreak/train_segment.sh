@@ -9,8 +9,8 @@
 # of curriculum.json; this script only prepares the copy, bounds the time and reads the verdict.
 #
 # Environment variables (all optional but RUN):
-#   RUN               ppokit-run (default: the one built from the PPOStudio sources,
-#                     build/release/_deps/ppostudio_source-build/ppokit-run)
+#   RUN               ppokit-run (default: the one of the downloaded PPOStudio SDK,
+#                     build/release/ppostudio/bin/ppokit-run)
 #   PROJECT           project to copy (default: Examples/Cloudbreak/projects/Cloudbreak, the
 #                     copilot; Examples/Cloudbreak/projects/CloudbreakPilot is the pilot)
 #   WORK              working folder (default: build/cloudbreak-training); the copy is
@@ -65,7 +65,7 @@
 # failure, a non-finite value included.
 set -euo pipefail
 
-RUN="${RUN:-build/release/_deps/ppostudio_source-build/ppokit-run}"
+RUN="${RUN:-build/release/ppostudio/bin/ppokit-run}"
 PROJECT="${PROJECT:-Examples/Cloudbreak/projects/Cloudbreak}"
 WORK="${WORK:-build/cloudbreak-training}"
 MODE="${MODE:-train}"
@@ -134,7 +134,7 @@ report_finished() {
 
 check_request() {
   case "$MODE" in train|smoke) ;; *) fail "MODE is train or smoke, not '$MODE'" ;; esac
-  [ -x "$RUN" ] || fail "ppokit-run is not built at $RUN"
+  [ -x "$RUN" ] || fail "ppokit-run is missing at $RUN (configure build/release first)"
   [ -f "$PROJECT/project.json" ] || fail "$PROJECT is not a PPOKit project"
   if [ -d "$WORK/restored" ] && [ ! -d "$restored" ]; then
     fail "the restored checkpoints are not those of $name (found: $(ls "$WORK/restored" | tr '\n' ' ')): a run resumes a run of its own project"

@@ -220,7 +220,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: |
-            build/release/ppostudio-runtime/bin/ppokit-run.exe
+            build/release/ppostudio/bin/ppokit-run.exe
             Examples/BlueDefense/projects/BluePatrol/*.dll
             Examples/Airspace/projects/RLMission/*.dll
           key: ppokit-blue-runtime-${{ runner.os }}-x64-msvc2022-Release-${{ github.sha }}
@@ -229,7 +229,7 @@ jobs:
         id: runtime_probe
         run: |
           $usable = "${{ steps.runtime_cache.outputs.cache-hit }}" -eq "true"
-          foreach ($file in @("build/release/ppostudio-runtime/bin/ppokit-run.exe",
+          foreach ($file in @("build/release/ppostudio/bin/ppokit-run.exe",
                               "Examples/BlueDefense/projects/BluePatrol/blue_environment.dll",
                               "Examples/BlueDefense/projects/BluePatrol/ppokit_graph_network.dll",
                               "Examples/BlueDefense/projects/BluePatrol/blue_visualiser.dll",
@@ -242,7 +242,7 @@ jobs:
       - name: Configure x64 Release using existing build directory
         if: steps.runtime_probe.outputs.usable != 'true'
         run: |
-          # Build the PPOStudio command-line tools and BlueDefense without graphics.
+          # Download the PPOStudio programs (build/release/ppostudio) and build BlueDefense without graphics.
           cmake -S . -B build/release -G "Visual Studio 17 2022" -A x64 `
             -DCMAKE_CONFIGURATION_TYPES=Release `
             -DPPO_BUILD_DESKTOP=OFF `
@@ -255,11 +255,8 @@ jobs:
         if: steps.runtime_probe.outputs.usable != 'true'
         run: |
           cmake --build build/release --config Release --parallel 2 `
-            --target blue_environment blue_visualiser `
-                     ppokit-run ppokit_graph_network ppokit-new ppokit-artifact ppokit-codegen
+            --target blue_environment blue_visualiser
           if ($LASTEXITCODE -ne 0) { throw "Release build failed" }
-          cmake --install build/release --config Release --component programs --prefix build/release/ppostudio-runtime
-          if ($LASTEXITCODE -ne 0) { throw "Installing PPOStudio programs failed" }
           # The project is the entry point: its DLLs go beside its project.json.
           cmake --install build/release --config Release --component projects
           if ($LASTEXITCODE -ne 0) { throw "Installing the project DLLs failed" }
@@ -269,7 +266,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: |
-            build/release/ppostudio-runtime/bin/ppokit-run.exe
+            build/release/ppostudio/bin/ppokit-run.exe
             Examples/BlueDefense/projects/BluePatrol/*.dll
             Examples/Airspace/projects/RLMission/*.dll
           key: ppokit-blue-runtime-${{ runner.os }}-x64-msvc2022-Release-${{ github.sha }}
@@ -288,7 +285,7 @@ jobs:
           THRESHOLD: ${{ inputs.success_percent }}
         run: |
           python -u tools/ci/inference_validation.py `
-            --ppokit-run build/release/ppostudio-runtime/bin/ppokit-run.exe `
+            --ppokit-run build/release/ppostudio/bin/ppokit-run.exe `
             --source-run-id $env:SOURCE_RUN_ID `
             --gate $env:EVALUATE_GATE `
             --episodes $env:CASES `

@@ -22,7 +22,7 @@ cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF -
 cmake --build build/release
 cmake --install build/release --component projects
 ctest --test-dir build/release -R "Shared|Cloudbreak" --output-on-failure
-build/release/_deps/ppostudio_source-build/ppokit-run play --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 3v3
+build/release/ppostudio/bin/ppokit-run play --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 3v3
 ```
 
 `train` writes into the project's `checkpoints/`, which hold the versioned models: see

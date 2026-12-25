@@ -94,7 +94,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: |
-            build/release/ppostudio-runtime/bin/ppokit-run.exe
+            build/release/ppostudio/bin/ppokit-run.exe
             Examples/BlueDefense/projects/BluePatrol/*.dll
             Examples/Airspace/projects/RLMission/*.dll
           key: ppokit-blue-runtime-${{ runner.os }}-x64-msvc2022-Release-${{ github.sha }}
@@ -103,7 +103,7 @@ jobs:
         id: runtime_probe
         run: |
           $usable = "${{ steps.runtime_cache.outputs.cache-hit }}" -eq "true"
-          foreach ($file in @("build/release/ppostudio-runtime/bin/ppokit-run.exe",
+          foreach ($file in @("build/release/ppostudio/bin/ppokit-run.exe",
                               "Examples/BlueDefense/projects/BluePatrol/blue_environment.dll",
                               "Examples/BlueDefense/projects/BluePatrol/ppokit_graph_network.dll",
                               "Examples/BlueDefense/projects/BluePatrol/blue_visualiser.dll",
@@ -116,7 +116,7 @@ jobs:
       - name: Configure MSVC 2022 x64 Release
         if: steps.runtime_probe.outputs.usable != 'true'
         run: |
-          # Build the PPOStudio command-line tools and BlueDefense without graphics.
+          # Download the PPOStudio programs (build/release/ppostudio) and build BlueDefense without graphics.
           cmake -S . -B build/release -G "Visual Studio 17 2022" -A x64 `
             -DCMAKE_CONFIGURATION_TYPES=Release `
             -DPPO_BUILD_DESKTOP=OFF `
@@ -129,11 +129,8 @@ jobs:
         if: steps.runtime_probe.outputs.usable != 'true'
         run: |
           cmake --build build/release --config Release --parallel 2 `
-            --target blue_environment blue_visualiser `
-                     ppokit-run ppokit_graph_network ppokit-new ppokit-artifact ppokit-codegen
+            --target blue_environment blue_visualiser
           if ($LASTEXITCODE -ne 0) { throw "Release build failed" }
-          cmake --install build/release --config Release --component programs --prefix build/release/ppostudio-runtime
-          if ($LASTEXITCODE -ne 0) { throw "Installing PPOStudio programs failed" }
           # The project is the entry point: its DLLs go beside its project.json.
           cmake --install build/release --config Release --component projects
           if ($LASTEXITCODE -ne 0) { throw "Installing the project DLLs failed" }
@@ -147,7 +144,7 @@ jobs:
           # The committed bytes (a pipe in PowerShell would rewrite the line endings).
           cmd /c "git show HEAD:Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/best/policy.ppokit > `"$actor`""
           if ($LASTEXITCODE -ne 0) { throw "Cannot extract the committed BEST actor" }
-          & build/release/ppostudio-runtime/bin/ppokit-run.exe play --episodes 1 `
+          & build/release/ppostudio/bin/ppokit-run.exe play --episodes 1 `
             --project Examples/BlueDefense/projects/BluePatrol/project.json --policy $actor
           if ($LASTEXITCODE -ne 0) { throw "ppokit-run runtime validation failed" }
 
@@ -156,7 +153,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: |
-            build/release/ppostudio-runtime/bin/ppokit-run.exe
+            build/release/ppostudio/bin/ppokit-run.exe
             Examples/BlueDefense/projects/BluePatrol/*.dll
             Examples/Airspace/projects/RLMission/*.dll
           key: ppokit-blue-runtime-${{ runner.os }}-x64-msvc2022-Release-${{ github.sha }}
@@ -207,7 +204,7 @@ jobs:
           if (-not [int]::TryParse($env:MAX_SECONDS, [ref]$seconds) -or $seconds -lt 1 -or $seconds -gt 18000) {
             throw "max_seconds must be an integer in [1, 18000]"
           }
-          & build/release/ppostudio-runtime/bin/ppokit-run.exe train `
+          & build/release/ppostudio/bin/ppokit-run.exe train `
             --project Examples/BlueDefense/projects/BluePatrol/project.json `
             --no-curriculum --max-seconds $seconds
           if ($LASTEXITCODE -ne 0) { throw "Headless training exited with code $LASTEXITCODE" }
@@ -241,7 +238,7 @@ jobs:
           }
           $curriculumConfig = "Examples/BlueDefense/curricula/BluePatrolCurriculumV3.json"
           Write-Host "Curriculum version=$env:CURRICULUM_VERSION config=$curriculumConfig"
-          & build/release/ppostudio-runtime/bin/ppokit-run.exe train `
+          & build/release/ppostudio/bin/ppokit-run.exe train `
             --project Examples/BlueDefense/projects/BluePatrol/project.json `
             --curriculum $curriculumConfig --until-curriculum --max-seconds $seconds @fresh
           if ($LASTEXITCODE -ne 0) { throw "MAPPO curriculum failed with code $LASTEXITCODE" }

@@ -47,21 +47,15 @@ Remove-Item Examples/Cloudbreak/projects/MyCopilot/network.json
 .\Lancer_PPOKit_Studio.bat Examples\Cloudbreak\projects\MyCopilot
 ```
 
-**Linux**: the desktop build of this repository is for Windows, so install PPOStudio first, then build Cloudbreak with
-it. The commands below take version 2.0.0, the one that this repository uses. Studio also needs the X11 and OpenGL
-headers; on Debian or Ubuntu: `sudo apt-get install -y libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev
-libxi-dev libgl1-mesa-dev`. From the root of the repository:
+**Linux**: the first command downloads PPOStudio, Studio included, and builds Cloudbreak with it. Studio needs a desktop
+with OpenGL. From the root of the repository:
 
 ```bash
-git clone --depth 1 --branch v2.0.0 https://github.com/benoitfragit/PpoStudio.git ../PpoStudio
-cmake -S ../PpoStudio -B ../PpoStudio/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/ppostudio"
-cmake --build ../PpoStudio/build -j 4 && cmake --install ../PpoStudio/build
-cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CLOUDBREAK=ON \
-      -DPPO_PPOSTUDIO_SOURCE_REF= -DPPO_PPOSTUDIO_DIR="$HOME/ppostudio"
+cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CLOUDBREAK=ON
 cmake --build build/release -j 4 && cmake --install build/release --component projects
 cp -r Examples/Cloudbreak/projects/Cloudbreak Examples/Cloudbreak/projects/MyCopilot
 rm Examples/Cloudbreak/projects/MyCopilot/network.json
-export PATH="$HOME/ppostudio/bin:$PATH"
+export PATH="$PWD/build/release/ppostudio/bin:$PATH"
 ppokit-studio Examples/Cloudbreak/projects/MyCopilot
 ```
 
@@ -342,7 +336,7 @@ the six lines of step 8:
 To repeat the third check on your drawing, do it before step 11, or first restore `checkpoints` as said there. On Linux,
 a new terminal needs the `export PATH` line of step 1 again. Run both commands and compare the two reports
 `checkpoints/evaluation_validation.json`. On Windows, first tell PowerShell where the programs are:
-`$env:Path = "$PWD\build\release\_deps\ppostudio_source-build\Release;$env:Path"`.
+`$env:Path = "$PWD\build\release\ppostudio\bin;$env:Path"`.
 
 ```bash
 ppokit-run eval --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 2v2 --suite validation

@@ -25,7 +25,7 @@ former `PPO.exe` headless training mode has been removed.
 cmake -S . -B build/release -G "Visual Studio 17 2022" -A x64 -DCMAKE_CONFIGURATION_TYPES=Release -DPPO_BUILD_DESKTOP=ON
 cmake --build build/release --config Release --target blue_environment blue_visualiser --parallel 2
 cmake --install build/release --config Release --component projects
-& build/release/_deps/ppostudio_source-build/Release/ppokit-run.exe train --project Examples/BlueDefense/projects/BluePatrol --until-update 4000 --max-seconds 14400
+& build/release/ppostudio/bin/ppokit-run.exe train --project Examples/BlueDefense/projects/BluePatrol --until-update 4000 --max-seconds 14400
 ```
 
 `--max-seconds S` ends the training at the first update boundary after S
@@ -84,7 +84,7 @@ Choose the scenario, `max_seconds`, and `save_every_updates`; optionally
 supply a previous workflow `resume_run_id` to restore the
 `blue-mappo-checkpoints` artifact before training.
 
-The workflow checks out the requested commit, compiles `ppokit-run` and the
+The workflow checks out the requested commit, downloads PPOStudio, compiles the
 BlueDefense DLLs in Release (`-DPPO_BUILD_DESKTOP=OFF`), verifies the runtime
 with a one-episode `ppokit-run play` of the committed production actor,
 launches training and publishes downloadable artifacts. A fresh output
@@ -185,7 +185,7 @@ is created and RLMission, physics, actions and rewards are not changed.
 ## Limitations and acceptance checks
 
 1. The CI configures without the desktop programs (`PPO_BUILD_DESKTOP=OFF`):
-   it builds `ppokit-run` and the BlueDefense DLLs only, without graphics.
+   it downloads PPOStudio and builds the BlueDefense DLLs only, without graphics.
 2. The GitHub runner builds the project for each workflow run; the dependency
    download may dominate a cold first run.
 3. Checkpoint restore preserves optimizer state, but not an interrupted

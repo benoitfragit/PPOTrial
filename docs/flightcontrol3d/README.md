@@ -66,7 +66,7 @@ There are two separate jobs in this repository:
 
 - **FlightControl3D** supplies the game: physics, guidance, observation, reward and starts. It is a library named
   `flight_environment` and contains no learning code.
-- **PPOStudio** (v2.0.0) supplies the learning: the networks, PPO, the curriculum engine, the evaluations and the
+- **PPOStudio** (v2.0.1) supplies the learning: the networks, PPO, the curriculum engine, the evaluations and the
   checkpoints. The program is `ppokit-run`.
 
 The split means that the rules can be tested without a network, and that the learner is the same as in the other examples.
@@ -445,11 +445,10 @@ Build once from the root of the repository (CMake 3.24 or newer):
 cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=ON -DPPO_BUILD_FLIGHT_CONTROL=ON
 cmake --build build/release --config Release --parallel 2
 cmake --install build/release --config Release --component projects
-cmake --install build/release --config Release --component programs --prefix build/release/ppostudio-runtime
 ```
 
-The third command puts the libraries beside each `project.json`, where `ppokit-run` looks for them. The programs are then in
-`build/release/ppostudio-runtime/bin`.
+The first command downloads PPOStudio, the third one puts the libraries beside each `project.json`, where `ppokit-run` looks for them. The programs are in
+`build/release/ppostudio/bin`.
 
 ```sh
 # Watch the BEST. 0.1 is about real time, 0.002 is accelerated.

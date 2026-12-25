@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 # SPDX-License-Identifier: LicenseRef-AllRightsReserved
-# Verification of PPOTrial on Linux (no desktop), against the PPOStudio source selected by
-# PPO_PPOSTUDIO_SOURCE_REF (pinned release by default) or by PPO_PPOSTUDIO_DIR.
+# Verification of PPOTrial on Linux (no desktop), against the PPOStudio SDK that
+# cmake/PPOStudio.cmake downloads, or the one of PPO_PPOSTUDIO_DIR.
 #
 #   tools/ppokit/verify.sh            build Debug and Release, run all guards
 #   tools/ppokit/verify.sh release    one configuration only

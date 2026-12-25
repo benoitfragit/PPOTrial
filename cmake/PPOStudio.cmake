@@ -1,75 +1,94 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 # SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # PPOStudio: the PPOKit programs (ppokit-run, ppokit-studio, ppokit-viewer, ppokit-codegen...)
-# and SDK the examples build on. FetchContent builds the selected PPOStudio release by default.
-# PPO_PPOSTUDIO_SOURCE_REF can override the pinned Git tag.
+# and SDK the examples build on. The configure step downloads the SDK that PPOStudio publishes
+# (https://benoitfragit.github.io/ppostudio-production/), checks its SHA-256 and unpacks it in
+# <build>/ppostudio: the programs are in <build>/ppostudio/bin.
 #
 #   PPO_PPOSTUDIO_DIR   an installed PPOStudio (the folder holding bin/, include/, lib/), to
-#                       use instead of FetchContent, e.g. a local PPOStudio build installed
-#                       with cmake --install. Needs an empty PPO_PPOSTUDIO_SOURCE_REF.
-#   PPO_PPOSTUDIO_SOURCE_REF
-#                       a PPOStudio Git reference built through FetchContent. HEAD
-#                       follows the upstream default branch.
+#                       use instead of the download, e.g. a local PPOStudio build installed
+#                       with cmake --install.
+#   PPO_PPOSTUDIO_PACKAGES
+#                       where the archives are: the address of the release, or a folder.
 #
 # After this file: the PPOKit::<Name> libraries, the imported programs under their own names
 # (ppokit-run, ppokit_graph_network...) and nlohmann_json::nlohmann_json, and
 # the CMake helpers of PPOKitTask.cmake (ppokit_bind_task_contract, ppokit_register_program...).
-set(PPO_PPOSTUDIO_DIR "" CACHE PATH "Installed PPOStudio to use instead of building a Git reference")
-set(PPO_PPOSTUDIO_SOURCE_REF "v2.0.0" CACHE STRING
-    "PPOStudio Git reference to build with FetchContent")
+set(PPOSTUDIO_VERSION 2.0.1)
+# SHA-256 of ppostudio-sdk-<version>-<system>-x64-<configuration>, from the catalog of the site.
+set(PPOSTUDIO_SHA256_windows_release 0000000000000000000000000000000000000000000000000000000000000000)
+set(PPOSTUDIO_SHA256_windows_debug 0000000000000000000000000000000000000000000000000000000000000000)
+set(PPOSTUDIO_SHA256_linux_release 894948baaf6e518024ff298801eceddbc10140089f56a866f10deed78ca0cc81)
 
-if (PPO_PPOSTUDIO_DIR AND PPO_PPOSTUDIO_SOURCE_REF)
-    message(FATAL_ERROR "PPO_PPOSTUDIO_DIR and PPO_PPOSTUDIO_SOURCE_REF are mutually exclusive")
-endif()
+set(PPO_PPOSTUDIO_DIR "" CACHE PATH "Installed PPOStudio to use instead of the published SDK")
+set(PPO_PPOSTUDIO_PACKAGES "" CACHE STRING "Address or folder of the PPOStudio archives (empty: its release)")
 
-set(_ppostudio_from_source FALSE)
-if (PPO_PPOSTUDIO_SOURCE_REF)
-    if (CMAKE_VERSION VERSION_LESS 3.24)
-        message(FATAL_ERROR "PPOStudio source builds require CMake 3.24 or newer")
+# ppo_fetch_ppostudio(<system> <configuration> <folder>): one SDK archive, unpacked in <folder>.
+function(ppo_fetch_ppostudio system configuration folder)
+    set(extension tar.gz)
+    if (system STREQUAL "windows")
+        set(extension zip)
     endif()
-    set(_ppostudio_from_source TRUE)
+    set(packages "${PPO_PPOSTUDIO_PACKAGES}")
+    if (packages AND NOT packages MATCHES "://")
+        # A folder, also given as a relative or a Windows path.
+        file(TO_CMAKE_PATH "${packages}" packages)
+        get_filename_component(packages "${packages}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
+    elseif (NOT packages)
+        set(packages "https://github.com/benoitfragit/ppostudio-production/releases/download/v${PPOSTUDIO_VERSION}")
+    endif()
     include(FetchContent)
-    # PPOTrial only needs the SDK and its programs. Desktop follows PPOTrial's own build;
-    # PPOStudio's tests, documentation and example games belong to its upstream build.
-    set(PPOSTUDIO_BUILD_DESKTOP ${PPO_BUILD_DESKTOP} CACHE BOOL "" FORCE)
-    set(PPOSTUDIO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    set(PPOSTUDIO_BUILD_GAMES OFF CACHE BOOL "" FORCE)
-    set(PPOSTUDIO_BUILD_DOCS OFF CACHE BOOL "" FORCE)
-    set(_ppostudio_git_tag "${PPO_PPOSTUDIO_SOURCE_REF}")
-    if (PPO_PPOSTUDIO_SOURCE_REF STREQUAL "HEAD")
-        # A literal detached HEAD would not advance on the next configure. Track the upstream
-        # default branch while keeping HEAD as the short user-facing choice.
-        set(_ppostudio_git_tag main)
-    endif()
-    # Keep the existing build directory used by the launchers and Cloudbreak packaging.
-    FetchContent_Declare(PPOStudio
-        SOURCE_DIR "${FETCHCONTENT_BASE_DIR}/ppostudio_source-src"
-        BINARY_DIR "${FETCHCONTENT_BASE_DIR}/ppostudio_source-build"
-        GIT_REPOSITORY https://github.com/benoitfragit/PPOStudio.git
-        GIT_TAG "${_ppostudio_git_tag}"
-        GIT_SHALLOW TRUE
-        GIT_PROGRESS TRUE
-        OVERRIDE_FIND_PACKAGE)
-    find_package(PPOStudio CONFIG REQUIRED)
-    set(PPOSTUDIO_BIN_DIR "$<TARGET_FILE_DIR:ppokit-run>")
-    message(STATUS "PPOStudio from Git reference ${PPO_PPOSTUDIO_SOURCE_REF}")
-elseif (PPO_PPOSTUDIO_DIR)
+    FetchContent_Declare(ppostudio_${configuration}
+        URL "${packages}/ppostudio-sdk-${PPOSTUDIO_VERSION}-${system}-x64-${configuration}.${extension}"
+        URL_HASH "SHA256=${PPOSTUDIO_SHA256_${system}_${configuration}}"
+        DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+        SOURCE_DIR "${folder}")
+    # An archive has no CMakeLists.txt: this unpacks it and adds nothing to the build.
+    FetchContent_MakeAvailable(ppostudio_${configuration})
+endfunction()
+
+if (PPO_PPOSTUDIO_DIR)
     set(_ppostudio_root "${PPO_PPOSTUDIO_DIR}")
 else()
-    message(FATAL_ERROR "PPOStudio: set PPO_PPOSTUDIO_SOURCE_REF to a Git reference to build, or "
-        "PPO_PPOSTUDIO_DIR to an installed PPOStudio")
+    if (CMAKE_VERSION VERSION_LESS 3.24)
+        message(FATAL_ERROR "Downloading PPOStudio requires CMake 3.24 or newer")
+    endif()
+    if (NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$"
+        OR CMAKE_GENERATOR_PLATFORM MATCHES "ARM" OR NOT (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+        message(FATAL_ERROR "PPOTrial downloads PPOStudio for Windows and Linux x64 only: "
+            "give an installed PPOStudio with PPO_PPOSTUDIO_DIR")
+    endif()
+    set(_ppostudio_root "${CMAKE_BINARY_DIR}/ppostudio")
+    if (WIN32)
+        ppo_fetch_ppostudio(windows release "${_ppostudio_root}")
+        # Visual C++ cannot link Release libraries into a Debug program: the Debug ones join them
+        # (their names end in "d"). The programs stay the Release ones, which run much faster and
+        # load Debug libraries of a project as well: they meet through C interfaces.
+        if ("Debug" IN_LIST CMAKE_CONFIGURATION_TYPES OR CMAKE_BUILD_TYPE STREQUAL "Debug")
+            set(_ppostudio_debug "${CMAKE_BINARY_DIR}/ppostudio-debug")
+            ppo_fetch_ppostudio(windows debug "${_ppostudio_debug}")
+            file(GLOB _ppostudio_libraries "${_ppostudio_debug}/lib/*.lib")
+            file(COPY ${_ppostudio_libraries} DESTINATION "${_ppostudio_root}/lib")
+            file(COPY "${_ppostudio_debug}/lib/cmake/PPOStudio/PPOStudioTargets-debug.cmake"
+                DESTINATION "${_ppostudio_root}/lib/cmake/PPOStudio")
+        endif()
+    else()
+        # GCC and Clang link the same libraries into a Debug and a Release program.
+        ppo_fetch_ppostudio(linux release "${_ppostudio_root}")
+    endif()
 endif()
 
-if (NOT _ppostudio_from_source)
-    # The package and its dependency come from the chosen root, also when
-    # PPO_PPOSTUDIO_DIR changes in an existing build: their cached locations are dropped first.
-    unset(PPOStudio_DIR CACHE)
-    unset(nlohmann_json_DIR CACHE)
-    find_package(PPOStudio CONFIG REQUIRED PATHS "${_ppostudio_root}" NO_DEFAULT_PATH)
-    message(STATUS "PPOStudio ${PPOStudio_VERSION}: ${_ppostudio_root}")
-    # The installed programs, for the launchers, the workflows and the tests that run them.
-    set(PPOSTUDIO_BIN_DIR "${_ppostudio_root}/bin")
+# The other optimised configurations of Visual Studio link the Release libraries, never the Debug ones.
+if (MSVC)
+    set(CMAKE_MAP_IMPORTED_CONFIG_RELWITHDEBINFO Release)
+    set(CMAKE_MAP_IMPORTED_CONFIG_MINSIZEREL Release)
 endif()
+# The package and its dependency come from the chosen root, also when PPO_PPOSTUDIO_DIR
+# changes in an existing build: their cached locations are dropped first.
+unset(PPOStudio_DIR CACHE)
+unset(nlohmann_json_DIR CACHE)
+find_package(PPOStudio CONFIG REQUIRED PATHS "${_ppostudio_root}" NO_DEFAULT_PATH)
+message(STATUS "PPOStudio ${PPOStudio_VERSION}: ${_ppostudio_root}")
 
 if (NOT TARGET PPOKit::Core OR NOT TARGET ppokit-run OR NOT TARGET ppokit_graph_network
     OR NOT COMMAND ppokit_bind_task_contract)
@@ -77,27 +96,12 @@ if (NOT TARGET PPOKit::Core OR NOT TARGET ppokit-run OR NOT TARGET ppokit_graph_
 endif()
 
 # The registry of this build (ppokit_write_program_registry) also lists the PPOStudio programs
-# and the network library, as the PPOKit build did: the examples' own lookups (e.g. the frozen
-# Cloudbreak pilot) find them there.
-# A source build registers its own programs. An installed package only imports them, so
-# PPOTrial adds them to the registry it writes at the end of its root CMakeLists.txt.
-if (NOT _ppostudio_from_source)
-    ppokit_register_program(ppokit_graph_network)
-    ppokit_register_program(ppokit-run)
-    if (TARGET ppokit-viewer)
-        ppokit_register_program(ppokit-viewer)
-    endif()
+# and the network library: the examples' own lookups (e.g. the frozen Cloudbreak pilot) find them there.
+ppokit_register_program(ppokit_graph_network)
+ppokit_register_program(ppokit-run)
+if (TARGET ppokit-viewer)
+    ppokit_register_program(ppokit-viewer)
 endif()
-
-# ppo_write_program_registry(): finishes the program registry once all PPOTrial targets exist.
-# A source PPOStudio already generated its registry from the same build and a second
-# file(GENERATE) for that path is invalid. In that mode, project DLLs are resolved beside each
-# installed project, which is also the normal package-mode runtime layout.
-function(ppo_write_program_registry)
-    if (NOT _ppostudio_from_source)
-        ppokit_write_program_registry()
-    endif()
-endfunction()
 
 # ppo_install_beside_project(PROJECT <project folder> TARGETS <environment and component DLLs>...)
 #     The project is the entry point: project.json names its environment and network libraries

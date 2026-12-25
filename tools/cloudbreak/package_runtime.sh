@@ -7,7 +7,7 @@
 # The archive keeps the repository's paths, so that, unpacked anywhere, the commands of the
 # repository work from its root with their default settings:
 #   LD_LIBRARY_PATH=lib tools/cloudbreak/train_segment.sh
-#   LD_LIBRARY_PATH=lib build/release/_deps/ppostudio_source-build/ppokit-run eval --project ...
+#   LD_LIBRARY_PATH=lib build/release/ppostudio/bin/ppokit-run eval --project ...
 #
 # It holds ppokit-run and its libraries, the two projects with their environment libraries and
 # their versioned checkpoints (the trained pilot included), the audit tools, the scripts of
@@ -20,14 +20,14 @@
 set -euo pipefail
 
 archive="${1:?usage: package_runtime.sh ARCHIVE.tar.gz}"
-# ppokit-run and the network library, built from the PPOStudio sources.
-readonly PROGRAMS=(build/release/_deps/ppostudio_source-build/ppokit-run
-  build/release/_deps/ppostudio_source-build/ppokit_graph_network.so)
+# ppokit-run and the network library, of the PPOStudio SDK that the configure step downloads.
+readonly PROGRAMS=(build/release/ppostudio/bin/ppokit-run
+  build/release/ppostudio/bin/ppokit_graph_network.so)
 readonly RUN="${PROGRAMS[0]%/ppokit-run}/ppokit-run"
 readonly AUDITS=(cloudbreak_reward_audit cloudbreak_pilot_audit cloudbreak_start_audit)
 readonly CXX_LIBRARIES=(libstdc++.so.6 libgcc_s.so.1)
 
-[ -x "$RUN" ] || { echo "package_runtime.sh: $RUN is missing (build Release first)" >&2; exit 1; }
+[ -x "$RUN" ] || { echo "package_runtime.sh: $RUN is missing (configure build/release first)" >&2; exit 1; }
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT

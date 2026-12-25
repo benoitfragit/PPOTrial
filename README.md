@@ -2,7 +2,7 @@
 
 PPOTrial est un ensemble de démonstrateurs de reinforcement learning en C++17,
 entraînés et exécutés avec PPOKit (`ppokit-run`, `ppokit-viewer`, `ppokit-studio`),
-compilé avec la version de PPOStudio fixée dans [cmake/PPOStudio.cmake](cmake/PPOStudio.cmake).
+construit sur la version de PPOStudio fixée dans [cmake/PPOStudio.cmake](cmake/PPOStudio.cmake).
 
 - **RLMission** : démonstrateur PPO 2D pour un agent individuel.
 - **Blue MAPPO** : démonstrateur MA-PPO 2D pour une équipe de 1 à 9 Bleus face à
@@ -21,24 +21,21 @@ compilé avec la version de PPOStudio fixée dans [cmake/PPOStudio.cmake](cmake/
 cmake -S . -B build/debug -G "Visual Studio 17 2022" -A x64 -DCMAKE_CONFIGURATION_TYPES=Debug -DPPO_BUILD_DESKTOP=ON
 cmake --build build/debug --config Debug
 cmake --install build/debug --config Debug --component projects
-$env:Path = "$PWD\build\debug\_deps\ppostudio_source-build\Debug;$env:Path"
+$env:Path = "$PWD\build\debug\ppostudio\bin;$env:Path"
 ppokit-run train --project Examples/BlueDefense/projects/BluePatrol
 ppokit-run play  --project Examples/BlueDefense/projects/BluePatrol --realtime
 ppokit-run eval  --project Examples/Airspace/projects/RLMission
 ```
 
-Avec CMake 3.24 ou plus récent, `find_package(PPOStudio CONFIG REQUIRED)`
-utilise `FetchContent` pour compiler le tag de PPOStudio choisi par le projet.
-La CI utilise la même valeur. Un ancien build garde la version qu'il a mémorisée
-(`HEAD` ou un ancien tag) : ajoutez `-U PPO_PPOSTUDIO_SOURCE_REF` à la commande de
-configuration pour reprendre la version du projet. Pour tester une autre version, utilisez
-`-DPPO_PPOSTUDIO_SOURCE_REF=<tag>`. La version source doit générer le contrat
-de tâche via `ppokit_bind_task_contract` sans configuration de chemins privés.
-Chaque environnement fournit sa cible et son `task.json` au SDK.
+La configuration (CMake 3.24 ou plus récent) télécharge le SDK de PPOStudio, x64 pour Windows ou
+Linux, depuis son [site](https://benoitfragit.github.io/ppostudio-production/), vérifie son empreinte
+SHA-256 et le range dans `<build>/ppostudio` ; ses programmes sont dans `<build>/ppostudio/bin`.
+La version et les empreintes sont fixées dans [cmake/PPOStudio.cmake](cmake/PPOStudio.cmake) ; la CI
+utilise les mêmes. Sous Windows, une configuration Debug reçoit aussi les bibliothèques Debug du
+SDK ; les programmes restent ceux de Release, bien plus rapides.
 
-Pour utiliser un PPOStudio déjà installé, précisez à la fois
-`-DPPO_PPOSTUDIO_SOURCE_REF=` et `-DPPO_PPOSTUDIO_DIR=<dossier>` ; une référence vide
-sans dossier arrête la configuration avec un message.
+Pour utiliser un PPOStudio déjà installé, précisez `-DPPO_PPOSTUDIO_DIR=<dossier>`. Sans accès au
+réseau, `-DPPO_PPOSTUDIO_PACKAGES=<dossier>` prend les archives du SDK dans un dossier.
 Le projet est le point d'entrée :
 `project.json` nomme ses DLL, et
 `cmake --install <build> --component projects` les installe à côté de lui (DLL

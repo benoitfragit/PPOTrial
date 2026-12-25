@@ -329,7 +329,7 @@ cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF \
       -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_CLOUDBREAK=ON
 cmake --build build/release
 cmake --install build/release --component projects
-RUN=build/release/_deps/ppostudio_source-build/ppokit-run
+RUN=build/release/ppostudio/bin/ppokit-run
 P=Examples/Cloudbreak/projects/Cloudbreak
 $RUN play --project $P --curriculum-stage 3v3
 $RUN eval --project $P --curriculum-stage 3v3
