@@ -14,7 +14,7 @@
 # After this file: the PPOKit::<Name> libraries, the imported programs under their own names
 # (ppokit-run, ppokit_graph_network...) and nlohmann_json::nlohmann_json, and
 # the CMake helpers of PPOKitTask.cmake (ppokit_bind_task_contract, ppokit_register_program...).
-set(PPOSTUDIO_VERSION 2.0.1)
+set(PPOSTUDIO_VERSION 2.0.2)
 # SHA-256 of ppostudio-sdk-<version>-<system>-x64-<configuration>, from the catalog of the site.
 set(PPOSTUDIO_SHA256_windows_release 993d66d5aadb22629d7001591ba62efde6501b738caece2e6d341066252c322a)
 set(PPOSTUDIO_SHA256_windows_debug dcc5dfdae871ac17ff53b66224efe83e480fc68e107ef7179e34db5d4a7e6657)
