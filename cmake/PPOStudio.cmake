@@ -14,11 +14,11 @@
 # After this file: the PPOKit::<Name> libraries, the imported programs under their own names
 # (ppokit-run, ppokit_graph_network...) and nlohmann_json::nlohmann_json, and
 # the CMake helpers of PPOKitTask.cmake (ppokit_bind_task_contract, ppokit_register_program...).
-set(PPOSTUDIO_VERSION 2.1.0)
+set(PPOSTUDIO_VERSION 2.2.0)
 # SHA-256 of ppostudio-sdk-<version>-<system>-x64-<configuration>, from the catalog of the site.
-set(PPOSTUDIO_SHA256_windows_release 4a26c7fe5aec9018568c67b9f7d6eade6baa896e2909df80e9f9cebc2f4b2123)
-set(PPOSTUDIO_SHA256_windows_debug c35a6a40759e778dfb9835c51c182bb6c599a2ea1912c7015e66b97bbec63c4d)
-set(PPOSTUDIO_SHA256_linux_release e3d99dc071505b5ae460c9b735fd2e4461144258b41825fbbb517fdc05d2c274)
+set(PPOSTUDIO_SHA256_windows_release f8d3158613033711e70752920c100822d75b263563491b5a15efbc63d1f10299)
+set(PPOSTUDIO_SHA256_windows_debug 8730264ea4d3dbff1b397d56bd034d001290fe46b33a93e4bfa61601266546b4)
+set(PPOSTUDIO_SHA256_linux_release 2dd2563b7dc37c5496fe27383001968de3f13a131c795159d199c74ae0840717)
 
 set(PPO_PPOSTUDIO_DIR "" CACHE PATH "Installed PPOStudio to use instead of the published SDK")
 set(PPO_PPOSTUDIO_PACKAGES "" CACHE STRING "Address or folder of the PPOStudio archives (empty: its release)")
