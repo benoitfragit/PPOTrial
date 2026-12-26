@@ -110,6 +110,8 @@ fs::path CopyProject(fs::path const& folder, int port)
     {
         fs::copy_file(original / file, folder / file, fs::copy_options::overwrite_existing);
     }
+    // The stages of the curriculum wait for its evaluation suite.
+    fs::copy(original / "eval", folder / "eval", fs::copy_options::recursive | fs::copy_options::overwrite_existing);
     Json network = ReadJson(original / "network.json");
     network["observers"]["nodes"]["watch"]["config"] = {{"port", port}, {"rate", 240}};
     WriteJson(folder / "network.json", network);
