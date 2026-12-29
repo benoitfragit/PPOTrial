@@ -6,8 +6,8 @@ page you rebuild it from an empty drawing, with the mouse, in `ppokit-studio`. T
 
 ![The finished actor in Studio: nine inputs on the left, one branch each for the enemies, the teammates, the objectives and the lidar, all joined into 185 features, then the decision](../images/cloudbreak/studio-actor.png)
 
-**Can everything be done in Studio?** Yes, except one part. `team_critic`, six lines that say what the critic sees of
-the team, cannot be drawn. You type it in [step 8](#8-the-six-lines-to-type-team_critic).
+**Can everything be done in Studio?** Yes, with PPOStudio 2.6.1 or later: the three drawings, and what the critic sees of
+the team ([step 8](#8-what-the-critic-sees-of-the-team)). You do not type a line of `network.json`.
 
 Allow about one hour. If you have never used Studio, read
 [The network, block by block](copilot.md#the-network-block-by-block) first: it says what each part is for.
@@ -21,7 +21,7 @@ Allow about one hour. If you have never used Studio, read
 - [5. The objectives and the lidar](#5-the-objectives-and-the-lidar)
 - [6. The decision](#6-the-decision)
 - [7. The critic](#7-the-critic)
-- [8. The six lines to type: team_critic](#8-the-six-lines-to-type-team_critic)
+- [8. What the critic sees of the team](#8-what-the-critic-sees-of-the-team)
 - [9. The picture of the game](#9-the-picture-of-the-game)
 - [10. Let the trained copilot use your network](#10-let-the-trained-copilot-use-your-network)
 - [11. Train it from zero](#11-train-it-from-zero)
@@ -228,15 +228,33 @@ list: turn the wheel. The zoom is back to 100 %, so zoom out first.
 
 In this drawing the MLP has one more setting, **Share**, lower in the panel: leave it on **(own parameters)**. Press **Ctrl+S**.
 
-## 8. The six lines to type: team_critic
+## 8. What the critic sees of the team
 
 Studio now says:
 
-> network.json: team_critic: missing: it says what the critic of a team sees. It is not drawn here: write it in the file
+> network.json: team_critic: missing: choose what the critic of a team sees (Critic, then Team critic)
 
 The drawing says what the critic does with `critic.own` or `critic.team_mean`. It does not say where those numbers come
-from. Open `MyCopilot/network.json` in a text editor and go to the end. The last line is `}`, and the line above it is
-`  }`. Add a comma to that line above, so that it reads `  },`. Then paste these lines after it, before the last `}`:
+from. Stay on **Critic** and click **Team critic**, next to **Remove**. A panel opens on the right.
+
+![The Team critic panel: the block that describes an aircraft is chosen first, then the critic input of each part](../images/cloudbreak/studio-team-critic.gif)
+
+Choose, from top to bottom:
+
+| In the panel | Choose | What the critic receives |
+|---|---|---|
+| **Block that describes an agent** | `features` | the block of the actor that describes one aircraft: the Concat of 185 numbers |
+| **Agent** | `own` | these 185 numbers for the aircraft being judged |
+| **Mean** | `team_mean` | their average over the aircraft still flying |
+| **Maximum** | `team_max` | the largest of each over the aircraft still flying |
+| **In play** | `living_fraction` | how many aircraft of the team are still flying, as [a fraction](copilot.md#the-critic-that-sees-the-whole-team) |
+| **Team size** | `team_fraction` | how many aircraft the team has in this game, as a fraction |
+
+Leave **Complete with zeros** empty. **Ctrl+Z** undoes a choice, like any change of the drawing. Press **Ctrl+S**: the
+line under the drawing becomes **Ready to train. The network trains as drawn.** The sizes appear on the blocks: click
+**Actor**, then check `vector[41]` on `own` and `vector[185]` on `features`.
+
+Studio has written these lines at the end of `MyCopilot/network.json`. You do not have to type them:
 
 ```json
   "team_critic": {
@@ -248,26 +266,6 @@ from. Open `MyCopilot/network.json` in a text editor and go to the end. The last
     "team_fraction": "critic.team_fraction"
   }
 ```
-
-The end of the file now looks like this:
-
-```text
-    ]
-  },
-  "team_critic": {
-    ...
-    "team_fraction": "critic.team_fraction"
-  }
-}
-```
-
-The first line names a block of the actor: `features`, the Concat of 185 numbers. The others say that the critic
-receives these 185 numbers for the aircraft being judged, then their average and their maximum over the team, and the
-[two fractions](copilot.md#the-critic-that-sees-the-whole-team).
-
-Save the file. Studio reads it again by itself, and the line under the drawing becomes **Ready to train. The network
-trains as drawn.** The sizes appear on the blocks: click **Actor**, then check `vector[41]` on `own`
-and `vector[185]` on `features`.
 
 ## 9. The picture of the game
 
@@ -323,8 +321,8 @@ The trained weights are not lost. "From scratch" moves them to `checkpoints/arch
 
 ## Is it really the same network?
 
-This was measured with PPOStudio 1.2.0 on Linux, with a network drawn only by mouse and keyboard as on this page, plus
-the six lines of step 8:
+This was measured with PPOStudio 1.2.0 on Linux, with a network drawn only by mouse and keyboard as on this page. The
+six lines of step 8 were typed at the time. With 2.6.1, they were also made with the panel: Studio writes the same ones.:
 
 | Check | Result |
 |---|---|
@@ -355,9 +353,9 @@ If you compare the two `network.json` as text, you will see small differences: S
 | You see | Do |
 |---|---|
 | "output is not used by any node", "input port is not wired" | a wire is missing. While you build, this is normal |
-| "Not saved: network.json changed on disk. Save again to replace it." | you changed the drawing and the file at the same time. To keep the file, for example the lines of step 8, click **Open the file and lose this drawing**. Saving again keeps the drawing and overwrites the file |
+| "Not saved: network.json changed on disk. Save again to replace it." | the drawing and the file changed at the same time. To keep the file, click **Open the file and lose this drawing**. Saving again keeps the drawing and overwrites the file |
 | "trained for another network: the actor had blocks ..." | a name or the order differs. The message gives both lists: compare them. The order is the one in which the blocks were added, so remove the block that comes too early or too late and those after it, then add them again. Or swap them in `network.json` |
-| "trained for another network: the same blocks with other widths, settings or wiring" | a setting, a wire or a line of `team_critic` differs: compare each one with the tables, `Channels` and `Stride` of the lidar first |
+| "trained for another network: the same blocks with other widths, settings or wiring" | a setting, a wire or a choice of the **Team critic** panel differs: compare each one with the tables, `Channels` and `Stride` of the lidar first |
 | **Custom** is not in the list of blocks | the search box is not empty |
 | "cannot open the file", with `pilot.json` or `arena.json` | the copy is not beside `Cloudbreak` and `CloudbreakPilot`: see [step 1](#1-prepare-a-copy) |
 
