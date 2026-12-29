@@ -329,8 +329,8 @@ so the same copilot plays 1 against 1 and 6 against 6. And renumbering the enemi
 
 [![The branch of the enemies is built with the mouse in Studio](../images/cloudbreak/studio-enemies.gif)](build-the-network.md)
 
-You can draw this whole network with the mouse in `ppokit-studio`, then let the trained copilot fly with your drawing.
-Only `team_critic`, six lines that say what the critic sees of the team, has to be typed.
+You can draw this whole network with the mouse in `ppokit-studio`, what the critic sees of the team included, then let the
+trained copilot fly with your drawing.
 **[Build the copilot's network in Studio](build-the-network.md)** goes through it block by block.
 
 ## The critic that sees the whole team
