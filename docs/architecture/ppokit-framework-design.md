@@ -1333,7 +1333,7 @@ d'entraînement) et la fenêtre de FlightControl3D.exe. Le rendu est gardé :
      campagne dans le monde (`GeneralizedEvaluationCampaign`, l'accumulateur
      de métriques) et les tests de parité contre ces modes ;
    - Airspace : `TrainingAgent` n'a plus de learner, de checkpoint ni
-     d'évaluateur ; il lit de `settings/Training/<agent>.json` la taille du
+     d'évaluateur ; il lit de `config/rewards.json` du projet la taille du
      rollout, la borne et les poids des récompenses (les hyperparamètres PPO
      sont ceux de `projects/RLMission/training.json`) ; `IsLastStep` reste
      faux, comme sous ppokit-run avant ce retrait (la récompense
@@ -1452,7 +1452,7 @@ PPOKit avec les réseaux rl_tools de Blue, campagnes d'évaluation, promotion
    - l'apprentissage est déjà PPOKit : `TrainingAgent<Model>`
      (Agents/Bindings) apprend sur les graphes `Agents/Mission` et
      `Agents/Interception` (task.json, graph.json) avec le learner de graphes ;
-     ses réglages sont `settings/Training/<agent>.json` (PPO, poids et borne
+     ses réglages sont `config/rewards.json` du projet (PPO, poids et borne
      des récompenses, rollout, cadence des checkpoints) ;
    - un épisode d'entraînement finit quand la fonction de récompense de
      l'agent le dit (`SetDone`) ou quand son rollout est plein (fin forcée,
@@ -1460,7 +1460,7 @@ PPOKit avec les réseaux rl_tools de Blue, campagnes d'évaluation, promotion
      épisode ; la récompense de l'agent est la somme pondérée de ses canaux,
      bornée par `clamp` ;
    - l'évaluation (`Evaluation/evaluator.cpp`) joue les cas de
-     `settings/Evaluation/Cases/<agent>.json` dans son propre monde EnTT (pas
+     `config/evaluation_cases.json` du projet dans son propre monde EnTT (pas
      les règles du monde d'Airspace : sa propre résolution des destructions),
      note la campagne (100 × moyenne de cible détruite + Pk principal −
      joueur détruit + durée + bonus des cibles secondaires) et copie

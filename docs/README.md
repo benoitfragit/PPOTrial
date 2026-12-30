@@ -19,6 +19,7 @@ pilote PPO et un copilote MAPPO en 3D.
 
 ## Commencer ici
 
+- **[Les projets : où trouver quoi](projets.md)** : arborescence, réglages, DLL, modèles, commandes
 - [Architecture visuelle des réseaux Blue](architecture/blue-network-architecture.md)
 - [Adapter l'agent Blue](adapter-agent-blue.md) : entrées, sorties, réseaux,
   rewards, configuration et points d'entrée du code

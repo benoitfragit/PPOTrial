@@ -2,8 +2,8 @@
   "schema": "ppokit.project/1",
   "name": "FlightControl3D_PC7",
   "libraries": {
-    "environment": "flight_environment",
-    "network": "ppokit_graph_network"
+    "environment": "runtime/flight_environment",
+    "network": "runtime/ppokit_graph_network"
   },
   "program": {
     "executable": "ppokit-run",
@@ -32,7 +32,7 @@
   "externalCurriculum": "curriculum.json",
   "externalCurriculumProgress": "checkpoints/curriculum-status.json",
   "runProfile": "environment/1",
-  "settings": "scenario.json",
+  "settings": "config/scenario.json",
   "networkEditable": true,
   "checkpoints": {
     "training": "checkpoints/latest/training.ppokit",

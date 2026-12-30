@@ -127,7 +127,7 @@ team. The advantages are then put on a common scale over all the aircraft able t
 ## What the copilot decides
 
 The network gives four outputs per aircraft. The first three become a flight goal, in `GoalOfAction` of
-[`mission_control.cpp`](../../Examples/Cloudbreak/MissionControl/mission_control.cpp):
+[`mission_control.cpp`](../../Examples/Cloudbreak/RL/MissionControl/mission_control.cpp):
 
 ```text
 heading   = present heading + a0 * 60 degrees
@@ -145,7 +145,7 @@ everywhere. The size of the offset matters: with 180°, the random exploration a
 the turns of the racetrack, hence 60° (decision 168).
 
 **The goal is a contract between two networks.** The structure is `FlightGoal` in
-[`state.hpp`](../../Examples/Cloudbreak/Game/state.hpp): heading, climb angle, airspeed. The copilot
+[`state.hpp`](../../Examples/Cloudbreak/Simulation/Game/state.hpp): heading, climb angle, airspeed. The copilot
 writes it, the pilot reads it, nothing corrects it in between, and the copilot sees in its own
 observation which goal is being flown. `ActionOfGoal` does the exact reverse, so a hand-written copilot
 can be tested through the very same interface.
@@ -213,7 +213,7 @@ checked in [`rewards_tests.cpp`](../../Examples/Cloudbreak/tests/rewards_tests.c
 ## What the copilot sees
 
 Each aircraft reads 373 numbers, written by
-[`observation.cpp`](../../Examples/Cloudbreak/Observation/observation.cpp).
+[`observation.cpp`](../../Examples/Cloudbreak/RL/Observation/observation.cpp).
 
 | Group | Count | Content |
 |---|---:|---|
@@ -251,7 +251,7 @@ Some choices and their reasons:
 `pressure` is the largest danger any living enemy brings to the team's own objective, from 0 to 1. It is
 0 when there is no objective of its own or no enemy, so it is 0 in every stage of the current curriculum.
 The function is `ObjectiveThreatRisk` in
-[`threat.cpp`](../../Examples/Cloudbreak/Game/threat.cpp). With `d` the horizontal distance to the objective, `c` the
+[`threat.cpp`](../../Examples/Cloudbreak/Simulation/Game/threat.cpp). With `d` the horizontal distance to the objective, `c` the
 closing speed and `R = 14 km`:
 
 ```text
@@ -355,7 +355,7 @@ Then come two layers of 256 `tanh` units and one output, the expected reward of 
 
 ## The 18 rewards
 
-The code is [`rewards.cpp`](../../Examples/Cloudbreak/Rewards/rewards.cpp); the weights are in
+The code is [`rewards.cpp`](../../Examples/Cloudbreak/RL/Rewards/rewards.cpp); the weights are in
 [`task.json`](../../Examples/Cloudbreak/projects/Cloudbreak/task.json) and the scales in
 [`rewards.json`](../../Examples/Cloudbreak/projects/Cloudbreak/config/rewards.json). The formulas give the
 value for one 0.1 s step, before the weight. "Per second" means the value is multiplied by 0.1.
@@ -679,7 +679,7 @@ cloudbreak_start_audit  --project projects/Cloudbreak --stage 1v1-free --flown 1
 ```
 
 The success of the reference, over the 26 validation seeds, is kept in
-[`qualification.json`](../../Examples/Cloudbreak/projects/Cloudbreak/qualification.json):
+[`qualification.json`](../../Examples/Cloudbreak/projects/Cloudbreak/reports/qualification.json):
 
 | Stage | Reference | Success | Above 75 %, with all stages before it |
 |---|---|---:|---|
@@ -739,7 +739,7 @@ change (`replaces`).
 
 These models were trained under earlier contracts, with other inputs, and no longer load. They were measured on
 300 episodes per stage never used in training. The files are in
-[`qualification/`](../../Examples/Cloudbreak/qualification/).
+[`reports/`](../../Examples/Cloudbreak/projects/Cloudbreak/reports/).
 
 | Model | Contract | Stages measured | Mean success |
 |---|---|---:|---:|
@@ -794,13 +794,13 @@ Each line is supported by the decision journal.
 
 | File or folder | Role |
 |---|---|
-| [`mission_control.hpp`](../../Examples/Cloudbreak/MissionControl/mission_control.hpp), [`.cpp`](../../Examples/Cloudbreak/MissionControl/mission_control.cpp) | actions to goals, the five-step decision |
-| [`environment.cpp`](../../Examples/Cloudbreak/Environment/environment.cpp) | the environment PPOKit trains on, ends of episodes, self-play |
-| [`observation.hpp`](../../Examples/Cloudbreak/Observation/observation.hpp), [`.cpp`](../../Examples/Cloudbreak/Observation/observation.cpp) | the 373 inputs |
-| [`rewards.hpp`](../../Examples/Cloudbreak/Rewards/rewards.hpp), [`.cpp`](../../Examples/Cloudbreak/Rewards/rewards.cpp) | the 18 rewards |
-| [`Game/`](../../Examples/Cloudbreak/Game/) | rules, missiles, racetracks, stages |
-| [`scripted_pilot.hpp`](../../Examples/Cloudbreak/Pilots/ScriptedPilot/scripted_pilot.hpp) | the scripted Reds and the references |
-| [`frozen_policy_pilot.hpp`](../../Examples/Cloudbreak/Pilots/FrozenPolicyPilot/frozen_policy_pilot.hpp) | the frozen opponent of self-play |
+| [`mission_control.hpp`](../../Examples/Cloudbreak/RL/MissionControl/mission_control.hpp), [`.cpp`](../../Examples/Cloudbreak/RL/MissionControl/mission_control.cpp) | actions to goals, the five-step decision |
+| [`environment.cpp`](../../Examples/Cloudbreak/RL/Environment/environment.cpp) | the environment PPOKit trains on, ends of episodes, self-play |
+| [`observation.hpp`](../../Examples/Cloudbreak/RL/Observation/observation.hpp), [`.cpp`](../../Examples/Cloudbreak/RL/Observation/observation.cpp) | the 373 inputs |
+| [`rewards.hpp`](../../Examples/Cloudbreak/RL/Rewards/rewards.hpp), [`.cpp`](../../Examples/Cloudbreak/RL/Rewards/rewards.cpp) | the 18 rewards |
+| [`Game/`](../../Examples/Cloudbreak/Simulation/Game/) | rules, missiles, racetracks, stages |
+| [`scripted_pilot.hpp`](../../Examples/Cloudbreak/Simulation/ScriptedPilot/scripted_pilot.hpp) | the scripted Reds and the references |
+| [`frozen_policy_pilot.hpp`](../../Examples/Cloudbreak/RL/FrozenPilot/frozen_policy_pilot.hpp) | the frozen opponent of self-play |
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

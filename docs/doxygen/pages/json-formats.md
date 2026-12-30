@@ -5,17 +5,16 @@
 ## Principe de lecture
 
 Les ressources de simulation sont sous `Examples/Shared/settings`,
-`Examples/<Nom>/settings` et les projets `Examples/<Nom>/projects`. Les
+`Examples/Shared/settings` et les projets `Examples/<Nom>/projects`. Les
 validateurs C++ et Python définissent les contrats effectifs de chaque format.
 
 ## Scénarios
 
 | Fichier | Contenu |
 | --- | --- |
-| `scenario.json` du projet `Examples/BlueDefense/projects/BluePatrol` | Défense opérationnelle partagée entre entraînement et inférence : objectif, templates bleu/rouge, zones, P=4/N=4 par défaut, paramètres de placement et retards. |
-| `Scenarios/Playground.json` | Scénario d'exemple Airspace. |
-| `Scenarios/Evaluation/RLMission.json`, `RLSNA.json` | Cas/campagnes historiques Airspace. |
-| `Scenarios/RLSNATraining.json` | Scène d'entraînement de RLSNA (intercepteur en mode `training`, cible), projet `Examples/Airspace/projects/RLSNA`. |
+| `config/scenario.json` du projet `Examples/BlueDefense/projects/BluePatrol` | Défense opérationnelle partagée entre entraînement et inférence : objectif, templates bleu/rouge, zones, P=4/N=4 par défaut, paramètres de placement et retards. |
+| `config/scenario.json` de `Examples/Airspace/projects/RLMission` et `RLSNA` | Scène d'entraînement : une entité en mode `training`, sa cible, les autres entités. |
+| `config/evaluation.json` des mêmes projets | Campagne d'évaluation Airspace. |
 
 La commande `ppokit-run` sélectionne le mode : `train` entraîne le learner
 MAPPO, tandis que `play --model PROD` exécute
@@ -27,7 +26,7 @@ Le bloc `blueDefense` paramètre `blueController`, `blueTeam.activeCount`, `redT
 
 ## Apprentissage BluePatrol
 
-`blue_patrol_training.json` du projet `Examples/BlueDefense/projects/BluePatrol` contient :
+`config/patrol.json` du projet `Examples/BlueDefense/projects/BluePatrol` contient :
 
 | Clé | Interprétation |
 | --- | --- |
@@ -35,8 +34,8 @@ Le bloc `blueDefense` paramètre `blueController`, `blueTeam.activeCount`, `redT
 | `patrol.racetrack.clockwise/boundaryMarginMeters/maximumSamplingAttempts` | Sens et contraintes d'échantillonnage. |
 | `patrol.formation.separationDistanceMeters/separationAngleDegrees` | Intervalle des positions du wedge. |
 | `patrol.defense.*` | Activation/désactivation du suivi de menaces, horizon d'intrusion et protection de l'objectif. |
-| `training.*` | Réglages du backend Blue historique ; la graine sert aussi à l'environnement. Le projet partagé lit son rollout et ses réglages PPO dans `training.json`. |
-| `evaluation.*` | Réglages d'épisode et de métriques. La suite `eval/validation.json` du projet partagé définit ses graines, le nombre de cas et sa fréquence. |
+| `training.seed` | Graine des épisodes d'entraînement. Le rollout et PPO sont dans `training.json`. |
+| `evaluation.maxSteps` | Limite de pas d'un épisode d'évaluation. La suite `eval/validation.json` du projet partagé définit ses graines, le nombre de cas et sa fréquence. |
 | `rewards.clamp` | Borne scalaire absolue de la récompense. |
 | `rewards.weights` | **Sept noms hérités** mis en correspondance avec les canaux généralisés par le C++. |
 | `rewards.generalized.ownLossWeight/lowSpeedRiskWeight` | Poids supplémentaires des pertes individuelles et de basse vitesse. |
@@ -57,8 +56,8 @@ Studio ne les exécute pas. Les contraintes de reprise sont décrites dans
 - `Environment.json` : `environment.maxEast`, `maxNorth`, `timeStep` (positions en mètres, temps en secondes).
 - `Platforms/Mobile/*.json` : paramètres de vol et SNA, dont `FlightModel.CruiseSpeed`, limites d'accélération, vitesse minimale, carburant.
 - `Platforms/RestrictedZone/restrictedzone.json`, `sam.json` : zones et géométrie.
-- `Training/RLMission.json`, `Training/RLSNA.json` : `training.rolloutSteps` (limite de pas d'un épisode sous `ppokit-run`), `rewards.clamp` et `rewards.weights` du `TrainingAgent`. Les hyperparamètres PPO sont dans `training.json` des projets `Examples/Airspace/projects/RLMission` et `RLSNA` ; la fréquence d'évaluation dans leur `eval/campaign.json` (`during_training.every_updates`).
-- `Evaluation/Cases/RLMission.json`, `RLSNA.json` : ensembles de tests historiques; `Evaluation/InitialStates.json` : états initiaux nommés.
+- `config/rewards.json` de RLMission et de RLSNA : `training.rolloutSteps` (limite de pas d'un épisode sous `ppokit-run`), `rewards.clamp` et `rewards.weights` du `TrainingAgent`. Les hyperparamètres PPO sont dans `training.json` des projets `Examples/Airspace/projects/RLMission` et `RLSNA` ; la fréquence d'évaluation dans leur `eval/campaign.json` (`during_training.every_updates`).
+- `config/evaluation_cases.json` des mêmes projets : les 100 états initiaux de la campagne.
 
 Les fichiers JSON de chaque projet se trouvent dans son dossier sous `Examples`.
 

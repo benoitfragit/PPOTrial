@@ -1,48 +1,48 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 # SPDX-License-Identifier: LicenseRef-AllRightsReserved
-add_subdirectory(Agents/BluePatrol Defenders)
+add_subdirectory(RL Defenders)
 
 add_library(PPOBlueDefenseSpawn STATIC
-    Scenario/spawn.hpp
-    Scenario/spawn.cpp
-    Scenario/spawn_config.hpp
-    Scenario/spawn_config.cpp)
+    Simulation/spawn.hpp
+    Simulation/spawn.cpp
+    Simulation/spawn_config.hpp
+    Simulation/spawn_config.cpp)
 target_compile_features(PPOBlueDefenseSpawn PUBLIC cxx_std_17)
 target_include_directories(PPOBlueDefenseSpawn PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/Scenario"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Agents/BluePatrol/Core")
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulation")
 target_include_directories(PPOBlueDefenseSpawn PRIVATE
     "${CMAKE_SOURCE_DIR}/Examples/Shared/World2D/data")
 target_link_libraries(PPOBlueDefenseSpawn PUBLIC nlohmann_json::nlohmann_json)
 
 add_library(PPOBlueDefenseExample STATIC
-    Scenario/bluedefenseexample.hpp
-    Scenario/bluedefenseexample.cpp
-    Scenario/initializer.hpp
-    Scenario/initializer.cpp
-    Scenario/bluedefenserules.hpp
-    Scenario/bluedefenserules.cpp)
+    RL/Environment/bluedefenseexample.hpp
+    RL/Environment/bluedefenseexample.cpp
+    Simulation/initializer.hpp
+    Simulation/initializer.cpp
+    Simulation/bluedefenserules.hpp
+    Simulation/bluedefenserules.cpp)
 target_compile_features(PPOBlueDefenseExample PUBLIC cxx_std_17)
 target_include_directories(PPOBlueDefenseExample PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/Scenario")
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulation"
+    "${CMAKE_CURRENT_SOURCE_DIR}/RL/Environment")
 target_link_libraries(PPOBlueDefenseExample PUBLIC
     PPOAirspaceExample PPOBlueDefenseSpawn
     BlueDefenseDefenderBackend BlueDefensePatrolRuntime
     PRIVATE PPOKit::Schema)
 
 # BluePatrol environment for the common graph network in ppokit-run.
-add_library(blue_environment SHARED Environment/blue_environment.cpp)
+add_library(blue_environment SHARED RL/Environment/blue_environment.cpp)
 target_link_libraries(blue_environment PRIVATE PPOBlueDefenseExample PPOKit::Core PPOKit::Schema)
 set_target_properties(blue_environment PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
     PREFIX "")
 ppokit_bind_task_contract(TARGET blue_environment TASK projects/BluePatrol/task.json)
 ppokit_register_program(blue_environment)
 # The BlueDefense Visualiseur: an observer block of network.json and a 2D view for ppokit-viewer.
-add_library(blue_visualiser MODULE Visualiser/blue_visualiser.cpp)
+add_library(blue_visualiser MODULE RL/Visualiser/blue_visualiser.cpp)
 target_link_libraries(blue_visualiser PRIVATE PPOKit::ComponentSdk PPOKit::Live)
 set_target_properties(blue_visualiser PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON PREFIX "")
 ppokit_register_program(blue_visualiser)
-ppo_install_beside_project(PROJECT projects/BluePatrol TARGETS blue_environment blue_visualiser)
+ppo_install_project(PROJECT projects/BluePatrol TARGETS blue_environment blue_visualiser)
 
 if (TARGET PPOKitPublishedModelsTests)
     add_dependencies(PPOKitPublishedModelsTests blue_environment blue_visualiser ppokit_graph_network)
@@ -56,7 +56,7 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
         tests/generalized_leader_runtime_tests.cpp)
     target_compile_features(BlueDefenseGeneralizedLeaderRuntimeTests PRIVATE cxx_std_17)
     target_include_directories(BlueDefenseGeneralizedLeaderRuntimeTests PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/Scenario")
+        "${CMAKE_CURRENT_SOURCE_DIR}/Simulation")
     target_link_libraries(BlueDefenseGeneralizedLeaderRuntimeTests PRIVATE
         BlueDefensePatrolRuntime)
     add_test(NAME BlueDefenseGeneralizedLeaderRuntimeTests
@@ -82,10 +82,12 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
         BLUE_GRAPH_NETWORK_LIBRARY="$<TARGET_FILE:ppokit_graph_network>"
         BLUE_VISUALISER_LIBRARY="$<TARGET_FILE:blue_visualiser>")
     add_test(NAME BlueDefenseVisualiserTests COMMAND BlueDefenseVisualiserTests)
+    # Its Reds play the network of RLMission, in the runtime/ of that project.
+    ppo_requires_installed_projects(BlueDefenseVisualiserTests)
 
     add_executable(BlueDefenseSpawnTests tests/spawn_tests.cpp)
     target_compile_features(BlueDefenseSpawnTests PRIVATE cxx_std_17)
-    target_include_directories(BlueDefenseSpawnTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Scenario")
+    target_include_directories(BlueDefenseSpawnTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Simulation")
     target_link_libraries(BlueDefenseSpawnTests PRIVATE
         PPOBlueDefenseSpawn BlueDefenseDefenderBackend)
     add_test(NAME BlueDefenseSpawnTests COMMAND BlueDefenseSpawnTests)

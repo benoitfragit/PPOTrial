@@ -102,11 +102,13 @@ fs::path CopyProject(fs::path const& folder, int port)
 {
     fs::path const original(PPO_BLUEDEFENSE_PROJECT);
     fs::create_directories(folder / "checkpoints" / "shared" / "best");
-    Json scenario = ReadJson(original / "scenario.json");
+    fs::create_directories(folder / "config");
+    fs::create_directories(folder / "runtime");
+    Json scenario = ReadJson(original / "config" / "scenario.json");
     // The scenario names its agent profiles relative to its folder.
     scenario["agentProfiles"] = (fs::path(PPO_SHARED_SETTINGS) / "AgentProfiles.json").generic_string();
-    WriteJson(folder / "scenario.json", scenario);
-    for (char const* file : {"blue_patrol_training.json", "task.json", "training.json", "checkpoints/shared/best/policy.ppokit"})
+    WriteJson(folder / "config" / "scenario.json", scenario);
+    for (char const* file : {"config/patrol.json", "task.json", "training.json", "checkpoints/shared/best/policy.ppokit"})
     {
         fs::copy_file(original / file, folder / file, fs::copy_options::overwrite_existing);
     }
@@ -121,9 +123,9 @@ fs::path CopyProject(fs::path const& folder, int port)
     fs::copy_file(curriculum, folder / "curriculum.json", fs::copy_options::overwrite_existing);
     project["externalCurriculum"] = "curriculum.json";
     WriteJson(folder / "project.json", project);
-    // network.json names its Visualiseur: the component library sits beside the project.
+    // network.json names its Visualiseur: the component library sits in runtime/.
     fs::path const visualiser(BLUE_VISUALISER_LIBRARY);
-    fs::copy_file(visualiser, folder / visualiser.filename(), fs::copy_options::overwrite_existing);
+    fs::copy_file(visualiser, folder / "runtime" / visualiser.filename(), fs::copy_options::overwrite_existing);
     return folder;
 }
 
@@ -209,7 +211,7 @@ int main()
         Check(code.load() == 0, "ppokit-run plays BluePatrol with its Visualiseur");
         Check(session.Received() > 100, "the frames of the episode arrive in UDP");
 
-        Json const scenario = ReadJson(project / "scenario.json");
+        Json const scenario = ReadJson(project / "config" / "scenario.json");
         std::size_t const blues = scenario.at("blueDefense").at("blueTeam").at("activeCount").get<std::size_t>();
         std::size_t const reds = scenario.at("blueDefense").at("redTeam").at("activeCount").get<std::size_t>();
         Recording drawn;

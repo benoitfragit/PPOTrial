@@ -384,6 +384,7 @@ Examples/*/projects/*/checkpoints/evaluation_*.ppkr
 Examples/*/projects/*/checkpoints/opponent/
 Examples/*/projects/*/checkpoints/.evaluation/
 
-# DLLs installed beside each project (cmake --install <build> --component projects).
+# DLLs of each project (cmake --install <build> --component projects); beside project.json before runtime/.
+Examples/*/projects/*/runtime/
 Examples/*/projects/*/*.dll
 Examples/*/projects/*/*.so

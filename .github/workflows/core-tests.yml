@@ -29,3 +29,5 @@ jobs:
         run: python -m unittest discover -s tools/ci/adaptive_curriculum -p "test_*.py" -v
       - name: Workflow trigger tests
         run: python -m unittest discover -s tools/ci -p "test_workflow_triggers.py" -v
+      - name: Simulation and RL separation test
+        run: python -m unittest discover -s tools/ci -p "test_simulation_layout.py" -v

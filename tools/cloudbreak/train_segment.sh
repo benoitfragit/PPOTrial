@@ -357,14 +357,14 @@ describe_run() {
   describe_evaluations
 }
 
-# The last stage a reference controller reaches (qualification.json): beyond it, a gate proves
+# The last stage a reference controller reaches (reports/qualification.json): beyond it, a gate proves
 # nothing yet and nothing shows it can be passed.
 describe_qualification() {
-  local qualification="$copy/qualification.json"
+  local qualification="$copy/reports/qualification.json"
   [ -f "$qualification" ] || return 0
   jq -r --slurpfile curriculum "$copy/curriculum.json" '.stages as $q
     | [$curriculum[0].stages[].name | select($q[.].qualified)] | last
-    | "Stages qualified by a reference controller: up to \(.) (qualification.json)"' "$qualification" || true
+    | "Stages qualified by a reference controller: up to \(.) (reports/qualification.json)"' "$qualification" || true
 }
 
 # The final validation report, what a reader needs to trust it: the policy's SHA-256, the

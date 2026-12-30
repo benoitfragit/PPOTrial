@@ -288,7 +288,7 @@
     ]
   },
   "components": [
-    "airspace_visualiser"
+    "runtime/airspace_visualiser"
   ],
   "observers": {
     "nodes": {

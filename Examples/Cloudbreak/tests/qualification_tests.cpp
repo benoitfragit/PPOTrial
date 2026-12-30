@@ -3,7 +3,7 @@
 /**
  * @file Examples/Cloudbreak/tests/qualification_tests.cpp
  * @brief What must hold before a training is worth launching: every gate of the two
- *        curriculums is reachable by a reference controller (qualification.json), the
+ *        curriculums is reachable by a reference controller (reports/qualification.json), the
  *        learner's discount is the one the rewards were built for, and a checkpoint keeps
  *        the pilot it was trained with.
  *
@@ -53,7 +53,7 @@ template<typename Reachable>
 int CheckQualification(std::filesystem::path const& project, Reachable&& reachable)
 {
     nlohmann::json const curriculum = ReadJsonFile(project / "curriculum.json");
-    nlohmann::json const qualification = ReadJsonFile(project / "qualification.json").at("stages");
+    nlohmann::json const qualification = ReadJsonFile(project / "reports" / "qualification.json").at("stages");
     Check(qualification.size() == curriculum.at("stages").size(), "qualification.json lists the stages of curriculum.json, no other");
     int qualified = 0;
     bool unqualifiedSeen = false;

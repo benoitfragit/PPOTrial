@@ -6,7 +6,7 @@
  *        airspeed, at altitudes spread from the arena's floor to its ceiling.
  * @details Each point is found by flying the JSBSim model in closed loop until it holds the
  * speed, the height and its wings level (Aircraft3D FlyLevelTrim). The tool prints the "trim"
- * object to record in `aircraft/<name>.json`; a game never searches a trim at run time
+ * object to record in `config/aircraft/<name>.json`; a game never searches a trim at run time
  * (decision 7: JSBSim's own trim routine cannot trim a turboprop).
  *
  * One point per altitude because a single trim drifts in speed or attitude away from its own
@@ -35,7 +35,7 @@ using namespace ppo::examples::cloudbreak;
 struct Options final
 {
     std::string project; ///< Project folder.
-    std::string aircraft; ///< Name of `aircraft/<name>.json`.
+    std::string aircraft; ///< Name of `config/aircraft/<name>.json`.
     int points = 6; ///< Altitudes, both ends of the arena included (at least 2).
 };
 

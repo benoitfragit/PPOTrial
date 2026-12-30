@@ -72,7 +72,7 @@ class RepositoryWiringTests(unittest.TestCase):
                                        ("Lancer_FlightControl3D_PC7_Curriculum_Release.bat", "projects\\pc7")):
             launcher = (ROOT / launcher_name).read_text().lower()
             self.assertIn("ppokit-studio", launcher)
-            self.assertIn("flight_visualiser", launcher)
+            self.assertIn("--target project_dlls", launcher)
             self.assertIn(project, launcher)
             self.assertNotIn("flightcontrol3d.exe", launcher)
 

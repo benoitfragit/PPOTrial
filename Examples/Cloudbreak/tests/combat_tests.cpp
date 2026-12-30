@@ -31,7 +31,7 @@ std::shared_ptr<GameSettings const> GunSettings()
 {
     TemporaryProject const project;
     ArmProject(project);
-    project.Edit("aircraft/jet.json", [](nlohmann::json& aircraft) { aircraft["hit_radius_m"] = 15; });
+    project.Edit("config/aircraft/jet.json", [](nlohmann::json& aircraft) { aircraft["hit_radius_m"] = 15; });
     return std::make_shared<GameSettings const>(LoadGameSettings(project.Path()));
 }
 

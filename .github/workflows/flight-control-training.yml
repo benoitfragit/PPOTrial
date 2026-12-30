@@ -34,7 +34,7 @@ on:
         type: boolean
         default: false
       random_seed:
-        description: "Draw a new environment seed (scenario.json default). Off: fixed seed, a reproducible non-regression test"
+        description: "Draw a new environment seed (config/scenario.json default). Off: fixed seed, a reproducible non-regression test"
         required: false
         type: boolean
         default: false
@@ -70,7 +70,7 @@ jobs:
           cmake --build build/release --config Release
           --target flight_environment flight_visualiser --parallel 2
 
-      # The project is the entry point: its DLLs go beside its project.json (copied with it).
+      # The project is the entry point: its DLLs go in its runtime/ (copied with it).
       - name: Install the project DLLs
         run: cmake --install build/release --config Release --component projects
 
@@ -98,8 +98,8 @@ jobs:
           # of the same code compare.
           if [ "$RANDOM_SEED" != "true" ]; then
             sed -i 's/"randomizeEnvironmentSeed": true/"randomizeEnvironmentSeed": false/' \
-              "build/flight-training/$FLIGHT_PROJECT/scenario.json"
-            grep -q '"randomizeEnvironmentSeed": false' "build/flight-training/$FLIGHT_PROJECT/scenario.json"
+              "build/flight-training/$FLIGHT_PROJECT/config/scenario.json"
+            grep -q '"randomizeEnvironmentSeed": false' "build/flight-training/$FLIGHT_PROJECT/config/scenario.json"
           fi
 
       # Checkpoints of an earlier workflow run replace the repository's ones.

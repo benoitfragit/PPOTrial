@@ -13,7 +13,7 @@
 
 namespace ppo::serialization {
 
-/** @brief The training settings of an Airspace agent (settings/Training/<agent>.json). */
+/** @brief The training settings of an Airspace agent (config/rewards.json of its project). */
 struct TrainingSettings
 {
     /** @brief Steps of one rollout: the episode's step limit under ppokit-run. */

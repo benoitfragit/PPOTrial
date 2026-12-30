@@ -2,8 +2,8 @@
   "schema": "ppokit.project/1",
   "name": "Airspace_RLSNA",
   "libraries": {
-    "environment": "rlsna_environment",
-    "network": "ppokit_graph_network"
+    "environment": "runtime/rlsna_environment",
+    "network": "runtime/ppokit_graph_network"
   },
   "program": {
     "executable": "ppokit-run",
@@ -28,7 +28,7 @@
       "0.2"
     ]
   },
-  "settings": "../../settings/Scenarios/RLSNATraining.json",
+  "settings": "config/scenario.json",
   "checkpoints": {
     "training": "checkpoints/latest/training.ppokit",
     "policy": "checkpoints/latest/policy.ppokit"

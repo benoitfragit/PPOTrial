@@ -9,8 +9,8 @@
     "inference": ["play", "--project", "{project}"]
   },
   "libraries": {
-    "environment": "cloudbreak_pilot_environment",
-    "network": "ppokit_graph_network"
+    "environment": "runtime/cloudbreak_pilot_environment",
+    "network": "runtime/ppokit_graph_network"
   },
   "externalCurriculum": "curriculum.json",
   "externalCurriculumProgress": "checkpoints/curriculum-status.json",

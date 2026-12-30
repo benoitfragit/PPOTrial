@@ -179,7 +179,9 @@ fs::path CopyProject(fs::path const& folder, int port)
     fs::create_directories(folder / "checkpoints" / "latest");
     fs::create_directories(folder / "checkpoints" / "best");
     fs::create_directories(folder / "eval");
-    for (char const* file : {"scenario.json", "task.json", "training.json", "eval/validation.json",
+    fs::create_directories(folder / "config");
+    fs::create_directories(folder / "runtime");
+    for (char const* file : {"config/scenario.json", "task.json", "training.json", "eval/validation.json",
              "checkpoints/best/validation.json", "checkpoints/best/policy.ppokit", "checkpoints/best/training.ppokit",
              "checkpoints/latest/policy.ppokit", "curriculum.json"})
     {
@@ -192,9 +194,9 @@ fs::path CopyProject(fs::path const& folder, int port)
     Json project = ReadJson(original / "project.json");
     project["libraries"] = {{"environment", FLIGHT_ENVIRONMENT_LIBRARY}, {"network", FLIGHT_NETWORK_LIBRARY}};
     WriteJson(folder / "project.json", project);
-    // network.json names its Visualiseur: the component library sits beside the project.
+    // network.json names its Visualiseur: the component library sits in runtime/.
     fs::path const visualiser(FLIGHT_VISUALISER_LIBRARY);
-    fs::copy_file(visualiser, folder / visualiser.filename(), fs::copy_options::overwrite_existing);
+    fs::copy_file(visualiser, folder / "runtime" / visualiser.filename(), fs::copy_options::overwrite_existing);
     return folder;
 }
 
@@ -606,9 +608,9 @@ void CheckCurriculumStage(fs::path const& root)
 {
     fs::path const project = CopyProject(root / "T6_stage", 47999);
     // Half of the starts roll, so that both kinds of episode come soon in the training stream.
-    Json scenario = ReadJson(project / "scenario.json");
+    Json scenario = ReadJson(project / "config" / "scenario.json");
     scenario["training"]["startScale"]["rolloutStartShare"] = 0.5;
-    WriteJson(project / "scenario.json", scenario);
+    WriteJson(project / "config" / "scenario.json", scenario);
     // With its run profile, as ppokit-run opens it for a project that declares one (reset_inference).
     auto const library = ppokit::environment::EnvironmentLibrary::Open(FLIGHT_ENVIRONMENT_LIBRARY, {}, true);
     Check(library->Info().worldSize == world::Size, "the environment writes the world row of flight_world.hpp");

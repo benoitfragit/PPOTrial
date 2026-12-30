@@ -1,22 +1,23 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 # SPDX-License-Identifier: LicenseRef-AllRightsReserved
-add_subdirectory(Scenario/Entities Entities)
-add_subdirectory(Scenario/Initialization Initializer)
-add_subdirectory(Evaluation)
-add_subdirectory(Agents/Interception)
-add_subdirectory(Agents/Mission Agents/mission)
+add_subdirectory(Simulation/Entities Entities)
+add_subdirectory(Simulation/Initialization Initializer)
+add_subdirectory(RL/Evaluation Evaluation)
+add_subdirectory(RL/Agents/Interception Agents/Interception)
+add_subdirectory(RL/Agents/Mission Agents/mission)
 
 add_library(PPOAirspaceExample STATIC
-    Scenario/airspaceexample.hpp
-    Scenario/airspaceexample.cpp
-    Scenario/airspaceworldrules.hpp
-    Scenario/airspaceworldrules.cpp
-    Scenario/airspacemeta.hpp
-    Scenario/airspacemeta.cpp)
+    RL/Environment/airspaceexample.hpp
+    RL/Environment/airspaceexample.cpp
+    Simulation/airspaceworldrules.hpp
+    Simulation/airspaceworldrules.cpp
+    RL/Environment/airspacemeta.hpp
+    RL/Environment/airspacemeta.cpp)
 
 target_compile_features(PPOAirspaceExample PUBLIC cxx_std_17)
 target_include_directories(PPOAirspaceExample PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/Scenario")
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulation"
+    "${CMAKE_CURRENT_SOURCE_DIR}/RL/Environment")
 target_link_libraries(PPOAirspaceExample PUBLIC
     GenericEntities
     AirspaceEntities
@@ -39,7 +40,7 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
         tests/mission_track_selection_tests.cpp)
     target_compile_features(MissionTrackSelectionTests PRIVATE cxx_std_17)
     target_include_directories(MissionTrackSelectionTests PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/Agents/Mission")
+        "${CMAKE_CURRENT_SOURCE_DIR}/RL/Agents/Mission")
     target_link_libraries(MissionTrackSelectionTests PRIVATE GenericEntities)
     add_test(NAME MissionTrackSelectionTests COMMAND MissionTrackSelectionTests)
 endif()
@@ -55,21 +56,21 @@ endif()
 
 # ppokit-run: the Airspace world with its RLMission training agent driven from outside
 # (environment DLL), and the shared declarative graph network backend.
-add_library(rlmission_environment SHARED Environment/rlmission_environment.cpp)
+add_library(rlmission_environment SHARED RL/Environment/rlmission_environment.cpp)
 target_link_libraries(rlmission_environment PRIVATE PPOAirspaceExample PPOKit::Core PPOKit::Schema)
 set_target_properties(rlmission_environment PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
     PREFIX "")
 ppokit_bind_task_contract(TARGET rlmission_environment TASK projects/RLMission/task.json)
 ppokit_register_program(rlmission_environment)
-# RLSNA trains on its scenario (Scenarios/RLSNATraining.json), plays and evaluates on the evaluator's cases.
-add_library(rlsna_environment SHARED Environment/rlsna_environment.cpp)
+# RLSNA trains on its scenario (config/scenario.json), plays and evaluates on the evaluator's cases.
+add_library(rlsna_environment SHARED RL/Environment/rlsna_environment.cpp)
 target_link_libraries(rlsna_environment PRIVATE PPOAirspaceExample PPOKit::Core PPOKit::Schema)
 set_target_properties(rlsna_environment PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
     PREFIX "")
 ppokit_bind_task_contract(TARGET rlsna_environment TASK projects/RLSNA/task.json)
 ppokit_register_program(rlsna_environment)
 # The Airspace Visualiseur: an observer block of network.json (both projects) and a 2D tactical view.
-add_library(airspace_visualiser MODULE Visualiser/airspace_visualiser.cpp)
+add_library(airspace_visualiser MODULE RL/Visualiser/airspace_visualiser.cpp)
 target_link_libraries(airspace_visualiser PRIVATE PPOKit::ComponentSdk PPOKit::Live)
 set_target_properties(airspace_visualiser PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
     PREFIX "")
@@ -77,8 +78,8 @@ ppokit_register_program(airspace_visualiser)
 # An agent that plays a policy of these projects, such as a Red of BlueDefense, opens their network.json,
 # which names the Visualiseur: a build of one example only must have it too.
 add_dependencies(NetworkPolicy airspace_visualiser)
-ppo_install_beside_project(PROJECT projects/RLMission TARGETS rlmission_environment airspace_visualiser)
-ppo_install_beside_project(PROJECT projects/RLSNA TARGETS rlsna_environment airspace_visualiser)
+ppo_install_project(PROJECT projects/RLMission TARGETS rlmission_environment airspace_visualiser)
+ppo_install_project(PROJECT projects/RLSNA TARGETS rlsna_environment airspace_visualiser)
 
 if (TARGET PPOKitPublishedModelsTests)
     add_dependencies(PPOKitPublishedModelsTests rlmission_environment rlsna_environment airspace_visualiser)
@@ -115,10 +116,10 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     add_dependencies(AirspaceTrainingRewardTests rlmission_environment rlsna_environment)
     add_test(NAME AirspaceTrainingRewardTests COMMAND AirspaceTrainingRewardTests
         "$<TARGET_FILE:rlmission_environment>" "${CMAKE_CURRENT_SOURCE_DIR}/projects/RLMission"
-        "${CMAKE_CURRENT_SOURCE_DIR}/settings/Training/RLMission.json")
+        "${CMAKE_CURRENT_SOURCE_DIR}/projects/RLMission/config/rewards.json")
     add_test(NAME AirspaceTrainingRewardTests_RLSNA COMMAND AirspaceTrainingRewardTests
         "$<TARGET_FILE:rlsna_environment>" "${CMAKE_CURRENT_SOURCE_DIR}/projects/RLSNA"
-        "${CMAKE_CURRENT_SOURCE_DIR}/settings/Training/RLSNA.json")
+        "${CMAKE_CURRENT_SOURCE_DIR}/projects/RLSNA/config/rewards.json")
     ppo_requires_installed_projects(AirspaceTrainingRewardTests AirspaceTrainingRewardTests_RLSNA)
 
     # ppokit-run evaluates RLMission and RLSNA, then plays and trains RLMission.

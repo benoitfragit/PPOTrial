@@ -36,9 +36,9 @@ A loss on the last step therefore beats a win. The time limit is a draw.
 ### Rules in numbers
 
 The values come from [arena.json](../../Examples/Cloudbreak/projects/Cloudbreak/config/arena.json),
-[jet.json](../../Examples/Cloudbreak/projects/Cloudbreak/aircraft/jet.json), the weapons
-[dart.json](../../Examples/Cloudbreak/projects/Cloudbreak/weapons/dart.json) and
-[dart_red.json](../../Examples/Cloudbreak/projects/Cloudbreak/weapons/dart_red.json), and the
+[jet.json](../../Examples/Cloudbreak/projects/Cloudbreak/config/aircraft/jet.json), the weapons
+[dart.json](../../Examples/Cloudbreak/projects/Cloudbreak/config/weapons/dart.json) and
+[dart_red.json](../../Examples/Cloudbreak/projects/Cloudbreak/config/weapons/dart_red.json), and the
 [stages](../../Examples/Cloudbreak/projects/Cloudbreak/curriculum.json).
 
 | Rule | Value in the Cloudbreak project |
@@ -93,7 +93,7 @@ team had learned that circuit only, and failed on the others.
 | Contract | `cloudbreak@9` | `cloudbreak-pilot@3` |
 
 The only thing passed between them is a `FlightGoal`: heading, climb angle and airspeed
-([state.hpp](../../Examples/Cloudbreak/Game/state.hpp)).
+([state.hpp](../../Examples/Cloudbreak/Simulation/Game/state.hpp)).
 
 Why two models: with one network, the team had to learn tactics and the flying of a JSBSim aircraft from one signal,
 and a fault of one hid the other (decision 120). Apart, each is trained and tested alone.
@@ -133,18 +133,18 @@ flowchart LR
     N --> O
 ```
 
-1. The [environment](../../Examples/Cloudbreak/Environment/environment.cpp) copies the game state. All copilots decide
+1. The [environment](../../Examples/Cloudbreak/RL/Environment/environment.cpp) copies the game state. All copilots decide
    on this same copy.
 2. Each Blue action becomes a goal and a launch request
-   ([mission_control.hpp](../../Examples/Cloudbreak/MissionControl/mission_control.hpp)). The heading is an offset of
+   ([mission_control.hpp](../../Examples/Cloudbreak/RL/MissionControl/mission_control.hpp)). The heading is an offset of
    up to 60 degrees from the current one, the airspeed lies between 245 and 450 m/s.
 3. The goal is held for 5 game steps of 0.1 s. At each step:
    - the Reds give their commands and the pilot turns the Blue goals into controls;
-   - [Game::Step](../../Examples/Cloudbreak/Game/game.cpp) launches the missiles asked for, then runs 12 physics steps
+   - [Game::Step](../../Examples/Cloudbreak/Simulation/Game/game.cpp) launches the missiles asked for, then runs 12 physics steps
      at 120 Hz (control filter, JSBSim, missiles, collisions, arena limits);
    - it then applies zone wear, leader succession, laps, the arrival of late Reds and the outcome;
    - each of the 18 reward channels compares the state before with the state after
-     ([rewards.hpp](../../Examples/Cloudbreak/Rewards/rewards.hpp)).
+     ([rewards.hpp](../../Examples/Cloudbreak/RL/Rewards/rewards.hpp)).
 4. The rewards of the 5 steps are added with the discount of one game step (0.999).
 5. The environment writes the next observations, whether a launch is possible, and the scene for the viewer.
 6. A defeat, a victory, an accomplished mission or the time limit ends the episode.
@@ -166,7 +166,7 @@ the episode goes on, the critic would value a state it never learns on, and trai
 One 1v1 duel against a fighter: look at the Blue turning towards the Red, then launching.
 
 The Reds are scripted before the self-play stages. Their rules are fixed, so a success rate means the same from one
-run to the next. A type is a file in [red_types](../../Examples/Cloudbreak/projects/Cloudbreak/red_types/drone.json):
+run to the next. A type is a file in [config/red_types](../../Examples/Cloudbreak/projects/Cloudbreak/config/red_types/drone.json):
 a tactic, sometimes a coordination, a cruise speed and a pursuit range.
 
 | Type | Behaviour | Cruise speed | Pursuit range |
@@ -181,7 +181,7 @@ a tactic, sometimes a coordination, a cruise speed and a pursuit range.
 | `striker` | attacks the ground objective when one stands, else acts as a fighter | 350 m/s | 14 km |
 
 At each step a scripted pilot applies its rules in this order, each able to overrule the ones before
-([scripted_pilot.cpp](../../Examples/Cloudbreak/Pilots/ScriptedPilot/scripted_pilot.cpp)):
+([scripted_pilot.cpp](../../Examples/Cloudbreak/Simulation/ScriptedPilot/scripted_pilot.cpp)):
 
 1. The tactic gives a goal: strike, attack, hold a course or patrol.
 2. A missile chasing it replaces the goal: turn square to the missile, the fastest way out of its cone.
@@ -190,7 +190,7 @@ At each step a scripted pilot applies its rules in this order, each able to over
 
 A fighter launches as soon as its missile locks an enemy, the one nearest to its nose, within the reference distance
 and cone. The goal is
-flown by simple flight laws ([flight_laws.hpp](../../Examples/Cloudbreak/FlightControl/flight_laws.hpp)): heading by
+flown by simple flight laws ([flight_laws.hpp](../../Examples/Cloudbreak/Simulation/FlightLaws/flight_laws.hpp)): heading by
 bank, climb by pitch, speed by power.
 
 From `1v1-free` on, the scripted combat stages also vary the start: each Red starts
@@ -202,7 +202,7 @@ half of the episodes Reds arrive between 13 and 80 s. The team must then find op
 In the `sp-*` stages the Reds are a frozen copy of the learned team: the project's BEST, else its LATEST at the moment
 the stage is applied. It only changes when a stage is applied, so that all environments meet the same opponent
 (decisions 63 and 65). See
-[frozen_policy_pilot.hpp](../../Examples/Cloudbreak/Pilots/FrozenPolicyPilot/frozen_policy_pilot.hpp).
+[frozen_policy_pilot.hpp](../../Examples/Cloudbreak/RL/FrozenPilot/frozen_policy_pilot.hpp).
 
 The game is then the same for both camps, turned by half a turn: a Red observes exactly what a Blue would observe.
 
@@ -230,41 +230,41 @@ bricks, then the game, then observation, rewards and pilots, then the environmen
 
 | File | Role |
 |---|---|
-| [capacities.hpp](../../Examples/Cloudbreak/Game/capacities.hpp) | fixed sizes (1 to 9 Blues, 0 to 10 Reds), so no allocation per step |
-| [state.hpp](../../Examples/Cloudbreak/Game/state.hpp) | the whole game state as plain data, `FlightGoal` included |
-| [game.hpp](../../Examples/Cloudbreak/Game/game.hpp), [game.cpp](../../Examples/Cloudbreak/Game/game.cpp) | owns the aircraft, places the start, runs one step |
-| [rules.hpp](../../Examples/Cloudbreak/Game/rules.hpp), [rules.cpp](../../Examples/Cloudbreak/Game/rules.cpp) | patrols, leader, wedge, collisions, limits, laps, outcome |
-| [racetrack.hpp](../../Examples/Cloudbreak/Game/racetrack.hpp), [racetrack.cpp](../../Examples/Cloudbreak/Game/racetrack.cpp) | racetrack geometry and lap validation by gates |
-| [missile_rules.hpp](../../Examples/Cloudbreak/Game/missile_rules.hpp), [missile_rules.cpp](../../Examples/Cloudbreak/Game/missile_rules.cpp) | lock, flight and hit of a missile |
-| [combat_rules.hpp](../../Examples/Cloudbreak/Game/combat_rules.hpp), [combat_rules.cpp](../../Examples/Cloudbreak/Game/combat_rules.cpp) | gun rules, loadouts, hostile zone wear |
-| [threat.hpp](../../Examples/Cloudbreak/Game/threat.hpp), [threat.cpp](../../Examples/Cloudbreak/Game/threat.cpp) | danger to an objective, closeness of a fight |
-| [stage.hpp](../../Examples/Cloudbreak/Game/stage.hpp), [stage.cpp](../../Examples/Cloudbreak/Game/stage.cpp) | reads the payload of a curriculum stage |
-| [settings.hpp](../../Examples/Cloudbreak/Game/settings.hpp), [settings.cpp](../../Examples/Cloudbreak/Game/settings.cpp) | loads and checks arena, aircraft, weapon and red type files |
-| [config_reader.hpp](../../Examples/Cloudbreak/Game/config_reader.hpp), [config_reader.cpp](../../Examples/Cloudbreak/Game/config_reader.cpp) | JSON reading with errors that name the faulty field |
+| [capacities.hpp](../../Examples/Cloudbreak/Simulation/Game/capacities.hpp) | fixed sizes (1 to 9 Blues, 0 to 10 Reds), so no allocation per step |
+| [state.hpp](../../Examples/Cloudbreak/Simulation/Game/state.hpp) | the whole game state as plain data, `FlightGoal` included |
+| [game.hpp](../../Examples/Cloudbreak/Simulation/Game/game.hpp), [game.cpp](../../Examples/Cloudbreak/Simulation/Game/game.cpp) | owns the aircraft, places the start, runs one step |
+| [rules.hpp](../../Examples/Cloudbreak/Simulation/Game/rules.hpp), [rules.cpp](../../Examples/Cloudbreak/Simulation/Game/rules.cpp) | patrols, leader, wedge, collisions, limits, laps, outcome |
+| [racetrack.hpp](../../Examples/Cloudbreak/Simulation/Game/racetrack.hpp), [racetrack.cpp](../../Examples/Cloudbreak/Simulation/Game/racetrack.cpp) | racetrack geometry and lap validation by gates |
+| [missile_rules.hpp](../../Examples/Cloudbreak/Simulation/Game/missile_rules.hpp), [missile_rules.cpp](../../Examples/Cloudbreak/Simulation/Game/missile_rules.cpp) | lock, flight and hit of a missile |
+| [combat_rules.hpp](../../Examples/Cloudbreak/Simulation/Game/combat_rules.hpp), [combat_rules.cpp](../../Examples/Cloudbreak/Simulation/Game/combat_rules.cpp) | gun rules, loadouts, hostile zone wear |
+| [threat.hpp](../../Examples/Cloudbreak/Simulation/Game/threat.hpp), [threat.cpp](../../Examples/Cloudbreak/Simulation/Game/threat.cpp) | danger to an objective, closeness of a fight |
+| [stage.hpp](../../Examples/Cloudbreak/Simulation/Game/stage.hpp), [stage.cpp](../../Examples/Cloudbreak/Simulation/Game/stage.cpp) | reads the payload of a curriculum stage |
+| [settings.hpp](../../Examples/Cloudbreak/Simulation/Game/settings.hpp), [settings.cpp](../../Examples/Cloudbreak/Simulation/Game/settings.cpp) | loads and checks arena, aircraft, weapon and red type files |
+| [config_reader.hpp](../../Examples/Cloudbreak/Simulation/Game/config_reader.hpp), [config_reader.cpp](../../Examples/Cloudbreak/Simulation/Game/config_reader.cpp) | JSON reading with errors that name the faulty field |
 
 ### Flying: pilot and copilot interface
 
 | File | Role |
 |---|---|
-| [flight_laws.hpp](../../Examples/Cloudbreak/FlightControl/flight_laws.hpp), [flight_laws.cpp](../../Examples/Cloudbreak/FlightControl/flight_laws.cpp) | the reference pilot: goal to controls with simple laws |
-| [goal_pilot.hpp](../../Examples/Cloudbreak/FlightControl/goal_pilot.hpp), [goal_pilot.cpp](../../Examples/Cloudbreak/FlightControl/goal_pilot.cpp) | the pilot of a match: reference laws or the frozen network |
-| [pilot_course.hpp](../../Examples/Cloudbreak/FlightControl/pilot_course.hpp), [pilot_course.cpp](../../Examples/Cloudbreak/FlightControl/pilot_course.cpp) | the pilot's training course: goals, measures, rewards |
-| [pilot_observation.hpp](../../Examples/Cloudbreak/FlightControl/pilot_observation.hpp), [pilot_observation.cpp](../../Examples/Cloudbreak/FlightControl/pilot_observation.cpp) | the 31 values the pilot reads |
-| [pilot_environment.cpp](../../Examples/Cloudbreak/FlightControl/pilot_environment.cpp) | the pilot's environment library for `ppokit-run` |
-| [mission_control.hpp](../../Examples/Cloudbreak/MissionControl/mission_control.hpp), [mission_control.cpp](../../Examples/Cloudbreak/MissionControl/mission_control.cpp) | copilot action to goal, and the 5-step macro step |
+| [flight_laws.hpp](../../Examples/Cloudbreak/Simulation/FlightLaws/flight_laws.hpp), [flight_laws.cpp](../../Examples/Cloudbreak/Simulation/FlightLaws/flight_laws.cpp) | the reference pilot: goal to controls with simple laws |
+| [goal_pilot.hpp](../../Examples/Cloudbreak/RL/Pilot/goal_pilot.hpp), [goal_pilot.cpp](../../Examples/Cloudbreak/RL/Pilot/goal_pilot.cpp) | the pilot of a match: reference laws or the frozen network |
+| [pilot_course.hpp](../../Examples/Cloudbreak/RL/Pilot/pilot_course.hpp), [pilot_course.cpp](../../Examples/Cloudbreak/RL/Pilot/pilot_course.cpp) | the pilot's training course: goals, measures, rewards |
+| [pilot_observation.hpp](../../Examples/Cloudbreak/RL/Pilot/pilot_observation.hpp), [pilot_observation.cpp](../../Examples/Cloudbreak/RL/Pilot/pilot_observation.cpp) | the 31 values the pilot reads |
+| [pilot_environment.cpp](../../Examples/Cloudbreak/RL/Environment/pilot_environment.cpp) | the pilot's environment library for `ppokit-run` |
+| [mission_control.hpp](../../Examples/Cloudbreak/RL/MissionControl/mission_control.hpp), [mission_control.cpp](../../Examples/Cloudbreak/RL/MissionControl/mission_control.cpp) | copilot action to goal, and the 5-step macro step |
 
 ### Copilot side: what it sees, what it is paid, who it meets
 
 | File | Role |
 |---|---|
-| [observation.hpp](../../Examples/Cloudbreak/Observation/observation.hpp), [observation.cpp](../../Examples/Cloudbreak/Observation/observation.cpp) | the groups of `task.json` seen from one camp |
-| [rewards.hpp](../../Examples/Cloudbreak/Rewards/rewards.hpp), [rewards.cpp](../../Examples/Cloudbreak/Rewards/rewards.cpp) | one function per reward channel |
-| [scripted_pilot.hpp](../../Examples/Cloudbreak/Pilots/ScriptedPilot/scripted_pilot.hpp), [scripted_pilot.cpp](../../Examples/Cloudbreak/Pilots/ScriptedPilot/scripted_pilot.cpp) | the scripted Reds |
-| [frozen_policy_pilot.hpp](../../Examples/Cloudbreak/Pilots/FrozenPolicyPilot/frozen_policy_pilot.hpp), [frozen_policy_pilot.cpp](../../Examples/Cloudbreak/Pilots/FrozenPolicyPilot/frozen_policy_pilot.cpp) | self-play: a frozen policy flies the Reds |
-| [environment.cpp](../../Examples/Cloudbreak/Environment/environment.cpp) | the copilot's environment library: reset, step, ends, metrics, saved state |
-| [world_writer.hpp](../../Examples/Cloudbreak/Environment/world_writer.hpp), [world_writer.cpp](../../Examples/Cloudbreak/Environment/world_writer.cpp) | writes the scene rows for observers |
-| [world_ports.hpp](../../Examples/Cloudbreak/World/world_ports.hpp) | layout of those rows, shared with the Visualiser |
-| [cloudbreak_visualiser.cpp](../../Examples/Cloudbreak/Visualiser/cloudbreak_visualiser.cpp) | the 3D view of `ppokit-viewer` |
+| [observation.hpp](../../Examples/Cloudbreak/RL/Observation/observation.hpp), [observation.cpp](../../Examples/Cloudbreak/RL/Observation/observation.cpp) | the groups of `task.json` seen from one camp |
+| [rewards.hpp](../../Examples/Cloudbreak/RL/Rewards/rewards.hpp), [rewards.cpp](../../Examples/Cloudbreak/RL/Rewards/rewards.cpp) | one function per reward channel |
+| [scripted_pilot.hpp](../../Examples/Cloudbreak/Simulation/ScriptedPilot/scripted_pilot.hpp), [scripted_pilot.cpp](../../Examples/Cloudbreak/Simulation/ScriptedPilot/scripted_pilot.cpp) | the scripted Reds |
+| [frozen_policy_pilot.hpp](../../Examples/Cloudbreak/RL/FrozenPilot/frozen_policy_pilot.hpp), [frozen_policy_pilot.cpp](../../Examples/Cloudbreak/RL/FrozenPilot/frozen_policy_pilot.cpp) | self-play: a frozen policy flies the Reds |
+| [environment.cpp](../../Examples/Cloudbreak/RL/Environment/environment.cpp) | the copilot's environment library: reset, step, ends, metrics, saved state |
+| [world_writer.hpp](../../Examples/Cloudbreak/RL/Environment/world_writer.hpp), [world_writer.cpp](../../Examples/Cloudbreak/RL/Environment/world_writer.cpp) | writes the scene rows for observers |
+| [world_ports.hpp](../../Examples/Cloudbreak/RL/Environment/world_ports.hpp) | layout of those rows, shared with the Visualiser |
+| [cloudbreak_visualiser.cpp](../../Examples/Cloudbreak/RL/Visualiser/cloudbreak_visualiser.cpp) | the 3D view of `ppokit-viewer` |
 
 ### Settings, tools, CI
 
@@ -335,7 +335,7 @@ $RUN play --project $P --curriculum-stage 3v3
 $RUN eval --project $P --curriculum-stage 3v3
 ```
 
-The `install` step copies the libraries of each project beside its `project.json`. Without `--curriculum-stage`,
+The `install` step copies the libraries of each project in its `runtime/`. Without `--curriculum-stage`,
 `play` and `eval` use the stage where the training stands.
 
 ### Watch and record a replay

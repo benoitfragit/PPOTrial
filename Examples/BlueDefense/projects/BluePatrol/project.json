@@ -26,12 +26,12 @@
       "0.004"
     ]
   },
-  "settings": "scenario.json",
+  "settings": "config/scenario.json",
   "externalCurriculum": "../../../../tools/ci/adaptive_curriculum/gates.json",
   "externalCurriculumProgress": "checkpoints/shared/curriculum-status.json",
   "libraries": {
-    "environment": "blue_environment",
-    "network": "ppokit_graph_network"
+    "environment": "runtime/blue_environment",
+    "network": "runtime/ppokit_graph_network"
   },
   "checkpoints": {
     "root": "checkpoints/shared",

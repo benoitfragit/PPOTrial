@@ -156,7 +156,7 @@
     ]
   },
   "components": [
-    "flight_visualiser"
+    "runtime/flight_visualiser"
   ],
   "observers": {
     "nodes": {

@@ -43,7 +43,7 @@ Ce diagramme exprime les responsabilités architecturales, pas les appels de cha
 | `Framework/RL/Core` | Contrats agnostiques du domaine (`Observation`, `Action`, `IPolicy`, descripteurs d'agents, buffers) et parcours multi-agent (`ResetAgents` / `StepAgents`). |
 | `Framework/RL/Runtime` | Interface `IAgent` des agents du monde ECS (`Init`, `ChooseAction`, `SetNewState`). |
 | `ppokit/graph`, `ppokit/runtime` (en-têtes du SDK PPOStudio) | Learners PPO et MA-PPO et collecte des trajectoires. |
-| `Examples/Airspace/Agents/Bindings` | Adaptateurs agent apprenant / production des agents rouges (learners PPOKit). |
+| `Examples/Airspace/RL/Agents/Bindings` | Adaptateurs agent apprenant / production des agents rouges (learners PPOKit). |
 | `Framework/Simulation/Entities` | Entités, données ECS, composants, utilitaires et progression des éléments vivants. |
 | `Framework/Simulation/Env` | Monde ECS avancé par son appelant (`BeginStep` / `EndStep`), entités, agents, règles de monde et réglages `Environment.json`. |
 | `Examples/Shared/World2D` | Mobile, Objective, RestrictedZone, physique, SNA, pseudo-LiDAR. |
@@ -70,16 +70,16 @@ L'`Environment` n'a ni thread propre, ni snapshots, ni pause : les DLL d'environ
 ## Séparation des responsabilités
 
 - **Physique/destruction** : `Examples/Shared/World2D` et `BlueDefenseWorldRules`. Une pénalité RL n'est pas une cause de destruction.
-- **Rôles et objectifs RL** : `Examples/BlueDefense/Agents/BluePatrol/Core`.
-- **Lecture ECS et interface IAgent** : `Runtime/generalized_patrol_team_agent.*`.
+- **Rôles de l'équipe** : `Examples/BlueDefense/Simulation` ; **observations et récompenses** : `RL/Observation` et `RL/Rewards`.
+- **Lecture ECS et interface IAgent** : `RL/Agent/generalized_patrol_team_agent.*`.
 - **Apprentissage et paramètres optimisables** : learners PPOKit ; le backend Blue historique reste utilisé par la CI et les comparaisons.
 - **Évaluation et promotion** : cas et score par épisode dans `Evaluation/*` (`generalized_evaluation_case.hpp`, `generalized_evaluation_metrics.hpp`) ; suites, agrégation et promotion dans `ppokit-run`.
-- **RLMission rouge** : `Examples/Airspace/Agents/Mission` et ses adaptateurs PPOKit.
+- **RLMission rouge** : `Examples/Airspace/RL/Agents/Mission` et ses adaptateurs PPOKit.
 - **Préservation des artefacts** : fichiers `latest` pour la reprise, `prod` pour la politique promue.
 
 ## Points de lecture critiques
 
-`ppokit-run` (PPOStudio) -> `Examples/BlueDefense/Environment/blue_environment.cpp` -> `Examples/BlueDefense/Scenario/bluedefenseexample.cpp` -> `Framework/Simulation/Env/src/environment.cpp` -> `Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_patrol_team_agent.cpp` -> `Core/generalized_cooperative_reward.hpp` -> `Evaluation/generalized_evaluation_case.hpp`.
+`ppokit-run` (PPOStudio) -> `Examples/BlueDefense/RL/Environment/blue_environment.cpp` -> `Examples/BlueDefense/RL/Environment/bluedefenseexample.cpp` -> `Framework/Simulation/Env/src/environment.cpp` -> `Examples/BlueDefense/RL/Agent/generalized_patrol_team_agent.cpp` -> `RL/Rewards/generalized_cooperative_reward.hpp` -> `Evaluation/generalized_evaluation_case.hpp`.
 
 Pour un diagnostic de frontière, LiDAR ou vitesse, consulter `bluedefenserules.cpp`, `generalized_reward_shaping.hpp`, `generalized_runtime_state.hpp`, `restrictedzonelidar.cpp`, `flightmodelsystem.cpp`.
 

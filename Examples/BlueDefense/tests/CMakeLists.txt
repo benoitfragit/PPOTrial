@@ -17,15 +17,14 @@ foreach(test IN ITEMS RewardEvaluation RewardShaping RuntimeState PatrolReferenc
     else()
         set(source generalized_episode_outcome_tests.cpp)
     endif()
-    # A build with the ECS world (PPO_BUILD_WORLD) already has them from Agents/BluePatrol.
+    # A build with the ECS world (PPO_BUILD_WORLD) already has them from RL.
     if (TARGET BlueDefenseGeneralized${test}Tests)
         continue()
     endif()
     add_executable(BlueDefenseGeneralized${test}Tests ${source})
     target_compile_features(BlueDefenseGeneralized${test}Tests PRIVATE cxx_std_17)
     target_include_directories(BlueDefenseGeneralized${test}Tests PRIVATE
-        ../Agents/BluePatrol/Core ../Agents/BluePatrol/Runtime
-        ../Agents/BluePatrol/Training ../Evaluation)
+        ../Simulation ../RL/Agent ../RL/Evaluation ../RL/Observation ../RL/Rewards)
     target_link_libraries(BlueDefenseGeneralized${test}Tests PRIVATE PPOKit::Core)
     add_test(NAME BlueDefenseGeneralized${test}Tests
         COMMAND BlueDefenseGeneralized${test}Tests)
@@ -35,7 +34,7 @@ endforeach()
 add_executable(BlueDefenseTaskLayoutTests task_layout_tests.cpp)
 target_compile_features(BlueDefenseTaskLayoutTests PRIVATE cxx_std_17)
 target_include_directories(BlueDefenseTaskLayoutTests PRIVATE
-    ../Agents/BluePatrol/Core ../Agents/BluePatrol/Training)
+    ../Simulation ../RL/Agent ../RL/Observation ../RL/Rewards)
 ppokit_generate_task_layout(TARGET BlueDefenseTaskLayoutTests
     TASK ../projects/BluePatrol/task.json HEADER blue_patrol_task_layout.hpp)
 add_test(NAME BlueDefenseTaskLayoutTests COMMAND BlueDefenseTaskLayoutTests)

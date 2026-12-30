@@ -12,47 +12,35 @@ Examples/Shared/settings/          couches communes à tous les exemples
     ├── Mobile/                   paramètres des mobiles
     └── RestrictedZone/           paramètres des zones fixes
 
-Examples/Airspace/settings/        réglages de l'exemple Airspace (agents rouges)
-├── Training/
-│   ├── RLMission.json            récompenses et taille du rollout
-│   └── RLSNA.json
-├── Scenarios/
-│   ├── Playground.json           composition du monde principal
-│   └── Evaluation/
-│       ├── RLMission.json        composition et limites des tests
-│       └── RLSNA.json
-└── Evaluation/
-    ├── Cases/
-    │   ├── RLMission.json        100 cas d'évaluation
-    │   └── RLSNA.json            100 cas d'évaluation
-    └── InitialStates.json        2 collections de 100 états initiaux nommés
+Examples/Airspace/projects/RLMission/config/   (et RLSNA)
+├── scenario.json                 scène d'entraînement
+├── rewards.json                  récompenses et taille du rollout
+├── evaluation.json               composition et limites des tests
+└── evaluation_cases.json         100 cas d'évaluation
 
-Examples/BlueDefense/projects/BluePatrol/   projet PPOKit de la défense MAPPO P/N
+Examples/BlueDefense/projects/BluePatrol/config/
 ├── scenario.json                 composition (P=4, N=4 par défaut)
-├── blue_patrol_training.json     géométrie et récompenses de l'environnement
-├── training.json                 PPO et rollout du learner partagé
-└── checkpoints/                  shared/latest/, shared/best/, télémétrie
+└── patrol.json                   géométrie et récompenses de l'environnement
 ~~~
 
+L'arborescence complète d'un projet est dans [projets.md](projets.md).
+
 Le chargeur de scénario Airspace (`LoadExternalScenario`, utilisé par les DLL
-d'environnement `rlmission_environment` et `rlsna_environment` des projets
-`Examples/Airspace/projects/RLMission` et `RLSNA`) cherche un fichier de
-réglage d'abord dans `Examples/Airspace/settings`, puis dans
-`Examples/Shared/settings` (`Serializer::SetSearchPaths`).
+`rlmission_environment` et `rlsna_environment`) lit `rewards.json` à côté du scénario
+(`Serializer::SetSearchPaths`), puis les réglages communs de `Examples/Shared/settings`.
 
 Les projets historiques et les fixtures de parité conservés pour la CI peuvent
 utiliser des configurations distinctes du projet principal.
 
 ## Démarrer avec trois fichiers
 
-1. **Scenarios/Playground.json** : qui est dans le monde, quelle équipe, quelle cible et quel agent pilote chaque entité.
+1. **config/scenario.json** du projet : qui est dans le monde, quelle équipe, quelle cible et quel agent pilote chaque entité.
 2. **AgentProfiles.json** : quel agent C++ est associé à chaque profil logique et à chaque mode.
-3. **Training/RLMission.json**, **Training/RLSNA.json** ou
-   **blue_patrol_training.json** du projet BluePatrol : pondération des récompenses
+3. **config/rewards.json** (RLMission, RLSNA) ou **config/patrol.json** (BluePatrol) : pondération des récompenses
    et géométrie. Les hyperparamètres PPO et le rollout sont dans le `training.json`
    de chaque projet PPOKit, notamment BluePatrol, RLMission et RLSNA.
 
-L'évaluation est indépendante : sa composition se trouve dans **Scenarios/Evaluation/**, ses scénarios de référence dans **Evaluation/Cases/**.
+L'évaluation est indépendante : sa composition se trouve dans **config/evaluation.json**, ses cas de référence dans **config/evaluation_cases.json**.
 
 Les types canoniques sont `Mobile`, `RestrictedZone` et `Objective`.
 `"Aircraft"` instancie toujours un `Mobile`, et `"SAM"` une
@@ -63,12 +51,12 @@ et `Platforms/RestrictedZone/`.
 
 ## Déclarer les agents sans exposer leurs classes dans les scénarios
 
-La partie pertinente de Playground.json se présente ainsi :
+La partie pertinente du `scenario.json` de RLMission se présente ainsi :
 
 ~~~json
 {
   "formatVersion": 2,
-  "agentProfiles": "../AgentProfiles.json",
+  "agentProfiles": "../../../../Shared/settings/AgentProfiles.json",
   "entities": {
     "blue": {
       "type": "Aircraft",
@@ -107,7 +95,7 @@ Pour ajouter un profil, déclarer le nouvel adaptateur C++ dans la couche applic
 
 ## Paramètres d'apprentissage
 
-`Examples/Airspace/settings/Training/RLMission.json` (et `RLSNA.json`) :
+`Examples/Airspace/projects/RLMission/config/rewards.json` (et RLSNA) :
 
 ~~~json
 {
@@ -129,7 +117,7 @@ Cet exemple est **abrégé** : le fichier RLMission réel contient 12 récompens
 
 Le convertisseur typé de **Serialization/training_settings.cpp** reconstruit les coefficients dans l'ordre imposé par **Model::REWARDS**, quelle que soit la présentation des clés JSON. Une récompense absente ou inconnue est une erreur, pas un coefficient implicite.
 
-**rolloutSteps** mesure les pas d'apprentissage par rollout ; sous `ppokit-run`, c'est aussi la limite de pas d'un épisode, qui tronque l'épisode (l'échec de mission du dernier pas, `IsLastStep()`, n'est pas payé). Ce n'est ni une durée en secondes, ni un nombre de cas d'évaluation. Les épisodes d'entraînement de RLMission (scénario `Playground.json`) et de RLSNA (scénario `RLSNATraining.json` : l'intercepteur en mode entraînement et sa cible) sont tirés de la graine que `ppokit-run` donne à l'environnement (`seed` de `training.json` du projet, plus 1 pour `train`) : un entraînement est reproductible. Le `TrainingAgent` ne lit de ce fichier que `rolloutSteps`, le clamp et les poids des récompenses : il n'a ni learner, ni sauvegarde de checkpoint, ni évaluateur. Les hyperparamètres PPO (section `ppo`) sont dans `Examples/Airspace/projects/RLMission/training.json` (et `RLSNA`), et la fréquence des évaluations pendant l'entraînement dans la suite du projet (`eval/campaign.json`, `during_training.every_updates` : 5 pour RLMission et RLSNA), jouée par `ppokit-run`.
+**rolloutSteps** mesure les pas d'apprentissage par rollout ; sous `ppokit-run`, c'est aussi la limite de pas d'un épisode, qui tronque l'épisode (l'échec de mission du dernier pas, `IsLastStep()`, n'est pas payé). Ce n'est ni une durée en secondes, ni un nombre de cas d'évaluation. Les épisodes d'entraînement de RLMission et de RLSNA (`config/scenario.json` ; pour RLSNA, l'intercepteur en mode entraînement et sa cible) sont tirés de la graine que `ppokit-run` donne à l'environnement (`seed` de `training.json` du projet, plus 1 pour `train`) : un entraînement est reproductible. Le `TrainingAgent` ne lit de ce fichier que `rolloutSteps`, le clamp et les poids des récompenses : il n'a ni learner, ni sauvegarde de checkpoint, ni évaluateur. Les hyperparamètres PPO (section `ppo`) sont dans `Examples/Airspace/projects/RLMission/training.json` (et `RLSNA`), et la fréquence des évaluations pendant l'entraînement dans la suite du projet (`eval/campaign.json`, `during_training.every_updates` : 5 pour RLMission et RLSNA), jouée par `ppokit-run`.
 
 Sous `ppokit-run`, la section `ppo` de `training.json` du projet accepte aussi `environments` (1 par défaut) : le nombre de copies de l'environnement qui collectent ensemble un rollout. `rollout_steps` reste le nombre de pas d'une mise à jour et doit se partager également entre elles. Le nombre de threads qui les font avancer est un réglage de lancement (`ppokit-run train --threads auto|N`, « Collection threads » dans le Studio) qui ne change pas le résultat. Les projets du dépôt gardent `environments` à 1. Voir `PPOKit/README.md`, « Régler PPO ».
 
@@ -137,7 +125,7 @@ Sous `ppokit-run`, la section `ppo` de `training.json` du projet accepte aussi `
 
 ### Patrouille bleue MAPPO
 
-`blue_patrol_training.json` du projet BluePatrol
+`config/patrol.json` du projet BluePatrol
 (`Examples/BlueDefense/projects/BluePatrol/`) décrit aussi la géométrie de la
 patrouille (`patrol`) ; extrait :
 
@@ -166,16 +154,10 @@ patrouille (`patrol`) ; extrait :
     }
   },
   "training": {
-    "rolloutSteps": 2048,
-    "maxUpdates": 4000,
-    "checkpointEvery": 10,
     "seed": 42
   },
   "evaluation": {
-    "episodes": 8,
-    "maxSteps": 4096,
-    "seed": 4242,
-    "minimumTrackingFraction": 0.8
+    "maxSteps": 4096
   },
   "rewards": {
     "clamp": 100.0,
@@ -197,10 +179,9 @@ patrouille (`patrol`) ; extrait :
 }
 ~~~
 
-Ici, `rolloutSteps` compte les pas ECS synchronisés de l'équipe :
-chaque pas produit P transitions, une par Bleu initialement présent.
-Les valeurs usuelles sont 512, 1024, 2048 et 4096.
-Les paramètres sont chargés depuis `blue_patrol_training.json` ; l'extrait omet
+`training.seed` est la graine des épisodes d'entraînement et `evaluation.maxSteps` la
+limite de pas d'un épisode d'évaluation. PPO, le rollout et la fréquence des évaluations
+ne se règlent pas ici, mais dans `training.json` et `eval/validation.json`. L'extrait omet
 les sections `rewards.generalized` et `rewards.shaping` et une partie de
 `patrol.racetrack` et de `rewards.noThreatPatrol`.
 `rallyEnterDistanceMeters` et `rallyExitDistanceMeters` définissent le couloir
@@ -228,16 +209,15 @@ calcul du progrès causé par le mouvement Bleu ; les menaces
 influencent continûment la priorité patrouille/formation/défense.
 Cela n'établit pas, à lui seul, la convergence de la politique.
 
-`checkpointEvery` donne le rythme de la campagne d'évaluation déterministe : la suite
-`eval/validation.json` du projet, jouée par `ppokit-run` au même rythme
-(`during_training.every_updates`).
+La campagne d'évaluation déterministe est la suite `eval/validation.json` du projet, jouée
+par `ppokit-run` au rythme de `during_training.every_updates`.
 Les checkpoints courants sont `policy.ppokit` pour l'acteur
 et `training.ppokit` pour l'état complet (artefacts PPOKit), sous
 `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/latest/`. Les poids V9 ne sont pas repris : le
 guidage figé modifie la sémantique de l'observation de patrouille.
 
 `ppokit-run train` et `ppokit-run play` sur le projet BluePatrol utilisent
-exactement la scène `scenario.json` du projet : `train` entraîne le MAPPO
+exactement la scène `config/scenario.json` du projet : `train` entraîne le MAPPO
 généralisé, tandis que `play` exécute l'acteur du BEST (`checkpoints/shared/best/policy.ppokit`)
 de façon déterministe. Ce second mode ne possède ni
 rollout, ni optimiseur, ni campagne d'évaluation périodique. La progression
@@ -248,7 +228,7 @@ de simulation et la CI Desktop doivent être validés avant fusion.
 
 ### Géométrie aléatoire P/N
 
-`scenario.json` du projet BluePatrol règle les conditions initiales sans modifier les
+`config/scenario.json` du projet BluePatrol règle les conditions initiales sans modifier les
 agents RLMission. `redSpawn.minimumWorldScale` et `maximumWorldScale` placent
 les attaquants au-delà de la limite rectangulaire ; cette limite reste un
 repère et ne bloque pas leur mouvement. Les angles, exprimés en degrés, sont
@@ -292,7 +272,7 @@ remplacée par la pénétration déterministe exacte pour les bleus.
 
 ### Équipes P/N — contrôleur MAPPO unique
 
-`ppokit-run train` et `ppokit-run play` chargent tous deux le `scenario.json`
+`ppokit-run train` et `ppokit-run play` chargent tous deux le `config/scenario.json`
 du projet BluePatrol, avec P=4/N=4 par défaut. Dans les deux cas,
 `GeneralizedPatrolMappoAgent` pilote les Bleus dans le monde depuis la DLL
 `blue_environment` ; le premier entraîne le learner MAPPO de `ppokit_graph_network`,
@@ -334,7 +314,7 @@ sept clés JSON vers ces quinze canaux est décrit dans le
 [guide d'adaptation de l'agent Blue](adapter-agent-blue.md#mapping-du-json-vers-les-15-poids).
 
 Les checkpoints courants sont l'acteur V10 et l'état d'entraînement V7 dans
-`Examples/BlueDefense/projects/BluePatrol/checkpoints/latest`. Les fichiers historiques archivés ne
+`Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/latest`. Les fichiers historiques archivés ne
 définissent pas un second chemin d'exécution et ne sont pas acceptés lorsque
 leur contrat d'observation est incompatible.
 
@@ -345,12 +325,12 @@ démarrage, la visualisation et les commandes `ppokit-run`.
 
 
 
-Les scènes de **Scenarios/Evaluation/RLMission.json** et **RLSNA.json** utilisent les mêmes déclarations d'entités que Playground, plus une section d'évaluation :
+Les scènes **config/evaluation.json** de RLMission et de RLSNA utilisent les mêmes déclarations d'entités que `scenario.json`, plus une section d'évaluation :
 
 ~~~json
 "evaluation": {
   "evaluatedEntity": "blue",
-  "casesFile": "../../Evaluation/Cases/RLMission.json",
+  "casesFile": "evaluation_cases.json",
   "nbTests": 100,
   "nbSteps": 1024,
   "timeStep": 0.2,
@@ -386,7 +366,7 @@ Il s'agit d'un extrait de structure ; dans le vrai fichier, chaque test renseign
 
 Les modèles des agents rouges sont dans **Examples/Airspace/projects/NOM_DE_PROFIL/checkpoints/**, dont les sous-dossiers **best/** et **latest/** (`policy.ppokit`) : un agent de production joue `best`, l'entité évaluée `latest`.
 
-## Plateformes et états initiaux nommés
+## Plateformes
 
 Les paramètres des plateformes sont séparés des algorithmes :
 
@@ -412,8 +392,6 @@ plateforme rouge `attacker_car`. La configuration d'entraînement actuelle fixe
 `trainingaircraft` et restent propres aux bleus ; `attacker_car` conserve
 400 m/s, 0,40 rad/s et 1,047198 rad.
 
-**Evaluation/InitialStates.json** contient des collections de points initiaux nommés, au format **presets.blueeval[]** et **presets.redeval[]**, avec les coordonnées et commandes dans des champs explicites **north**, **east**, **heading**, **speed**, **turnAcceleration**, **acceleration**. L'initialiseur C++ peut les utiliser comme auparavant, sans liste opaque de six nombres ni ancien chemin. Le champ **evaluationSettings** conserve les paramètres numériques associés à ces jeux d'initialisation.
-
 ## Environnement
 
 Ces réglages ont le même schéma V2 et le même style de nommage que les autres configurations :
@@ -436,7 +414,7 @@ remplacement.
 
 ## Sauvegarde et erreurs
 
-**Environment.json** et **Training/*.json** sont chargés par le Serializer, qui ne fait que les lire (il n'a plus de sauvegarde). Chaque fichier doit porter **formatVersion = 2** : un document incorrect, manquant ou impossible à charger est signalé et ses fonctions de chargement ne sont pas appelées, sans valeurs implicites. Les programmes PPOKit actuels ne réécrivent pas ces fichiers, contrairement à l'ancien PPO.exe. Éviter les modifications manuelles pendant l'exécution.
+**Environment.json** et les **config/rewards.json** d'Airspace sont chargés par le Serializer, qui ne fait que les lire (il n'a plus de sauvegarde). Chaque fichier doit porter **formatVersion = 2** : un document incorrect, manquant ou impossible à charger est signalé et ses fonctions de chargement ne sont pas appelées, sans valeurs implicites. Les programmes PPOKit actuels ne réécrivent pas ces fichiers, contrairement à l'ancien PPO.exe. Éviter les modifications manuelles pendant l'exécution.
 
 Les campagnes, les profils et les jeux de tests sont des données d'entrée. Les tailles des tableaux de récompenses, les valeurs de contrôle, les noms de profils et les références d'entités sont contrôlés au chargement par les composants concernés.
 

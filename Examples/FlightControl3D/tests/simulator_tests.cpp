@@ -9,7 +9,7 @@
  * nose wheel), the deck and sea ground callback, the rolling-start reset on the wheels and
  * the discounting of potentials inside one action, including truncated actions.
  *
- * Read next: Simulator/flight_environment.cpp, Simulator/jsbsim_aircraft.cpp.
+ * Read next: RL/Environment/flight_environment.cpp, Simulation/jsbsim_aircraft.cpp.
  *
  * They also cover gear extension, the moving deck and the PC-7 variant.
  *

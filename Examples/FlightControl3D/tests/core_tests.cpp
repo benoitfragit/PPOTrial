@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/FlightControl3D/tests/core_tests.cpp
- * @brief Deterministic regressions of Core/: configuration, geometry, guidance, landing,
+ * @brief Deterministic regressions of FlightControlCore: configuration, geometry, guidance, landing,
  *        observation, spawns, the start scale, evaluation plans and display references.
  *
  * Protects: the strict JSON schema and its validation rules, the checkpoint signature
@@ -92,9 +92,27 @@ void Configuration()
     Check(pc7.aircraft=="pc7" && pc7.performance.name=="pc7" && pc7.checkpointSignature!=c.checkpointSignature,
         "the PC-7 scenario is valid and has its own checkpoint contract");
 
-    auto invalid=json;invalid["mission"]["patrolEnabled"]=false;
     TemporaryDirectory directory("flight-config-");
     auto const path=directory.path/"scenario.json";
+    // A personal copy of an older scenario: its settings without effect are ignored.
+    auto former=json;
+    former["training"].update({{"rolloutSteps",32768},{"minibatch",4096},{"epochs",4},{"hiddenWidth",128},{"actorRate",3e-4},
+        {"criticRate",3e-4},{"lambda",0.98},{"clip",0.2},{"entropy",0.002},{"targetKl",0.02},{"adamBeta1",0.9},
+        {"adamBeta2",0.999},{"adamEpsilon",1e-8},{"checkpointDirectory","model/t6"}});
+    former["evaluation"].update({{"everyUpdates",50},{"minimumSuccessRate",0.9}});
+    former["diagnostics"]["logEveryUpdates"]=1;
+    former["runtime"]["maxSpeed"]=true;
+    {std::ofstream output(path);output<<former;}
+    auto const loaded=LoadConfig(path);
+    Check(loaded.checkpointSignature==c.checkpointSignature && EnvironmentContract(loaded)==EnvironmentContract(c),
+        "a scenario which still holds the retired settings is the same task");
+    // The archived guidance is recognised by its runtime section.
+    former["runtime"]={{"maxSpeed",true}};
+    {std::ofstream output(path);output<<former;}
+    Check(LoadConfig(path).runtime.legacyCentreline && !c.runtime.legacyCentreline,
+        "the archived runtime form keeps its own guidance");
+
+    auto invalid=json;invalid["mission"]["patrolEnabled"]=false;
     {std::ofstream output(path);output<<invalid;}
     Rejects([&] { LoadConfig(path); },"unknown legacy settings are rejected");
     invalid=json;invalid["formatVersion"]=1;

@@ -1,6 +1,6 @@
 # Projets, agents et modèles : qui possède quoi
 
-Ce document fixe la source de référence de chaque fichier des cinq exemples. Il a été
+Ce document fixe la source de référence de chaque fichier des projets ([arborescence et réglages](projets.md)). Il a été
 établi lors de la consolidation de novembre 2026 (journal :
 `docs/audits/ppokit-consolidation-2026-11.md`).
 
@@ -8,8 +8,8 @@ Ce document fixe la source de référence de chaque fichier des cinq exemples. I
 
 | Dossier | Responsabilité | Lu par |
 |---|---|---|
-| `Examples/<Exemple>/projects/<Nom>/` | Le **projet PPOKit** : `project.json`, `task.json`, `network.json`, `training.json`, `eval/` et ses poids versionnés, dans `checkpoints/`. C'est ce que le Studio ouvre et ce que `ppokit-run` exécute. | Studio, `ppokit-run`, CI, agents de production |
-| `Examples/<Exemple>/Agents/<Agent>/` | Le **code C++ de l'agent** (observations, récompenses, contrôleur). Ni réseau, ni poids. | Compilation des DLL d'environnement, tests |
+| `Examples/<Exemple>/projects/<Nom>/` | Le **projet PPOKit** : `project.json`, `task.json`, `network.json`, `training.json`, `config/`, `eval/` et ses poids versionnés, dans `checkpoints/`. C'est ce que le Studio ouvre et ce que `ppokit-run` exécute. | Studio, `ppokit-run`, CI, agents de production |
+| `Examples/<Exemple>/RL/` | Le **code C++ de l'agent** (observations, récompenses, contrôleur). Ni réseau, ni poids. | Compilation des DLL d'environnement, tests |
 
 `task.json` a une seule source par projet : celle du dossier `projects/`. La DLL
 d'environnement est compilée avec ce fichier (`ppokit_bind_task_contract`), et c'est lui
@@ -73,8 +73,8 @@ Règles communes, appliquées par `ppokit-run` pour le Studio, la CLI et la CI :
 | RLMission | `Examples/Airspace/projects/RLMission` | `checkpoints/latest/` : update 127 (l'ancien `eval`) | `checkpoints/best/` : l'ancien `prod`, politique seule, update non enregistré (suite `campaign`) |
 | RLSNA | `Examples/Airspace/projects/RLSNA` | `checkpoints/latest/` : update 888 (l'ancien `eval`) | `checkpoints/best/` : l'ancien `prod`, politique seule, update non enregistré (suite `campaign`) |
 | BlueDefense MAPPO | `Examples/BlueDefense/projects/BluePatrol` | `checkpoints/shared/latest/` (`training.ppokit`, `policy.ppokit`) : update 5250 | `checkpoints/shared/best/` : update 5250, politique et entraînement (suite `validation`) |
-| Cloudbreak, pilote | `Examples/Cloudbreak/projects/CloudbreakPilot` | `checkpoints/latest/` : update 410, avec sa génération (dernier stage, curriculum terminé) | `checkpoints/best/` : update 410, politique et entraînement (suite `validation`) |
-| Cloudbreak, copilote | `Examples/Cloudbreak/projects/Cloudbreak` | `checkpoints/latest/` : update 1566, sans génération : celle de son run appartient au curriculum tronqué à `4v0`, et `train` reprend ce LATEST au premier stage (README de Cloudbreak, n° 147) | `checkpoints/best/` : update 1566, gate `4v0`, politique et entraînement (suite `validation`) |
+| Cloudbreak, pilote | `Examples/Cloudbreak/projects/CloudbreakPilot` | `checkpoints/latest/` : update 1080, avec sa génération (dernier stage, curriculum terminé) | `checkpoints/best/` : politique et entraînement (suite `validation`) |
+| Cloudbreak, copilote | `Examples/Cloudbreak/projects/Cloudbreak` | `checkpoints/latest/` : update 1259, sans génération : nommer l'étape à la reprise (`--curriculum-stage 3v3-consolidation`) | `checkpoints/best/` : update 1259, étape `3v3-consolidation`, politique et entraînement (suite `validation`) |
 
 BlueDefense garde la racine `checkpoints/shared` : ses workflows CI restaurent et publient
 ces chemins. Ses fichiers portent les mêmes noms que ceux des autres projets.

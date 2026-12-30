@@ -24,7 +24,7 @@ if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
     target_compile_features(TrainingSettingsTests PRIVATE cxx_std_17)
     target_link_libraries(TrainingSettingsTests PRIVATE GenericSerializer)
     target_compile_definitions(TrainingSettingsTests PRIVATE
-        PPO_SETTINGS_ROOT="${CMAKE_SOURCE_DIR}/Examples/Airspace/settings")
+        PPO_AIRSPACE_PROJECTS="${CMAKE_SOURCE_DIR}/Examples/Airspace/projects")
     add_test(NAME TrainingSettingsTests
         COMMAND TrainingSettingsTests)
     add_executable(SerializerLoadTests

@@ -116,7 +116,7 @@ void StagePayloads()
         "curriculum stage 'tiny'", "an arena too small for the racetracks is refused");
     RejectsNaming([&] { game.Configure(ParseStage("ghosts",
         R"({"blue":1,"red":1,"mission":"combat","red_types":{"ghost":1},"arena_km":70,"max_seconds":60})")); },
-        "curriculum stage 'ghosts': red_types.ghost: no red_types/ghost.json in the project",
+        "curriculum stage 'ghosts': red_types.ghost: no config/red_types/ghost.json in the project",
         "a red type the project does not have is refused");
     Check(game.Stage().name == "default_stage", "a refused stage leaves the game as it was");
 }

@@ -49,21 +49,21 @@ le journal, les checkpoints, la promotion et les suites d'évaluation sont dans
 
 | Commande ppokit-run | Modèle Blue |
 | --- | --- |
-| `train` | acteur `latest`, critic, rollout, Adam ; suite `eval/validation.json` jouée selon `checkpointEvery` |
+| `train` | acteur `latest`, critic, rollout, Adam ; suite `eval/validation.json` jouée selon son `during_training.every_updates` |
 | `play --model PROD` | acteur `prod` déterministe uniquement |
 | `eval --model PROD` | acteur `prod` immuable et campagne déterministe, sans PPO |
 
 Les trois commandes utilisent le scénario
-[`Examples/BlueDefense/projects/BluePatrol/scenario.json`](../Examples/BlueDefense/projects/BluePatrol/scenario.json).
+[`Examples/BlueDefense/projects/BluePatrol/config/scenario.json`](../Examples/BlueDefense/projects/BluePatrol/config/scenario.json).
 La création de `GeneralizedPatrolMappoAgent` est dans
-[`bluedefenseexample.cpp`](../Examples/BlueDefense/Scenario/bluedefenseexample.cpp)
+[`bluedefenseexample.cpp`](../Examples/BlueDefense/RL/Environment/bluedefenseexample.cpp)
 (`LoadExternalScenario`).
 
 ## Entrée de l'acteur : observation v10
 
 Chaque Bleu reçoit sa propre observation décentralisée de **295 `float`**.
 Les dimensions et offsets sont fixés par
-[`GeneralizedObservationLayout`](../Examples/BlueDefense/Agents/BluePatrol/Core/generalized_observation.hpp),
+[`GeneralizedObservationLayout`](../Examples/BlueDefense/RL/Observation/generalized_observation.hpp),
 pas par le JSON.
 
 | Indices | Taille | Groupe | Source |
@@ -79,7 +79,7 @@ pas par le JSON.
 | 293–294 | 2 | effectifs P/N | métadonnées de l'épisode |
 
 La construction effective est dans
-[`BuildGeneralizedObservations`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_runtime_state.hpp).
+[`BuildGeneralizedObservations`](../Examples/BlueDefense/RL/Agent/generalized_runtime_state.hpp).
 `GeneralizedPatrolMappoAgent::BuildObservations` impose en plus que les 61
 rayons LiDAR proviennent réellement du capteur ECS.
 
@@ -109,7 +109,7 @@ séparément par les règles du monde.
 Le calcul géométrique est dans
 [`restrictedzonelidar.cpp`](../Examples/Shared/World2D/src/restrictedzonelidar.cpp)
 et la mise à jour des pseudo-LiDAR Bleus dans
-[`bluedefenserules.cpp`](../Examples/BlueDefense/Scenario/bluedefenserules.cpp).
+[`bluedefenserules.cpp`](../Examples/BlueDefense/Simulation/bluedefenserules.cpp).
 
 ### Rôle : indices 68–69
 
@@ -121,7 +121,7 @@ et la mise à jour des pseudo-LiDAR Bleus dans
 Le leader est tiré à l'initialisation de l'épisode. Il ne faut pas supposer que
 `blue_1` est toujours leader. Les indices physiques restent stables pendant
 l'épisode. Voir
-[`blue_team_roles.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/blue_team_roles.hpp).
+[`blue_team_roles.hpp`](../Examples/BlueDefense/Simulation/blue_team_roles.hpp).
 
 ### Piste rouge : 13 valeurs par slot
 
@@ -225,7 +225,7 @@ L'acteur dense est dans le même `network.json` :
 
 Le critic sert uniquement pendant l'apprentissage. Son entrée contient
 **470 valeurs** définies dans
-[`generalized_critic_observation.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Training/generalized_critic_observation.hpp).
+[`generalized_critic_observation.hpp`](../Examples/BlueDefense/RL/Observation/generalized_critic_observation.hpp).
 
 | Bloc | Taille | Contenu |
 | --- | ---: | --- |
@@ -256,7 +256,7 @@ mobile, chaque composante est bornée dans `[-1, 1]`. En inférence et en
 évaluation, la moyenne déterministe est utilisée, puis bornée de la même façon.
 
 Les affectations sont dans
-[`GeneralizedPatrolMappoAgent::ChooseAction`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_patrol_team_agent.cpp).
+[`GeneralizedPatrolMappoAgent::ChooseAction`](../Examples/BlueDefense/RL/Agent/generalized_patrol_team_agent.cpp).
 La conversion en accélérations physiques est dans
 [`flightmodelsystem.cpp`](../Examples/Shared/World2D/src/flightmodelsystem.cpp).
 
@@ -264,7 +264,7 @@ La conversion en accélérations physiques est dans
 
 L'ordre est un contrat partagé par l'apprentissage, les canaux publiés par
 `blue_environment`, le studio et les tests. L'énumération et l'agrégation sont dans
-[`generalized_cooperative_reward.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/generalized_cooperative_reward.hpp).
+[`generalized_cooperative_reward.hpp`](../Examples/BlueDefense/RL/Rewards/generalized_cooperative_reward.hpp).
 
 | Index | Canal | Portée | Valeur non pondérée |
 | ---: | --- | --- | --- |
@@ -285,7 +285,7 @@ L'ordre est un contrat partagé par l'apprentissage, les canaux publiés par
 | 14 | Own loss | individuelle | `-1` pour le Bleu perdu pendant la transition |
 
 Le shaping dense est calculé dans
-[`generalized_reward_shaping.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_reward_shaping.hpp).
+[`generalized_reward_shaping.hpp`](../Examples/BlueDefense/RL/Rewards/generalized_reward_shaping.hpp).
 Les pertes, collisions et destructions restent décidées par la physique et les
 règles du monde ; un reward ne détruit pas une entité.
 
@@ -301,7 +301,7 @@ avant le clamp ; le tableau ci-dessus donne leurs valeurs non pondérées.
 ### Mapping du JSON vers les 15 poids
 
 Le fichier
-[`Examples/BlueDefense/projects/BluePatrol/blue_patrol_training.json`](../Examples/BlueDefense/projects/BluePatrol/blue_patrol_training.json)
+[`Examples/BlueDefense/projects/BluePatrol/config/patrol.json`](../Examples/BlueDefense/projects/BluePatrol/config/patrol.json)
 conserve sept clés historiques. Le runtime les projette explicitement avec
 `MapGeneralizedRewardWeights`.
 
@@ -341,7 +341,7 @@ dans [`training.json`](../Examples/BlueDefense/projects/BluePatrol/training.json
 
 | Paramètre | Valeur compilée ou configurée |
 | --- | ---: |
-| `rolloutSteps` | JSON, 2048 actuellement ; compte des pas synchronisés d'équipe |
+| `ppo.rollout_steps` | JSON, 2048 actuellement ; compte des pas synchronisés d'équipe |
 | transitions par pas | P, une par participant initial |
 | taille de batch | 1024 |
 | époques PPO | 4 |
@@ -361,7 +361,7 @@ conserve le bootstrap du critic.
 
 ## Conditions de fin
 
-[`generalized_episode_outcome.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_episode_outcome.hpp)
+[`generalized_episode_outcome.hpp`](../Examples/BlueDefense/RL/Agent/generalized_episode_outcome.hpp)
 sépare explicitement terminaison et troncature.
 
 - Terminaison : échec de l'équipe, objectif détruit, tous les Rouges éliminés
@@ -379,18 +379,18 @@ sépare explicitement terminaison et troncature.
 
 | Besoin | Fichiers à modifier ou vérifier |
 | --- | --- |
-| Changer P/N, les spawns ou les zones | [`BlueDefense.json`](../Examples/BlueDefense/projects/BluePatrol/scenario.json), [`spawn_config.cpp`](../Examples/BlueDefense/Scenario/spawn_config.cpp), [`initializer.cpp`](../Examples/BlueDefense/Scenario/initializer.cpp) |
-| Changer la dynamique du véhicule | [`defender_car.json`](../Examples/Shared/settings/Platforms/Mobile/defender_car.json), [`flightmodelsystem.cpp`](../Examples/Shared/World2D/src/flightmodelsystem.cpp), [`patrol_config.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/patrol_config.hpp) |
-| Changer la géométrie ou les poids existants | [`BluePatrol.json`](../Examples/BlueDefense/projects/BluePatrol/blue_patrol_training.json), [`patrol_config.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/patrol_config.hpp) |
-| Changer une feature d'observation | [`generalized_observation.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/generalized_observation.hpp), [`generalized_runtime_state.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_runtime_state.hpp), [`network.json`](../Examples/BlueDefense/projects/BluePatrol/network.json) |
-| Changer le rôle ou les slots wedge | [`blue_team_roles.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/blue_team_roles.hpp), [`patrol_geometry.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/patrol_geometry.hpp), [`generalized_runtime_state.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_runtime_state.hpp) |
-| Changer les actions | [`patrol_core.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/patrol_core.hpp), [`generalized_patrol_team_agent.cpp`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_patrol_team_agent.cpp), [`flightmodelsystem.cpp`](../Examples/Shared/World2D/src/flightmodelsystem.cpp) |
+| Changer P/N, les spawns ou les zones | [`BlueDefense.json`](../Examples/BlueDefense/projects/BluePatrol/config/scenario.json), [`spawn_config.cpp`](../Examples/BlueDefense/Simulation/spawn_config.cpp), [`initializer.cpp`](../Examples/BlueDefense/Simulation/initializer.cpp) |
+| Changer la dynamique du véhicule | [`defender_car.json`](../Examples/Shared/settings/Platforms/Mobile/defender_car.json), [`flightmodelsystem.cpp`](../Examples/Shared/World2D/src/flightmodelsystem.cpp), [`patrol_config.hpp`](../Examples/BlueDefense/RL/Agent/patrol_config.hpp) |
+| Changer la géométrie ou les poids existants | [`BluePatrol.json`](../Examples/BlueDefense/projects/BluePatrol/config/patrol.json), [`patrol_config.hpp`](../Examples/BlueDefense/RL/Agent/patrol_config.hpp) |
+| Changer une feature d'observation | [`generalized_observation.hpp`](../Examples/BlueDefense/RL/Observation/generalized_observation.hpp), [`generalized_runtime_state.hpp`](../Examples/BlueDefense/RL/Agent/generalized_runtime_state.hpp), [`network.json`](../Examples/BlueDefense/projects/BluePatrol/network.json) |
+| Changer le rôle ou les slots wedge | [`blue_team_roles.hpp`](../Examples/BlueDefense/Simulation/blue_team_roles.hpp), [`patrol_geometry.hpp`](../Examples/BlueDefense/Simulation/patrol_geometry.hpp), [`generalized_runtime_state.hpp`](../Examples/BlueDefense/RL/Agent/generalized_runtime_state.hpp) |
+| Changer les actions | [`patrol_core.hpp`](../Examples/BlueDefense/Simulation/patrol_core.hpp), [`generalized_patrol_team_agent.cpp`](../Examples/BlueDefense/RL/Agent/generalized_patrol_team_agent.cpp), [`flightmodelsystem.cpp`](../Examples/Shared/World2D/src/flightmodelsystem.cpp) |
 | Changer l'acteur | [`network.json`](../Examples/BlueDefense/projects/BluePatrol/network.json) |
-| Changer le critic | [`generalized_critic_observation.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Training/generalized_critic_observation.hpp), [`network.json`](../Examples/BlueDefense/projects/BluePatrol/network.json) |
-| Changer un reward existant | [`generalized_reward_shaping.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_reward_shaping.hpp), [`generalized_cooperative_reward.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Core/generalized_cooperative_reward.hpp), [`generalized_patrol_team_agent.cpp`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_patrol_team_agent.cpp) |
-| Changer succès, échec ou timeout | [`generalized_episode_outcome.hpp`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_episode_outcome.hpp), [`generalized_patrol_team_agent.cpp`](../Examples/BlueDefense/Agents/BluePatrol/Runtime/generalized_patrol_team_agent.cpp) |
+| Changer le critic | [`generalized_critic_observation.hpp`](../Examples/BlueDefense/RL/Observation/generalized_critic_observation.hpp), [`network.json`](../Examples/BlueDefense/projects/BluePatrol/network.json) |
+| Changer un reward existant | [`generalized_reward_shaping.hpp`](../Examples/BlueDefense/RL/Rewards/generalized_reward_shaping.hpp), [`generalized_cooperative_reward.hpp`](../Examples/BlueDefense/RL/Rewards/generalized_cooperative_reward.hpp), [`generalized_patrol_team_agent.cpp`](../Examples/BlueDefense/RL/Agent/generalized_patrol_team_agent.cpp) |
+| Changer succès, échec ou timeout | [`generalized_episode_outcome.hpp`](../Examples/BlueDefense/RL/Agent/generalized_episode_outcome.hpp), [`generalized_patrol_team_agent.cpp`](../Examples/BlueDefense/RL/Agent/generalized_patrol_team_agent.cpp) |
 | Changer sauvegarde ou compatibilité | PPOStudio (`ppokit-run`, `ppokit_graph_network`) : le projet n'écrit plus lui-même ses checkpoints |
-| Changer les cas ou le score d'évaluation | [`generalized_evaluation_case.hpp`](../Examples/BlueDefense/Evaluation/generalized_evaluation_case.hpp), [`generalized_evaluation_metrics.hpp`](../Examples/BlueDefense/Evaluation/generalized_evaluation_metrics.hpp), `StartExternalEvaluationCase` du contrôleur ; la suite, l'agrégation et la promotion sont dans `ppokit-run` (`eval/validation.json`) |
+| Changer les cas ou le score d'évaluation | [`generalized_evaluation_case.hpp`](../Examples/BlueDefense/RL/Evaluation/generalized_evaluation_case.hpp), [`generalized_evaluation_metrics.hpp`](../Examples/BlueDefense/RL/Evaluation/generalized_evaluation_metrics.hpp), `StartExternalEvaluationCase` du contrôleur ; la suite, l'agrégation et la promotion sont dans `ppokit-run` (`eval/validation.json`) |
 
 ## Procédures d'adaptation
 
