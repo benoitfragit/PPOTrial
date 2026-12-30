@@ -206,7 +206,7 @@ jobs:
         if: ${{ steps.runtime.outputs.cache-hit != 'true' }}
         run: cmake --build build/release --config Release --parallel 4
 
-      # Each project is the entry point: its DLLs go beside its project.json.
+      # Each project is the entry point: its DLLs go in its runtime/.
       - name: Install the project DLLs
         if: ${{ steps.runtime.outputs.cache-hit != 'true' }}
         run: cmake --install build/release --config Release --component projects

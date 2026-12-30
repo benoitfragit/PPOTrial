@@ -221,8 +221,8 @@ jobs:
         with:
           path: |
             build/release/ppostudio/bin/ppokit-run.exe
-            Examples/BlueDefense/projects/BluePatrol/*.dll
-            Examples/Airspace/projects/RLMission/*.dll
+            Examples/BlueDefense/projects/BluePatrol/runtime/*.dll
+            Examples/Airspace/projects/RLMission/runtime/*.dll
           key: ppokit-blue-runtime-${{ runner.os }}-x64-msvc2022-Release-${{ github.sha }}
 
       - name: Validate runtime cache
@@ -230,11 +230,11 @@ jobs:
         run: |
           $usable = "${{ steps.runtime_cache.outputs.cache-hit }}" -eq "true"
           foreach ($file in @("build/release/ppostudio/bin/ppokit-run.exe",
-                              "Examples/BlueDefense/projects/BluePatrol/blue_environment.dll",
-                              "Examples/BlueDefense/projects/BluePatrol/ppokit_graph_network.dll",
-                              "Examples/BlueDefense/projects/BluePatrol/blue_visualiser.dll",
-                              "Examples/Airspace/projects/RLMission/ppokit_graph_network.dll",
-                              "Examples/Airspace/projects/RLMission/airspace_visualiser.dll")) {
+                              "Examples/BlueDefense/projects/BluePatrol/runtime/blue_environment.dll",
+                              "Examples/BlueDefense/projects/BluePatrol/runtime/ppokit_graph_network.dll",
+                              "Examples/BlueDefense/projects/BluePatrol/runtime/blue_visualiser.dll",
+                              "Examples/Airspace/projects/RLMission/runtime/ppokit_graph_network.dll",
+                              "Examples/Airspace/projects/RLMission/runtime/airspace_visualiser.dll")) {
             if (-not (Test-Path $file -PathType Leaf)) { $usable = $false }
           }
           "usable=$($usable.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
@@ -257,7 +257,7 @@ jobs:
           cmake --build build/release --config Release --parallel 2 `
             --target blue_environment blue_visualiser
           if ($LASTEXITCODE -ne 0) { throw "Release build failed" }
-          # The project is the entry point: its DLLs go beside its project.json.
+          # The project is the entry point: its DLLs go in its runtime/.
           cmake --install build/release --config Release --component projects
           if ($LASTEXITCODE -ne 0) { throw "Installing the project DLLs failed" }
 
@@ -267,8 +267,8 @@ jobs:
         with:
           path: |
             build/release/ppostudio/bin/ppokit-run.exe
-            Examples/BlueDefense/projects/BluePatrol/*.dll
-            Examples/Airspace/projects/RLMission/*.dll
+            Examples/BlueDefense/projects/BluePatrol/runtime/*.dll
+            Examples/Airspace/projects/RLMission/runtime/*.dll
           key: ppokit-blue-runtime-${{ runner.os }}-x64-msvc2022-Release-${{ github.sha }}
 
       - name: Unit-test inference validation and reporting

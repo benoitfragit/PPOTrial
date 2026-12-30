@@ -56,7 +56,7 @@ other. The pilot learns first, then it is frozen, and the copilot learns on top 
 ## The goal it receives
 
 A goal is three numbers, the structure `FlightGoal` of
-[`state.hpp`](../../Examples/Cloudbreak/Game/state.hpp):
+[`state.hpp`](../../Examples/Cloudbreak/Simulation/Game/state.hpp):
 
 ```text
 heading      the direction to fly, in radians
@@ -112,7 +112,7 @@ the observation, the rewards and the course.
 ## What the pilot sees
 
 The pilot reads 31 numbers, written by
-[`pilot_observation.cpp`](../../Examples/Cloudbreak/FlightControl/pilot_observation.cpp).
+[`pilot_observation.cpp`](../../Examples/Cloudbreak/RL/Pilot/pilot_observation.cpp).
 
 | Group | Count | Content | Why it is there |
 |---|---:|---|---|
@@ -179,7 +179,7 @@ the north or south.
 Two rules follow. To reach a *point* of the mission plane (a place in formation, a racetrack), the
 flight laws compare heights in that plane (`ClimbTowardsPoint`). To reach an *altitude*, they use the
 altitude above sea level (`ClimbTowards`). Both are in
-[`flight_laws.cpp`](../../Examples/Cloudbreak/FlightControl/flight_laws.cpp).
+[`flight_laws.cpp`](../../Examples/Cloudbreak/Simulation/FlightLaws/flight_laws.cpp).
 
 ## What the pilot does
 
@@ -190,7 +190,7 @@ positions that hold it level at that altitude. A new pilot that outputs about ze
 straight, and learning starts from an aircraft that is still in the air.
 
 Before an action reaches the aircraft, `PilotControls` in
-[`goal_pilot.cpp`](../../Examples/Cloudbreak/FlightControl/goal_pilot.cpp) applies two limits:
+[`goal_pilot.cpp`](../../Examples/Cloudbreak/RL/Pilot/goal_pilot.cpp) applies two limits:
 
 - **Rudder**: the yaw action is multiplied by 0.4, the same share as the airborne rudder of the
   FlightControl3D example.
@@ -204,7 +204,7 @@ learn on one aircraft and play on another.
 ## What the pilot is paid for
 
 There are four rewards, computed in
-[`pilot_course.cpp`](../../Examples/Cloudbreak/FlightControl/pilot_course.cpp).
+[`pilot_course.cpp`](../../Examples/Cloudbreak/RL/Pilot/pilot_course.cpp).
 
 | Reward | Weight | What it measures | Tolerance |
 |---|---:|---|---:|
@@ -394,7 +394,7 @@ the flights. The saved BEST model is the one with the best tracking, then the fe
 
 A stage nobody can pass wastes hours of training. So every stage is first flown by a hand-written
 pilot, the **reference** (`FlyTowards`, in
-[`flight_laws.cpp`](../../Examples/Cloudbreak/FlightControl/flight_laws.cpp)):
+[`flight_laws.cpp`](../../Examples/Cloudbreak/Simulation/FlightLaws/flight_laws.cpp)):
 
 ```text
 bank wanted = 1.5 * heading error, at most 78 degrees
@@ -441,7 +441,7 @@ as much, on the 26 flights a little more:
 
 The shares required by the stages come from the fourth column: they are set below what the reference
 reaches. The figures are recorded in
-[`qualification.json`](../../Examples/Cloudbreak/projects/CloudbreakPilot/qualification.json), and
+[`qualification.json`](../../Examples/Cloudbreak/projects/CloudbreakPilot/reports/qualification.json), and
 [`qualification_tests.cpp`](../../Examples/Cloudbreak/tests/qualification_tests.cpp) fails if a stage
 is missing or asks for more than its reference achieved.
 
@@ -491,7 +491,7 @@ The BEST and LATEST models are the same file. Its SHA-256 starts with `da1f760ad
 
 ## How the copilot uses it
 
-In a match, [`GoalPilot`](../../Examples/Cloudbreak/FlightControl/goal_pilot.hpp) flies the copilot's
+In a match, [`GoalPilot`](../../Examples/Cloudbreak/RL/Pilot/goal_pilot.hpp) flies the copilot's
 goals with this network, ten times per second, without randomness and without learning. Which pilot
 flies is a setting of the copilot's project,
 [`mission_control.json`](../../Examples/Cloudbreak/projects/Cloudbreak/config/mission_control.json):
@@ -526,11 +526,11 @@ name the pilot it replaces (`"replaces"`, decision 132).
 
 | File | Role |
 |---|---|
-| [`pilot_course.hpp`](../../Examples/Cloudbreak/FlightControl/pilot_course.hpp), [`.cpp`](../../Examples/Cloudbreak/FlightControl/pilot_course.cpp) | goals, settling, rewards, success |
-| [`pilot_observation.hpp`](../../Examples/Cloudbreak/FlightControl/pilot_observation.hpp), [`.cpp`](../../Examples/Cloudbreak/FlightControl/pilot_observation.cpp) | the 31 inputs |
-| [`goal_pilot.hpp`](../../Examples/Cloudbreak/FlightControl/goal_pilot.hpp), [`.cpp`](../../Examples/Cloudbreak/FlightControl/goal_pilot.cpp) | the frozen pilot in a match, the limits on the controls |
-| [`flight_laws.hpp`](../../Examples/Cloudbreak/FlightControl/flight_laws.hpp), [`.cpp`](../../Examples/Cloudbreak/FlightControl/flight_laws.cpp) | the hand-written reference pilot |
-| [`pilot_environment.cpp`](../../Examples/Cloudbreak/FlightControl/pilot_environment.cpp) | the environment PPOKit trains on |
+| [`pilot_course.hpp`](../../Examples/Cloudbreak/RL/Pilot/pilot_course.hpp), [`.cpp`](../../Examples/Cloudbreak/RL/Pilot/pilot_course.cpp) | goals, settling, rewards, success |
+| [`pilot_observation.hpp`](../../Examples/Cloudbreak/RL/Pilot/pilot_observation.hpp), [`.cpp`](../../Examples/Cloudbreak/RL/Pilot/pilot_observation.cpp) | the 31 inputs |
+| [`goal_pilot.hpp`](../../Examples/Cloudbreak/RL/Pilot/goal_pilot.hpp), [`.cpp`](../../Examples/Cloudbreak/RL/Pilot/goal_pilot.cpp) | the frozen pilot in a match, the limits on the controls |
+| [`flight_laws.hpp`](../../Examples/Cloudbreak/Simulation/FlightLaws/flight_laws.hpp), [`.cpp`](../../Examples/Cloudbreak/Simulation/FlightLaws/flight_laws.cpp) | the hand-written reference pilot |
+| [`pilot_environment.cpp`](../../Examples/Cloudbreak/RL/Environment/pilot_environment.cpp) | the environment PPOKit trains on |
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

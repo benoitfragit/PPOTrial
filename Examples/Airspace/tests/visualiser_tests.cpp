@@ -104,20 +104,17 @@ struct Libraries final
 };
 
 /**
- * @brief A copy of the family's project (with its versioned models) and of the settings it
- *        reads (Airspace's and Shared's, at the same relative places), whose Visualiseur sends
- *        to `port`.
+ * @brief A copy of the family's project (with its versioned models) and of the shared
+ *        settings it reads (at the same relative place), whose Visualiseur sends to `port`.
  * @return The project folder.
  */
 fs::path CopyProject(fs::path const& root, std::string const& family, Libraries const& libraries, int port)
 {
     fs::path const airspace(PPO_AIRSPACE_FOLDER);
-    fs::path const copy = root / "Examples" / "Airspace";
-    fs::path const folder = copy / "projects" / family;
+    fs::path const folder = root / "Examples" / "Airspace" / "projects" / family;
     fs::create_directories(folder);
     fs::create_directories(root / "Examples" / "Shared");
     fs::copy(airspace / "projects" / family, folder, fs::copy_options::recursive);
-    fs::copy(airspace / "settings", copy / "settings", fs::copy_options::recursive);
     fs::copy(PPO_SHARED_SETTINGS, root / "Examples" / "Shared" / "settings", fs::copy_options::recursive);
     Json network = ReadJson(folder / "network.json");
     network["observers"]["nodes"]["watch"]["config"] = {{"port", port}, {"rate", 240}};

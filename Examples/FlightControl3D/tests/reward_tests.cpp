@@ -8,7 +8,7 @@
  * states, the telescoping of gamma_sub * Phi(s') - Phi(s) over an action, the Path
  * potential past the threshold, and the touchdown quality factors.
  *
- * Read next: Core/flight_reward.hpp (channel table), simulator_tests.cpp (action level).
+ * Read next: RL/Rewards/flight_reward.hpp (channel table), simulator_tests.cpp (action level).
  *
  * Why it matters: potential-based shaping leaves the optimal behaviour unchanged only if it
  * telescopes with the right discount and is zero in absorbing states.

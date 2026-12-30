@@ -48,7 +48,7 @@ inline void PointPilotAtRepository(std::filesystem::path const& copy)
     output << document.dump(2) << '\n';
 }
 
-/** @brief A private copy of the project's configuration folders, removed with the object. */
+/** @brief A private copy of the project's config/, removed with the object. */
 class TemporaryProject final
 {
 public:
@@ -57,14 +57,8 @@ public:
         auto const stamp = std::chrono::steady_clock::now().time_since_epoch().count();
         path_ = std::filesystem::temp_directory_path() / ("cloudbreak-test-" + std::to_string(stamp));
         std::filesystem::create_directories(path_);
-        for (char const* folder : {"config", "aircraft", "weapons", "red_types"})
-        {
-            if (std::filesystem::is_directory(RepositoryProject() / folder))
-            {
-                std::filesystem::copy(RepositoryProject() / folder, path_ / folder,
-                    std::filesystem::copy_options::recursive);
-            }
-        }
+        std::filesystem::copy(RepositoryProject() / "config", path_ / "config",
+            std::filesystem::copy_options::recursive);
         PointPilotAtRepository(path_);
     }
 
@@ -113,7 +107,7 @@ private:
 inline void ArmProject(TemporaryProject const& project)
 {
     std::filesystem::path const data(CLOUDBREAK_TEST_DATA);
-    std::filesystem::copy_file(data / "weapons" / "m3.json", project.Path() / "weapons" / "m3.json",
+    std::filesystem::copy_file(data / "weapons" / "m3.json", project.Path() / "config" / "weapons" / "m3.json",
         std::filesystem::copy_options::overwrite_existing);
     nlohmann::json guns;
     {
@@ -121,10 +115,10 @@ inline void ArmProject(TemporaryProject const& project)
         guns = nlohmann::json::parse(input);
     }
     project.Edit("config/arena.json", [](nlohmann::json& arena) { arena["blue_weapon"] = "m3"; });
-    for (auto const& entry : std::filesystem::directory_iterator(project.Path() / "red_types"))
+    for (auto const& entry : std::filesystem::directory_iterator(project.Path() / "config" / "red_types"))
     {
         std::string const name = entry.path().stem().string();
-        project.Edit("red_types/" + entry.path().filename().string(), [&](nlohmann::json& type) {
+        project.Edit("config/red_types/" + entry.path().filename().string(), [&](nlohmann::json& type) {
             type["weapon"] = "m3";
             type["behaviour"].update(guns.at(name));
         });

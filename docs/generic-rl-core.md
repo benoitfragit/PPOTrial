@@ -33,7 +33,7 @@ Two callers use it:
 - `Environment::EndStep` (`Framework/Simulation/Env`): the live world. It has no
   worker thread and no snapshot; the environment DLL of a project steps it
   (`BeginStep` / `EndStep`) under `ppokit-run`.
-- the Airspace `EvaluationCampaign` (`Examples/Airspace/Evaluation`): the
+- the Airspace `EvaluationCampaign` (`Examples/Airspace/RL/Evaluation`): the
   evaluation cases played by the suites of the environment DLLs.
 
 Physics, destruction rules, scores and scenario definitions stay with the
@@ -43,12 +43,12 @@ list, score or checkpoint file.
 ## Policies of the Airspace agents
 
 The production agents implement `IPolicy` with `NetworkPolicy`
-(`Examples/Airspace/Agents/Bindings/data/network_policy.hpp`), a client of the
+(`Examples/Airspace/RL/Agents/Bindings/data/network_policy.hpp`), a client of the
 network library `ppokit_graph_network` through the public SDK of PPOStudio. It
 opens the agent's project (`projects/RLMission`, `projects/RLSNA`) and reads its
 `policy.ppokit`: `checkpoints/best/` for the production agents,
 `checkpoints/latest/` for the entity under evaluation. The DLLs of
-these projects must be installed beside them (`cmake --install <build>
+these projects must be installed in their `runtime/` (`cmake --install <build>
 --component projects`), also to play BlueDefense, whose Reds use RLMission. The training
 agents have no learner of their own: the environment DLL drives them from
 outside the world and the network DLL of the project learns.

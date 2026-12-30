@@ -65,6 +65,21 @@ void RepositoryConfigurationLoads()
         "the airspeed domain is read");
 }
 
+/** @brief A personal project in the former layout: aircraft/, weapons/ and red_types/ beside project.json. */
+void FormerLayoutLoads()
+{
+    TemporaryProject const project;
+    GameSettings const expected = LoadGameSettings(project.Path());
+    for (char const* folder : {"aircraft", "weapons", "red_types"})
+    {
+        std::filesystem::rename(project.Path() / "config" / folder, project.Path() / folder);
+    }
+    GameSettings const former = LoadGameSettings(project.Path());
+    Check(former.redTypes.size() == expected.redTypes.size() && !former.redTypes.empty()
+            && former.blue.missile.Carried() == expected.blue.missile.Carried(),
+        "the former layout loads the same aircraft, weapons and red types");
+}
+
 /** @brief Loads the arena of a temporary project after an edit and expects an error naming `fragment`. */
 void ArenaRejected(std::function<void(Json&)> const& edit, std::string const& fragment, std::string const& message)
 {
@@ -77,7 +92,7 @@ void AircraftRejected(std::function<void(Json&)> const& edit, std::string const&
     std::string const& message)
 {
     TemporaryProject const project;
-    project.Edit("aircraft/jet.json", edit);
+    project.Edit("config/aircraft/jet.json", edit);
     RejectsNaming([&] { LoadAircraftType(project.Path(), "jet"); }, fragment, message);
 }
 
@@ -121,31 +136,31 @@ void FaultyWeaponsAndRedTypesAreRefused()
     Check(settings.redTypes[static_cast<std::size_t>(RedTypeIndex(settings, "fighter"))].behaviour.tactic == Tactic::Fighter
             && settings.redTypes[static_cast<std::size_t>(RedTypeIndex(settings, "drone"))].behaviour.tactic == Tactic::Passive,
         "each red type has its tactic");
-    ArmedProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["lethal_speed_mps"] = 400; },
+    ArmedProjectRejected("config/weapons/m3.json", [](Json& weapon) { weapon["lethal_speed_mps"] = 400; },
         "m3.json: lethal_speed_mps: the lethal speed must be under the muzzle speed", "a bullet that is never lethal");
-    ArmedProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["lifetime_s"] = 6; }, "m3.json: lifetime_s: more than",
+    ArmedProjectRejected("config/weapons/m3.json", [](Json& weapon) { weapon["lifetime_s"] = 6; }, "m3.json: lifetime_s: more than",
         "more bullets in flight than the game keeps");
-    ArmedProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["range_table"]["speed_samples"] = 1; },
+    ArmedProjectRejected("config/weapons/m3.json", [](Json& weapon) { weapon["range_table"]["speed_samples"] = 1; },
         "m3.json: range_table.speed_samples", "a range table with a single sample");
-    ArmedProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["range_table"]["elevation_rad"] = {1.0, -1.0}; },
+    ArmedProjectRejected("config/weapons/m3.json", [](Json& weapon) { weapon["range_table"]["elevation_rad"] = {1.0, -1.0}; },
         "m3.json: range_table.elevation_rad", "a range table whose bounds are reversed");
-    ArmedProjectRejected("weapons/m3.json", [](Json& weapon) { weapon["calibre"] = 12.7; }, "m3.json: calibre: unknown field",
+    ArmedProjectRejected("config/weapons/m3.json", [](Json& weapon) { weapon["calibre"] = 12.7; }, "m3.json: calibre: unknown field",
         "an unknown field of a weapon");
-    ProjectRejected("red_types/fighter.json", [](Json& type) { type["behaviour"]["tactic"] = "kamikaze"; },
+    ProjectRejected("config/red_types/fighter.json", [](Json& type) { type["behaviour"]["tactic"] = "kamikaze"; },
         "fighter.json: behaviour.tactic: 'kamikaze' is not one of passive, patrol, fighter, striker", "an unknown tactic");
-    ProjectRejected("red_types/fighter.json", [](Json& type) { type["behaviour"]["cruise_speed_mps"] = 600; },
+    ProjectRejected("config/red_types/fighter.json", [](Json& type) { type["behaviour"]["cruise_speed_mps"] = 600; },
         "fighter.json: behaviour.cruise_speed_mps", "a cruise speed outside the aircraft's domain");
-    ProjectRejected("red_types/fighter.json", [](Json& type) { type["weapon"] = "laser"; }, "laser.json",
+    ProjectRejected("config/red_types/fighter.json", [](Json& type) { type["weapon"] = "laser"; }, "laser.json",
         "a red type that names a weapon the project does not have");
-    ProjectRejected("aircraft/jet.json", [](Json& aircraft) { aircraft.erase("flight_laws"); },
+    ProjectRejected("config/aircraft/jet.json", [](Json& aircraft) { aircraft.erase("flight_laws"); },
         "jet.json: flight_laws: missing field", "an aircraft without flight laws");
     ProjectRejected("config/arena.json", [](Json& arena) { arena["blue_weapon"] = "laser"; }, "laser.json",
         "an arena that names a gun the project does not have");
-    ProjectRejected("red_types/fighter.json", [](Json& type) { type["missile"] = "laser"; }, "laser.json",
+    ProjectRejected("config/red_types/fighter.json", [](Json& type) { type["missile"] = "laser"; }, "laser.json",
         "a red type that names a missile the project does not have");
-    ProjectRejected("red_types/fighter.json", [](Json& type) { type["behaviour"]["fire_cone_rad"] = 0.03; },
+    ProjectRejected("config/red_types/fighter.json", [](Json& type) { type["behaviour"]["fire_cone_rad"] = 0.03; },
         "fighter.json: behaviour.fire_cone_rad: unknown field", "gunnery for a red type without a gun");
-    ArmedProjectRejected("red_types/fighter.json", [](Json& type) { type["behaviour"].erase("reaction_s"); },
+    ArmedProjectRejected("config/red_types/fighter.json", [](Json& type) { type["behaviour"].erase("reaction_s"); },
         "fighter.json: behaviour.reaction_s: missing field", "a red type with a gun and no reaction time");
     // A hostile zone must leave every camp what it needs: the stage that switches it on is refused otherwise.
     auto const zoneRejected = [](double north, double east, std::string const& fragment, std::string const& message) {
@@ -174,9 +189,9 @@ void FaultyWeaponsAndRedTypesAreRefused()
         "arena.json: objective.north_fraction", "a blue objective outside the Blues' half is refused");
     ProjectRejected("config/arena.json", [](Json& arena) { arena["scripted_pilot"]["strike_break_m"] = 14000; },
         "arena.json: scripted_pilot.strike_distance_m", "a strike that breaks away before it dives is refused");
-    ProjectRejected("red_types/wolf.json", [](Json& type) { type["behaviour"]["coordination"] = "swarm"; },
+    ProjectRejected("config/red_types/wolf.json", [](Json& type) { type["behaviour"]["coordination"] = "swarm"; },
         "wolf.json: behaviour.coordination: 'swarm' is not one of none, pincer, cover", "an unknown coordination");
-    ProjectRejected("red_types/rookie.json", [](Json& type) { type["behaviour"]["attack_bank_rad"] = 2.0; },
+    ProjectRejected("config/red_types/rookie.json", [](Json& type) { type["behaviour"]["attack_bank_rad"] = 2.0; },
         "rookie.json: behaviour.attack_bank_rad", "an attack bank beyond the laws' range is refused");
     ProjectRejected("config/arena.json", [](Json& arena) { arena["scripted_pilot"]["lookahead_s"] = 0; },
         "arena.json: scripted_pilot.lookahead_s", "a scripted pilot that does not look ahead");
@@ -286,6 +301,7 @@ int main()
 {
     return ppo::shared::testing::Run("CloudbreakSettingsTests", [] {
         RepositoryConfigurationLoads();
+        FormerLayoutLoads();
         FaultyFilesAreRefused();
         FaultyWeaponsAndRedTypesAreRefused();
         RecordedTrimHoldsLevelFlight("jet");

@@ -79,7 +79,7 @@
     "team_fraction": "critic.team_fraction",
     "pad_features": true
   },
-  "components": ["blue_visualiser"],
+  "components": ["runtime/blue_visualiser"],
   "observers": {
     "nodes": {
       "blue":      { "type": "input", "from": "world.blue" },

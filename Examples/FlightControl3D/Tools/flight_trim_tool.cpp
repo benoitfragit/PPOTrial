@@ -9,12 +9,12 @@
  * aircraft. It never runs during training or inference.
  *
  * @code
- * flight_trim --config Examples/FlightControl3D/projects/PC7/scenario.json
+ * flight_trim --config Examples/FlightControl3D/projects/PC7/config/scenario.json
  * @endcode
  * prints one [FLIGHT_TRIM] line per method (JSBSim's FGTrim, then the simulated flight) for
  * the glide path of the scenario and for level flight.
  *
- * Read next: Simulator/flight_trim.hpp (FlyTrim), Simulator/jsbsim_aircraft.hpp (FGTrim).
+ * Read next: Simulation/flight_trim.hpp (FlyTrim), Simulation/jsbsim_aircraft.hpp (FGTrim).
  */
 #include "flight_trim.hpp"
 

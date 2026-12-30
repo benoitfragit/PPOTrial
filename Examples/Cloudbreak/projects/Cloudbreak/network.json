@@ -74,7 +74,7 @@
       "living_fraction": "critic.living_fraction",
       "team_fraction": "critic.team_fraction"
   },
-  "components": ["cloudbreak_visualiser"],
+  "components": ["runtime/cloudbreak_visualiser"],
   "observers": {
     "nodes": {
       "scene":      {"type": "input", "from": "world.scene"},

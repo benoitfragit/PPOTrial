@@ -33,12 +33,12 @@ if (PPO_BUILD_CORE_TESTS)
     enable_testing()
 endif()
 
-# Repository layout. Each example keeps its settings, models and projects in
-# Examples/<Name>; the 2D world layers they share live in Examples/Shared.
+# Repository layout. Each project (Examples/<Name>/projects/<Project>) holds its settings and
+# its models; the 2D world layers they share live in Examples/Shared.
 add_library(PPOLayout INTERFACE)
 target_compile_definitions(PPOLayout INTERFACE
     PPO_SHARED_SETTINGS="${CMAKE_SOURCE_DIR}/Examples/Shared/settings"
-    PPO_AIRSPACE_SETTINGS="${CMAKE_SOURCE_DIR}/Examples/Airspace/settings"
+    PPO_AIRSPACE_PROJECTS="${CMAKE_SOURCE_DIR}/Examples/Airspace/projects"
     PPO_BLUEDEFENSE_PROJECT="${CMAKE_SOURCE_DIR}/Examples/BlueDefense/projects/BluePatrol"
     PPO_FLIGHT_T6_PROJECT="${CMAKE_SOURCE_DIR}/Examples/FlightControl3D/projects/T6"
     PPO_FLIGHT_PC7_PROJECT="${CMAKE_SOURCE_DIR}/Examples/FlightControl3D/projects/PC7")
@@ -54,6 +54,10 @@ if (PPO_BUILD_CORE_TESTS)
     target_link_libraries(PPOKitPublishedModelsTests PRIVATE PPOKit::Network PPOKit::Evaluation PPOKit::Schema PPOKit::Artifacts)
     target_compile_definitions(PPOKitPublishedModelsTests PRIVATE
         PPOKIT_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
+    # Compares two versions of the repository bit for bit (tools/regression/compare_trees.py).
+    add_executable(project_trace EXCLUDE_FROM_ALL tools/regression/project_trace.cpp)
+    target_link_libraries(project_trace PRIVATE PPOKit::Network PPOKit::Evaluation PPOKit::Schema PPOKit::Artifacts
+        PPOKit::Training)
 endif()
 add_subdirectory(Framework/RL/Core Core)
 add_subdirectory(Framework/RL/Runtime Runtime)
@@ -63,7 +67,7 @@ macro(ppo_add_world)
     add_subdirectory(Framework/Support/Serialization Serialization)
     add_subdirectory(Framework/Simulation/Entities Entities)
     add_subdirectory(Examples/Shared/World2D SharedWorld)
-    add_subdirectory(Examples/Airspace/Agents/Bindings Bindings)
+    add_subdirectory(Examples/Airspace/RL/Agents/Bindings Bindings)
     add_subdirectory(Framework/Simulation/Env Env)
     add_subdirectory(Framework/Simulation/Meta Meta)
 endmacro()

@@ -21,8 +21,8 @@
     ]
   },
   "libraries": {
-    "environment": "cloudbreak_environment",
-    "network": "ppokit_graph_network"
+    "environment": "runtime/cloudbreak_environment",
+    "network": "runtime/ppokit_graph_network"
   },
   "externalCurriculum": "curriculum.json",
   "externalCurriculumProgress": "checkpoints/curriculum-status.json",

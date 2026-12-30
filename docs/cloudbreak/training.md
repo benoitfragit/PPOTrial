@@ -164,7 +164,7 @@ The `final` suite is played when the strategic curriculum is completed, and by e
 ## What the scripted references achieve
 
 A gate is only useful if it can be passed. Each curriculum has a
-[qualification.json](../../Examples/Cloudbreak/projects/Cloudbreak/qualification.json) file: the success rate of a
+[qualification.json](../../Examples/Cloudbreak/projects/Cloudbreak/reports/qualification.json) file: the success rate of a
 scripted reference on 26 validation seeds. A stage is `qualified` when this rate reaches its threshold and every earlier
 stage is qualified too. These are not results of a learned policy.
 
@@ -184,7 +184,7 @@ No stage from `2v2` on is qualified. At `2v2`, `3v3` and `4v4` the reference sta
 ceiling for a learned team, but nothing shows from the references that those stages can be passed.
 
 Pilot: the reference flight laws succeed on every stage, 100 percent everywhere except `combined` (92 percent on the 26 validation flights)
-([qualification.json](../../Examples/Cloudbreak/projects/CloudbreakPilot/qualification.json)).
+([qualification.json](../../Examples/Cloudbreak/projects/CloudbreakPilot/reports/qualification.json)).
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

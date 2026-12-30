@@ -23,7 +23,7 @@ former `PPO.exe` headless training mode has been removed.
 
 ```powershell
 cmake -S . -B build/release -G "Visual Studio 17 2022" -A x64 -DCMAKE_CONFIGURATION_TYPES=Release -DPPO_BUILD_DESKTOP=ON
-cmake --build build/release --config Release --target blue_environment blue_visualiser --parallel 2
+cmake --build build/release --config Release --target project_dlls --parallel 2
 cmake --install build/release --config Release --component projects
 & build/release/ppostudio/bin/ppokit-run.exe train --project Examples/BlueDefense/projects/BluePatrol --until-update 4000 --max-seconds 14400
 ```
@@ -46,14 +46,9 @@ standalone local curriculum script has been retired.
 
 ## Checkpoints
 
-`Examples/BlueDefense/projects/BluePatrol/blue_patrol_training.json` supports:
-
-- `training.rolloutSteps`: number of environment steps per PPO update
-  (currently 2048).
-- `training.maxUpdates`: maximum PPO updates (currently 2000 for standard non-curriculum training).
-- `training.checkpointEvery`: deterministic evaluation interval (currently 10).
-- `training.saveEveryUpdates`: independent checkpoint interval (1 for CI).
-  When absent, it defaults to `checkpointEvery` for compatibility.
+The rollout, the budget and the PPO settings are in the `training.json` of
+`Examples/BlueDefense/projects/BluePatrol`, the period of the evaluations in its
+`eval/validation.json`. `ppokit-run train --save-every N` sets the checkpoint interval.
 
 The learner writes these files at completed PPO-update boundaries:
 

@@ -98,7 +98,7 @@ jobs:
           --target flight_environment flight_visualiser
           FlightControl_simulator_tests --parallel 2
 
-      # The project is the entry point: its DLLs go beside its project.json (copied with it).
+      # The project is the entry point: its DLLs go in its runtime/ (copied with it).
       - name: Install the project DLLs
         run: cmake --install build/release --config Release --component projects
 

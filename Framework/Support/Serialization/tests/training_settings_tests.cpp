@@ -37,8 +37,8 @@ void Test(std::string const& name,
           std::vector<float> const& expectedRewards,
           long long rollout, float clamp)
 {
-    auto const path = std::filesystem::path(PPO_SETTINGS_ROOT)
-                    / "Training" / (name + ".json");
+    auto const path = std::filesystem::path(PPO_AIRSPACE_PROJECTS)
+                    / name / "config" / "rewards.json";
     Json const source = Serializer::Parse(path);
     auto const actual = ReadTrainingSettings(source, rewardNames);
     Check(actual.rolloutSteps == rollout, name + ": rollout changed");

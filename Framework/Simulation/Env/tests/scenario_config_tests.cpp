@@ -83,7 +83,7 @@ void WriteJson(fs::path const& path, Json const& doc)
 }
 
 
-void CheckAdditionalAssets(fs::path const& root, fs::path const& airspace)
+void CheckSharedAssets(fs::path const& root)
 {
     auto const world = ppo::serialization::Serializer::Parse(root / "Environment.json");
     Require(world.at("formatVersion") == 2, "world formatVersion changed");
@@ -140,36 +140,6 @@ void CheckAdditionalAssets(fs::path const& root, fs::path const& airspace)
                 filename + ": V2 ground platform numerical precision changed");
         }
     }
-
-    auto const presets = ppo::serialization::Serializer::Parse(
-        airspace / "Evaluation" / "InitialStates.json");
-    Require(presets.at("formatVersion").get<int>() == 2, "invalid initial-state format");
-    for (auto const& name : {"blueeval", "redeval"})
-    {
-        auto const& samples = presets.at("presets").at(name);
-        Require(samples.is_array() && samples.size() == 100,
-                std::string(name) + ": initial-state count changed");
-        for (auto const& sample : samples)
-        {
-            Require(sample.is_object() && sample.size() == 6,
-                    std::string(name) + ": incomplete initial-state sample");
-            for (auto const& field : {"north", "east", "heading",
-                                      "speed", "turnAcceleration", "acceleration"})
-                Require(std::isfinite(sample.at(field).get<float>()),
-                        std::string(name) + ": nonfinite initial-state sample");
-        }
-    }
-    auto const& first = presets.at("presets").at("blueeval").at(0);
-    Require(first.at("north").get<float>() == 14905.041015625F
-        && first.at("east").get<float>() == -9068.5419921875F
-        && first.at("speed").get<float>() == 355.4700012207031F,
-        "initial-state golden sample changed");
-
-    auto const& settings = presets.at("evaluationSettings");
-    Require(settings.at("tests").get<int>() == 100
-        && settings.at("steps").get<int>() == 512
-        && settings.at("timeStep").get<float>() == 0.2F,
-        "initial-state evaluation settings changed");
 }
 } // namespace
 
@@ -181,15 +151,15 @@ int main()
     fs::path temporary{};
     try
     {
-        // Shared world layers and the Airspace example's own settings.
+        // Shared world layers and the settings of the Airspace projects.
         fs::path const root{PPO_SHARED_SETTINGS};
-        fs::path const airspace{PPO_AIRSPACE_SETTINGS};
-        CheckAdditionalAssets(root, airspace);
-        CheckScenario(airspace / "Scenarios" / "Playground.json",
+        fs::path const airspace{PPO_AIRSPACE_PROJECTS};
+        CheckSharedAssets(root);
+        CheckScenario(airspace / "RLMission" / "config" / "scenario.json",
                       7, "TargetSelectorTrainingAgent", false, 0);
-        CheckScenario(airspace / "Scenarios" / "Evaluation" / "RLMission.json",
+        CheckScenario(airspace / "RLMission" / "config" / "evaluation.json",
                       7, "TargetSelectorProdAgent", true, 1024);
-        CheckScenario(airspace / "Scenarios" / "Evaluation" / "RLSNA.json",
+        CheckScenario(airspace / "RLSNA" / "config" / "evaluation.json",
                       2, "SNAProdAgent", true, 512);
 
         // Reject invalid format rather than guessing at an alternate schema.
@@ -198,7 +168,7 @@ int main()
                 std::chrono::steady_clock::now().time_since_epoch().count()));
         fs::create_directories(temporary);
         Json original = ppo::serialization::Serializer::Parse(
-            airspace / "Scenarios" / "Playground.json");
+            airspace / "RLMission" / "config" / "scenario.json");
 
         Json invalidVersion = original;
         invalidVersion["formatVersion"] = 1;

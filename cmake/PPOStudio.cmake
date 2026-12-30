@@ -103,23 +103,28 @@ if (TARGET ppokit-viewer)
     ppokit_register_program(ppokit-viewer)
 endif()
 
-# ppo_install_beside_project(PROJECT <project folder> TARGETS <environment and component DLLs>...)
+# ppo_install_project(PROJECT <project folder> TARGETS <environment and component DLLs>...)
 #     The project is the entry point: project.json names its environment and network libraries
-#     and network.json its components, and ppokit-run looks for them in the project folder.
-#     cmake --install <build> --component projects copies the project's DLLs there, with the
-#     ppokit_graph_network of PPOStudio (git ignores them). OPTIONAL: a build that compiled only
-#     some of the DLLs (e.g. --target blue_environment blue_visualiser) installs those.
-function(ppo_install_beside_project)
+#     (runtime/<name>) and network.json its components, and ppokit-run looks for them there.
+#     cmake --install <build> --component projects copies the project's DLLs in its runtime/,
+#     with the ppokit_graph_network of PPOStudio (git ignores them). The target project_dlls
+#     compiles the DLLs of every project. OPTIONAL: a build that compiled only some of the DLLs
+#     (e.g. --target blue_environment blue_visualiser) installs those.
+function(ppo_install_project)
     cmake_parse_arguments(PARSE_ARGV 0 ARG "" "PROJECT" "TARGETS")
     get_filename_component(folder "${ARG_PROJECT}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+    if (NOT TARGET project_dlls)
+        add_custom_target(project_dlls)
+    endif()
+    add_dependencies(project_dlls ${ARG_TARGETS})
     install(TARGETS ${ARG_TARGETS} COMPONENT projects OPTIONAL
-        RUNTIME DESTINATION "${folder}" LIBRARY DESTINATION "${folder}")
-    install(FILES "$<TARGET_FILE:ppokit_graph_network>" DESTINATION "${folder}" COMPONENT projects)
+        RUNTIME DESTINATION "${folder}/runtime" LIBRARY DESTINATION "${folder}/runtime")
+    install(FILES "$<TARGET_FILE:ppokit_graph_network>" DESTINATION "${folder}/runtime" COMPONENT projects)
 endfunction()
 
 # ppo_requires_installed_projects(<test>...)
 #     Tests that open the repository's projects (ppokit-run, the network and environment ABIs)
-#     run after the test PPOTrial_install_projects, which installs their DLLs beside them.
+#     run after the test PPOTrial_install_projects, which installs their DLLs in their runtime/.
 function(ppo_requires_installed_projects)
     set_tests_properties(${ARGN} PROPERTIES FIXTURES_REQUIRED ppo_projects_installed)
 endfunction()

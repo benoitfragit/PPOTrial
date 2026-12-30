@@ -45,13 +45,13 @@ Json ReadJson(fs::path const& path)
 /** @brief The BluePatrol project's scenario in `folder`, with its agent profiles' absolute path. */
 fs::path CopyScenario(fs::path const& folder)
 {
-    fs::path const original(PPO_BLUEDEFENSE_PROJECT);
+    fs::path const original = fs::path(PPO_BLUEDEFENSE_PROJECT) / "config";
     fs::create_directories(folder);
     Json scenario = ReadJson(original / "scenario.json");
     // The scenario names its agent profiles relative to its folder.
     scenario["agentProfiles"] = (fs::path(PPO_SHARED_SETTINGS) / "AgentProfiles.json").generic_string();
     std::ofstream(folder / "scenario.json") << scenario.dump(2) << '\n';
-    fs::copy_file(original / "blue_patrol_training.json", folder / "blue_patrol_training.json",
+    fs::copy_file(original / "patrol.json", folder / "patrol.json",
         fs::copy_options::overwrite_existing);
     return folder / "scenario.json";
 }
@@ -75,6 +75,12 @@ int main()
                 && state.m_maxNorth == settings.at("maxNorth").get<float>()
                 && state.m_maxEast == settings.at("maxEast").get<float>(),
             "the DLL's world steps with the time step and limits of Environment.json");
+        // A personal project in the former layout: the patrol settings under their former name.
+        fs::path const scenario = CopyScenario(root);
+        fs::rename(root / "patrol.json", root / "blue_patrol_training.json");
+        ppo::model::Environment former;
+        Check(ppo::examples::bluedefense::LoadExternalScenario(scenario, former) != nullptr,
+            "a scenario beside its blue_patrol_training.json still loads");
     }
     catch (std::exception const& error)
     {

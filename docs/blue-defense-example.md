@@ -14,8 +14,8 @@ exécuté par `ppokit-run`.
 
 | Commande | Politique bleue | Scénario |
 |---|---|---|
-| `ppokit-run train` | learner MAPPO `latest`, entraînement et évaluations périodiques | `scenario.json` du projet |
-| `ppokit-run play` | acteur déterministe du BEST (`best`, à défaut `latest`), sans entraînement ni évaluation | `scenario.json` du projet |
+| `ppokit-run train` | learner MAPPO `latest`, entraînement et évaluations périodiques | `config/scenario.json` du projet |
+| `ppokit-run play` | acteur déterministe du BEST (`best`, à défaut `latest`), sans entraînement ni évaluation | `config/scenario.json` du projet |
 
 Le JSON déclare `blueDefense.blueTeam.activeCount` et
 `blueDefense.redTeam.activeCount`. Le loader instancie dans les deux modes
@@ -36,7 +36,7 @@ ppokit-viewer --view <build>/Examples/BlueDefense/Release/blue_visualiser.dll --
 boutons « Train », « Evaluate » et « Play » lancent les commandes de
 `project.json`, et l'inférence ouvre ppokit-viewer sur le monde. Les anciens
 modes `blue-defense` et `blue-defense-inference` de PPO.exe ont été supprimés
-avec lui : `Examples/BlueDefense/Scenario/bluedefenseexample.cpp` ne fournit
+avec lui : `Examples/BlueDefense/RL/Environment/bluedefenseexample.cpp` ne fournit
 plus que `LoadExternalScenario`, qui charge le monde de la DLL
 `blue_environment`.
 
@@ -57,7 +57,7 @@ Threat containment, Objective survival, Mission outcome, Timeout,
 Blue separation, Restricted zone clearance, Boundary clearance,
 Low speed risk et Own loss.
 
-Les poids des canaux restent lus de `blue_patrol_training.json` (projet BluePatrol)
+Les poids des canaux restent lus de `config/patrol.json` (projet BluePatrol)
 et sont convertis explicitement au runtime généralisé.
 
 ## Visualisation

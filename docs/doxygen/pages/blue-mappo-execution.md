@@ -6,15 +6,15 @@
 
 `GeneralizedPatrolMappoAgent` représente **un contrôleur commun pour les Bleus** et implémente `IAgent`. `TeamCapacity` fixe **P=1..9** Bleus et **N=0..10** Rouges, avec tableaux de capacité fixe. Les Rouges instanciés portent chacun le contrôleur de production historique `RLMission`; la politique rouge n'est pas modifiée par l'apprentissage bleu.
 
-L'entraînement et l'inférence utilisent la même scène, le `scenario.json` du projet BluePatrol (par défaut P=4, N=4) : `ppokit-run train` entraîne le learner MAPPO partagé de `ppokit_graph_network`, tandis que `ppokit-run play --model PROD` joue uniquement l'acteur de production déterministe, sans rollout, optimiseur ni évaluation périodique. `blue_template`, `red_template`, `blue_objective` et les zones fournissent les paramètres d'entités. Le contrôleur n'a pas de modes d'exécution : `LoadExternalScenario` (`bluedefenseexample.cpp`) instancie les agents avec `BlueDefenseWorldRules` pour la DLL `blue_environment`, qui pilote le contrôleur depuis l'extérieur du monde.
+L'entraînement et l'inférence utilisent la même scène, le `config/scenario.json` du projet BluePatrol (par défaut P=4, N=4) : `ppokit-run train` entraîne le learner MAPPO partagé de `ppokit_graph_network`, tandis que `ppokit-run play --model PROD` joue uniquement l'acteur de production déterministe, sans rollout, optimiseur ni évaluation périodique. `blue_template`, `red_template`, `blue_objective` et les zones fournissent les paramètres d'entités. Le contrôleur n'a pas de modes d'exécution : `LoadExternalScenario` (`bluedefenseexample.cpp`) instancie les agents avec `BlueDefenseWorldRules` pour la DLL `blue_environment`, qui pilote le contrôleur depuis l'extérieur du monde.
 
 ## Reset et rôles de formation
 
-`InitializerContext` et les fonctions de `Scenario/initializer.*`, `spawn.*` et `spawn_config.*` assurent le tirage des positions, de l'hippodrome, des zones et des activations retardées. `Core/blue_team_roles.hpp` désigne **un leader tiré à l'initialisation** et des équipiers aux emplacements de wedge stables pendant l'épisode. `Core/patrol_geometry.hpp` projette la position du leader sur l'hippodrome analytique et calcule les écarts. La disparition du leader n'implique pas à elle seule l'échec de l'équipe; vérifier les conditions exactes dans `GeneralizedBlueTeamFailed`.
+`InitializerContext` et les fonctions de `Simulation/initializer.*`, `spawn.*` et `spawn_config.*` assurent le tirage des positions, de l'hippodrome, des zones et des activations retardées. `Simulation/blue_team_roles.hpp` désigne **un leader tiré à l'initialisation** et des équipiers aux emplacements de wedge stables pendant l'épisode. `Simulation/patrol_geometry.hpp` projette la position du leader sur l'hippodrome analytique et calcule les écarts. La disparition du leader n'implique pas à elle seule l'échec de l'équipe; vérifier les conditions exactes dans `GeneralizedBlueTeamFailed`.
 
 ## Observation par Bleu
 
-`Runtime/generalized_runtime_state.hpp` copie les états ECS dans `GeneralizedRuntimeState`, valide la finitude et crée **P observations décentralisées**. `Core/generalized_observation.hpp` fixe le contrat v10, ses offsets et masques :
+`RL/Agent/generalized_runtime_state.hpp` copie les états ECS dans `GeneralizedRuntimeState`, valide la finitude et crée **P observations décentralisées**. `RL/Observation/generalized_observation.hpp` fixe le contrat v10, ses offsets et masques :
 
 - État propre, **61 rayons** pseudo-LiDAR, rôle explicite et position normalisée dans le wedge.
 - Jusqu'à **10 pistes rouges** et **8 pistes de Bleus voisins**, avec masques d'existence.
@@ -46,7 +46,7 @@ Le test `GeneralizedBlueTeamFailed` et les règles ECS définissent l'échec des
 
 ## Récompenses : 15 canaux effectifs
 
-Énumération exacte définie par `Core/generalized_cooperative_reward.hpp` :
+Énumération exacte définie par `RL/Rewards/generalized_cooperative_reward.hpp` :
 
 | Canal | Sens |
 | --- | --- |
@@ -68,11 +68,11 @@ Le test `GeneralizedBlueTeamFailed` et les règles ECS définissent l'échec des
 
 `AggregateGeneralizedCooperativeRewards` calcule canaux communs et responsabilités individuelles, distingue leader / équipiers, normalise les événements collectifs, applique des poids et un clamp lors de la réduction `Total`. Les coefficients de base en JSON sont les **sept poids historiques**; le runtime les projette dans les 15 canaux via `MapGeneralizedRewardWeights`, ajoute des coefficients dédiés (notamment `ownLossWeight` et `lowSpeedRiskWeight`), ainsi que des constantes de protection. Il serait donc inexact de dire que les 15 poids sont tous directement modifiables dans `rewards.weights`.
 
-La responsabilité `lowSpeedRisk` ne doit pas être confondue avec l'élimination physique « low_speed ». Les fonctions de pénalité sont dans `Runtime/generalized_reward_shaping.hpp`.
+La responsabilité `lowSpeedRisk` ne doit pas être confondue avec l'élimination physique « low_speed ». Les fonctions de pénalité sont dans `RL/Rewards/generalized_reward_shaping.hpp`.
 
 ## Évaluation et promotion
 
-La suite `eval/validation.json` du projet est jouée par `ppokit-run` (pendant l'entraînement au rythme de `checkpointEvery`, ou par `ppokit-run eval`). Pour chaque épisode, `reset_evaluation` de `blue_environment` fixe le cas : `Evaluation/generalized_evaluation_case.hpp` (`GeneralizedEvaluationCaseOf`) en tire la graine, la direction de patrouille et la phase, et `StartExternalEvaluationCase` l'applique au prochain épisode ECS, avec les mêmes règles physiques. Les sorties de l'acteur sont déterministes pendant la campagne, le rollout d'entraînement n'est pas alimenté par ces cas. `SetNewState` calcule le score de l'épisode (`EvaluateGeneralizedEpisode`, `generalized_evaluation_metrics.hpp`) ; `ppokit-run` agrège les épisodes, et un score **strictement meilleur** que le BEST de la suite le remplace (`checkpoints/best/`). Les logs `[MAPPO_EVAL_LOSS]` et `[MAPPO_EVAL_EPISODE]` expliquent les pertes, le statut de l'objectif, le leader et les issues.
+La suite `eval/validation.json` du projet est jouée par `ppokit-run` (pendant l'entraînement au rythme de `during_training.every_updates`, ou par `ppokit-run eval`). Pour chaque épisode, `reset_evaluation` de `blue_environment` fixe le cas : `Evaluation/generalized_evaluation_case.hpp` (`GeneralizedEvaluationCaseOf`) en tire la graine, la direction de patrouille et la phase, et `StartExternalEvaluationCase` l'applique au prochain épisode ECS, avec les mêmes règles physiques. Les sorties de l'acteur sont déterministes pendant la campagne, le rollout d'entraînement n'est pas alimenté par ces cas. `SetNewState` calcule le score de l'épisode (`EvaluateGeneralizedEpisode`, `generalized_evaluation_metrics.hpp`) ; `ppokit-run` agrège les épisodes, et un score **strictement meilleur** que le BEST de la suite le remplace (`checkpoints/best/`). Les logs `[MAPPO_EVAL_LOSS]` et `[MAPPO_EVAL_EPISODE]` expliquent les pertes, le statut de l'objectif, le leader et les issues.
 
 ## Checkpoints et reprise
 

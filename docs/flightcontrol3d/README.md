@@ -73,7 +73,7 @@ The split means that the rules can be tested without a network, and that the lea
 
 ## 3. The guidance: a line to follow, not an autopilot
 
-The guidance ([flight_guidance.cpp](../../Examples/FlightControl3D/Core/flight_guidance.cpp)) answers one question at every
+The guidance ([flight_guidance.cpp](../../Examples/FlightControl3D/Simulation/flight_guidance.cpp)) answers one question at every
 moment: in which direction, and how fast, should the aircraft be going? It never moves a control. The agent sees the answer
 and must discover how to obey it with a stick and a throttle.
 
@@ -223,8 +223,8 @@ Settings that are not in the file keep the defaults of PPOStudio: one environmen
 normalization of the critic targets. The last point is one reason to keep rewards around 10: a critic asked to predict
 thousands would need much larger weights.
 
-One trap: `scenario.json` also has a `training` section with PPO values, inherited from the former program. The example uses only its seed, budget, checkpoint and
-resume settings, `gamma` and `startScale`; PPO reads `training.json`. The two `gamma` values must stay equal, because the environment uses its own for
+PPO reads `training.json` only. The `training` section of `config/scenario.json` holds the seed, the budget, the checkpoint and
+resume settings, `gamma` and `startScale`. The two `gamma` values must stay equal, because the environment uses its own for
 the shaping of the next chapter. Nothing checks it automatically.
 
 ## 8. The reward
@@ -335,7 +335,7 @@ There are 13 levels:
 | 11 | `moving-deck` | 7 to 9 km, the deck heaves and advances at 6 m/s |
 | 12 | `runway-heading-offset` | 3 to 7 km on the axis, first heading 0 to 10 degrees off |
 
-The scenario ([scenario.json](../../Examples/FlightControl3D/projects/T6/scenario.json), `training.startScale`) says what a level *is*. The curriculum
+The scenario ([config/scenario.json](../../Examples/FlightControl3D/projects/T6/config/scenario.json), `training.startScale`) says what a level *is*. The curriculum
 ([curriculum.json](../../Examples/FlightControl3D/projects/T6/curriculum.json)) says *when* to go to the next one.
 
 **The next level is earned.** The T-6 is promoted when at least 28 of 30 training flights that started in the air end with a stop (92 %). The count then starts again from zero, passed or not.
@@ -447,7 +447,7 @@ cmake --build build/release --config Release --parallel 2
 cmake --install build/release --config Release --component projects
 ```
 
-The first command downloads PPOStudio, the third one puts the libraries beside each `project.json`, where `ppokit-run` looks for them. The programs are in
+The first command downloads PPOStudio, the third one puts the libraries in the `runtime/` folder of each project, where `ppokit-run` looks for them. The programs are in
 `build/release/ppostudio/bin`.
 
 ```sh
@@ -467,8 +467,8 @@ ppokit-run train --project Examples/FlightControl3D/projects/T6 --updates 100 --
 To see a live run or a recording, open the viewer with the view of the project (`.dll` on Windows, `.so` on Linux):
 
 ```sh
-ppokit-viewer --view Examples/FlightControl3D/projects/T6/flight_visualiser.so
-ppokit-viewer --view Examples/FlightControl3D/projects/T6/flight_visualiser.so \
+ppokit-viewer --view Examples/FlightControl3D/projects/T6/runtime/flight_visualiser.so
+ppokit-viewer --view Examples/FlightControl3D/projects/T6/runtime/flight_visualiser.so \
   --replay Examples/FlightControl3D/projects/T6/checkpoints/evaluation_validation.ppkr
 ```
 
@@ -516,8 +516,8 @@ axis 2 km ahead, on a ladder without the last level. It was transferred to the p
 ## Read next
 
 - [Reference](reference.md): modules, sequence of a step, all tables, "I want to change X", CI.
-- [flight_mission.cpp](../../Examples/FlightControl3D/Core/flight_mission.cpp): the rules of the game in one file.
-- [flight_reward.cpp](../../Examples/FlightControl3D/Core/flight_reward.cpp): the reward formulas.
+- [flight_mission.cpp](../../Examples/FlightControl3D/RL/Environment/flight_mission.cpp): the rules of the game in one file.
+- [flight_reward.cpp](../../Examples/FlightControl3D/RL/Rewards/flight_reward.cpp): the reward formulas.
 - [Who owns which project and model](../models-and-projects.md).
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.

@@ -49,10 +49,8 @@ nlohmann::json ValidDocument()
 bool TestGeneralizedRewardConfiguration()
 {
     nlohmann::json document{
-        {"training", {{"rolloutSteps", 1024U}, {"maxUpdates", 1U},
-                      {"checkpointEvery", 1U}, {"seed", 42U}}},
-        {"evaluation", {{"episodes", 8U}, {"maxSteps", 100U},
-                        {"seed", 4242U}, {"minimumTrackingFraction", 0.8F}}},
+        {"training", {{"seed", 42U}}},
+        {"evaluation", {{"maxSteps", 100U}}},
         {"rewards", {{"clamp", 100.F}, {"weights", nlohmann::json::object()}}}};
     for (auto const* name : patrol::kRewardChannelNames)
         document["rewards"]["weights"][name] = 1.F;
@@ -85,7 +83,7 @@ bool TestGeneralizedRewardConfiguration()
 bool TestObjectiveRiskConfiguration()
 {
     auto const parameters = patrol::LoadPatrolParameters(patrol::PatrolSettingsIn(
-        PPO_SHARED_SETTINGS, std::filesystem::path{PPO_BLUEDEFENSE_PROJECT} / "blue_patrol_training.json"));
+        PPO_SHARED_SETTINGS, std::filesystem::path{PPO_BLUEDEFENSE_PROJECT} / "config" / "patrol.json"));
     for (auto const settings : {patrol::DefenseSettings{}, parameters.defense})
     {
         if (settings.protectedRadiusMeters != 10000.F

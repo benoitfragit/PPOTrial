@@ -18,11 +18,11 @@ construit sur la version de PPOStudio fixée dans [cmake/PPOStudio.cmake](cmake/
 ## Démarrage
 
 ```powershell
-cmake -S . -B build/debug -G "Visual Studio 17 2022" -A x64 -DCMAKE_CONFIGURATION_TYPES=Debug -DPPO_BUILD_DESKTOP=ON
-cmake --build build/debug --config Debug
-cmake --install build/debug --config Debug --component projects
-$env:Path = "$PWD\build\debug\ppostudio\bin;$env:Path"
-ppokit-run train --project Examples/BlueDefense/projects/BluePatrol
+cmake -S . -B build/release -G "Visual Studio 17 2022" -A x64 -DCMAKE_CONFIGURATION_TYPES=Release -DPPO_BUILD_DESKTOP=ON
+cmake --build build/release --config Release
+cmake --install build/release --config Release --component projects
+$env:Path = "$PWD\build\release\ppostudio\bin;$env:Path"
+ppokit-run train --project Examples/BlueDefense/projects/BluePatrol --curriculum-stage 4v4
 ppokit-run play  --project Examples/BlueDefense/projects/BluePatrol --realtime
 ppokit-run eval  --project Examples/Airspace/projects/RLMission
 ```
@@ -36,10 +36,9 @@ SDK ; les programmes restent ceux de Release, bien plus rapides.
 
 Pour utiliser un PPOStudio déjà installé, précisez `-DPPO_PPOSTUDIO_DIR=<dossier>`. Sans accès au
 réseau, `-DPPO_PPOSTUDIO_PACKAGES=<dossier>` prend les archives du SDK dans un dossier.
-Le projet est le point d'entrée :
-`project.json` nomme ses DLL, et
-`cmake --install <build> --component projects` les installe à côté de lui (DLL
-d'environnement, Visualiseur et `ppokit_graph_network` de PPOStudio, ignorées par git).
+Le projet est le point d'entrée : `project.json` nomme ses DLL, et
+`cmake --install <build> --component projects` les installe dans son dossier `runtime/`
+(ignoré par git).
 CTest, les lanceurs `.bat` et les workflows font cette installation avant d'ouvrir un projet.
 
 Les builds x64 utilisent toujours `build/debug` et `build/release`, conformément
@@ -61,31 +60,26 @@ d'environnement et de réseau, commandes Train, Evaluate et Inference) ;
 
 ### Organisation du dépôt
 
-Chaque exemple garde dans `Examples/<Nom>` son code, ses réglages, ses modèles
-et ses projets PPOKit ; les couches qu'ils partagent sont dans `Examples/Shared`.
+**Tous les projets ont la même arborescence : [docs/projets.md](docs/projets.md) dit où changer quoi, quelle DLL sert à
+quoi, comment entraîner, évaluer et reprendre.**
 
 ~~~text
-cmake/PPOStudio.cmake       version de PPOStudio utilisée (PPOKit : schémas, learners, ppokit-run, studio)
-Framework/                  ECS, environnement piloté par l'appelant, chargement des réglages, contrat des agents
-Examples/
-├── Shared/
-│   ├── World2D/            entités 2D partagées (mobile, zones, SNA, LiDAR)
-│   ├── settings/           Environment.json, AgentProfiles.json, Platforms/
-│   └── 3D/                 modèles 3D des vues
-├── Airspace/               agents rouges RLMission et RLSNA
-│   ├── projects/           RLMission, RLSNA (projets ppokit-run, poids dans checkpoints/latest et checkpoints/best)
-│   └── settings/           Scenarios/, Training/, Evaluation/
-├── BlueDefense/
-│   ├── projects/BluePatrol scenario.json, blue_patrol_training.json, checkpoints/
-│   └── curricula/          BluePatrolCurriculumV3.json
-├── FlightControl3D/
-│   └── projects/T6, PC7    scenario.json, curriculum.json, task.json, network.json, training.json, eval/, checkpoints/
-└── Cloudbreak/
-    └── projects/           CloudbreakPilot (pilote PPO), Cloudbreak (copilote MAPPO)
+Examples/<Exemple>/projects/<Projet>/
+├── project.json, task.json, network.json, training.json, curriculum.json
+├── config/          réglages de la simulation
+├── eval/            évaluations
+├── checkpoints/     modèles LATEST et BEST
+└── runtime/         DLL compilées (ignorées par Git)
+
+Examples/<Exemple>/Simulation/   le monde : physique, règles, départs (C++)
+Examples/<Exemple>/RL/           environnement, observations, récompenses, visualiseur (C++)
+Examples/Shared/     monde 2D, réglages et modèles 3D communs
+Framework/           ECS, chargement des réglages, contrat des agents
+cmake/PPOStudio.cmake  version de PPOStudio utilisée
 ~~~
 
 Le T-6 (`Examples/FlightControl3D/projects/T6`) s'entraîne avec `ppokit-run` : la
-simulation est la DLL `flight_environment` (scénario `scenario.json`), le réseau la
+simulation est la DLL `flight_environment` (scénario `config/scenario.json`), le réseau la
 DLL `ppokit_graph_network` (`network.json`, `training.json`), et le Visualiseur
 `flight_visualiser` envoie le vol à `ppokit-viewer`. Le checkpoint
 `checkpoints/latest/training.ppokit` reprend l'update 870 du run CI 53, au dernier
@@ -98,7 +92,7 @@ les graines 90001–90020.
 
 Le curriculum d'un projet de vol est son `curriculum.json`, exécuté par `ppokit-run`
 comme celui de tout projet : 13 stages, un par niveau de l'échelle de départs du
-scénario (`training.startScale` de `scenario.json` : 6 niveaux d'approche, puis ses 7
+scénario (`training.startScale` de `config/scenario.json` : 6 niveaux d'approche, puis ses 7
 stages). Un stage est franchi quand, sur 30 épisodes commencés en vol, le taux d'arrêts
 atteint le seuil (92 % pour le T-6, 60 % pour le PC-7) ; le dernier stage n'est jamais
 quitté. Le LATEST versionné du T-6 est une génération publiée
@@ -208,7 +202,7 @@ Mission outcome, Timeout, Blue separation, Restricted zone clearance
 Boundary clearance, Low speed risk et Own loss.
 
 La géométrie et les poids de récompense de l'environnement sont définis dans
-`Examples/BlueDefense/projects/BluePatrol/blue_patrol_training.json`. Le learner
+`Examples/BlueDefense/projects/BluePatrol/config/patrol.json`. Le learner
 partagé lit ses paramètres PPO et son rollout dans le `training.json` du projet.
 La comparaison des réglages et des modèles avec master est détaillée dans
 [l'audit PPOKit](docs/audits/ppokit-integration/customization-master-2026-11-27.md).
@@ -283,6 +277,7 @@ des rewards avec guidage figé.
 
 ## Documentation
 
+- [Les projets : où trouver quoi](docs/projets.md)
 - [Index de la documentation](docs/README.md)
 - [FlightControl3D, guide illustré (en anglais)](docs/flightcontrol3d/README.md)
 - [Cloudbreak, guide illustré (en anglais)](docs/cloudbreak/README.md) : [pilote](docs/cloudbreak/pilot.md), [copilote](docs/cloudbreak/copilot.md)

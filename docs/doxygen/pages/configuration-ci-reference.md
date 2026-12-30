@@ -25,14 +25,14 @@ Un entraînement `ppokit-run train` n'ouvre aucune fenêtre ; la vue est un proc
 | Monde, limites, `timeStep` | `Environment.json` | `Environment::LoadSettings` et initialisation d'épisode. |
 | Paramètres physiques et capacités SNA | `Platforms/Mobile/*.json` | Entités et `FlightModelSystem` / `SNASystem`. |
 | Zones | `Platforms/RestrictedZone/*.json` | Entité de zone et pseudo-LiDAR. |
-| P/N, objectifs, rouges, zones et spawn | `scenario.json` du projet BluePatrol | `LoadScenario`, `ParseSpawnSettings`, `InitializerContext`. |
-| Hippodrome, wedge, défenses, poids | `blue_patrol_training.json` du projet BluePatrol | `patrol_config.hpp` et contrôleur MAPPO. |
+| P/N, objectifs, rouges, zones et spawn | `config/scenario.json` du projet BluePatrol | `LoadScenario`, `ParseSpawnSettings`, `InitializerContext`. |
+| Hippodrome, wedge, défenses, poids | `config/patrol.json` du projet BluePatrol | `patrol_config.hpp` et contrôleur MAPPO. |
 | PPO et rollout du projet partagé | `training.json` du projet BluePatrol | Learner `ppokit_graph_network`. |
 | Séquences d'entraînement V3 et gates CI | `Examples/BlueDefense/curricula/BluePatrolCurriculumV3.json`, `tools/ci/adaptive_curriculum/gates.json` | Lanceurs CI externes, distincts de Train dans Studio. |
 | Profils agents | `AgentProfiles.json` | Catalogue/Meta/Serializer. |
-| Cas de tests Airspace | `Evaluation/Cases/*.json` | `EvaluationCampaign` (`Examples/Airspace/Evaluation`), jouée par les suites des DLL d'environnement Airspace. |
+| Cas de tests Airspace | `config/evaluation_cases.json` | `EvaluationCampaign` (`Examples/Airspace/RL/Evaluation`), jouée par les suites des DLL d'environnement Airspace. |
 
-Les JSON opérationnels sont détaillés dans \ref json_formats. Ne pas confondre les attributs du monde et les paramètres de l'optimiseur. Par exemple `rolloutSteps` contrôle le nombre de pas d'équipe enregistrés; `maxUpdates` borne le nombre de mises à jour PPO; `maxSteps` limite les pas par évaluation.
+Les JSON opérationnels sont détaillés dans \ref json_formats. Ne pas confondre les attributs du monde et les paramètres de l'optimiseur. Par exemple `ppo.rollout_steps` de `training.json` contrôle le nombre de pas d'équipe enregistrés ; `evaluation.maxSteps` de `config/patrol.json` limite les pas par évaluation.
 
 ## CI et curriculum
 

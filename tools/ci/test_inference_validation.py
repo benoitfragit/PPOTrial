@@ -126,7 +126,8 @@ class InferenceValidationTests(unittest.TestCase):
             actor = model_root / "inference/policy.ppokit"
             actor.parent.mkdir(parents=True)
             actor.write_text(actor_text, encoding="utf-8")
-            scenario_file = project / "scenario.json"
+            scenario_file = project / "config" / "scenario.json"
+            scenario_file.parent.mkdir()
             scenario_file.write_text(json.dumps({
                 "blueDefense": {
                     "blueTeam": {"activeCount": 4},

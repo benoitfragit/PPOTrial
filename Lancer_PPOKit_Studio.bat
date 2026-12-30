@@ -5,7 +5,7 @@ rem ppokit-studio (PPOStudio): open, create, train and run PPOKit projects.
 rem Without argument: the start screen (open a folder, new project, recent projects).
 rem A project folder as argument opens it directly.
 rem ppokit-studio comes with the PPOStudio SDK that configuring build/release downloads (cmake/PPOStudio.cmake).
-rem Each project finds its DLLs beside its project.json (cmake --install, component projects).
+rem Each project finds its DLLs in its runtime folder (cmake --install, component projects).
 setlocal
 cd /d "%~dp0"
 set "STUDIO_EXECUTABLE=%~dp0build\release\ppostudio\bin\ppokit-studio.exe"
@@ -16,10 +16,11 @@ if not exist "%STUDIO_EXECUTABLE%" (
     pause
     exit /b 1
 )
-rem The DLLs that build/release compiled, beside their projects.
-cmake --install build/release --config Release --component projects
+rem The DLLs of the projects: compiled if a source changed, then copied in the runtime folder of each project.
+cmake --build build/release --config Release --target project_dlls
+if not errorlevel 1 cmake --install build/release --config Release --component projects
 if errorlevel 1 (
-    echo [STUDIO] Installation des DLL de projets impossible.
+    echo [STUDIO] Compilation ou installation des DLL de projets impossible.
     pause
     exit /b 1
 )

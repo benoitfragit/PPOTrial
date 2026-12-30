@@ -279,8 +279,8 @@ Click **Observers**.
    Turn the wheel over the list to reach them.
 2. Show the list of blocks and **empty the search box**, otherwise the family **Custom** stays hidden. Click **Custom**, at
    the bottom of the list. Then add the library that knows how to show Cloudbreak:
-   - on Windows, click **Add a DLL...** and choose `cloudbreak_visualiser.dll`, in `MyCopilot`;
-   - on Linux, type `cloudbreak_visualiser` in the field "library name or path" and press Enter.
+   - on Windows, click **Add a DLL...** and choose `cloudbreak_visualiser.dll`, in `MyCopilot/runtime`;
+   - on Linux, type `runtime/cloudbreak_visualiser` in the field "library name or path" and press Enter.
 3. A new block appears under **Custom**: `cloudbreak_watch@1`. The line "No library in components/ yet" may stay. Drag it, and name it `watch`. Keep its settings, port 47002
    and rate 30.
 4. Wire `scene` to the dot `scene` of `watch`, and the seven others in the same way. Press **Ctrl+S**.

@@ -47,11 +47,11 @@ foreach(i RANGE 0 19)
 endforeach()
 
 # The scenario is authoritative unless the command supplies an override.
-file(READ "${WORK}/scenario.json" scenario)
+file(READ "${WORK}/config/scenario.json" scenario)
 string(JSON scenario SET "${scenario}" training maxUpdates 870)
 string(JSON scenario SET "${scenario}" training checkpointEvery 3)
 string(JSON scenario SET "${scenario}" training randomizeEnvironmentSeed false)
-file(WRITE "${WORK}/scenario.json" "${scenario}")
+file(WRITE "${WORK}/config/scenario.json" "${scenario}")
 execute_process(COMMAND "${RUN}" train --resume --project "${WORK}"
     RESULT_VARIABLE result OUTPUT_VARIABLE trained ERROR_VARIABLE errors)
 # "every 3." since PPOStudio 0.8.0, "every 3, budget absolute" before. The absolute budget is

@@ -6,7 +6,7 @@
 Operates only on the current CI checkout. It never calls a trainer and never
 uploads, modifies, or promotes model checkpoints. Each gate is a ppokit-run
 evaluation of the promoted actor (blue_environment, ppokit_graph_network): the gate's
-P/N in scenario.json and a generated suite eval/inference.json whose seeds are
+P/N in config/scenario.json and a generated suite eval/inference.json whose seeds are
 the holdout seeds, one case each (the cases of PPO.exe's campaign for those
 seeds). Results are read from the suite's JSON report.
 """
@@ -29,7 +29,7 @@ GATES = (("1v0", 1, 0), ("2v0", 2, 0), ("1v1", 1, 1),
          ("2v1", 2, 1), ("2v2", 2, 2))
 PROJECT = Path("Examples/BlueDefense/projects/BluePatrol")
 MODEL_ROOT = PROJECT / "checkpoints" / "shared"
-SCENARIO_CONFIG = PROJECT / "scenario.json"
+SCENARIO_CONFIG = PROJECT / "config" / "scenario.json"
 TASK = PROJECT / "task.json"
 SUITE_NAME = "inference"
 SUITE_FILE = PROJECT / "eval" / f"{SUITE_NAME}.json"
