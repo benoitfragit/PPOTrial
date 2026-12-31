@@ -2,26 +2,23 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/tests/generalized_reward_shaping_tests.cpp
- * @brief Tests et assertions déterministes pour generalized reward shaping tests.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ * @brief The dense rewards of BlueDefense: pursuit, formation, safety and control effort.
  */
+#include "check.hpp"
 #include "generalized_reward_shaping.hpp"
 #include "generalized_cooperative_reward.hpp"
 
 #include <cmath>
 #include <cstddef>
+#include <string>
 
 namespace patrol = ppo::examples::bluedefense::defenders;
+using ppo::shared::testing::Check;
+using ppo::shared::testing::Near;
 
 namespace {
-/**
- * @brief Réalise l'opération Close; voir les préconditions et effets dans son corps C++.
- */
-bool Close(float const a, float const b, float const tolerance = 1.e-4F)
-{
-    return std::abs(a - b) <= tolerance;
-}
+/** @brief Tolerance of the checks that do not name another one. */
+constexpr float kTolerance = 1.e-4F;
 
 patrol::GeneralizedRuntimeState MakeState(
     std::size_t const blues, std::size_t const reds)
@@ -37,69 +34,25 @@ patrol::GeneralizedRuntimeState MakeState(
     return state;
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
-bool TestControlEffortPenalty()
+void TestControlEffortPenalty()
 {
     patrol::Parameters parameters{};
     parameters.controlEffortWeight = 0.002F;
-    if (!Close(patrol::GeneralizedControlEffortPenalty(
-            parameters, patrol::Action{0.F, 0.F}), 0.F, 1.e-7F)
-        || !Close(patrol::GeneralizedControlEffortPenalty(
-            parameters, patrol::Action{1.F, -1.F}), 0.002F, 1.e-7F)
-        || !Close(patrol::GeneralizedControlEffortPenalty(
-            parameters, patrol::Action{0.5F, -0.5F}), 0.001F, 1.e-7F)
-        || !Close(patrol::GeneralizedControlEffortPenalty(
-            parameters, patrol::Action{2.F, -3.F}), 0.002F, 1.e-7F))
-        return false;
+    Check(Near(patrol::GeneralizedControlEffortPenalty(parameters, patrol::Action{0.F, 0.F}), 0.F, 1.e-7F)
+            && Near(patrol::GeneralizedControlEffortPenalty(parameters, patrol::Action{1.F, -1.F}), 0.002F, 1.e-7F)
+            && Near(patrol::GeneralizedControlEffortPenalty(parameters, patrol::Action{0.5F, -0.5F}), 0.001F, 1.e-7F)
+            && Near(patrol::GeneralizedControlEffortPenalty(parameters, patrol::Action{2.F, -3.F}), 0.002F, 1.e-7F),
+        "the control effort follows the size of the commands, up to its weight");
     parameters.controlEffortWeight = 0.F;
-    return Close(patrol::GeneralizedControlEffortPenalty(
-        parameters, patrol::Action{1.F, 1.F}), 0.F, 1.e-7F);
+    Check(Near(patrol::GeneralizedControlEffortPenalty(parameters, patrol::Action{1.F, 1.F}), 0.F, 1.e-7F),
+        "the control effort costs nothing without a weight");
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
-bool TestTracking()
-{
-    patrol::Parameters parameters{};
-    auto const roles = patrol::BlueTeamRoles::Create(1U, 0U);
-    if (!roles)
-        return false;
-    auto before = MakeState(1U, 0U);
-    auto const reference = patrol::EvaluatePatrolCurve(
-        parameters.geometry, 3000.F);
-    before.blues[0] = {reference.north, reference.east,
-        reference.heading, parameters.cruiseSpeed, 0.F, true};
-    auto onTrack = before;
-    auto const advanced = patrol::EvaluatePatrolCurve(
-        parameters.geometry, 3000.F + parameters.cruiseSpeed * parameters.dt);
-    onTrack.blues[0].north = advanced.north;
-    onTrack.blues[0].east = advanced.east;
-    onTrack.blues[0].heading = advanced.heading;
-    auto offTrack = onTrack;
-    offTrack.blues[0].north += 5000.F;
-    offTrack.blues[0].east += 5000.F;
-    auto wrongHeading = onTrack;
-    wrongHeading.blues[0].heading += 3.14159265F;
-    float const good = patrol::GeneralizedLeaderTrackingReward(
-        parameters, before, onTrack, *roles);
-    return good > patrol::GeneralizedLeaderTrackingReward(
-            parameters, before, offTrack, *roles)
-        && good > patrol::GeneralizedLeaderTrackingReward(
-            parameters, before, wrongHeading, *roles);
-}
-
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
-bool TestWedgeReference()
+void TestWedgeReference()
 {
     patrol::Parameters parameters{};
     auto const roles = patrol::BlueTeamRoles::Create(2U, 0U);
-    if (!roles)
-        return false;
+    Check(roles.has_value(), "two blues have a leader and a teammate");
     auto state = MakeState(2U, 0U);
     state.blues[0] = {5000.F, -2000.F, 1.25F, 450.F, 0.F, true};
     auto const offset = patrol::EvaluateFormationOffset(
@@ -115,21 +68,18 @@ bool TestWedgeReference()
         + offset.longitudinalMeters * sinHeading + inside * cosHeading;
     std::array<patrol::GeneralizedObservation,
                patrol::TeamCapacity::MaximumBlueMobiles> observations{};
-    if (!patrol::BuildGeneralizedObservations(
-            parameters, state, *roles, observations))
-        return false;
+    Check(patrol::BuildGeneralizedObservations(parameters, state, *roles, observations,
+                patrol::ComputePatrolTargets(parameters, state, *roles)),
+        "the team can be observed");
     std::size_t const offsetInObservation =
         patrol::GeneralizedObservationLayout::PatrolOffset;
-    return Close(patrol::GeneralizedFormationQuality(
-            parameters, state, *roles, 1U), 1.F)
-        && Close(observations[1].values[offsetInObservation + 7U], 1.F)
-        && Close(observations[1].values[offsetInObservation + 8U], 1.F);
+    Check(Near(patrol::GeneralizedFormationQuality(parameters, state, *roles, 1U), 1.F, kTolerance)
+            && Near(observations[1].values[offsetInObservation + 7U], 1.F, kTolerance)
+            && Near(observations[1].values[offsetInObservation + 8U], 1.F, kTolerance),
+        "a teammate on its slot has the best quality, and observes it");
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
-bool TestPursuit()
+void TestPursuit()
 {
     patrol::Parameters parameters{};
     auto before = MakeState(3U, 2U);
@@ -146,21 +96,15 @@ bool TestPursuit()
     auto redOnly = before;
     redOnly.reds[0].north -= 80.F;
     redOnly.reds[1].north -= 80.F;
-    return patrol::GeneralizedPursuitProgress(
-            parameters, before, approaching) > 0.F
-        && patrol::GeneralizedPursuitProgress(
-            parameters, before, withdrawing) < 0.F
-        && Close(patrol::GeneralizedPursuitProgress(
-            parameters, before, redOnly), 0.F)
-        && Close(patrol::GeneralizedPursuitProgress(
-            parameters, MakeState(1U, 0U),
-            MakeState(1U, 0U)), 0.F);
+    Check(patrol::GeneralizedPursuitProgress(parameters, before, approaching) > 0.F
+            && patrol::GeneralizedPursuitProgress(parameters, before, withdrawing) < 0.F
+            && Near(patrol::GeneralizedPursuitProgress(parameters, before, redOnly), 0.F, kTolerance)
+            && Near(patrol::GeneralizedPursuitProgress(parameters, MakeState(1U, 0U), MakeState(1U, 0U)), 0.F,
+                kTolerance),
+        "only a blue that closes on a red earns progress");
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
-bool TestCooperation()
+void TestCooperation()
 {
     patrol::Parameters parameters{};
     auto noRed = MakeState(2U, 0U);
@@ -170,22 +114,20 @@ bool TestCooperation()
     objectiveThreat.reds[0].north = 90000.F;
     auto closeRed = farRed;
     closeRed.reds[0].north = 20000.F;
-    return Close(patrol::GeneralizedCooperationWeight(
-            parameters, noRed), 1.F)
-        && Close(patrol::GeneralizedCooperationWeight(
-            parameters, farRed), 1.F)
-        && patrol::GeneralizedCooperationWeight(
-            parameters, closeRed) > 0.F
-        && patrol::GeneralizedCooperationWeight(parameters, closeRed) < 1.F
-        && Close(patrol::GeneralizedEngagementWeight(parameters, noRed), 0.F)
-        && Close(patrol::GeneralizedEngagementWeight(parameters, farRed), 0.F)
-        && patrol::GeneralizedEngagementWeight(parameters, closeRed) > 0.F
-        && patrol::GeneralizedEngagementWeight(parameters, objectiveThreat) > 0.F;
+    Check(Near(patrol::GeneralizedCooperationWeight(parameters, noRed), 1.F, kTolerance)
+            && Near(patrol::GeneralizedCooperationWeight(parameters, farRed), 1.F, kTolerance)
+            && patrol::GeneralizedCooperationWeight(parameters, closeRed) > 0.F
+            && patrol::GeneralizedCooperationWeight(parameters, closeRed) < 1.F
+            && Near(patrol::GeneralizedEngagementWeight(parameters, noRed), 0.F, kTolerance)
+            && Near(patrol::GeneralizedEngagementWeight(parameters, farRed), 0.F, kTolerance)
+            && patrol::GeneralizedEngagementWeight(parameters, closeRed) > 0.F
+            && patrol::GeneralizedEngagementWeight(parameters, objectiveThreat) > 0.F,
+        "the cooperation gives way to the fight when a red is near the team or the objective");
 }
 /**
  * @brief Check multi-Red geometry without changing single-Red engagement.
  */
-bool TestCooperationWithDispersedReds()
+void TestCooperationWithDispersedReds()
 {
     patrol::Parameters parameters{};
     auto oneRed = MakeState(2U, 1U);
@@ -222,37 +164,25 @@ bool TestCooperationWithDispersedReds()
         parameters, inactiveThird);
     float const inactiveExpected = std::pow(
         0.25F, 1.F + inactiveDispersion);
-    return Close(patrol::GeneralizedCooperationWeight(
-            parameters, oneRed), 0.25F)
-        && Close(patrol::GeneralizedCooperationWeight(
-            parameters, twoGrouped), 0.25F)
-        && Close(patrol::GeneralizedCooperationWeight(
-            parameters, twoDispersed), 0.125F)
-        && Close(patrol::GeneralizedCooperationWeight(
-            parameters, threeDispersed), 0.125F)
-        && Close(patrol::GeneralizedCooperationWeight(
-            parameters, threeWidelyDispersed), 0.0625F)
-        && Close(inactiveDispersion, 0.25F)
-        && Close(patrol::GeneralizedCooperationWeight(
-            parameters, inactiveThird), inactiveExpected)
-        && Close(patrol::GeneralizedCooperationWeight(
-            parameters, noEngagement), 1.F)
-        && Close(halfEngagement, 0.5F)
-        && Close(patrol::GeneralizedCooperationWeight(
-            parameters, partiallyEngaged), halfExpected)
-        && Close(patrol::GeneralizedRedDispersion(
-            parameters, MakeState(2U, 0U)), 0.F);
+    Check(Near(patrol::GeneralizedCooperationWeight(parameters, oneRed), 0.25F, kTolerance)
+            && Near(patrol::GeneralizedCooperationWeight(parameters, twoGrouped), 0.25F, kTolerance)
+            && Near(patrol::GeneralizedCooperationWeight(parameters, twoDispersed), 0.125F, kTolerance)
+            && Near(patrol::GeneralizedCooperationWeight(parameters, threeDispersed), 0.125F, kTolerance)
+            && Near(patrol::GeneralizedCooperationWeight(parameters, threeWidelyDispersed), 0.0625F, kTolerance)
+            && Near(inactiveDispersion, 0.25F, kTolerance)
+            && Near(patrol::GeneralizedCooperationWeight(parameters, inactiveThird), inactiveExpected, kTolerance)
+            && Near(patrol::GeneralizedCooperationWeight(parameters, noEngagement), 1.F, kTolerance)
+            && Near(halfEngagement, 0.5F, kTolerance)
+            && Near(patrol::GeneralizedCooperationWeight(parameters, partiallyEngaged), halfExpected, kTolerance)
+            && Near(patrol::GeneralizedRedDispersion(parameters, MakeState(2U, 0U)), 0.F, kTolerance),
+        "the cooperation weighs less when the reds that are present are far from each other");
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
-bool TestFormationAndLowSpeed()
+void TestFormationAndLowSpeed()
 {
     patrol::Parameters parameters{};
     auto const roles = patrol::BlueTeamRoles::Create(2U, 0U);
-    if (!roles)
-        return false;
+    Check(roles.has_value(), "two blues have a leader and a teammate");
     auto before = MakeState(2U, 0U);
     before.blues[0] = {0.F, 0.F, 0.F, parameters.cruiseSpeed, 0.F, true};
     patrol::FormationOffset const slot = patrol::EvaluateFormationOffset(
@@ -264,23 +194,19 @@ bool TestFormationAndLowSpeed()
         0.F, parameters.cruiseSpeed, 0.F, true};
     auto closer = before;
     closer.blues[1].north -= 1000.F;
-    if (!Close(patrol::GeneralizedFormationProgressReward(
-            parameters, before, before, *roles, 1U), 0.F)
-        || !(patrol::GeneralizedFormationProgressReward(
-            parameters, before, closer, *roles, 1U) > 0.F)
-        || !(patrol::GeneralizedFormationProgressReward(
-            parameters, closer, before, *roles, 1U) < 0.F))
-        return false;
+    Check(Near(patrol::GeneralizedFormationProgressReward(parameters, before, before, *roles, 1U), 0.F, kTolerance)
+            && patrol::GeneralizedFormationProgressReward(parameters, before, closer, *roles, 1U) > 0.F
+            && patrol::GeneralizedFormationProgressReward(parameters, closer, before, *roles, 1U) < 0.F,
+        "closing on the formation slot pays, leaving it costs and staying earns nothing");
     auto leaderLost = closer;
     leaderLost.blues[0].available = false;
-    if (!Close(patrol::GeneralizedFormationProgressReward(
-            parameters, before, leaderLost, *roles, 1U), 0.F))
-        return false;
+    Check(Near(patrol::GeneralizedFormationProgressReward(parameters, before, leaderLost, *roles, 1U), 0.F, kTolerance),
+        "the loss of the leader gives no formation progress");
     auto teammateLost = closer;
     teammateLost.blues[1].available = false;
-    if (!Close(patrol::GeneralizedFormationProgressReward(
-            parameters, before, teammateLost, *roles, 1U), 0.F))
-        return false;
+    Check(Near(patrol::GeneralizedFormationProgressReward(parameters, before, teammateLost, *roles, 1U), 0.F,
+                kTolerance),
+        "the loss of a teammate gives it no formation progress");
 
     patrol::Mobile mobile{0.F, 0.F, 0.F,
                           parameters.cruiseSpeed, 0.F, true};
@@ -300,17 +226,13 @@ bool TestFormationAndLowSpeed()
         parameters, beforeLoss, mobile);
     float const maskedPenalty = patrol::GeneralizedLowSpeedTransitionPenalty(
         parameters, mobile, mobile);
-    return fatalPenalty > 0.F && Close(maskedPenalty, 0.F)
-        && Close(cruiseRisk, 0.F)
-        && cautionRisk > 0.F && cautionRisk < 1.F
-        && Close(zeroRisk, 1.F)
-        && Close(patrol::GeneralizedLowSpeedRisk(parameters, mobile), 0.F);
+    Check(fatalPenalty > 0.F && Near(maskedPenalty, 0.F, kTolerance) && Near(cruiseRisk, 0.F, kTolerance)
+            && cautionRisk > 0.F && cautionRisk < 1.F && Near(zeroRisk, 1.F, kTolerance)
+            && Near(patrol::GeneralizedLowSpeedRisk(parameters, mobile), 0.F, kTolerance),
+        "only a blue below the caution speed takes a risk, also in the step that loses it");
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
-bool TestSafetyRisks()
+void TestSafetyRisks()
 {
     patrol::Parameters parameters{};
     auto state = MakeState(2U, 0U);
@@ -319,22 +241,17 @@ bool TestSafetyRisks()
     float const approaching = patrol::GeneralizedBlueSeparationRisk(
         parameters, state, 0U);
     state.blues[1].heading = 0.F;
-    if (!(approaching > 0.F)
-        || !Close(patrol::GeneralizedBlueSeparationRisk(
-            parameters, state, 0U), 0.F))
-        return false;
+    Check(approaching > 0.F && Near(patrol::GeneralizedBlueSeparationRisk(parameters, state, 0U), 0.F, kTolerance),
+        "two blues that fly towards each other take a risk, and none when they fly the same way");
 
     // P=1/N=0 and dead peers produce no friendly-separation penalty.
     state.blues[1].available = false;
-    if (!Close(patrol::GeneralizedBlueSeparationRisk(
-            parameters, state, 0U), 0.F)
-        || !Close(patrol::GeneralizedBlueSeparationRisk(
-            parameters, state, 1U), 0.F))
-        return false;
+    Check(Near(patrol::GeneralizedBlueSeparationRisk(parameters, state, 0U), 0.F, kTolerance)
+            && Near(patrol::GeneralizedBlueSeparationRisk(parameters, state, 1U), 0.F, kTolerance),
+        "a lost blue causes no separation risk");
     auto alone = MakeState(1U, 0U);
-    if (!Close(patrol::GeneralizedBlueSeparationRisk(
-            parameters, alone, 0U), 0.F))
-        return false;
+    Check(Near(patrol::GeneralizedBlueSeparationRisk(parameters, alone, 0U), 0.F, kTolerance),
+        "a blue alone has no separation risk");
 
     // Anticipate the soft world edge, not only the terminal hard boundary.
     alone.blues[0] = {0.F, 0.F, 0.F, 500.F, 0.F, true};
@@ -367,51 +284,54 @@ bool TestSafetyRisks()
     alone.blues[0].available = false;
     float const dead = patrol::GeneralizedBoundaryRisk(
         parameters, alone.blues[0]);
-    if (!Close(inside, 0.F) || !(approach > inside)
-        || !(justOutside > approach && justOutside < midwayOutside)
-        || !(midwayOutside < beforeTerminal)
-        || !(beforeTerminal < terminal) || !Close(terminal, 1.F)
-        || !Close(beyond, 1.F) || !Close(dead, 0.F)
-        || !(patrol::GeneralizedSafetyPenalty(
-                justOutside, midwayOutside) < 0.5F)
-        // A sustained worst-case risk must remain below one red
-        // neutralization event even over 200 steps of dense shaping.
-        || !(200.F * patrol::kGeneralizedBoundaryClearanceWeight
-                * patrol::GeneralizedSafetyPenalty(1.F, 1.F)
-             < 0.25F * 2.F))
-        return false;
+    Check(Near(inside, 0.F, kTolerance) && approach > inside
+            && justOutside > approach && justOutside < midwayOutside && midwayOutside < beforeTerminal
+            && beforeTerminal < terminal && Near(terminal, 1.F, kTolerance) && Near(beyond, 1.F, kTolerance)
+            && Near(dead, 0.F, kTolerance) && patrol::GeneralizedSafetyPenalty(justOutside, midwayOutside) < 0.5F,
+        "the boundary risk grows from the edge of the world to the limit that ends the episode");
+    // A sustained worst-case risk must remain below one red
+    // neutralization event even over 200 steps of dense shaping.
+    Check(200.F * patrol::kGeneralizedBoundaryClearanceWeight * patrol::GeneralizedSafetyPenalty(1.F, 1.F)
+            < 0.25F * 2.F,
+        "200 steps at the limit of the world cost less than the neutralization of a red pays");
 
     // Red-zone band: 1.75 NEZ caution / 1.10 NEZ physical danger.
     float const nearFacing = patrol::GeneralizedRestrictedZoneProximityRisk(
         1400.F, 1000.F, 1.F);
     float const nearReceding = patrol::GeneralizedRestrictedZoneProximityRisk(
         1400.F, 1000.F, -1.F);
-    if (!Close(patrol::GeneralizedRestrictedZoneProximityRisk(
-            2000.F, 1000.F, 1.F), 0.F)
-        || !Close(patrol::GeneralizedRestrictedZoneProximityRisk(
-            1000.F, 1000.F, -1.F), 1.F)
-        || !(nearFacing > nearReceding && nearReceding > 0.F)
-        || !Close(patrol::GeneralizedRestrictedZoneProximityRisk(
-            1500.F, 0.F, 1.F), 0.F))
-        return false;
+    Check(Near(patrol::GeneralizedRestrictedZoneProximityRisk(2000.F, 1000.F, 1.F), 0.F, kTolerance)
+            && Near(patrol::GeneralizedRestrictedZoneProximityRisk(1000.F, 1000.F, -1.F), 1.F, kTolerance)
+            && nearFacing > nearReceding && nearReceding > 0.F
+            && Near(patrol::GeneralizedRestrictedZoneProximityRisk(1500.F, 0.F, 1.F), 0.F, kTolerance),
+        "the risk of a red zone depends on the distance and on the heading");
 
-    return Close(patrol::GeneralizedSafetyPenalty(0.F, 0.F), 0.F)
-        && patrol::GeneralizedSafetyPenalty(0.1F, 0.9F)
-            > patrol::GeneralizedSafetyPenalty(0.9F, 0.1F)
-        && patrol::GeneralizedSafetyPenalty(0.9F, 0.1F) > 0.F;
+    Check(Near(patrol::GeneralizedSafetyPenalty(0.F, 0.F), 0.F, kTolerance)
+            && patrol::GeneralizedSafetyPenalty(0.1F, 0.9F) > patrol::GeneralizedSafetyPenalty(0.9F, 0.1F)
+            && patrol::GeneralizedSafetyPenalty(0.9F, 0.1F) > 0.F,
+        "a growing risk costs more than a falling one");
+}
+
+/** @brief Observes a step with the references of its two states, as the controller does. */
+bool ObserveStep(patrol::GeneralizedPatrolLapProgress& lap, patrol::Parameters const& parameters,
+    patrol::GeneralizedRuntimeState const& before, patrol::GeneralizedRuntimeState const& after,
+    patrol::BlueTeamRoles const& roles, patrol::PatrolNoThreatSettings const& settings)
+{
+    return lap.Observe(parameters, before, after, roles, settings,
+        patrol::ComputePatrolTargets(parameters, before, roles, settings.lookaheadSeconds),
+        patrol::ComputePatrolTargets(parameters, after, roles, settings.lookaheadSeconds));
 }
 
 /**
  * @brief Pvs0 leader laps require progress, position, speed and heading.
  */
-bool TestNoThreatPatrolLap()
+void TestNoThreatPatrolLap()
 {
     patrol::Parameters parameters{};
     parameters.cruiseSpeed = 300.F;
     parameters.maxSpeed = 750.F;
     auto roles = patrol::BlueTeamRoles::Create(1U, 0U);
-    if (!roles)
-        return false;
+    Check(roles.has_value(), "a blue alone leads");
     patrol::PatrolNoThreatSettings settings{};
     settings.enabled = true;
     settings.stepRewardScale = 0.0005F;
@@ -432,44 +352,31 @@ bool TestNoThreatPatrolLap()
                              parameters.cruiseSpeed, 0.F, true};
         next.blues[0] = {to.north, to.east, to.heading,
                          parameters.cruiseSpeed, 0.F, true};
-        completed = lap.Observe(parameters, previous, next, *roles, settings);
-        if (completed != (index + 1U == segments))
-            return false;
+        completed = ObserveStep(lap, parameters, previous, next, *roles, settings);
+        Check(completed == (index + 1U == segments),
+            "the lap is complete at its last step only (step " + std::to_string(index + 1U) + " of "
+                + std::to_string(segments) + ")");
     }
-    if (!completed || !lap.Completed()
-        || patrol::GeneralizedPatrolTransitionShaping(
-               parameters, previous, next,
-               patrol::ComputePatrolTargets(parameters, previous, *roles),
-               patrol::ComputePatrolTargets(parameters, next, *roles),
-               *roles, 0U, settings) <= 0.F)
-        return false;
+    Check(completed && lap.Completed(), "the lap stays complete after its last step");
 
     // A stationary leader cannot earn another lap, even on the curve.
     lap.Reset();
-    if (lap.Observe(parameters, next, next, *roles, settings)
-        || lap.Completed())
-        return false;
+    Check(!ObserveStep(lap, parameters, next, next, *roles, settings) && !lap.Completed(),
+        "a leader that does not move completes no other lap");
     // The shaping must retain a recovery gradient far beyond tolerance.
     patrol::GeneralizedPatrolError const moderatelyOff{2.F, 0.F, 0.F};
     patrol::GeneralizedPatrolError const severelyOff{6.F, 0.F, 0.F};
-    if (!(moderatelyOff.BoundedCost() < severelyOff.BoundedCost())
-        || !(severelyOff.BoundedCost() < 1.F))
-        return false;
+    Check(moderatelyOff.BoundedCost() < severelyOff.BoundedCost() && severelyOff.BoundedCost() < 1.F,
+        "the cost of an error grows with the error and stays below 1");
     auto stopped = next;
     stopped.blues[0].speed = 0.F;
-    if (patrol::GeneralizedNoThreatError(
-            parameters, stopped, *roles, 0U, settings).InTolerance()
-        || patrol::GeneralizedPatrolTransitionShaping(
-            parameters, next, stopped,
-            patrol::ComputePatrolTargets(parameters, next, *roles),
-            patrol::ComputePatrolTargets(parameters, stopped, *roles),
-            *roles, 0U, settings) >= 0.F)
-        return false;
-    return true;
+    Check(!patrol::GeneralizedNoThreatError(stopped, patrol::ComputePatrolTargets(parameters, stopped, *roles)[0U],
+                0U, settings).InTolerance(),
+        "a blue without speed is out of the tolerances");
 }
 
 /** @brief Follower slots use projected racetrack, never a drifting leader. */
-bool TestProjectedWedgeAndInactiveRedMask()
+void TestProjectedWedgeAndInactiveRedMask()
 {
     patrol::Parameters parameters{};
     parameters.cruiseSpeed = 300.F;
@@ -477,42 +384,32 @@ bool TestProjectedWedgeAndInactiveRedMask()
     patrol::PatrolNoThreatSettings settings{};
     settings.enabled = true;
     auto roles = patrol::BlueTeamRoles::Create(2U, 0U);
-    if (!roles)
-        return false;
+    Check(roles.has_value(), "two blues have a leader and a teammate");
     auto state = MakeState(2U, 1U);
     state.reds[0].available = false; // Delayed activation.
-    if (patrol::GeneralizedHasActiveRed(state))
-        return false;
+    Check(!patrol::GeneralizedHasActiveRed(state), "a red that is still to come is not active");
 
     auto const leader = patrol::EvaluatePatrolCurve(
         parameters.geometry, 2000.F);
     state.blues[0] = {leader.north + 4000.F, leader.east,
                       leader.heading, parameters.cruiseSpeed, 0.F, true};
-    auto const target = patrol::GeneralizedNoThreatTarget(
-        parameters, state, *roles, 1U);
+    auto const target = patrol::ComputePatrolTargets(
+        parameters, state, *roles)[1U];
     state.blues[1] = {target.pose.north, target.pose.east,
         target.pose.heading, target.speed, 0.F, true};
 
     std::array<patrol::GeneralizedObservation,
                patrol::TeamCapacity::MaximumBlueMobiles> projected{};
-    std::array<patrol::GeneralizedObservation,
-               patrol::TeamCapacity::MaximumBlueMobiles> historical{};
-    if (!patrol::BuildGeneralizedObservations(
-            parameters, state, *roles, projected)
-        || !patrol::BuildGeneralizedObservations(
-            parameters, state, *roles, historical))
-        return false;
-    std::size_t const index = patrol::GeneralizedObservationLayout::PatrolOffset;
     auto const targets = patrol::ComputePatrolTargets(parameters, state, *roles);
-    if (!Close(projected[1].values[index],
-            (targets[1].guidancePose.north - state.blues[1].north)
-                / (2.F * parameters.halfNorth))
-        || !Close(projected[1].values[index + 7U], 1.F)
-        || !patrol::GeneralizedNoThreatError(
-            parameters, state, *roles, 1U, settings).InTolerance()
-        || patrol::GeneralizedNoThreatError(
-            parameters, state, *roles, 0U, settings).InTolerance())
-        return false;
+    Check(patrol::BuildGeneralizedObservations(parameters, state, *roles, projected, targets),
+        "the team can be observed");
+    std::size_t const index = patrol::GeneralizedObservationLayout::PatrolOffset;
+    Check(Near(projected[1].values[index],
+                (targets[1].guidancePose.north - state.blues[1].north) / (2.F * parameters.halfNorth), kTolerance)
+            && Near(projected[1].values[index + 7U], 1.F, kTolerance)
+            && patrol::GeneralizedNoThreatError(state, targets[1], 1U, settings).InTolerance()
+            && !patrol::GeneralizedNoThreatError(state, targets[0], 0U, settings).InTolerance(),
+        "the teammate observes its slot on the track, even when the leader is off the track");
 
     // On a turn, a wedge slot has its own tangent and speed.
     auto const turn = patrol::EvaluatePatrolCurve(
@@ -521,31 +418,28 @@ bool TestProjectedWedgeAndInactiveRedMask()
             + 0.25F * patrol::kPatrolPi * parameters.geometry.width);
     state.blues[0] = {turn.north, turn.east, turn.heading,
                       parameters.cruiseSpeed, 0.F, true};
-    auto const turningTarget = patrol::GeneralizedNoThreatTarget(
-        parameters, state, *roles, 1U);
-    if (Close(turningTarget.speed, parameters.cruiseSpeed, 1.F))
-        return false;
+    auto const turningTarget = patrol::ComputePatrolTargets(
+        parameters, state, *roles)[1U];
+    Check(!Near(turningTarget.speed, parameters.cruiseSpeed, 1.F),
+        "in a bend, the slot of the teammate has its own speed");
 
     state.reds[0].available = true;
-    return patrol::GeneralizedHasActiveRed(state);
+    Check(patrol::GeneralizedHasActiveRed(state), "a red that is present is active");
 }
 
 } // namespace
 
-/**
- * @brief Analyse les arguments, charge l'exemple demandé et lance la simulation graphique ou headless avec supervision et checkpoints.
- */
 int main()
 {
-    if (!TestTracking()) return 1;
-    if (!TestWedgeReference()) return 2;
-    if (!TestPursuit()) return 3;
-    if (!TestCooperation()) return 4;
-    if (!TestCooperationWithDispersedReds()) return 10;
-    if (!TestControlEffortPenalty()) return 5;
-    if (!TestSafetyRisks()) return 6;
-    if (!TestFormationAndLowSpeed()) return 7;
-    if (!TestNoThreatPatrolLap()) return 8;
-    if (!TestProjectedWedgeAndInactiveRedMask()) return 9;
-    return 0;
+    return ppo::shared::testing::Run("BlueDefense reward shaping", [] {
+        TestWedgeReference();
+        TestPursuit();
+        TestCooperation();
+        TestCooperationWithDispersedReds();
+        TestControlEffortPenalty();
+        TestSafetyRisks();
+        TestFormationAndLowSpeed();
+        TestNoThreatPatrolLap();
+        TestProjectedWedgeAndInactiveRedMask();
+    });
 }

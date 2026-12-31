@@ -33,8 +33,8 @@
 #include "generalized_evaluation_case.hpp"
 #include "generalized_patrol_team_agent.hpp"
 
-#include "airspacemeta.hpp"
 #include "environment.hpp"
+#include "settings_object.hpp"
 
 #include "ppokit/environment/sdk.hpp"
 #include "ppokit/schema/project.hpp"
@@ -42,10 +42,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
 #include <memory>
 #include <optional>
-#include <random>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -53,7 +51,8 @@
 
 namespace {
 
-namespace defenders = ppo::examples::bluedefense::defenders;
+namespace bluedefense = ppo::examples::bluedefense;
+namespace defenders = bluedefense::defenders;
 
 constexpr std::size_t Capacity = defenders::TeamCapacity::MaximumBlueMobiles;
 constexpr std::size_t ObservationSize = defenders::GeneralizedObservationLayout::Size;
@@ -111,37 +110,6 @@ std::filesystem::path ScenarioOf(std::filesystem::path const& project)
     // Absolute: the scenario's loader resolves relative paths against the shared settings.
     return std::filesystem::absolute(*settings);
 }
-
-/** @brief Own a private folder for validation inputs without touching the project or candidate. */
-class ScenarioValidationFolder final
-{
-public:
-    ScenarioValidationFolder()
-    {
-        std::random_device random;
-        for (int attempt = 0; attempt < 16; ++attempt)
-        {
-            auto const candidate = std::filesystem::temp_directory_path()
-                / ("blue-scenario-" + std::to_string(random()));
-            if (std::filesystem::create_directory(candidate))
-            {
-                path_ = candidate;
-                return;
-            }
-        }
-        throw std::runtime_error("Cannot allocate a Blue scenario validation folder");
-    }
-    ~ScenarioValidationFolder()
-    {
-        std::error_code ignored;
-        std::filesystem::remove_all(path_, ignored);
-    }
-    ScenarioValidationFolder(ScenarioValidationFolder const&) = delete;
-    ScenarioValidationFolder& operator=(ScenarioValidationFolder const&) = delete;
-    std::filesystem::path const& Path() const noexcept { return path_; }
-private:
-    std::filesystem::path path_;
-};
 
 /** @brief The scene every row repeats: reds, objective and defended area, waypoints. */
 void WriteSceneRow(defenders::GeneralizedTeamScene const& scene, float* row) noexcept
@@ -291,8 +259,7 @@ public:
     BlueEnvironment(std::filesystem::path const& project, std::uint64_t /*seed*/)
         : project_(project)
     {
-        ppo::examples::airspace::RegisterAirspaceMeta();
-        LoadScenario(ScenarioOf(project_));
+        LoadScenario(bluedefense::ReadBlueDefense(ScenarioOf(project_)));
     }
 
     void Reset(float* observations, std::uint8_t* available, float* world)
@@ -323,10 +290,11 @@ public:
         {
             std::copy(actions + slot * ActionSize, actions + (slot + 1) * ActionSize, exchange.actions[slot].begin());
         }
+        // Before the step: a reset after a step that failed must also re-initialize the world.
+        episodeOpen_ = true;
         // A world re-initialization asked by another agent (a red) is taken at the next
         // begin_step: the blue team's episode ends only by its own outcome.
         world_->EndStep();
-        episodeOpen_ = true;
         WriteTeam(exchange.next, exchange.nextAvailable, blues_, observations, available);
         WriteRewards(exchange, rewards, rewardChannels);
         if (world != nullptr)
@@ -376,58 +344,42 @@ public:
         std::copy(values.begin(), values.end(), weights);
     }
 
-    /** @brief Apply the common engine's Blue team/red team/scenario payload without editing project files. */
+    /**
+     * @brief Starts a new world for a curriculum stage; the reward weights are kept.
+     * @param name Name of the stage, for the error.
+     * @param payload What the stage changes in the project's scenario: the numbers "blue" and "red", the flag
+     *        "hostileZones", and "objectiveLayout" ("fixed" or "randomized") or the layout of the scenario.
+     */
     void ApplyCurriculumStage(std::string const& name, std::string const& payload)
     {
-        auto const stage = nlohmann::json::parse(payload);
-        if (!stage.is_object() || !stage.contains("blue") || !stage.contains("red")
-            || !stage.contains("hostileZones") || !stage.at("blue").is_number_unsigned()
-            || !stage.at("red").is_number_unsigned() || !stage.at("hostileZones").is_boolean())
+        std::string const stageName = "curriculum stage \"" + name + '"';
+        ppo::serialization::SettingsObject const stage(nlohmann::json::parse(payload), stageName);
+        nlohmann::json settings = bluedefense::ReadBlueDefense(ScenarioOf(project_));
+        settings["blueTeam"]["activeCount"] =
+            stage.Integer("blue", defenders::TeamCapacity::MinimumBlueMobiles, Capacity);
+        settings["redTeam"]["activeCount"] = stage.Integer("red", 0U, Reds);
+        bool const hostileZones = stage.Flag("hostileZones");
+        settings["restrictedZones"]["enabled"] = hostileZones;
+        if (!hostileZones)
         {
-            throw std::invalid_argument("BlueDefense curriculum stage '" + name
-                + "' requires blue, red and hostileZones");
+            settings["restrictedZoneSpawn"]["enabledProbability"] = 0.0;
         }
-        auto scenario = nlohmann::json::parse(std::ifstream(ScenarioOf(project_)));
-        auto& settings = scenario.at("blueDefense");
-        settings.at("blueTeam")["activeCount"] = stage.at("blue");
-        settings.at("redTeam")["activeCount"] = stage.at("red");
-        settings.at("restrictedZones")["enabled"] = stage.at("hostileZones");
-        if (!stage.at("hostileZones").get<bool>())
+        if (stage.Has("objectiveLayout"))
         {
-            settings.at("restrictedZoneSpawn")["enabledProbability"] = 0.0;
+            settings["objectiveSpawn"]["mode"] = stage.Text("objectiveLayout");
         }
-        if (stage.contains("objectiveLayout"))
-        {
-            settings.at("objectiveSpawn")["mode"] = stage.at("objectiveLayout");
-        }
-        auto stageFolder = std::make_unique<ScenarioValidationFolder>();
-        auto const source = ScenarioOf(project_);
-        auto const& folder = stageFolder->Path();
-        auto const profiles = std::filesystem::path(scenario.at("agentProfiles").get<std::string>());
-        scenario["agentProfiles"] = std::filesystem::absolute(source.parent_path() / profiles).generic_string();
-        std::filesystem::path const staged = folder / "scenario.json";
-        {
-            std::ofstream output(staged);
-            output.exceptions(std::ios::badbit | std::ios::failbit);
-            output << scenario.dump(2) << '\n';
-        }
-        std::filesystem::copy_file(ppo::examples::bluedefense::PatrolFileOf(source), folder / "patrol.json",
-            std::filesystem::copy_options::overwrite_existing);
-        std::optional<defenders::GeneralizedRewardValues> weights;
-        if (controller_) weights = controller_->RewardWeights();
-        LoadScenario(staged);
-        if (weights) controller_->SetRewardWeights(*weights);
-        stageFolder_ = std::move(stageFolder);
+        stage.Finish();
+        defenders::GeneralizedRewardValues const weights = controller_->RewardWeights();
+        ppo::serialization::NamingFile(stageName, [&] { LoadScenario(settings); });
+        controller_->SetRewardWeights(weights);
     }
 
 private:
-    /** @brief Rebuild the ECS world at a safe update boundary for a selected curriculum stage. */
-    void LoadScenario(std::filesystem::path const& scenario)
+    /** @brief Creates the world of the project's scenario with these teams; on error, the former world stays. */
+    void LoadScenario(nlohmann::json const& blueDefense)
     {
         auto world = std::make_unique<ppo::model::Environment>();
-        auto controller = ppo::examples::bluedefense::LoadExternalScenario(scenario, *world);
-        if (!controller)
-            throw std::runtime_error(scenario.string() + ": not a valid BlueDefense scenario (see the messages above)");
+        auto controller = bluedefense::LoadExternalScenario(ScenarioOf(project_), blueDefense, *world);
         world_ = std::move(world);
         controller_ = std::move(controller);
         blues_ = controller_->Counts().blueMobiles;
@@ -473,7 +425,6 @@ private:
     }
 
     std::filesystem::path project_;
-    std::unique_ptr<ScenarioValidationFolder> stageFolder_;
     std::unique_ptr<ppo::model::Environment> world_;
     std::shared_ptr<defenders::GeneralizedPatrolMappoAgent> controller_;
     std::size_t blues_ = 0;
@@ -496,9 +447,9 @@ extern "C" PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_scenario_editable_v1
 }
 
 /**
- * @brief Validate a candidate in an isolated folder with the actual BlueDefense loader.
- * @param project Project containing the original scenario and training settings.
- * @param candidate Candidate JSON to validate.
+ * @brief Checks an edited scenario by creating its world.
+ * @param project Project folder of the scenario.
+ * @param candidate Copy of the scenario file with other values in "blueDefense", the only editable part.
  * @param error Buffer receiving a diagnostic on failure.
  * @param errorSize Capacity of the diagnostic buffer.
  * @return Zero when the scenario initializes successfully.
@@ -508,25 +459,16 @@ extern "C" PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_validate_scenario_v1
 {
     try
     {
-        auto const original = ScenarioOf(project);
-        ScenarioValidationFolder const temporary;
-        auto const& folder = temporary.Path();
-        std::ifstream input(candidate);
-        auto document = nlohmann::json::parse(input);
-        auto const profiles = std::filesystem::path(document.at("agentProfiles").get<std::string>());
-        document["agentProfiles"] = std::filesystem::absolute(original.parent_path() / profiles).generic_string();
-        auto const isolated = folder / "blue-validation.json";
-        {
-            std::ofstream output(isolated);
-            output.exceptions(std::ios::badbit | std::ios::failbit);
-            output << document.dump(2) << '\n';
-        }
-        std::filesystem::copy_file(ppo::examples::bluedefense::PatrolFileOf(original), folder / "patrol.json",
-            std::filesystem::copy_options::overwrite_existing);
-        ppo::examples::airspace::RegisterAirspaceMeta();
+        std::filesystem::path const scenario = ScenarioOf(project);
+        auto const withoutTeams = [](std::filesystem::path const& file) {
+            nlohmann::json document = ppo::serialization::ReadJsonFile(file);
+            document.erase("blueDefense");
+            return document;
+        };
+        if (withoutTeams(candidate) != withoutTeams(scenario))
+            throw std::invalid_argument("only \"blueDefense\" of " + scenario.string() + " can be edited");
         ppo::model::Environment world;
-        if (!ppo::examples::bluedefense::LoadExternalScenario(isolated, world))
-            throw std::runtime_error("BlueDefense rejected the scenario; check team counts and spawn settings.");
+        bluedefense::LoadExternalScenario(scenario, bluedefense::ReadBlueDefense(candidate), world);
         return 0;
     }
     catch (std::exception const& failure)

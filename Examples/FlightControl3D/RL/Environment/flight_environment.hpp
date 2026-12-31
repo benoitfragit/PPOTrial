@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file flight_environment.hpp
- * @brief Episode loop shared by training, validation, inference, the desktop and the tests.
+ * @brief Episode loop shared by training, validation, inference and the tests.
  *
  * Role in the chain: JSBSim -> mission -> rewards -> observation, packaged as one
  * reinforcement-learning environment. One Step() is one policy action of
@@ -14,7 +14,7 @@
  * Two reset paths:
  * - Reset(): continuous training stream (start difficulty, rolling share, alternating
  *   sides), drawn from the environment RNG;
- * - Reset(seed, start): self-contained, reproducible episode used by validations.
+ * - Reset(seed, start): self-contained, reproducible episode used by validations and inference.
  *
  * Not here: the policy, PPO and statistics (they belong to PPOStudio).
  *
@@ -40,7 +40,7 @@ namespace ppo::examples::flight {
  */
 Controls ApplyPhaseControls(Controls controls, Phase phase, InitialSettings const& initial) noexcept;
 
-/** @brief Same transition loop for desktop, headless training and deterministic tests. */
+/** @brief One aircraft and its episodes, from a reset to a stop, a crash or a limit. */
 class FlightEnvironment final
 {
 public:
@@ -99,9 +99,9 @@ public:
     {
         return crashDiagnostic_;
     }
-    /** @brief Deck motion of the current episode and its present heave, for the renderer snapshot. */
+    /** @brief Deck motion of the current episode and its present heave, for the world row. */
     DeckState CurrentDeck() const noexcept;
-    /** @brief Guidance of the current state, for the renderer snapshot. */
+    /** @brief Guidance of the current state, for the world row. */
     Guidance CurrentGuidance() const noexcept
     {
         return Guide(episodeConfig_, mission_, aircraft_);
@@ -116,7 +116,7 @@ public:
     {
         return startedAirborne_;
     }
-    /** @brief Replace only existing reward settings for this and later episodes. */
+    /** @brief Replaces the reward settings of this and later episodes. */
     void SetRewardSettings(RewardSettings const& settings) noexcept
     {
         config_.reward = settings;
@@ -171,7 +171,7 @@ private:
      */
     void MoveDeck(std::size_t steps);
 
-    /** @brief Base configuration (reward weights may be replaced at a rollout boundary). */
+    /** @brief Base configuration; only SetRewardSettings changes it. */
     Config config_;
     /** @brief Configuration of the current episode, with its sampled runway. */
     Config episodeConfig_;

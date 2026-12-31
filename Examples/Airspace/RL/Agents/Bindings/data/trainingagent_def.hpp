@@ -35,15 +35,6 @@ TrainingAgent<Model>::TrainingAgent(Model* model) : p_model{model}
     externalStep_.observation.assign(ObservationSize, 0.F);
     externalStep_.action.assign(ActionSize, 0.F);
     externalStep_.channels.assign(Model::REWARDS.size(), 0.0);
-    // Found in the project's config/ (Serializer::SetSearchPaths), read by Serializer::Load.
-    settingsRegistration_ = ppo::serialization::Serializer::GetInstance().Register(
-        "rewards.json", [this](ppo::serialization::json& ar) { LoadFromFile(ar); });
-}
-
-template<typename Model>
-TrainingAgent<Model>::~TrainingAgent()
-{
-    ppo::serialization::Serializer::GetInstance().Unregister(settingsRegistration_);
 }
 
 template<typename Model>
@@ -124,11 +115,9 @@ void TrainingAgent<Model>::RewardWeights(double* weights) const noexcept
 }
 
 template<typename Model>
-void TrainingAgent<Model>::LoadFromFile(ppo::serialization::json const& ar)
+void TrainingAgent<Model>::LoadSettings(std::filesystem::path const& rewards)
 {
-    auto const settings = ppo::serialization::ReadTrainingSettings(ar, detail::RewardNames<Model>());
-    if (settings.rewardWeights.size() != m_rewardScalings.size())
-        throw std::invalid_argument("Reward.Scaling count does not match the agent's reward contract");
+    auto const settings = ppo::serialization::LoadTrainingSettings(rewards, detail::RewardNames<Model>());
     rolloutSteps_ = settings.rolloutSteps;
     rewardClamp_ = settings.rewardClamp;
     std::copy(settings.rewardWeights.begin(), settings.rewardWeights.end(), m_rewardScalings.begin());

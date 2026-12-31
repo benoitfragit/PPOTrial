@@ -14,9 +14,7 @@
 
 #include "external_training.hpp"
 
-#include "ppo/core/agent_contract.hpp"
 #include "ppo/runtime/iagent.hpp"
-#include "serializer.hpp"
 
 #include <array>
 #include <cstddef>
@@ -37,19 +35,10 @@ public:
     static constexpr std::size_t ObservationSize = std::tuple_size<StateVector>::value;
     static constexpr std::size_t ActionSize = std::tuple_size<ActionVector>::value;
 
-    /** @brief Optional descriptor of the observation and action contract. */
-    static constexpr ppo::core::AgentContract Contract() noexcept
-    {
-        return ppo::core::AgentContractOf<Model>();
-    }
-
     /**
      * @param model Domain model, owned by its entity.
      */
     explicit TrainingAgent(Model* model);
-
-    /** @brief Removes the settings callbacks, which capture this agent. */
-    ~TrainingAgent() override;
 
     TrainingAgent(TrainingAgent const&) = delete;
     TrainingAgent& operator=(TrainingAgent const&) = delete;
@@ -79,6 +68,7 @@ public:
     bool IsLastStep(void) const noexcept { return false; }
 
     ExternalStep& External() noexcept override { return externalStep_; }
+    void LoadSettings(std::filesystem::path const& rewards) override;
     std::size_t RolloutSteps() const noexcept override;
     void SetRewardWeights(double const* weights) noexcept override;
     void RewardWeights(double* weights) const noexcept override;
@@ -87,8 +77,6 @@ protected:
     Model* p_model{nullptr};
 
 private:
-    /** @brief Reads rollout size, reward clamp and channel weights (rewards.json). */
-    void LoadFromFile(ppo::serialization::json const& ar);
     /** @brief The step's results into the exchange. */
     void PublishStep(bool ended) noexcept;
 
@@ -96,8 +84,6 @@ private:
 
     StateVector m_stateVector{};
     ActionVector m_actionVector{};
-    /** @brief rewards.json callbacks of this agent. */
-    ppo::serialization::Serializer::Registration settingsRegistration_{0U};
     RewardVector m_rewardScalings{};
     /** @brief The step's weighted channels. */
     RewardVector stepChannels_{};

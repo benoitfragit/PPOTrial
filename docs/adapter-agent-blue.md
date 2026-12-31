@@ -1,505 +1,311 @@
 # Adapter l'agent Blue
 
-Ce guide décrit le contrôleur Blue actuellement compilé :
-`GeneralizedPatrolMappoAgent`. Il couvre les entrées, les sorties, les réseaux,
-les rewards et les points d'entrée à modifier. Les anciens contrôleurs à deux
-Bleus ne constituent pas un second chemin d'exécution.
+BluePatrol est le projet de défense en équipe : **P Bleus (1 à 9)** protègent un objectif contre **N Rouges (0 à 10)**, en 2D.
+Un seul réseau pilote tous les Bleus : c'est ce que MAPPO entraîne. Chaque Rouge joue le BEST de RLMission. Sans Rouge, les
+Bleus patrouillent en formation sur un hippodrome.
 
-Le contrat supporte **P = 1..9 Bleus** et **N = 0..10 Rouges**. Un seul acteur
-partagé pilote tous les Bleus. Chaque Rouge conserve son contrôleur RLMission
-de production.
+Cette page dit comment lancer le projet, ce que l'agent voit, ce qu'il commande, ce qui le récompense, et quels fichiers changer.
+Les réglages généraux du dépôt sont dans [Les projets : où trouver quoi](projets.md).
 
-Pour une vue synthétique des boîtes, des flux et des sorties, consulter le
-[schéma d'architecture des réseaux Blue](architecture/blue-network-architecture.md).
+## Lancer
 
-## Flux d'un pas
+| Je veux… | Commande |
+|---|---|
+| ouvrir le projet dans le Studio | `Lancer_PPOKit_Studio.bat Examples\BlueDefense\projects\BluePatrol` |
+| regarder jouer le BEST | `ppokit-run play --project Examples/BlueDefense/projects/BluePatrol --realtime` |
+| évaluer le BEST | `ppokit-run eval --project Examples/BlueDefense/projects/BluePatrol --best` |
+| continuer l'entraînement, à 4 contre 4 | `ppokit-run train --project Examples/BlueDefense/projects/BluePatrol --no-curriculum` |
+| repartir de zéro, avec le curriculum | `ppokit-run train --project Examples/BlueDefense/projects/BluePatrol --fresh` |
 
-~~~text
-Scénario JSON
-  -> création des entités et du contrôleur Blue (LoadExternalScenario)
-  -> Environment::BeginStep, puis PrepareExternalStep
-       -> lecture de l'état ECS
-       -> P observations brutes de 295 valeurs, publiées dans Exchange()
-  -> ppokit_graph_network (hors du monde)
-       -> attention masquée et compactage à 156 valeurs
-       -> acteur partagé
-       -> P actions de 2 valeurs, écrites dans Exchange().actions
-  -> Environment::EndStep
-       -> ChooseAction : commandes rotation / accélération
-       -> physique et règles du monde
-       -> SetNewState : nouvel état ECS, condition de fin,
-          15 canaux de reward par Bleu, observations suivantes
-  -> ppokit-run et ppokit_graph_network
-       -> P transitions et observations critic de 470 valeurs
-       -> mise à jour PPO à la fin du rollout
-  -> ppokit-run
-       -> journal, checkpoints, suites d'évaluation et promotion
-~~~
+Sans option, `train` et le bouton **Train** du Studio reprennent le curriculum à sa première étape, `1v0`, et la première évaluation
+remplace le BEST. L'ancien BEST reste dans `checkpoints/shared/best/stages/standard.training/`.
 
-## Exécution
+Pour voir la partie, ouvrir la vue avant de lancer `play` ou `train` (le Studio le fait tout seul). Sous Windows, le fichier finit
+par `.dll` :
 
-Le contrôleur n'a pas de modes d'exécution : il est toujours piloté depuis
-l'extérieur du monde. La DLL d'environnement `blue_environment` fait avancer le
-monde et échange observations, actions, rewards et issue d'épisode avec lui ; le
-learner MAPPO et l'acteur de production sont dans la DLL réseau
-`ppokit_graph_network` de PPOStudio, qui lit leurs réseaux dans `network.json` ;
-le journal, les checkpoints, la promotion et les suites d'évaluation sont dans
-`ppokit-run`. Les anciennes entrées `blue-defense`, `blue-defense-inference` et
-`blue-defense-evaluation` de PPO.exe ont été supprimées avec lui.
+```sh
+ppokit-viewer --view Examples/BlueDefense/projects/BluePatrol/runtime/blue_visualiser.so --port 47001
+```
 
-| Commande ppokit-run | Modèle Blue |
-| --- | --- |
-| `train` | acteur `latest`, critic, rollout, Adam ; suite `eval/validation.json` jouée selon son `during_training.every_updates` |
-| `play --model PROD` | acteur `prod` déterministe uniquement |
-| `eval --model PROD` | acteur `prod` immuable et campagne déterministe, sans PPO |
+La vue est une carte vue de dessus, nord en haut :
 
-Les trois commandes utilisent le scénario
-[`Examples/BlueDefense/projects/BluePatrol/config/scenario.json`](../Examples/BlueDefense/projects/BluePatrol/config/scenario.json).
-La création de `GeneralizedPatrolMappoAgent` est dans
-[`bluedefenseexample.cpp`](../Examples/BlueDefense/RL/Environment/bluedefenseexample.cpp)
-(`LoadExternalScenario`).
+- la zone défendue, l'objectif, les zones interdites et le rectangle d'échec ;
+- l'hippodrome et ses points de passage ;
+- chaque Bleu avec sa trace, son rôle (`L` pour le leader, `W1`, `W2`… pour les équipiers), son cône de tir et sa référence de
+  patrouille ;
+- chaque Rouge avec sa trace et son cône.
 
-## Entrée de l'acteur : observation v10
+On la déplace en la faisant glisser, on zoome à la molette, et un clic sur un Bleu montre ses rayons de distance. Regarder ne
+change rien à la partie.
 
-Chaque Bleu reçoit sa propre observation décentralisée de **295 `float`**.
-Les dimensions et offsets sont fixés par
-[`GeneralizedObservationLayout`](../Examples/BlueDefense/RL/Observation/generalized_observation.hpp),
-pas par le JSON.
-
-| Indices | Taille | Groupe | Source |
-| ---: | ---: | --- | --- |
-| 0–6 | 7 | état du Bleu observateur | composants ECS du mobile |
-| 7–67 | 61 | pseudo-LiDAR à 360 degrés | `sPseudoLidarState` |
-| 68–69 | 2 | rôle et slot de formation | `BlueTeamRoles` |
-| 70–199 | 130 | 10 pistes rouges × 13 valeurs | mobiles rouges masqués |
-| 200–271 | 72 | 8 pistes alliées × 9 valeurs | autres Bleus masqués |
-| 272–280 | 9 | objectif défendu | piste typée séparée |
-| 281–290 | 10 | guidage de patrouille/formation | cible physique du rôle |
-| 291–292 | 2 | variables globales de compatibilité | constantes du runtime |
-| 293–294 | 2 | effectifs P/N | métadonnées de l'épisode |
-
-La construction effective est dans
-[`BuildGeneralizedObservations`](../Examples/BlueDefense/RL/Agent/generalized_runtime_state.hpp).
-`GeneralizedPatrolMappoAgent::BuildObservations` impose en plus que les 61
-rayons LiDAR proviennent réellement du capteur ECS.
-
-### État propre : indices 0–6
-
-| Index | Valeur |
-| ---: | --- |
-| 0 | position nord / demi-longueur nord du monde |
-| 1 | position est / demi-longueur est du monde |
-| 2 | vitesse / vitesse maximale |
-| 3 | cosinus du cap |
-| 4 | sinus du cap |
-| 5 | vitesse de rotation / vitesse de rotation maximale |
-| 6 | disponibilité physique : 1 vivant, 0 détruit |
-
-Les positions sont nominalement dans `[-1, 1]`, mais ne sont pas bornées : une
-sortie du rectangle peut exister avant la résolution de l'échec. Les valeurs
-non finies sont rejetées.
-
-### LiDAR : indices 7–67
-
-Les 61 rayons couvrent 360 degrés et sont bornés dans `[0, 1]`. Ils combinent
-les limites du monde, les zones interdites hostiles et les enveloppes de
-sécurité des autres Bleus. Les collisions physiques restent résolues
-séparément par les règles du monde.
-
-Le calcul géométrique est dans
-[`restrictedzonelidar.cpp`](../Examples/Shared/World2D/src/restrictedzonelidar.cpp)
-et la mise à jour des pseudo-LiDAR Bleus dans
-[`bluedefenserules.cpp`](../Examples/BlueDefense/Simulation/bluedefenserules.cpp).
-
-### Rôle : indices 68–69
-
-| Index | Valeur |
-| ---: | --- |
-| 68 | `-1` pour le leader, `+1` pour un équipier |
-| 69 | slot d'équipier normalisé dans `[-1, 1]`; `0` pour le leader |
-
-Le leader est tiré à l'initialisation de l'épisode. Il ne faut pas supposer que
-`blue_1` est toujours leader. Les indices physiques restent stables pendant
-l'épisode. Voir
-[`blue_team_roles.hpp`](../Examples/BlueDefense/Simulation/blue_team_roles.hpp).
-
-### Piste rouge : 13 valeurs par slot
-
-Pour le Rouge `k`, la base vaut `70 + 13 × k`, avec `k` dans `[0, 9]`.
-
-| Décalage | Valeur |
-| ---: | --- |
-| 0–1 | position nord/est relative, normalisée par les dimensions doubles du monde |
-| 2–3 | vitesse vectorielle relative nord/est, divisée par la vitesse maximale |
-| 4 | distance relative / double diagonale du monde |
-| 5–6 | cosinus/sinus du gisement relatif au cap du Bleu |
-| 7 | vitesse du Rouge / vitesse maximale |
-| 8 | type hostile, constant à `1` |
-| 9–10 | position absolue nord/est du Rouge, normalisée au monde |
-| 11 | présence dans le rectangle nominal du monde |
-| 12 | masque : `1` si la piste est disponible, sinon `0` |
-
-Un slot absent, retardé ou détruit contient treize zéros. Le masque est la
-dernière valeur et commande l'attention.
-
-### Piste alliée ou objectif : 9 valeurs par slot
-
-Les huit pistes alliées commencent à l'indice 200. L'objectif utilise le même
-format aux indices 272–280.
-
-| Décalage | Valeur |
-| ---: | --- |
-| 0–1 | position nord/est relative normalisée |
-| 2–3 | vitesse vectorielle relative nord/est normalisée |
-| 4 | distance relative normalisée |
-| 5–6 | cosinus/sinus du gisement relatif |
-| 7 | type : `0` pour un Bleu, `1` pour l'objectif |
-| 8 | masque de disponibilité |
-
-L'observateur n'est jamais ajouté à ses propres pistes alliées. Les slots non
-utilisés restent à zéro.
-
-### Guidage : indices 281–290
-
-| Index | Valeur |
-| ---: | --- |
-| 281–282 | position nord/est de la cible de guidage relative au Bleu |
-| 283–284 | vitesse vectorielle cible relative au Bleu |
-| 285 | distance à la cible de guidage |
-| 286–287 | cosinus/sinus du gisement relatif |
-| 288 | validité de la cible |
-| 289 | rôle, `-1` leader ou `+1` équipier |
-| 290 | pression de menace continue dans `[0, 1]` |
-
-Les positions et vitesses relatives sont bornées dans `[-2, 2]`; la distance
-est bornée dans `[0, 2]`. Une cible invalide met les huit premières valeurs à
-zéro.
-
-En N=0, le leader passe de `RALLY` à `FOLLOW`, puis suit dix waypoints figés.
-Les équipiers reçoivent leurs poses wedge dérivées du waypoint actif. En
-combat, le même acteur continue de voir les Rouges, l'objectif et le guidage :
-aucun contrôleur externe ne lui attribue une cible rouge.
-
-### Variables globales et effectifs : indices 291–294
-
-| Index | Valeur |
-| ---: | --- |
-| 291 | ratio de munitions historique, actuellement constant à `1` |
-| 292 | emplacement réservé, actuellement constant à `0` |
-| 293 | `(P - 1) / 8` |
-| 294 | `N / 10` |
-
-## Compactage et acteur partagé
-
-L'acteur décrit dans [`network.json`](../Examples/BlueDefense/projects/BluePatrol/network.json)
-transforme les 295 valeurs en **124 valeurs** avant le MLP. Pour le critic, ces
-124 valeurs sont complétées par des zéros jusqu'à 156 (`team_critic.pad_features`).
-
-| Bloc compact | Indices | Traitement |
-| --- | ---: | --- |
-| état propre | 0–6 | copie directe |
-| LiDAR | 7–67 | copie directe |
-| pistes rouges | 68–91 | attention + moyenne + maximum, embedding de largeur 8 |
-| effectifs P/N | 92–93 | copie des deux effectifs normalisés |
-| alliés + objectif | 94–111 | attention + moyenne + maximum, embedding de largeur 6 |
-| guidage | 112–120 | copie de neuf des dix valeurs (`patrol_kept`) |
-| rôle | 121–122 | copie du rôle et du slot de formation normalisé |
-| global | 123 | ratio historique |
-
-Pour chaque ensemble de pistes, l'encodeur `tanh` produit un embedding. Une
-requête calculée depuis les sept valeurs propres pondère les pistes valides.
-Le contexte d'attention, la moyenne et le maximum sont concaténés. L'ordre des
-pistes ne doit donc pas changer le résultat, et les slots masqués ne doivent
-pas contribuer.
-
-L'acteur dense est dans le même `network.json` :
-
-- entrée : 124 valeurs ;
-- deux couches cachées de 128 neurones, activation ReLU ;
-- sortie : 2 moyennes, activation identité ;
-- distribution d'entraînement : gaussienne diagonale avec écart-type appris ;
-- nouvel entraînement : `log_std = 0`, donc écart-type initial `1.0` ;
-- mêmes poids pour tous les Bleus et toutes les compositions P/N.
-
-## Critic centralisé
-
-Le critic sert uniquement pendant l'apprentissage. Son entrée contient
-**470 valeurs** définies dans
-[`generalized_critic_observation.hpp`](../Examples/BlueDefense/RL/Observation/generalized_critic_observation.hpp).
-
-| Bloc | Taille | Contenu |
-| --- | ---: | --- |
-| observation propre compacte (124 valeurs, puis des zéros) | 156 | zéro si le Bleu évalué est détruit |
-| moyenne des Bleus vivants | 156 | agrégation invariante à l'ordre |
-| maximum des Bleus vivants | 156 | agrégation invariante à l'ordre |
-| fraction vivante | 1 | survivants / 9 |
-| fraction initiale | 1 | P / 9 |
-
-Le réseau défini dans la partie `critic` de `network.json` possède deux couches cachées de 256 neurones ReLU et une sortie scalaire à
-activation identité. Il estime `V(équipe, blue_i)` pour chaque trajectoire.
-
-Cette séparation réalise le contrat CTDE : entraînement centralisé par le
-critic, exécution décentralisée par l'acteur.
-
-## Sorties et commandes physiques
-
-L'action contient exactement deux valeurs :
-
-| Index | Commande ECS | Effet physique |
-| ---: | --- | --- |
-| 0 | `m_rotSpeedCmd` | multipliée par `MaxRotAcceleration` |
-| 1 | `m_accCmd` | multipliée par `MaxAcceleration` |
-
-Pendant l'entraînement, l'action est échantillonnée dans la gaussienne et la
-valeur non bornée est conservée dans la transition PPO. Au moment de piloter le
-mobile, chaque composante est bornée dans `[-1, 1]`. En inférence et en
-évaluation, la moyenne déterministe est utilisée, puis bornée de la même façon.
-
-Les affectations sont dans
-[`GeneralizedPatrolMappoAgent::ChooseAction`](../Examples/BlueDefense/RL/Agent/generalized_patrol_team_agent.cpp).
-La conversion en accélérations physiques est dans
-[`flightmodelsystem.cpp`](../Examples/Shared/World2D/src/flightmodelsystem.cpp).
-
-## Rewards : contrat des 15 canaux
-
-L'ordre est un contrat partagé par l'apprentissage, les canaux publiés par
-`blue_environment`, le studio et les tests. L'énumération et l'agrégation sont dans
-[`generalized_cooperative_reward.hpp`](../Examples/BlueDefense/RL/Rewards/generalized_cooperative_reward.hpp).
-
-| Index | Canal | Portée | Valeur non pondérée |
-| ---: | --- | --- | --- |
-| 0 | Patrol tracking | leader vivant | progression et qualité de suivi quand aucun Rouge n'est visible |
-| 1 | Formation keeping | équipier vivant | amélioration du slot wedge ou suivi de sa cible de patrouille |
-| 2 | Pursuit progress | partagé | rapprochement causé par les Bleus vers les Rouges vivants |
-| 3 | Control effort | individuelle | coût négatif des deux commandes normalisées |
-| 4 | Blue survival | partagé | `-nombre de pertes Bleues / P` |
-| 5 | Red neutralization | partagé | `nombre de neutralisations / N`, zéro si N=0 |
-| 6 | Threat containment | partagé | diminution du risque moyen pesant sur l'objectif |
-| 7 | Objective survival | partagé | `-1` à la destruction de l'objectif |
-| 8 | Mission outcome | partagé, sauf succès N=0 | `-1` échec, `+1` succès ; le succès de tour N=0 revient seulement au leader |
-| 9 | Timeout | partagé | `-1` pour une troncature sans succès |
-| 10 | Blue separation | individuelle | pénalité bornée de proximité et d'aggravation du risque Bleu/Bleu |
-| 11 | Restricted zone clearance | individuelle | pénalité bornée d'exposition aux zones hostiles |
-| 12 | Boundary clearance | individuelle | pénalité bornée d'approche ou de sortie des limites |
-| 13 | Low speed risk | individuelle | pénalité bornée de basse vitesse et d'aggravation |
-| 14 | Own loss | individuelle | `-1` pour le Bleu perdu pendant la transition |
-
-Le shaping dense est calculé dans
-[`generalized_reward_shaping.hpp`](../Examples/BlueDefense/RL/Rewards/generalized_reward_shaping.hpp).
-Les pertes, collisions et destructions restent décidées par la physique et les
-règles du monde ; un reward ne détruit pas une entité.
-
-Pour chaque Bleu, le scalaire PPO vaut :
+## Un pas de simulation
 
 ~~~text
-clamp(somme(canal[i] * poids[i]), -rewardClamp, +rewardClamp)
+1. blue_environment lit le monde et construit une observation de 295 valeurs par Bleu.
+2. Le réseau (ppokit_graph_network) rend deux commandes par Bleu : virage et accélération.
+3. Le monde avance de 0,2 s : physique, collisions, tirs, zones.
+4. blue_environment calcule les 15 récompenses de chaque Bleu et dit si l'épisode est fini.
+5. En entraînement seulement : ppokit-run garde la transition, puis met les réseaux à jour tous les 2 048 pas.
 ~~~
 
-Les canaux publiés par `blue_environment` (`rewardChannels`) sont pondérés,
-avant le clamp ; le tableau ci-dessus donne leurs valeurs non pondérées.
+`play` et `eval` n'utilisent que l'acteur. Le critic, les récompenses et l'optimiseur ne servent qu'à l'entraînement.
 
-### Mapping du JSON vers les 15 poids
+## Les réseaux
 
-Le fichier
-[`Examples/BlueDefense/projects/BluePatrol/config/patrol.json`](../Examples/BlueDefense/projects/BluePatrol/config/patrol.json)
-conserve sept clés historiques. Le runtime les projette explicitement avec
-`MapGeneralizedRewardWeights`.
+Les deux réseaux sont décrits dans [`network.json`](../Examples/BlueDefense/projects/BluePatrol/network.json).
 
-| Canal interne | Source du poids | Valeur actuelle |
-| --- | --- | ---: |
-| Patrol tracking | `weights["Patrol tracking"]` | 1 |
-| Formation keeping | `weights["Formation safety"]` | 4 |
-| Pursuit progress | `weights["Interception"]` | 2 |
-| Control effort | `weights["Control effort"]` | 1 |
-| Blue survival | `weights["Mission outcome"]` | 1.5 |
-| Red neutralization | `weights["Interception"]` | 2 |
-| Threat containment | `weights["Zone protection"]` | 2 |
-| Objective survival | `weights["Zone protection"]` | 2 |
-| Mission outcome | `weights["Mission outcome"]` | 1.5 |
-| Timeout | `weights["Timeout"]` | 1.5 |
-| Blue separation | constante runtime | 1 |
-| Restricted zone clearance | constante runtime | 1 |
-| Boundary clearance | `kGeneralizedBoundaryClearanceWeight` | 0.01 |
-| Low speed risk | `generalized.lowSpeedRiskWeight` | 5 |
-| Own loss | `generalized.ownLossWeight` | 24 |
+```mermaid
+flowchart LR
+    ECS["État ECS du monde"] --> BUILD["BuildGeneralizedObservations<br/>observation v10 · 295 float par Bleu"]
 
-Modifier une clé historique peut donc affecter plusieurs canaux. Changer
-`Interception` modifie à la fois la poursuite dense et la neutralisation
-clairsemée. Changer `Mission outcome` modifie l'issue de mission et la perte
-collective Bleue.
+    BUILD --> DIRECT["État propre · rôle<br/>LiDAR · guidage · P/N"]
+    BUILD --> REDS["Pistes rouges<br/>masque N"]
+    BUILD --> TEAM["Pistes alliées + objectif<br/>masque P"]
 
-Les réglages de shaping tels que `controlEffortWeight`, les tolérances de
-formation et `stepRewardScale` interviennent avant ces poids de canaux.
-Pour le shaping de patrouille N=0, le signal est divisé par
-`max(poidsDuCanal, 1)` avant l'agrégation : un poids supérieur ou égal à 1 ne
-multiplie pas `stepRewardScale`; un poids inférieur à 1 réduit le signal.
+    REDS --> RED_ATT["Attention rouge masquée<br/>encodeur tanh 13 → 8<br/>contexte + moyenne + maximum = 24"]
+    TEAM --> TEAM_ATT["Attention alliés/objectif masquée<br/>encodeur tanh 9 → 6<br/>contexte + moyenne + maximum = 18"]
 
-## PPO et rollout
+    DIRECT --> COMPACT["Observation acteur compacte<br/>124 float"]
+    RED_ATT --> COMPACT
+    TEAM_ATT --> COMPACT
 
-La collecte et l'optimisation sont dans `ppokit_graph_network` (PPOStudio). Leurs réglages sont
-dans [`training.json`](../Examples/BlueDefense/projects/BluePatrol/training.json).
+    subgraph EXEC["Acteur partagé · exécution décentralisée"]
+        ACTOR["Acteur de network.json<br/>MLP gaussien partagé<br/>124 → 128 ReLU → 128 ReLU → 2 linéaires"]
+        POLICY["Sorties politique<br/>μ rotation · μ accélération<br/>+ log_std appris en entraînement"]
+        SELECT["Entraînement : échantillon gaussien<br/>Inférence : moyenne μ"]
+    end
 
-| Paramètre | Valeur compilée ou configurée |
-| --- | ---: |
-| `ppo.rollout_steps` | JSON, 2048 actuellement ; compte des pas synchronisés d'équipe |
-| transitions par pas | P, une par participant initial |
-| taille de batch | 1024 |
-| époques PPO | 4 |
-| gamma | 0.99 |
-| lambda GAE | 0.95 |
-| clip PPO | 0.2 |
-| coefficient d'entropie | 0.01 |
-| learning rate acteur / critic | 0.0003 / 0.0003 |
-| optimiseur | Adam |
-| normalisation des observations | non ; les features sont normalisées à la construction |
-| normalisation des avantages | oui |
+    COMPACT --> ACTOR --> POLICY --> SELECT
+    SELECT --> CLAMP["Saturation [-1, 1]"]
+    CLAMP --> COMMANDS["Commandes ECS<br/>m_rotSpeedCmd · m_accCmd"]
+    COMMANDS --> PHYSICS["FlightModelSystem<br/>accélérations physiques"]
 
-Un participant détruit conserve une ligne stable et les retours coopératifs,
-mais son masque empêche tout gradient acteur sur une action impossible. Une
-terminaison ne bootstrappe pas la valeur suivante. Une troncature de temps
-conserve le bootstrap du critic.
+    COMPACT --> OWN["Observation compacte<br/>du Bleu évalué<br/>124, complétée à 156"]
+    COMPACT -->|"P observations compactes"| POOL["Pooling des Bleus vivants<br/>moyenne 156 + maximum 156"]
+    ECS --> FRACTIONS["Fraction vivante + P initial<br/>2 valeurs"]
 
-## Conditions de fin
+    OWN --> CRITIC_INPUT["Entrée critic centralisée<br/>470 float"]
+    POOL --> CRITIC_INPUT
+    FRACTIONS --> CRITIC_INPUT
 
-[`generalized_episode_outcome.hpp`](../Examples/BlueDefense/RL/Agent/generalized_episode_outcome.hpp)
-sépare explicitement terminaison et troncature.
+    subgraph TRAIN["Critic et apprentissage · entraînement uniquement"]
+        CRITIC["Critic de network.json<br/>MLP de valeur centralisé<br/>470 → 256 ReLU → 256 ReLU → 1 linéaire"]
+        VALUE["V(équipe, blue_i)<br/>1 valeur par trajectoire"]
+        ROLLOUT["Rollout<br/>actions · log-probabilités · valeurs<br/>reward total · terminal/troncature"]
+        PPO["ppokit_graph_network<br/>PPO / MAPPO · GAE"]
+    end
 
-- Terminaison : échec de l'équipe, objectif détruit, tous les Rouges éliminés
-  sans activation retardée en attente, ou tour N=0 physiquement validé.
-- Troncature : horizon de pas atteint sans condition terminale.
-- En N=0, `maxEpisodeSeconds` borne en plus la durée simulée. Avec la valeur
-  actuelle de 480 s et `dt=0.2`, la limite vaut 2400 pas.
-- Le succès N=0 exige les dix waypoints dans l'ordre et le tour physique
-  qualifié ; un timeout n'est pas un succès.
-- La perte du leader termine un épisode N=0. La perte ou l'erreur de formation
-  d'un équipier conserve ses pénalités propres, mais ne disqualifie pas le tour
-  correctement suivi par un leader vivant.
+    CRITIC_INPUT --> CRITIC --> VALUE --> ROLLOUT
+    SELECT -->|"action + log-probabilité"| ROLLOUT
+    REWARDS["Rewards Blue<br/>15 canaux → agrégation pondérée"] --> ROLLOUT
+    ROLLOUT --> PPO
+    PPO -. "mise à jour des poids" .-> ACTOR
+    PPO -. "mise à jour des poids" .-> CRITIC
 
-## Points d'entrée par besoin
+    classDef input fill:#eaf3ff,stroke:#31679a,color:#102a43;
+    classDef network fill:#fff2cc,stroke:#9a6b00,color:#3d2b00;
+    classDef output fill:#e8f7ee,stroke:#2f7d4a,color:#173d25;
+    classDef training fill:#f3eaff,stroke:#7550a5,color:#302040;
+    class BUILD,DIRECT,REDS,TEAM,OWN,POOL,FRACTIONS,REWARDS input;
+    class RED_ATT,TEAM_ATT,ACTOR,CRITIC network;
+    class POLICY,SELECT,CLAMP,COMMANDS,PHYSICS,VALUE output;
+    class ROLLOUT,PPO training;
+```
 
-| Besoin | Fichiers à modifier ou vérifier |
-| --- | --- |
-| Changer P/N, les spawns ou les zones | [`BlueDefense.json`](../Examples/BlueDefense/projects/BluePatrol/config/scenario.json), [`spawn_config.cpp`](../Examples/BlueDefense/Simulation/spawn_config.cpp), [`initializer.cpp`](../Examples/BlueDefense/Simulation/initializer.cpp) |
-| Changer la dynamique du véhicule | [`defender_car.json`](../Examples/Shared/settings/Platforms/Mobile/defender_car.json), [`flightmodelsystem.cpp`](../Examples/Shared/World2D/src/flightmodelsystem.cpp), [`patrol_config.hpp`](../Examples/BlueDefense/RL/Agent/patrol_config.hpp) |
-| Changer la géométrie ou les poids existants | [`BluePatrol.json`](../Examples/BlueDefense/projects/BluePatrol/config/patrol.json), [`patrol_config.hpp`](../Examples/BlueDefense/RL/Agent/patrol_config.hpp) |
-| Changer une feature d'observation | [`generalized_observation.hpp`](../Examples/BlueDefense/RL/Observation/generalized_observation.hpp), [`generalized_runtime_state.hpp`](../Examples/BlueDefense/RL/Agent/generalized_runtime_state.hpp), [`network.json`](../Examples/BlueDefense/projects/BluePatrol/network.json) |
-| Changer le rôle ou les slots wedge | [`blue_team_roles.hpp`](../Examples/BlueDefense/Simulation/blue_team_roles.hpp), [`patrol_geometry.hpp`](../Examples/BlueDefense/Simulation/patrol_geometry.hpp), [`generalized_runtime_state.hpp`](../Examples/BlueDefense/RL/Agent/generalized_runtime_state.hpp) |
-| Changer les actions | [`patrol_core.hpp`](../Examples/BlueDefense/Simulation/patrol_core.hpp), [`generalized_patrol_team_agent.cpp`](../Examples/BlueDefense/RL/Agent/generalized_patrol_team_agent.cpp), [`flightmodelsystem.cpp`](../Examples/Shared/World2D/src/flightmodelsystem.cpp) |
-| Changer l'acteur | [`network.json`](../Examples/BlueDefense/projects/BluePatrol/network.json) |
-| Changer le critic | [`generalized_critic_observation.hpp`](../Examples/BlueDefense/RL/Observation/generalized_critic_observation.hpp), [`network.json`](../Examples/BlueDefense/projects/BluePatrol/network.json) |
-| Changer un reward existant | [`generalized_reward_shaping.hpp`](../Examples/BlueDefense/RL/Rewards/generalized_reward_shaping.hpp), [`generalized_cooperative_reward.hpp`](../Examples/BlueDefense/RL/Rewards/generalized_cooperative_reward.hpp), [`generalized_patrol_team_agent.cpp`](../Examples/BlueDefense/RL/Agent/generalized_patrol_team_agent.cpp) |
-| Changer succès, échec ou timeout | [`generalized_episode_outcome.hpp`](../Examples/BlueDefense/RL/Agent/generalized_episode_outcome.hpp), [`generalized_patrol_team_agent.cpp`](../Examples/BlueDefense/RL/Agent/generalized_patrol_team_agent.cpp) |
-| Changer sauvegarde ou compatibilité | PPOStudio (`ppokit-run`, `ppokit_graph_network`) : le projet n'écrit plus lui-même ses checkpoints |
-| Changer les cas ou le score d'évaluation | [`generalized_evaluation_case.hpp`](../Examples/BlueDefense/RL/Evaluation/generalized_evaluation_case.hpp), [`generalized_evaluation_metrics.hpp`](../Examples/BlueDefense/RL/Evaluation/generalized_evaluation_metrics.hpp), `StartExternalEvaluationCase` du contrôleur ; la suite, l'agrégation et la promotion sont dans `ppokit-run` (`eval/validation.json`) |
+- **Acteur** : le même pour tous les Bleus. Il reçoit 124 valeurs et rend 2 commandes. Il ne voit que ce que voit son Bleu.
+- **Critic** : il estime la valeur de la situation pour un Bleu donné, avec un résumé de toute l'équipe. Il reçoit 470 valeurs.
+- La taille des réseaux ne dépend ni de P ni de N : les mêmes poids servent à toutes les tailles d'équipe. Cela ne prouve pas que
+  l'agent sache jouer à toutes les tailles : il faut l'évaluer sur chacune.
 
-## Procédures d'adaptation
+### Ce que voit chaque Bleu : 295 valeurs
 
-### Ajuster sans changer le contrat réseau
+La disposition est fixée par
+[`generalized_observation.hpp`](../Examples/BlueDefense/RL/Observation/generalized_observation.hpp), et remplie par
+[`generalized_runtime_state.hpp`](../Examples/BlueDefense/RL/Agent/generalized_runtime_state.hpp).
 
-Pour modifier les effectifs, les positions initiales, la géométrie, les
-tolérances ou un poids existant :
+| Indices | Taille | Contenu |
+|---:|---:|---|
+| 0–6 | 7 | son état : position nord et est, vitesse, cosinus et sinus du cap, vitesse de rotation, vivant ou non |
+| 7–67 | 61 | rayons de distance, sur 360 degrés, dans `[0, 1]` |
+| 68–69 | 2 | son rôle (`-1` leader, `+1` équipier) et sa place dans la formation |
+| 70–199 | 130 | 10 Rouges × 13 valeurs |
+| 200–271 | 72 | 8 autres Bleus × 9 valeurs |
+| 272–280 | 9 | l'objectif défendu |
+| 281–290 | 10 | la position à rejoindre pour la patrouille ou la formation |
+| 291–292 | 2 | deux constantes, `1` et `0` |
+| 293–294 | 2 | les effectifs : `(P - 1) / 8` et `N / 10` |
 
-1. modifier le JSON concerné ;
-2. vérifier la validation dans `patrol_config.hpp` ou `spawn_config.cpp` ;
-3. ajouter ou adapter un test déterministe ;
-4. réentraîner ou reprendre uniquement avec une décision explicite sur le
-   changement d'objectif ;
-5. évaluer sur plusieurs graines avant toute promotion.
+Les positions sont divisées par les dimensions du monde, et les vitesses par la vitesse maximale. Une valeur non finie est refusée.
 
-Un changement de reward ne change pas la taille des poids neuronaux, mais il
-change l'objectif optimisé. La compatibilité binaire d'un checkpoint n'est pas
-une justification suffisante pour reprendre son optimiseur.
+Une piste rouge contient, dans l'ordre : position relative (2), vitesse relative (2), distance, cosinus et sinus du gisement,
+vitesse, type, position absolue (2), présence dans le monde, masque. Une piste de Bleu, ou de l'objectif, contient : position
+relative (2), vitesse relative (2), distance, cosinus et sinus du gisement, type, masque. Le masque vaut 1 si la piste existe. Une
+piste absente, détruite ou pas encore arrivée ne contient que des zéros.
 
-### Ajouter ou modifier une entrée
+La position à rejoindre contient : position relative (2), vitesse relative (2), distance, cosinus et sinus du gisement, validité,
+rôle, menace sur l'objectif. Les huit premières valeurs sont nulles quand il n'y a pas de position à rejoindre.
 
-1. modifier `GeneralizedObservationLayout` et documenter l'index ;
-2. écrire la valeur et son masque dans `BuildGeneralizedObservations` ;
-3. adapter les blocs de l'acteur dans `network.json` ;
-4. adapter l'entrée du critic si la feature doit être centralisée ;
-5. incrémenter la version sémantique d'observation et les formats concernés ;
-6. rejeter explicitement les anciens checkpoints ou écrire une migration
-   testée ;
-7. repartir de zéro si la signification présentée à l'acteur change.
+Les rayons détectent les limites du monde, les zones interdites hostiles et un cercle de sécurité autour des autres Bleus. Ce cercle
+ne détruit rien : seule une vraie collision détruit.
 
-Réutiliser un index avec une nouvelle signification sans changer la version est
-interdit, même si la dimension reste identique.
+### Ce que reçoivent l'acteur et le critic
 
-### Ajouter ou modifier une sortie
+L'acteur résume d'abord les listes. Un petit encodeur (`tanh`) transforme chaque piste, puis le réseau en garde une moyenne pondérée
+par l'attention, une moyenne et un maximum. L'ordre des pistes ne compte donc pas, et les pistes masquées non plus.
 
-1. modifier `ObservationLayout::ActionSize` et le type `Action` ;
-2. définir unité, plage et comportement de saturation ;
-3. appliquer la commande dans `ChooseAction` et dans la physique ECS ;
-4. adapter la pénalité d'effort et les tests ;
-5. mettre à jour les en-têtes de checkpoints ;
-6. effectuer un nouvel entraînement.
+| Bloc | Indices | Contenu |
+|---|---:|---|
+| état propre, rayons | 0–67 | copiés |
+| Rouges | 68–91 | 3 résumés de 8 valeurs |
+| effectifs | 92–93 | copiés |
+| Bleus et objectif | 94–111 | 3 résumés de 6 valeurs |
+| position à rejoindre | 112–120 | 9 des 10 valeurs |
+| rôle, constante | 121–123 | copiés |
 
-### Modifier l'architecture
+Ces 124 valeurs entrent dans deux couches de 128 neurones ReLU.
 
-Une largeur, un nombre de couches, un embedding d'attention ou la taille du
-critic modifie la forme des poids. Il faut mettre à jour les contrôles de
-checkpoint, les tests de lecture/écriture et démarrer un entraînement neuf,
-sauf migration de poids explicitement conçue et testée.
+Le critic reçoit trois fois ce résumé, complété par des zéros jusqu'à 156 valeurs : celui du Bleu évalué, la moyenne et le maximum
+des Bleus vivants. Deux valeurs s'y ajoutent : la part de Bleus vivants et la part de Bleus au départ, sur 9. Il a deux couches de
+256 neurones ReLU.
 
-### Modifier les rewards
+### Ce que l'agent commande
 
-Ne pas ajouter un canal pour contourner un comportement mal diagnostiqué.
-Vérifier d'abord la physique, l'observation, le masque, le rôle et la condition
-de fin. Si un changement de canal est explicitement décidé, mettre à jour dans
-le même changement :
+| Index | Commande | Effet |
+|---:|---|---|
+| 0 | virage | multiplié par `MaxRotAcceleration` de l'avion |
+| 1 | accélération | multipliée par `MaxAcceleration` de l'avion |
 
-- `GeneralizedRewardChannel`, les noms et le nombre de canaux ;
-- le calcul de shaping et l'agrégation par rôle ;
-- le mapping JSON ;
-- les canaux publiés par `blue_environment` et le journal ;
-- les checkpoints si le contrat sérialisé change ;
-- les tests numériques et la documentation.
+En entraînement, l'action est tirée au hasard autour de la moyenne. En `play` et en `eval`, c'est la moyenne. Dans tous les cas, elle
+est ramenée dans `[-1, 1]` avant d'agir sur l'avion ([`flightmodelsystem.cpp`](../Examples/Shared/World2D/src/flightmodelsystem.cpp)).
 
-Pour N=0, le reward de tour existant du leader doit rester indépendant des
-erreurs ou pertes de formation des équipiers. Les collisions et la perte
-individuelle restent autoritaires.
+## Les 15 récompenses
 
-## Checkpoints
+L'ordre des canaux est un contrat : le code, le Studio, les journaux et les tests l'utilisent. Il est fixé dans
+[`generalized_cooperative_reward.hpp`](../Examples/BlueDefense/RL/Rewards/generalized_cooperative_reward.hpp), et les signaux denses
+sont calculés dans [`generalized_reward_shaping.hpp`](../Examples/BlueDefense/RL/Rewards/generalized_reward_shaping.hpp).
 
-| Artefact | Rôle |
-| --- | --- |
-| `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/latest/policy.ppokit` | acteur du LATEST, pour la reprise et l'évaluation |
-| `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/latest/training.ppokit` | LATEST complet : acteur, critic, Adam, RNG et compteurs |
-| `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/best/policy.ppokit` | acteur du BEST, joué en inférence |
-| `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/best/training.ppokit` | checkpoint d'entraînement du BEST (même update) |
+| Index | Canal | Pour qui | Valeur avant le poids |
+|---:|---|---|---|
+| 0 | Patrol tracking | leader vivant | avance et qualité du suivi de l'hippodrome, seulement quand aucun Rouge n'est présent |
+| 1 | Formation keeping | équipier vivant | se rapproche de sa place, ou suit sa position de patrouille |
+| 2 | Pursuit progress | toute l'équipe | les Bleus se rapprochent des Rouges ; le mouvement des Rouges ne compte pas |
+| 3 | Control effort | chaque Bleu | coût des deux commandes |
+| 4 | Blue survival | toute l'équipe | `-pertes / P` |
+| 5 | Red neutralization | toute l'équipe | pour chaque Rouge détruit : `(1 + son danger pour l'objectif) / N` |
+| 6 | Threat containment | toute l'équipe | baisse du danger moyen pour l'objectif |
+| 7 | Objective survival | toute l'équipe | `-1` quand l'objectif est détruit |
+| 8 | Mission outcome | toute l'équipe | `-1` échec, `+1` succès ; sans Rouge, le succès ne revient qu'au leader |
+| 9 | Timeout | toute l'équipe | `-1` si le temps est écoulé sans succès |
+| 10 | Blue separation | chaque Bleu | pénalité quand deux Bleus sont trop proches |
+| 11 | Restricted zone clearance | chaque Bleu | pénalité près d'une zone hostile |
+| 12 | Boundary clearance | chaque Bleu | pénalité près des limites, plus forte dehors |
+| 13 | Low speed risk | chaque Bleu | pénalité à basse vitesse |
+| 14 | Own loss | chaque Bleu | `-1` pour le Bleu perdu à ce pas |
 
-Le checkpoint acteur enregistre la version de politique et la version
-d'observation. L'état complet enregistre aussi l'architecture du critic et les
-optimiseurs. Un changement de sens d'une feature nécessite une nouvelle
-version même si toutes les dimensions restent identiques.
+La récompense d'un Bleu est la somme des canaux multipliés par leurs poids, ramenée entre `-clamp` et `+clamp`. Les canaux publiés
+dans les journaux et dans la vue sont déjà multipliés par leur poids.
 
-## Tests à exécuter
+### Les poids
 
-Tests ciblés selon la modification :
+Ils viennent de la section `rewards` de [`patrol.json`](../Examples/BlueDefense/projects/BluePatrol/config/patrol.json). Un poids doit
+être fini et positif ou nul. **Une même clé peut régler plusieurs canaux.**
 
-| Modification | Tests principaux |
-| --- | --- |
-| observation, masques, P/N | `BlueDefenseGeneralizedRuntimeStateTests`, `BlueDefenseTaskLayoutTests` |
-| rewards | `BlueDefenseGeneralizedRewardEvaluationTests`, `BlueDefenseGeneralizedRewardShapingTests` |
-| terminal/troncature | `BlueDefenseGeneralizedEpisodeOutcomeTests` ; le GAE est testé dans PPOStudio |
-| patrouille et waypoints | `BlueDefenseGeneralizedPatrolReferenceTests`, `BlueDefenseGeneralizedPatrolWaypointTests`, `BlueDefenseGeneralizedUnifiedGuidanceTests` |
-| acteur, critic, rollout | `PPOKitPublishedModels_BluePatrol` ; les blocs et le learner sont testés dans PPOStudio |
-| configuration et scène | `BlueDefenseGeneralizedInitializerTests`, `BlueDefenseWorldSettingsTests`, `BlueDefenseGeneralizedLeaderRuntimeTests` |
-| checkpoint | `PPOKitPublishedModels_BluePatrol` |
+| Clé de `rewards` | Canaux réglés | Valeur |
+|---|---|---:|
+| `weights["Patrol tracking"]` | Patrol tracking | 1 |
+| `weights["Formation safety"]` | Formation keeping | 4 |
+| `weights["Interception"]` | Pursuit progress, Red neutralization | 2 |
+| `weights["Control effort"]` | Control effort | 1 |
+| `weights["Zone protection"]` | Threat containment, Objective survival | 2 |
+| `weights["Mission outcome"]` | Mission outcome, Blue survival | 1.5 |
+| `weights["Timeout"]` | Timeout | 1.5 |
+| `generalized.lowSpeedRiskWeight` | Low speed risk | 5 |
+| `generalized.ownLossWeight` | Own loss | 24 |
 
-Les builds x64 doivent réutiliser exclusivement les répertoires imposés :
+Les poids de Blue separation (1), Restricted zone clearance (1) et Boundary clearance (0,01) sont fixés dans le code.
 
-~~~powershell
-cmake --build build/debug --config Debug
-ctest --test-dir build/debug -C Debug --output-on-failure
+`stepRewardScale` règle la taille des signaux de patrouille sans Rouge. Pour ces deux canaux, un poids supérieur à 1 ne grossit pas
+le signal ; un poids inférieur à 1 le réduit.
 
-cmake --build build/release --config Release
-ctest --test-dir build/release -C Release --output-on-failure
-~~~
+## La patrouille sans Rouge
 
-Les régressions doivent couvrir au minimum P=1, N=0, plusieurs Rouges,
-plusieurs pistes, collisions, masques, valeurs finies, bornes et distinction
-terminaison/troncature. Une CI verte valide les contrats testés, pas la
-convergence. La convergence exige des évaluations multi-seed indépendantes.
+Le leader rejoint d'abord l'hippodrome, puis fait un tour en passant par **26 points** : 3 par ligne droite et 10 par virage. Le
+code est dans
+[`generalized_patrol_waypoint_sequencer.hpp`](../Examples/BlueDefense/RL/Agent/generalized_patrol_waypoint_sequencer.hpp).
+
+- **Rejoindre (RALLY)** : l'avion s'approche de la piste. À moins de 2 500 m (`rallyEnterDistanceMeters`), le tour commence au pas
+  suivant, sauf si l'avion s'est éloigné à plus de 3 000 m (`rallyExitDistanceMeters`).
+- **Suivre (FOLLOW)** : les 26 points sont calculés une fois et ne bougent plus. Un pas valide un point au plus.
+- Un raccourci, un demi-tour, un saut impossible ou un point manqué annule le tour : l'avion revient à l'étape RALLY et tout est à
+  refaire.
+- Le tour réussit quand les 26 points sont passés dans l'ordre **et** que le leader a respecté l'écart, le cap et la vitesse sur au
+  moins 92 % de la distance (`minimumQualifiedFraction`). Les erreurs des équipiers ne comptent pas : ils ont leurs propres
+  récompenses.
+
+Les équipiers visent leur place dans la formation en V, calculée à partir du leader. Avant chaque épisode, le code vérifie que toute
+la formation tient sur le circuit ; sinon il tire une autre piste.
+
+Dès qu'un Rouge est prévu dans l'épisode, même s'il arrive plus tard, il n'y a pas de points de passage. Personne n'attribue de cible
+aux Bleus : le réseau décide.
+
+## La fin d'un épisode
+
+| Fin | Condition |
+|---|---|
+| succès | tous les Rouges sont détruits, aucun n'est encore attendu, l'objectif et un Bleu sont en vie ; sans Rouge : le tour est réussi |
+| échec | l'objectif est détruit, tous les Bleus sont perdus, ou un Bleu sort du rectangle d'échec ; sans Rouge : le leader est perdu |
+| temps écoulé | 4 096 pas ; sans Rouge, 480 s (`maxEpisodeSeconds`), soit 2 400 pas |
+
+Le temps écoulé n'est ni un succès ni un échec : l'entraînement estime la suite de l'épisode au lieu de la compter comme nulle. La
+règle est dans [`generalized_episode_outcome.hpp`](../Examples/BlueDefense/RL/Agent/generalized_episode_outcome.hpp).
+
+Le leader est tiré au sort au départ : `blue_1` n'est pas toujours le leader. En combat, s'il est détruit, le premier Bleu survivant
+prend sa place.
+
+## L'apprentissage et l'évaluation
+
+- [`training.json`](../Examples/BlueDefense/projects/BluePatrol/training.json) : 2 048 pas d'équipe par mise à jour, 4 époques, paquets
+  de 1 024, gamma 0,99, lambda 0,95, pas d'apprentissage 0,0003, entropie 0,01.
+- [`eval/validation.json`](../Examples/BlueDefense/projects/BluePatrol/eval/validation.json) : toutes les 10 mises à jour, 8 parties sur
+  des graines fixes. Le BEST est la politique qui a la meilleure moyenne de `score`.
+- `score` va de 0 à 100 : objectif en vie 25, mission réussie 20, Bleus survivants 15, Rouges détruits 15, patrouille du leader 15,
+  formation 10.
+- [`curriculum.json`](../Examples/BlueDefense/projects/BluePatrol/curriculum.json) : 14 étapes, de `1v0` (un Bleu, aucun Rouge) à
+  `4v4`, sans zones interdites. Une étape est franchie quand 75 % des missions de `validation` réussissent.
+
+Les règles du LATEST, du BEST et de la reprise sont dans [Les modèles](models-and-projects.md). Les entraînements sur GitHub sont dans
+[Entraîner BluePatrol sur GitHub](remote-mappo-training.md) (en anglais).
+
+## Où changer quoi
+
+| Je veux changer… | Fichiers | Réentraîner ? |
+|---|---|---|
+| le nombre de Bleus et de Rouges, les départs, les zones | [`config/scenario.json`](../Examples/BlueDefense/projects/BluePatrol/config/scenario.json) ; lecture : [`spawn_config.cpp`](../Examples/BlueDefense/Simulation/spawn_config.cpp) | conseillé |
+| l'hippodrome, la formation, les poids | [`config/patrol.json`](../Examples/BlueDefense/projects/BluePatrol/config/patrol.json) ; lecture : [`patrol_config.hpp`](../Examples/BlueDefense/RL/Agent/patrol_config.hpp) | conseillé : le but change |
+| l'avion des Bleus | [`defender_car.json`](../Examples/Shared/settings/Platforms/Mobile/defender_car.json) | conseillé |
+| une observation | `generalized_observation.hpp`, `generalized_runtime_state.hpp`, `task.json` et `network.json` | oui, de zéro |
+| une commande | [`patrol_core.hpp`](../Examples/BlueDefense/Simulation/patrol_core.hpp), [`generalized_patrol_team_agent.cpp`](../Examples/BlueDefense/RL/Agent/generalized_patrol_team_agent.cpp), `task.json` et `network.json` | oui, de zéro |
+| la taille d'un réseau | `network.json` | oui, de zéro |
+| le calcul d'une récompense | `generalized_reward_shaping.hpp`, `generalized_cooperative_reward.hpp` | conseillé : le but change |
+| la fin d'un épisode | `generalized_episode_outcome.hpp` | conseillé : le but change |
+| le score d'évaluation | [`generalized_evaluation_metrics.hpp`](../Examples/BlueDefense/RL/Evaluation/generalized_evaluation_metrics.hpp) | non, mais réévaluer le BEST |
+
+Quelques règles :
+
+- Changer le sens d'une observation sans changer sa taille est un piège : les anciens poids se chargent, mais ne veulent plus rien
+  dire. Repartir de zéro.
+- Pour ajouter ou retirer un canal de récompense, changer ensemble l'énumération, les poids, `task.json`, la vue, les tests et cette
+  page.
+- La limite de 9 Bleus et 10 Rouges est dans [`team_capacity.hpp`](../Examples/BlueDefense/Simulation/team_capacity.hpp).
+- Après un changement, comparer sur plusieurs graines : un test réussi dit que le code est juste, pas que l'agent a appris.
+
+## Tester
+
+Après avoir compilé avec les tests (voir le [README](../README.md#tests)) :
+
+```sh
+ctest --test-dir build/release -C Release -R "BlueDefense|BluePatrol" --output-on-failure
+```
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

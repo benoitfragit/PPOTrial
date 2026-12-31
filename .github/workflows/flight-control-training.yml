@@ -63,7 +63,7 @@ jobs:
         run: >-
           cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
           -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CORE_TESTS=ON
-          -DPPO_BUILD_CHECKPOINT_TESTS=OFF -DPPO_BUILD_FLIGHT_CONTROL=ON
+          -DPPO_BUILD_FLIGHT_CONTROL=ON
 
       - name: Build the FlightControl3D libraries
         run: >-

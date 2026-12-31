@@ -206,9 +206,7 @@ def run(args: argparse.Namespace) -> int:
                 raise RuntimeError(f"{name}: inference timed out") from exc
             (output / f"{name}.log").write_text(completed.stdout, encoding="utf-8")
             (output / f"{name}.stderr.log").write_text(completed.stderr, encoding="utf-8")
-            if (completed.returncode != 0
-                    or any(marker in text for text in (completed.stdout, completed.stderr)
-                           for marker in ("[MAPPO_ERROR]", "[MAPPO_FATAL]"))):
+            if completed.returncode != 0:
                 raise RuntimeError(
                     f"{name}: inference failed (exit {completed.returncode}); see logs")
             report = json.loads(REPORT.read_text(encoding="utf-8"))

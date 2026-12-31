@@ -47,12 +47,12 @@ Remove-Item Examples/Cloudbreak/projects/MyCopilot/network.json
 .\Lancer_PPOKit_Studio.bat Examples\Cloudbreak\projects\MyCopilot
 ```
 
-**Linux**: the first command downloads PPOStudio, Studio included, and builds Cloudbreak with it. Studio needs a desktop
-with OpenGL. From the root of the repository:
+**Linux**: the first command downloads PPOStudio, Studio included. Studio needs a desktop with OpenGL. From the root of the
+repository:
 
 ```bash
-cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF -DPPO_BUILD_CLOUDBREAK=ON
-cmake --build build/release -j 4 && cmake --install build/release --component projects
+cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
+cmake --build build/release --target project_dlls -j 4 && cmake --install build/release --component projects
 cp -r Examples/Cloudbreak/projects/Cloudbreak Examples/Cloudbreak/projects/MyCopilot
 rm Examples/Cloudbreak/projects/MyCopilot/network.json
 export PATH="$PWD/build/release/ppostudio/bin:$PATH"
@@ -322,7 +322,7 @@ The trained weights are not lost. "From scratch" moves them to `checkpoints/arch
 ## Is it really the same network?
 
 This was measured with PPOStudio 1.2.0 on Linux, with a network drawn only by mouse and keyboard as on this page. The
-six lines of step 8 were typed at the time. With 2.6.1, they were also made with the panel: Studio writes the same ones.:
+six lines of step 8 were typed at the time. With 2.6.1, they were also made with the panel: Studio writes the same ones.
 
 | Check | Result |
 |---|---|

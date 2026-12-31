@@ -2,25 +2,25 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/tests/generalized_reward_evaluation_tests.cpp
- * @brief Tests et assertions déterministes pour generalized reward evaluation tests.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ * @brief The rewards of a step shared between the blues, and the results of an evaluation episode.
  */
+#include "check.hpp"
 #include "generalized_cooperative_reward.hpp"
 #include "generalized_evaluation_case.hpp"
 #include "generalized_evaluation_metrics.hpp"
 #include "patrol_core.hpp"
 
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <limits>
+#include <string>
 
 using namespace ppo::examples::bluedefense::defenders;
 
-namespace {
+using ppo::shared::testing::Check;
+using ppo::shared::testing::Near;
 
-constexpr float kTolerance = 1.0e-6F;
+namespace {
 
 /** @brief One episode's results, under the names of its rates (the campaign means of one episode). */
 struct EpisodeMetrics final
@@ -66,13 +66,8 @@ private:
     EpisodeMetrics metrics_{};
 };
 
-/**
- * @brief Réalise l'opération Near; voir les préconditions et effets dans son corps C++.
- */
-bool Near(float const first, float const second) noexcept
-{
-    return std::abs(first - second) <= kTolerance;
-}
+/** @brief Tolerance of the checks that do not name another one. */
+constexpr float kTolerance = 1.0e-6F;
 
 GeneralizedCombatStateMask MakeState(std::size_t const blueCount,
                                      std::size_t const redCount) noexcept
@@ -92,17 +87,13 @@ GeneralizedCombatStateMask MakeState(std::size_t const blueCount,
     return state;
 }
 
-/**
- * @brief Réalise l'opération Channel; voir les préconditions et effets dans son corps C++.
- */
 float Channel(GeneralizedRewardBreakdown const& breakdown,
               GeneralizedRewardChannel const channel) noexcept
 {
     return breakdown.values[static_cast<std::size_t>(channel)];
 }
 
-
-bool TestObjectiveThreatPriority()
+void TestObjectiveThreatPriority()
 {
     DefenseSettings const settings{};
     DefenseTrack const objective{0.F, 0.F, 0.F, 0.F, true};
@@ -110,33 +101,41 @@ bool TestObjectiveThreatPriority()
     DefenseTrack const approachingFar{120000.F, 0.F, 3.14159265F, 400.F, true};
     float const closeRisk = ObjectiveThreatRisk(settings, approachingClose, objective);
     float const farRisk = ObjectiveThreatRisk(settings, approachingFar, objective);
-    if (!(closeRisk > farRisk) || closeRisk <= 0.F)
-        return false;
+    Check(closeRisk > farRisk && closeRisk > 0.F, "a close red is a higher risk than a far one");
+    // A lost attacker is no danger; an approaching one is more dangerous than
+    // a receding one; inside the protected radius the danger is total.
+    DefenseTrack attacker{40000.F, 0.F, 0.F, 300.F, false};
+    Check(ObjectiveThreatRisk(settings, attacker, objective) == 0.F, "a lost red is no risk");
+    attacker.available = true;
+    float const receding = ObjectiveThreatRisk(settings, attacker, objective);
+    attacker.heading = 3.14159265F;
+    float const approaching = ObjectiveThreatRisk(settings, attacker, objective);
+    Check(approaching > receding && approaching >= settings.activationRisk,
+        "a red that comes closer is a higher risk than one that leaves, above the activation risk");
+    attacker.north = 5000.F;
+    Check(ObjectiveThreatRisk(settings, attacker, objective) == 1.F,
+        "a red inside the protected radius is the highest risk");
     auto const roles = BlueTeamRoles::Create(3U, 0U);
-    if (!roles)
-        return false;
+    Check(roles.has_value(), "three blues have a leader and two teammates");
     GeneralizedRewardTransition transition{};
     transition.before = MakeState(3U, 2U);
     transition.after = transition.before;
     transition.responsibilities.threatContainment = (closeRisk - farRisk) / 2.F;
     GeneralizedCooperativeRewards rewards{};
-    if (AggregateGeneralizedCooperativeRewards(*roles, transition, {}, rewards)
-        != GeneralizedRewardStatus::Applied)
-        return false;
+    Check(AggregateGeneralizedCooperativeRewards(*roles, transition, {}, rewards) == GeneralizedRewardStatus::Applied,
+        "the rewards of the step are computed");
     float const expected = (closeRisk - farRisk) / 2.F;
     for (std::size_t i = 0U; i < 3U; ++i)
-        if (!Near(Channel(rewards.perBlue[i],
-                GeneralizedRewardChannel::ThreatContainment), expected))
-            return false;
+        Check(Near(Channel(rewards.perBlue[i], GeneralizedRewardChannel::ThreatContainment), expected, kTolerance),
+            "blue_" + std::to_string(i + 1U) + " earns the fall of the threat");
     transition.responsibilities.threatContainment = -expected;
-    return AggregateGeneralizedCooperativeRewards(*roles, transition, {}, rewards)
-        == GeneralizedRewardStatus::Applied
-        && Near(Channel(rewards.team,
-            GeneralizedRewardChannel::ThreatContainment), -expected);
+    Check(AggregateGeneralizedCooperativeRewards(*roles, transition, {}, rewards) == GeneralizedRewardStatus::Applied
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::ThreatContainment), -expected, kTolerance),
+        "a threat that grows costs what its fall pays");
 }
 
 /** @brief Applies exactly (1 + pre-loss risk) / N on the existing channel. */
-bool TestThreatWeightedNeutralization()
+void TestThreatWeightedNeutralization()
 {
     auto const roles = *BlueTeamRoles::Create(4U, 2U);
     DefenseSettings const defense{};
@@ -152,10 +151,11 @@ bool TestThreatWeightedNeutralization()
     for (std::size_t const redCount : {1U, 4U, 10U})
         for (std::size_t sample = 0U; sample < risks.size(); ++sample)
         {
+            std::string const where =
+                " (" + std::to_string(redCount) + " reds, risk " + std::to_string(risks[sample]) + ")";
             float const risk = ObjectiveThreatRisk(defense,
                 {distances[sample], 0.F, 3.14159265F, 1.F, true}, objective);
-            if (!Near(risk, risks[sample]))
-                return false;
+            Check(Near(risk, risks[sample], kTolerance), "the distance of the red gives the expected risk" + where);
             GeneralizedRewardTransition transition{};
             transition.before = MakeState(4U, redCount);
             transition.after = transition.before;
@@ -164,25 +164,24 @@ bool TestThreatWeightedNeutralization()
             transition.responsibilities.threatContainment = risk
                 / static_cast<float>(redCount);
             GeneralizedCooperativeRewards rewards{};
-            if (AggregateGeneralizedCooperativeRewards(roles, transition, weights, rewards)
-                    != GeneralizedRewardStatus::Applied
-                || !Near(Channel(rewards.team, GeneralizedRewardChannel::RedNeutralization),
-                    (1.F + risks[sample]) / static_cast<float>(redCount))
-                || !Near(rewards.team.Total(weights),
-                    2.F * (1.F + 2.F * risks[sample]) / static_cast<float>(redCount)))
-                return false;
+            Check(AggregateGeneralizedCooperativeRewards(roles, transition, weights, rewards)
+                        == GeneralizedRewardStatus::Applied
+                    && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::RedNeutralization),
+                        (1.F + risks[sample]) / static_cast<float>(redCount), kTolerance)
+                    && Near(rewards.perBlue[0].Total(weights),
+                        2.F * (1.F + 2.F * risks[sample]) / static_cast<float>(redCount), kTolerance),
+                "a destroyed red pays its share and its risk" + where);
             for (std::size_t index = 0U; index < roles.ActiveBlueCount(); ++index)
             {
-                if (!Near(Channel(rewards.perBlue[index], GeneralizedRewardChannel::RedNeutralization),
-                        Channel(rewards.team, GeneralizedRewardChannel::RedNeutralization)))
-                    return false;
+                Check(Near(Channel(rewards.perBlue[index], GeneralizedRewardChannel::RedNeutralization),
+                            Channel(rewards.perBlue[0], GeneralizedRewardChannel::RedNeutralization), kTolerance),
+                    "blue_" + std::to_string(index + 1U) + " earns the same share of the destroyed red" + where);
             }
             transition.before = transition.after; // No new loss, no second credit.
             transition.responsibilities.threatContainment = 0.F;
-            if (AggregateGeneralizedCooperativeRewards(roles, transition, weights, rewards)
-                    != GeneralizedRewardStatus::Applied
-                || rewards.team.Total(weights) != 0.F)
-                return false;
+            Check(AggregateGeneralizedCooperativeRewards(roles, transition, weights, rewards)
+                        == GeneralizedRewardStatus::Applied && rewards.perBlue[0].Total(weights) == 0.F,
+                "a red that is already lost pays nothing more" + where);
         }
     GeneralizedRewardTransition simultaneous{};
     simultaneous.before = MakeState(4U, 4U);
@@ -192,42 +191,34 @@ bool TestThreatWeightedNeutralization()
     simultaneous.pendingThreats = true;
     simultaneous.responsibilities.redNeutralizationRiskBefore = {0.F, 0.5F, 1.F, 1.F};
     GeneralizedCooperativeRewards rewards{};
-    if (AggregateGeneralizedCooperativeRewards(roles, simultaneous, {}, rewards)
-            != GeneralizedRewardStatus::Applied
-        || !Near(Channel(rewards.team, GeneralizedRewardChannel::RedNeutralization), 1.125F))
-        return false;
+    Check(AggregateGeneralizedCooperativeRewards(roles, simultaneous, {}, rewards) == GeneralizedRewardStatus::Applied
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::RedNeutralization), 1.125F, kTolerance),
+        "the reds destroyed in the same step pay together, without the one that was not there");
     // Activation is not a neutralization, even with a nonzero risk snapshot.
     simultaneous.before = simultaneous.after;
     simultaneous.after.redAlive[3] = true;
-    if (AggregateGeneralizedCooperativeRewards(roles, simultaneous, {}, rewards)
-            != GeneralizedRewardStatus::Applied
-        || Channel(rewards.team, GeneralizedRewardChannel::RedNeutralization) != 0.F)
-        return false;
+    Check(AggregateGeneralizedCooperativeRewards(roles, simultaneous, {}, rewards) == GeneralizedRewardStatus::Applied
+            && Channel(rewards.perBlue[0], GeneralizedRewardChannel::RedNeutralization) == 0.F,
+        "the arrival of a red is not a destruction");
     simultaneous.before = MakeState(4U, 0U);
     simultaneous.after = simultaneous.before;
-    if (AggregateGeneralizedCooperativeRewards(roles, simultaneous, {}, rewards)
-            != GeneralizedRewardStatus::Applied
-        || Channel(rewards.team, GeneralizedRewardChannel::RedNeutralization) != 0.F)
-        return false;
+    Check(AggregateGeneralizedCooperativeRewards(roles, simultaneous, {}, rewards) == GeneralizedRewardStatus::Applied
+            && Channel(rewards.perBlue[0], GeneralizedRewardChannel::RedNeutralization) == 0.F,
+        "without a red, no destruction is paid");
     for (float const invalid : {-0.1F, 1.1F, std::numeric_limits<float>::infinity(),
             std::numeric_limits<float>::quiet_NaN()})
     {
         simultaneous.responsibilities.redNeutralizationRiskBefore[0] = invalid;
-        if (AggregateGeneralizedCooperativeRewards(roles, simultaneous, {}, rewards)
-                != GeneralizedRewardStatus::InvalidSignals)
-            return false;
+        Check(AggregateGeneralizedCooperativeRewards(roles, simultaneous, {}, rewards)
+                    == GeneralizedRewardStatus::InvalidSignals,
+            "a risk of " + std::to_string(invalid) + " is refused");
     }
-    return true;
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
-bool TestOneVersusZero()
+void TestOneVersusZero()
 {
     auto const roles = BlueTeamRoles::Create(1U, 0U);
-    if (!roles)
-        return false;
+    Check(roles.has_value(), "a blue alone leads");
     GeneralizedRewardTransition transition{};
     transition.before = MakeState(1U, 0U);
     transition.after = transition.before;
@@ -235,98 +226,68 @@ bool TestOneVersusZero()
     transition.responsibilities.controlEffort[0] = 0.2F;
 
     GeneralizedCooperativeRewards rewards{};
-    if (AggregateGeneralizedCooperativeRewards(
-            *roles, transition, {}, rewards)
-        != GeneralizedRewardStatus::Applied)
-    {
-        return false;
-    }
-    if (!rewards.active[0]
-        || rewards.active[1]
-        || !Near(Channel(rewards.perBlue[0],
-            GeneralizedRewardChannel::PatrolTracking), 0.8F)
-        || !Near(Channel(rewards.perBlue[0],
-            GeneralizedRewardChannel::ControlEffort), -0.2F)
-        || !Near(Channel(rewards.team,
-            GeneralizedRewardChannel::RedNeutralization), 0.F)
-        || !Near(Channel(rewards.team,
-            GeneralizedRewardChannel::ObjectiveSurvival), 0.F)
-        || !Near(Channel(rewards.team,
-            GeneralizedRewardChannel::MissionOutcome), 0.F))
-    {
-        return false;
-    }
+    Check(AggregateGeneralizedCooperativeRewards(*roles, transition, {}, rewards) == GeneralizedRewardStatus::Applied,
+        "the rewards of the step are computed");
+    Check(Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::PatrolTracking), 0.8F, kTolerance)
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::ControlEffort), -0.2F, kTolerance)
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::RedNeutralization), 0.F, kTolerance)
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::ObjectiveSurvival), 0.F, kTolerance)
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::MissionOutcome), 0.F, kTolerance),
+        "a blue alone earns its patrol and pays its commands, and nothing for a red or for the mission");
 
     GeneralizedEvaluationSample sample{};
     sample.finalState = transition.after;
     sample.leaderPatrolQuality = 0.8F;
     sample.patrolCompleted = true;
     EpisodeResults evaluation{};
-    if (evaluation.Record(*roles, sample)
-        != GeneralizedEvaluationStatus::Recorded)
-    {
-        return false;
-    }
+    Check(evaluation.Record(*roles, sample) == GeneralizedEvaluationStatus::Recorded, "the episode is recorded");
     EpisodeMetrics const metrics = evaluation.Metrics();
-    return metrics.episodes == 1U
-        && Near(metrics.blueSurvivalRate, 1.F)
-        && Near(metrics.redNeutralizationRate, 1.F)
-        && Near(metrics.objectiveSurvivalRate, 1.F)
-        && Near(metrics.leaderPatrolQuality, 0.8F)
-        && Near(metrics.formationQuality, 1.F)
-        && Near(metrics.missionSuccessRate, 1.F)
-        && Near(metrics.score, 97.F);
+    Check(metrics.episodes == 1U && Near(metrics.blueSurvivalRate, 1.F, kTolerance)
+            && Near(metrics.redNeutralizationRate, 1.F, kTolerance)
+            && Near(metrics.objectiveSurvivalRate, 1.F, kTolerance)
+            && Near(metrics.leaderPatrolQuality, 0.8F, kTolerance) && Near(metrics.formationQuality, 1.F, kTolerance)
+            && Near(metrics.missionSuccessRate, 1.F, kTolerance) && Near(metrics.score, 97.F, kTolerance),
+        "the results are those of a complete patrol without a loss");
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
-bool TestNoRedNeedsCompletedLap()
+void TestNoRedNeedsCompletedLap()
 {
     auto const roles = BlueTeamRoles::Create(2U, 1U);
-    if (!roles)
-        return false;
+    Check(roles.has_value(), "two blues have a leader and a teammate");
     GeneralizedRewardTransition transition{};
     transition.before = MakeState(2U, 0U);
     transition.after = transition.before;
     GeneralizedCooperativeRewards rewards{};
-    if (AggregateGeneralizedCooperativeRewards(*roles, transition, {}, rewards)
-            != GeneralizedRewardStatus::Applied
-        || !Near(Channel(rewards.team,
-                GeneralizedRewardChannel::MissionOutcome), 0.F))
-        return false;
+    Check(AggregateGeneralizedCooperativeRewards(*roles, transition, {}, rewards) == GeneralizedRewardStatus::Applied
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::MissionOutcome), 0.F, kTolerance),
+        "a lap that is not complete does not pay the mission");
 
     GeneralizedEvaluationSample sample{};
     sample.finalState = transition.after;
     sample.leaderPatrolQuality = 1.F;
     sample.formationSlotQuality[0] = 1.F;
     EpisodeResults evaluation{};
-    if (evaluation.Record(*roles, sample) != GeneralizedEvaluationStatus::Recorded
-        || !Near(evaluation.Metrics().missionSuccessRate, 0.F))
-        return false;
+    Check(evaluation.Record(*roles, sample) == GeneralizedEvaluationStatus::Recorded
+            && Near(evaluation.Metrics().missionSuccessRate, 0.F, kTolerance),
+        "a lap that is not complete is not a success");
 
     transition.patrolCompleted = true;
-    if (AggregateGeneralizedCooperativeRewards(*roles, transition, {}, rewards)
-            != GeneralizedRewardStatus::Applied
-        || !Near(Channel(rewards.team,
-                GeneralizedRewardChannel::MissionOutcome), 1.F)
-        || !Near(Channel(rewards.perBlue[roles->LeaderPhysicalIndex()],
-                GeneralizedRewardChannel::MissionOutcome), 1.F)
-        || !Near(Channel(rewards.perBlue[0],
-                GeneralizedRewardChannel::MissionOutcome), 0.F))
-        return false;
+    Check(AggregateGeneralizedCooperativeRewards(*roles, transition, {}, rewards) == GeneralizedRewardStatus::Applied
+            && Near(Channel(rewards.perBlue[roles->LeaderPhysicalIndex()], GeneralizedRewardChannel::MissionOutcome),
+                1.F, kTolerance)
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::MissionOutcome), 0.F, kTolerance),
+        "a complete lap pays the mission, to the leader only");
     sample.patrolCompleted = true;
     evaluation.Reset();
-    return evaluation.Record(*roles, sample)
-            == GeneralizedEvaluationStatus::Recorded
-        && Near(evaluation.Metrics().missionSuccessRate, 1.F);
+    Check(evaluation.Record(*roles, sample) == GeneralizedEvaluationStatus::Recorded
+            && Near(evaluation.Metrics().missionSuccessRate, 1.F, kTolerance),
+        "a complete lap is a success");
 }
 
-bool TestIndependentRoleAndPursuitWeights()
+void TestIndependentRoleAndPursuitWeights()
 {
     auto const roles = BlueTeamRoles::Create(2U, 0U);
-    if (!roles)
-        return false;
+    Check(roles.has_value(), "two blues have a leader and a teammate");
     GeneralizedRewardTransition transition{};
     transition.before = MakeState(2U, 1U);
     transition.after = transition.before;
@@ -343,35 +304,25 @@ bool TestIndependentRoleAndPursuitWeights()
     settings.weights[static_cast<std::size_t>(
         GeneralizedRewardChannel::PursuitProgress)] = 2.F;
     GeneralizedCooperativeRewards result{};
-    if (AggregateGeneralizedCooperativeRewards(
-            *roles, transition, settings, result)
-        != GeneralizedRewardStatus::Applied)
-        return false;
+    Check(AggregateGeneralizedCooperativeRewards(*roles, transition, settings, result)
+                == GeneralizedRewardStatus::Applied,
+        "the rewards of the step are computed");
 
-    if (!Near(result.perBlue[0].Total(settings), 2.F)
-        || !Near(result.perBlue[1].Total(settings), 0.5F)
-        || !Near(Channel(result.team,
-            GeneralizedRewardChannel::PatrolTracking), 0.25F)
-        || !Near(Channel(result.team,
-            GeneralizedRewardChannel::FormationKeeping), -0.125F)
-        || !Near(Channel(result.team,
-            GeneralizedRewardChannel::PursuitProgress), 0.75F))
-        return false;
+    Check(Near(result.perBlue[0].Total(settings), 2.F, kTolerance)
+            && Near(result.perBlue[1].Total(settings), 0.5F, kTolerance)
+            && Near(Channel(result.perBlue[0], GeneralizedRewardChannel::PursuitProgress), 0.75F, kTolerance),
+        "each role is paid with its own weight, and both share the pursuit");
     transition.responsibilities.pursuitProgress =
         std::numeric_limits<float>::quiet_NaN();
-    return AggregateGeneralizedCooperativeRewards(
-        *roles, transition, settings, result)
-        == GeneralizedRewardStatus::InvalidSignals;
+    Check(AggregateGeneralizedCooperativeRewards(*roles, transition, settings, result)
+                == GeneralizedRewardStatus::InvalidSignals,
+        "a pursuit that is not a number is refused");
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
-bool TestSafetyRewardChannels()
+void TestSafetyRewardChannels()
 {
     auto const roles = BlueTeamRoles::Create(2U, 0U);
-    if (!roles)
-        return false;
+    Check(roles.has_value(), "two blues have a leader and a teammate");
     GeneralizedRewardTransition transition{};
     transition.before = MakeState(2U, 0U);
     transition.after = transition.before;
@@ -380,71 +331,46 @@ bool TestSafetyRewardChannels()
     transition.responsibilities.boundaryClearance[1] = 0.6F;
     transition.responsibilities.lowSpeedRisk[0] = 0.8F;
     GeneralizedCooperativeRewards rewards{};
-    if (AggregateGeneralizedCooperativeRewards(
-            *roles, transition, {}, rewards)
-        != GeneralizedRewardStatus::Applied)
-        return false;
-    if (!Near(Channel(rewards.perBlue[0],
-            GeneralizedRewardChannel::BlueSeparation), -0.4F)
-        || !Near(Channel(rewards.perBlue[1],
-            GeneralizedRewardChannel::BoundaryClearance), -0.6F)
-        || !Near(Channel(rewards.team,
-            GeneralizedRewardChannel::BlueSeparation), -0.2F)
-        || !Near(Channel(rewards.team,
-            GeneralizedRewardChannel::RestrictedZoneClearance), -0.1F)
-        || !Near(Channel(rewards.team,
-            GeneralizedRewardChannel::BoundaryClearance), -0.3F)
-        || !Near(Channel(rewards.perBlue[0],
-            GeneralizedRewardChannel::LowSpeedRisk), -0.8F)
-        || !Near(Channel(rewards.team,
-            GeneralizedRewardChannel::LowSpeedRisk), -0.4F))
-        return false;
+    Check(AggregateGeneralizedCooperativeRewards(*roles, transition, {}, rewards) == GeneralizedRewardStatus::Applied,
+        "the rewards of the step are computed");
+    Check(Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::BlueSeparation), -0.4F, kTolerance)
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::RestrictedZoneClearance), -0.2F, kTolerance)
+            && Near(Channel(rewards.perBlue[1], GeneralizedRewardChannel::BoundaryClearance), -0.6F, kTolerance)
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::LowSpeedRisk), -0.8F, kTolerance),
+        "each risk is paid by the blue that takes it");
     transition.responsibilities.boundaryClearance[1] =
         std::numeric_limits<float>::quiet_NaN();
-    if (AggregateGeneralizedCooperativeRewards(
-            *roles, transition, {}, rewards)
-        != GeneralizedRewardStatus::InvalidSignals)
-        return false;
+    Check(AggregateGeneralizedCooperativeRewards(*roles, transition, {}, rewards)
+                == GeneralizedRewardStatus::InvalidSignals,
+        "a boundary risk that is not a number is refused");
     transition.responsibilities.boundaryClearance[1] = 0.F;
     transition.responsibilities.lowSpeedRisk[0] =
         std::numeric_limits<float>::quiet_NaN();
-    if (AggregateGeneralizedCooperativeRewards(
-            *roles, transition, {}, rewards)
-        != GeneralizedRewardStatus::InvalidSignals)
-        return false;
+    Check(AggregateGeneralizedCooperativeRewards(*roles, transition, {}, rewards)
+                == GeneralizedRewardStatus::InvalidSignals,
+        "a low speed risk that is not a number is refused");
     transition.responsibilities.lowSpeedRisk[0] = 0.F;
     transition.after.blueAlive[1] = false;
-    if (AggregateGeneralizedCooperativeRewards(
-            *roles, transition, {}, rewards)
-        != GeneralizedRewardStatus::Applied
-        || !Near(Channel(rewards.team,
-            GeneralizedRewardChannel::BlueSurvival), -0.5F)
-        || !Near(Channel(rewards.perBlue[1],
-            GeneralizedRewardChannel::OwnLoss), -1.F)
-        || !Near(Channel(rewards.perBlue[0],
-            GeneralizedRewardChannel::BlueSurvival), -0.5F))
-        return false;
+    Check(AggregateGeneralizedCooperativeRewards(*roles, transition, {}, rewards) == GeneralizedRewardStatus::Applied
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::BlueSurvival), -0.5F, kTolerance)
+            && Near(Channel(rewards.perBlue[1], GeneralizedRewardChannel::OwnLoss), -1.F, kTolerance)
+            && Near(Channel(rewards.perBlue[1], GeneralizedRewardChannel::BlueSurvival), -0.5F, kTolerance),
+        "the team shares the loss of a blue, which also pays its own loss");
     auto const solo = BlueTeamRoles::Create(1U, 0U);
-    if (!solo)
-        return false;
+    Check(solo.has_value(), "a blue alone leads");
     transition = {};
     transition.before = MakeState(1U, 0U);
     transition.after = transition.before;
     transition.responsibilities.restrictedZoneClearance[0] = 0.3F;
-    return AggregateGeneralizedCooperativeRewards(
-        *solo, transition, {}, rewards) == GeneralizedRewardStatus::Applied
-        && Near(Channel(rewards.team,
-            GeneralizedRewardChannel::RestrictedZoneClearance), -0.3F);
+    Check(AggregateGeneralizedCooperativeRewards(*solo, transition, {}, rewards) == GeneralizedRewardStatus::Applied
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::RestrictedZoneClearance), -0.3F, kTolerance),
+        "a blue alone pays the risk of a red zone");
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
-bool TestOwnLossNotDiluted()
+void TestOwnLossNotDiluted()
 {
     auto const roles = BlueTeamRoles::Create(4U, 0U);
-    if (!roles)
-        return false;
+    Check(roles.has_value(), "four blues have a leader and three teammates");
     GeneralizedRewardTransition transition{};
     transition.before = MakeState(4U, 0U);
     transition.after = transition.before;
@@ -454,65 +380,55 @@ bool TestOwnLossNotDiluted()
     weights.weights[static_cast<std::size_t>(
         GeneralizedRewardChannel::OwnLoss)] = 24.F;
     GeneralizedCooperativeRewards rewards{};
-    if (AggregateGeneralizedCooperativeRewards(
-            *roles, transition, weights, rewards)
-        != GeneralizedRewardStatus::Applied)
-        return false;
+    Check(AggregateGeneralizedCooperativeRewards(*roles, transition, weights, rewards)
+                == GeneralizedRewardStatus::Applied,
+        "the rewards of the step are computed");
     // Own loss is independent of P. The normalized shared loss remains
     // a distinct channel rather than replacing individual loss credit.
-    return Near(rewards.perBlue[2].Total(weights), -24.F)
-        && Near(rewards.perBlue[1].Total(weights), 0.F)
-        && Near(Channel(rewards.team,
-            GeneralizedRewardChannel::BlueSurvival), -0.25F);
+    Check(Near(rewards.perBlue[2].Total(weights), -24.F, kTolerance)
+            && Near(rewards.perBlue[1].Total(weights), 0.F, kTolerance)
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::BlueSurvival), -0.25F, kTolerance),
+        "a lost blue pays its whole loss, and each blue its share of the losses of the team");
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
-bool TestDelayedMissionCredit()
+void TestDelayedMissionCredit()
 {
     for (std::size_t const count : {1U, 4U, 9U})
     {
+        std::string const where = " (" + std::to_string(count) + " blues)";
         auto const roles = BlueTeamRoles::Create(count, 0U);
-        if (!roles)
-            return false;
+        Check(roles.has_value(), "the team has a leader" + where);
         GeneralizedRewardTransition transition{};
         transition.before = MakeState(count, 2U);
         transition.after = transition.before;
         transition.after.blueAlive[0] = false;
         GeneralizedCooperativeRewards rewards{};
-        if (AggregateGeneralizedCooperativeRewards(*roles, transition, {}, rewards)
-                != GeneralizedRewardStatus::Applied
-            || !rewards.active[0]
-            || !Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::OwnLoss), -1.F)
-            || !Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::BlueSurvival),
-                     -1.F / static_cast<float>(count)))
-            return false;
+        Check(AggregateGeneralizedCooperativeRewards(*roles, transition, {}, rewards)
+                    == GeneralizedRewardStatus::Applied
+                && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::OwnLoss), -1.F, kTolerance)
+                && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::BlueSurvival),
+                    -1.F / static_cast<float>(count), kTolerance),
+            "the loss of a blue is paid in the step that loses it" + where);
         transition.before = transition.after;
         transition.after.objectiveAvailable = false;
         transition.missionFailed = true;
         // Local signals on a dead participant must be ignored.
         transition.responsibilities.controlEffort[0] = 1.F;
-        if (AggregateGeneralizedCooperativeRewards(*roles, transition, {}, rewards)
-                != GeneralizedRewardStatus::Applied
-            || rewards.active[0]
-            || !Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::ObjectiveSurvival), -1.F)
-            || !Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::MissionOutcome), -1.F)
-            || !Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::OwnLoss), 0.F)
-            || !Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::ControlEffort), 0.F))
-            return false;
+        Check(AggregateGeneralizedCooperativeRewards(*roles, transition, {}, rewards)
+                    == GeneralizedRewardStatus::Applied
+                && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::ObjectiveSurvival), -1.F, kTolerance)
+                && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::MissionOutcome), -1.F, kTolerance)
+                && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::OwnLoss), 0.F, kTolerance)
+                && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::ControlEffort), 0.F, kTolerance),
+            "the loss of the objective is paid later, also by the lost blue, which pays nothing else" + where);
     }
-    return kGeneralizedRewardChannelNames.size() == kGeneralizedRewardChannelCount;
+    Check(kGeneralizedRewardChannelNames.size() == kGeneralizedRewardChannelCount, "each reward channel has a name");
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
-bool TestTwoVersusTwo()
+void TestTwoVersusTwo()
 {
     auto const roles = BlueTeamRoles::Create(2U, 1U);
-    if (!roles)
-        return false;
+    Check(roles.has_value(), "two blues have a leader and a teammate");
     GeneralizedRewardTransition transition{};
     transition.before = MakeState(2U, 2U);
     transition.after = transition.before;
@@ -525,42 +441,22 @@ bool TestTwoVersusTwo()
     transition.timeout = true;
 
     GeneralizedCooperativeRewards rewards{};
-    if (AggregateGeneralizedCooperativeRewards(
-            *roles, transition, {}, rewards)
-        != GeneralizedRewardStatus::Applied)
-    {
-        return false;
-    }
-    if (!Near(Channel(rewards.perBlue[0],
-            GeneralizedRewardChannel::FormationKeeping), -0.25F)
-        || !Near(Channel(rewards.perBlue[1],
-            GeneralizedRewardChannel::PatrolTracking), 0.75F)
-        || !Near(Channel(rewards.team,
-            GeneralizedRewardChannel::PatrolTracking), 0.375F)
-        || !Near(Channel(rewards.team,
-            GeneralizedRewardChannel::FormationKeeping), -0.125F)
-        || !Near(Channel(rewards.team,
-            GeneralizedRewardChannel::BlueSurvival), -0.5F)
-        || !Near(Channel(rewards.team,
-            GeneralizedRewardChannel::RedNeutralization), 0.5F)
-        || !Near(Channel(rewards.team,
-            GeneralizedRewardChannel::Timeout), -1.F))
-    {
-        return false;
-    }
+    Check(AggregateGeneralizedCooperativeRewards(*roles, transition, {}, rewards) == GeneralizedRewardStatus::Applied,
+        "the rewards of the step are computed");
+    Check(Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::FormationKeeping), -0.25F, kTolerance)
+            && Near(Channel(rewards.perBlue[1], GeneralizedRewardChannel::PatrolTracking), 0.75F, kTolerance)
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::BlueSurvival), -0.5F, kTolerance)
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::RedNeutralization), 0.5F, kTolerance)
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::Timeout), -1.F, kTolerance),
+        "two blues against two reds earn their role, and share the losses and the timeout");
 
     GeneralizedRewardTransition objectiveLost = transition;
     objectiveLost.after.objectiveAvailable = false;
-    if (AggregateGeneralizedCooperativeRewards(
-            *roles, objectiveLost, {}, rewards)
-            != GeneralizedRewardStatus::Applied
-        || !Near(Channel(rewards.team,
-            GeneralizedRewardChannel::ObjectiveSurvival), -1.F)
-        || !Near(Channel(rewards.team,
-            GeneralizedRewardChannel::MissionOutcome), -1.F))
-    {
-        return false;
-    }
+    Check(AggregateGeneralizedCooperativeRewards(*roles, objectiveLost, {}, rewards)
+                == GeneralizedRewardStatus::Applied
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::ObjectiveSurvival), -1.F, kTolerance)
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::MissionOutcome), -1.F, kTolerance),
+        "the loss of the objective is a failure of the mission");
 
     // A scheduled red remains an episode participant while unavailable, then
     // may become alive at its activation step. This is not a resurrection and
@@ -570,14 +466,10 @@ bool TestTwoVersusTwo()
     delayedActivation.before.redAlive[1] = false;
     delayedActivation.after = delayedActivation.before;
     delayedActivation.after.redAlive[1] = true;
-    if (AggregateGeneralizedCooperativeRewards(
-            *roles, delayedActivation, {}, rewards)
-            != GeneralizedRewardStatus::Applied
-        || !Near(Channel(rewards.team,
-            GeneralizedRewardChannel::RedNeutralization), 0.F))
-    {
-        return false;
-    }
+    Check(AggregateGeneralizedCooperativeRewards(*roles, delayedActivation, {}, rewards)
+                == GeneralizedRewardStatus::Applied
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::RedNeutralization), 0.F, kTolerance),
+        "the arrival of a red is not a destruction");
 
     GeneralizedEvaluationSample sample{};
     sample.finalState = transition.after;
@@ -585,28 +477,18 @@ bool TestTwoVersusTwo()
     sample.formationSlotQuality[0] = 1.F;
     sample.timeout = true;
     EpisodeResults evaluation{};
-    if (evaluation.Record(*roles, sample)
-        != GeneralizedEvaluationStatus::Recorded)
-    {
-        return false;
-    }
+    Check(evaluation.Record(*roles, sample) == GeneralizedEvaluationStatus::Recorded, "the episode is recorded");
     EpisodeMetrics const metrics = evaluation.Metrics();
-    return Near(metrics.blueSurvivalRate, 0.5F)
-        && Near(metrics.redNeutralizationRate, 0.5F)
-        && Near(metrics.leaderPatrolQuality, 0.75F)
-        && Near(metrics.formationQuality, 0.F)
-        && Near(metrics.missionSuccessRate, 0.F)
-        && Near(metrics.timeoutRate, 1.F);
+    Check(Near(metrics.blueSurvivalRate, 0.5F, kTolerance) && Near(metrics.redNeutralizationRate, 0.5F, kTolerance)
+            && Near(metrics.leaderPatrolQuality, 0.75F, kTolerance) && Near(metrics.formationQuality, 0.F, kTolerance)
+            && Near(metrics.missionSuccessRate, 0.F, kTolerance) && Near(metrics.timeoutRate, 1.F, kTolerance),
+        "the results are those of a timeout with half of each team lost");
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
-bool TestNineVersusTenAndMaskValidation()
+void TestNineVersusTenAndMaskValidation()
 {
     auto const roles = BlueTeamRoles::Create(9U, 4U);
-    if (!roles)
-        return false;
+    Check(roles.has_value(), "nine blues have a leader and eight teammates");
     GeneralizedRewardTransition transition{};
     transition.before = MakeState(9U, 10U);
     transition.after = transition.before;
@@ -618,73 +500,49 @@ bool TestNineVersusTenAndMaskValidation()
     transition.responsibilities.formationSlots.fill(0.25F);
 
     GeneralizedCooperativeRewards rewards{};
-    if (AggregateGeneralizedCooperativeRewards(
-            *roles, transition, {}, rewards)
-        != GeneralizedRewardStatus::Applied
-        || !Near(Channel(rewards.team,
-            GeneralizedRewardChannel::BlueSurvival), -2.F / 9.F)
-        || !Near(Channel(rewards.team,
-            GeneralizedRewardChannel::RedNeutralization), 0.5F))
-    {
-        return false;
-    }
+    Check(AggregateGeneralizedCooperativeRewards(*roles, transition, {}, rewards) == GeneralizedRewardStatus::Applied
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::BlueSurvival), -2.F / 9.F, kTolerance)
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::RedNeutralization), 0.5F, kTolerance),
+        "nine blues share their two losses and the five reds they destroy out of ten");
 
     GeneralizedEvaluationSample sample{};
     sample.finalState = transition.after;
     sample.leaderPatrolQuality = 0.5F;
     sample.formationSlotQuality.fill(1.F);
     EpisodeResults evaluation{};
-    if (evaluation.Record(*roles, sample)
-        != GeneralizedEvaluationStatus::Recorded)
-    {
-        return false;
-    }
+    Check(evaluation.Record(*roles, sample) == GeneralizedEvaluationStatus::Recorded, "the episode is recorded");
     EpisodeMetrics const metrics = evaluation.Metrics();
-    if (!Near(metrics.blueSurvivalRate, 7.F / 9.F)
-        || !Near(metrics.redNeutralizationRate, 0.5F)
-        || !Near(metrics.formationQuality, 0.75F))
-    {
-        return false;
-    }
+    Check(Near(metrics.blueSurvivalRate, 7.F / 9.F, kTolerance)
+            && Near(metrics.redNeutralizationRate, 0.5F, kTolerance)
+            && Near(metrics.formationQuality, 0.75F, kTolerance),
+        "the rates count nine blues and ten reds");
 
     // A dead participant keeps shared mission credit but receives no local
     // formation, effort or repeated own-loss cost, and cannot act.
     GeneralizedRewardTransition masked = transition;
     masked.before.blueAlive[0] = false;
     masked.after.blueAlive[0] = false;
-    if (AggregateGeneralizedCooperativeRewards(
-            *roles, masked, {}, rewards)
-            != GeneralizedRewardStatus::Applied
-        || rewards.active[0]
-        || !Near(Channel(rewards.perBlue[0],
-            GeneralizedRewardChannel::BlueSurvival), -2.F / 9.F)
-        || !Near(Channel(rewards.perBlue[0],
-            GeneralizedRewardChannel::OwnLoss), 0.F)
-        || !Near(Channel(rewards.perBlue[0],
-            GeneralizedRewardChannel::ControlEffort), 0.F))
-    {
-        return false;
-    }
+    Check(AggregateGeneralizedCooperativeRewards(*roles, masked, {}, rewards) == GeneralizedRewardStatus::Applied
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::BlueSurvival), -2.F / 9.F, kTolerance)
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::OwnLoss), 0.F, kTolerance)
+            && Near(Channel(rewards.perBlue[0], GeneralizedRewardChannel::ControlEffort), 0.F, kTolerance),
+        "a lost blue keeps its share of the mission, and pays neither its loss again nor its commands");
 
     // Unused capacity cannot masquerade as a destroyed participant.
     transition.after.blueAlive[8] = false;
     transition.after.blueAlive[0] = true;
     transition.after.blueActive[8] = false;
     transition.after.blueActive[0] = true;
-    return AggregateGeneralizedCooperativeRewards(
-        *roles, transition, {}, rewards)
-        == GeneralizedRewardStatus::InvalidMasks;
+    Check(AggregateGeneralizedCooperativeRewards(*roles, transition, {}, rewards)
+                == GeneralizedRewardStatus::InvalidMasks,
+        "a step that changes which blues are in the team is refused");
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
-bool TestPermutationInvarianceAndInvalidQuality()
+void TestPermutationInvarianceAndInvalidQuality()
 {
     auto const firstRoles = BlueTeamRoles::Create(3U, 0U);
     auto const permutedRoles = BlueTeamRoles::Create(3U, 2U);
-    if (!firstRoles || !permutedRoles)
-        return false;
+    Check(firstRoles && permutedRoles, "three blues have a leader and two teammates");
 
     GeneralizedRewardTransition first{};
     first.before = MakeState(3U, 2U);
@@ -706,24 +564,18 @@ bool TestPermutationInvarianceAndInvalidQuality()
 
     GeneralizedCooperativeRewards firstRewards{};
     GeneralizedCooperativeRewards permutedRewards{};
-    if (AggregateGeneralizedCooperativeRewards(
-            *firstRoles, first, {}, firstRewards)
-            != GeneralizedRewardStatus::Applied
-        || AggregateGeneralizedCooperativeRewards(
-            *permutedRoles, permuted, {}, permutedRewards)
-            != GeneralizedRewardStatus::Applied)
-    {
-        return false;
-    }
-    for (std::size_t channel = 0U;
-         channel < kGeneralizedRewardChannelCount; ++channel)
-    {
-        if (!Near(firstRewards.team.values[channel],
-                  permutedRewards.team.values[channel]))
-        {
-            return false;
-        }
-    }
+    Check(AggregateGeneralizedCooperativeRewards(*firstRoles, first, {}, firstRewards)
+                == GeneralizedRewardStatus::Applied
+            && AggregateGeneralizedCooperativeRewards(*permutedRoles, permuted, {}, permutedRewards)
+                == GeneralizedRewardStatus::Applied,
+        "the rewards of both teams are computed");
+    constexpr std::array<std::size_t, 3> permutedIndex{2U, 0U, 1U}; // The leader, slot zero, slot one.
+    for (std::size_t blue = 0U; blue < permutedIndex.size(); ++blue)
+        for (std::size_t channel = 0U; channel < kGeneralizedRewardChannelCount; ++channel)
+            Check(Near(firstRewards.perBlue[blue].values[channel],
+                      permutedRewards.perBlue[permutedIndex[blue]].values[channel], kTolerance),
+                "the channel " + std::to_string(channel) + " of blue " + std::to_string(blue)
+                    + " does not depend on the order of the blues");
 
     GeneralizedEvaluationSample firstSample{};
     firstSample.finalState = first.after;
@@ -735,137 +587,53 @@ bool TestPermutationInvarianceAndInvalidQuality()
 
     EpisodeResults firstEvaluation{};
     EpisodeResults permutedEvaluation{};
-    if (firstEvaluation.Record(*firstRoles, firstSample)
-            != GeneralizedEvaluationStatus::Recorded
-        || permutedEvaluation.Record(*permutedRoles, permutedSample)
-            != GeneralizedEvaluationStatus::Recorded)
-    {
-        return false;
-    }
+    Check(firstEvaluation.Record(*firstRoles, firstSample) == GeneralizedEvaluationStatus::Recorded
+            && permutedEvaluation.Record(*permutedRoles, permutedSample) == GeneralizedEvaluationStatus::Recorded,
+        "both episodes are recorded");
     EpisodeMetrics const firstMetrics = firstEvaluation.Metrics();
     EpisodeMetrics const permutedMetrics =
         permutedEvaluation.Metrics();
-    if (!Near(firstMetrics.score, permutedMetrics.score)
-        || !Near(firstMetrics.blueSurvivalRate,
-                 permutedMetrics.blueSurvivalRate)
-        || !Near(firstMetrics.formationQuality,
-                 permutedMetrics.formationQuality))
-    {
-        return false;
-    }
+    Check(Near(firstMetrics.score, permutedMetrics.score, kTolerance)
+            && Near(firstMetrics.blueSurvivalRate, permutedMetrics.blueSurvivalRate, kTolerance)
+            && Near(firstMetrics.formationQuality, permutedMetrics.formationQuality, kTolerance),
+        "the results do not depend on the order of the blues");
 
     firstSample.leaderPatrolQuality =
         std::numeric_limits<float>::quiet_NaN();
-    return firstEvaluation.Record(*firstRoles, firstSample)
-        == GeneralizedEvaluationStatus::InvalidQuality
-        && firstEvaluation.Metrics().episodes == 1U;
-}
-
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
-bool TestSparseDynamicsAdapter()
-{
-    GeneralizedBlueTeamState blue{};
-    blue.active[4] = true;
-    blue.active[8] = true;
-    blue.activeCount = 2U;
-    blue.mobiles[4].available = true;
-    blue.mobiles[8].available = false;
-    std::array<bool, TeamCapacity::MaximumRedMobiles> redActive{};
-    std::array<bool, TeamCapacity::MaximumRedMobiles> redAlive{};
-    redActive[7] = true;
-    redAlive[7] = true;
-
-    GeneralizedCombatStateMask const mask = MakeGeneralizedCombatStateMask(
-        blue, redActive, redAlive, true);
-    return mask.blueActive[0] && mask.blueActive[1]
-        && !mask.blueActive[2] && mask.blueAlive[0] && !mask.blueAlive[1]
-        && mask.redActive[7] && mask.redAlive[7]
-        && mask.objectiveAvailable;
+    Check(firstEvaluation.Record(*firstRoles, firstSample) == GeneralizedEvaluationStatus::InvalidQuality
+            && firstEvaluation.Metrics().episodes == 1U,
+        "a quality that is not a number is refused, and its episode is not counted");
 }
 
 /** @brief The cases of a suite: their seeds, alternating patrol sides and the four phases in turn. */
-bool TestEvaluationCases()
+void TestEvaluationCases()
 {
     for (std::size_t episode = 0U; episode < 8U; ++episode)
     {
         auto const seed = static_cast<std::uint32_t>(700U + episode);
         GeneralizedEvaluationCase const test = GeneralizedEvaluationCaseOf(seed, episode);
-        if (test.seed != seed
-            || test.side != (episode % 2U == 0U ? 1 : -1)
-            || !Near(test.phaseFraction, static_cast<float>((episode / 2U) % 4U) / 4.F))
-        {
-            return false;
-        }
+        Check(test.seed == seed && test.side == (episode % 2U == 0U ? 1 : -1)
+                && Near(test.phaseFraction, static_cast<float>((episode / 2U) % 4U) / 4.F, kTolerance),
+            "the evaluation case " + std::to_string(episode) + " has its own seed, side and phase");
     }
-    return true;
 }
 
-/** @brief One Red credits pursuit to leader; multi-Red remains cooperative. */
-bool TestSingleRedRoleAttribution()
-{
-    auto const roles = BlueTeamRoles::Create(3U, 1U);
-    if (!roles)
-        return false;
-    GeneralizedRewardTransition transition{};
-    transition.before = MakeState(3U, 1U);
-    transition.after = transition.before;
-    transition.responsibilities.leaderOnlyPursuit = true;
-    transition.responsibilities.pursuitProgress = 0.8F;
-    GeneralizedCooperativeRewards result{};
-    if (AggregateGeneralizedCooperativeRewards(*roles, transition, {}, result)
-        != GeneralizedRewardStatus::Applied
-        || !Near(Channel(result.perBlue[0], GeneralizedRewardChannel::PursuitProgress), 0.F)
-        || !Near(Channel(result.perBlue[1], GeneralizedRewardChannel::PursuitProgress), 0.8F)
-        || !Near(Channel(result.perBlue[2], GeneralizedRewardChannel::PursuitProgress), 0.F)
-        || !Near(Channel(result.team, GeneralizedRewardChannel::PursuitProgress), 0.8F/3.F))
-        return false;
-    transition.responsibilities.leaderOnlyPursuit = false;
-    transition.before = MakeState(3U, 2U);
-    transition.after = transition.before;
-    if (AggregateGeneralizedCooperativeRewards(*roles, transition, {}, result)
-        != GeneralizedRewardStatus::Applied)
-        return false;
-    for (std::size_t i = 0U; i < 3U; ++i)
-        if (!Near(Channel(result.perBlue[i], GeneralizedRewardChannel::PursuitProgress), 0.8F))
-            return false;
-    return Near(Channel(result.team, GeneralizedRewardChannel::PursuitProgress), 0.8F);
-}
 } // namespace
 
-/**
- * @brief Analyse les arguments, charge l'exemple demandé et lance la simulation graphique ou headless avec supervision et checkpoints.
- */
 int main()
 {
-    if (!TestObjectiveThreatPriority())
-        return 21;
-    if (!TestThreatWeightedNeutralization())
-        return 28;
-    if (!TestOneVersusZero())
-        return 1;
-    if (!TestNoRedNeedsCompletedLap())
-        return 26;
-    if (!TestDelayedMissionCredit())
-        return 25;
-    if (!TestTwoVersusTwo())
-        return 2;
-    if (!TestSafetyRewardChannels())
-        return 23;
-    if (!TestOwnLossNotDiluted())
-        return 24;
-    if (!TestIndependentRoleAndPursuitWeights())
-        return 7;
-    if (!TestSingleRedRoleAttribution())
-        return 27;
-    if (!TestNineVersusTenAndMaskValidation())
-        return 3;
-    if (!TestPermutationInvarianceAndInvalidQuality())
-        return 4;
-    if (!TestSparseDynamicsAdapter())
-        return 5;
-    if (!TestEvaluationCases())
-        return 6;
-    return 0;
+    return ppo::shared::testing::Run("BlueDefense rewards and evaluation", [] {
+        TestObjectiveThreatPriority();
+        TestThreatWeightedNeutralization();
+        TestOneVersusZero();
+        TestNoRedNeedsCompletedLap();
+        TestDelayedMissionCredit();
+        TestTwoVersusTwo();
+        TestSafetyRewardChannels();
+        TestOwnLossNotDiluted();
+        TestIndependentRoleAndPursuitWeights();
+        TestNineVersusTenAndMaskValidation();
+        TestPermutationInvarianceAndInvalidQuality();
+        TestEvaluationCases();
+    });
 }

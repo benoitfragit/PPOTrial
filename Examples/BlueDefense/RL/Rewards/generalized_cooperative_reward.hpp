@@ -3,13 +3,11 @@
 /**
  * @file Examples/BlueDefense/RL/Rewards/generalized_cooperative_reward.hpp
  * @brief Quinze canaux de récompenses coopératives et individuelles, avec masques et normalisation P/N.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
  */
 #pragma once
 
 #include "blue_team_roles.hpp"
-#include "generalized_team_dynamics.hpp"
+#include "team_capacity.hpp"
 
 #include <algorithm>
 #include <array>
@@ -44,42 +42,6 @@ struct GeneralizedCombatStateMask final
     /** @brief Whether the fixed defended objective remains available. */
     bool objectiveAvailable{true};
 };
-
-/**
- * @brief Creates reward masks from the pure generalized blue-team state.
- * @param blue Fixed-capacity blue state and episode participation mask.
- * @param redActive Episode membership mask for red mobiles.
- * @param redAlive Current survival mask for red mobiles.
- * @param objectiveAvailable Current objective survival state.
- * Active generalized-state indices are compacted in increasing order so they
- * match BlueTeamRoles and BlueTeamActionBatch episode ordering.
- * @return Fixed-capacity combat mask without allocation or ECS dependency.
- */
-inline GeneralizedCombatStateMask MakeGeneralizedCombatStateMask(
-    GeneralizedBlueTeamState const& blue,
-    std::array<bool, TeamCapacity::MaximumRedMobiles> const& redActive,
-    std::array<bool, TeamCapacity::MaximumRedMobiles> const& redAlive,
-    bool const objectiveAvailable) noexcept
-{
-    GeneralizedCombatStateMask result{};
-    result.redActive = redActive;
-    result.redAlive = redAlive;
-    result.objectiveAvailable = objectiveAvailable;
-    std::size_t compactIndex = 0U;
-    for (std::size_t physicalIndex = 0U;
-         physicalIndex < blue.active.size(); ++physicalIndex)
-    {
-        if (!blue.active[physicalIndex])
-            continue;
-        if (compactIndex >= result.blueActive.size())
-            break;
-        result.blueActive[compactIndex] = true;
-        result.blueAlive[compactIndex] =
-            blue.mobiles[physicalIndex].available;
-        ++compactIndex;
-    }
-    return result;
-}
 
 /** @brief Explainable channels of a generalized cooperative reward. */
 enum class GeneralizedRewardChannel : std::size_t
@@ -120,6 +82,12 @@ static_assert(kGeneralizedRewardChannelNames.size() == kGeneralizedRewardChannel
 using GeneralizedRewardValues =
     std::array<float, kGeneralizedRewardChannelCount>;
 
+/** @brief The one rule of the reward weights, read from patrol.json or set while running: finite, 0 or more. */
+inline bool ValidRewardWeight(float const weight) noexcept
+{
+    return std::isfinite(weight) && weight >= 0.F;
+}
+
 /**
  * @brief Weights and clamp used when reducing reward channels to a scalar.
  */
@@ -133,7 +101,7 @@ struct GeneralizedRewardSettings final
 };
 
 /**
- * @brief Dense responsibility signals computed by a future runtime adapter.
+ * @brief Dense responsibility signals of one step, measured by GeneralizedPatrolMappoAgent.
  *
  * No red target identity is represented. The leader owns the single patrol
  * signal and every teammate owns the signal of its immutable formation slot.
@@ -148,8 +116,6 @@ struct GeneralizedResponsibilitySignals final
     std::array<float, TeamCapacity::MaximumRedMobiles> redNeutralizationRiskBefore{};
     /** @brief Blue-motion-only progress towards the living red set. */
     float pursuitProgress{};
-    /** @brief Restrict a sole Red's approach reward to the physical leader. */
-    bool leaderOnlyPursuit{};
     /** @brief Teammate contributions indexed by unique formation slot. */
     std::array<float, kMaximumFormationSlots> formationSlots{};
     /** @brief Non-negative normalized control effort by physical blue index. */
@@ -182,7 +148,7 @@ struct GeneralizedRewardTransition final
     bool patrolCompleted{};
 };
 
-/** @brief Weighted channel decomposition for one trajectory or the team. */
+/** @brief Reward channels of one blue mobile. */
 struct GeneralizedRewardBreakdown final
 {
     /** @brief Unweighted, normalized channel values. */
@@ -203,18 +169,12 @@ struct GeneralizedRewardBreakdown final
     }
 };
 
-/**
- * @brief Allocation-free reward result for all blue trajectories and team.
- */
+/** @brief Allocation-free reward channels of all the blue mobiles. */
 struct GeneralizedCooperativeRewards final
 {
-    /** @brief True for compact blue indices alive before this transition. */
-    std::array<bool, TeamCapacity::MaximumBlueMobiles> active{};
-    /** @brief Per-trajectory role and cooperative channels. */
+    /** @brief Role and cooperative channels by physical blue index. */
     std::array<GeneralizedRewardBreakdown,
                TeamCapacity::MaximumBlueMobiles> perBlue{};
-    /** @brief Mean role/control channels plus shared cooperative channels. */
-    GeneralizedRewardBreakdown team{};
 };
 
 /** @brief Validation result for cooperative reward aggregation. */
@@ -248,10 +208,8 @@ inline bool IsSubset(std::array<bool, Capacity> const& subset,
     return true;
 }
 
+/** @brief Whether the two masks are the same. */
 template<std::size_t Capacity>
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
 inline bool Same(std::array<bool, Capacity> const& first,
                  std::array<bool, Capacity> const& second) noexcept
 {
@@ -284,9 +242,7 @@ inline bool ValidMasks(GeneralizedCombatStateMask const& before,
     return true;
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
+/** @brief Whether every signal of the team is finite and in its range. */
 inline bool ValidSignals(GeneralizedResponsibilitySignals const& signals,
                          std::size_t const blueCount) noexcept
 {
@@ -323,9 +279,7 @@ inline bool ValidSignals(GeneralizedResponsibilitySignals const& signals,
     return true;
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
+/** @brief Whether the clamp is above 0 and every weight is a ValidRewardWeight. */
 inline bool ValidSettings(GeneralizedRewardSettings const& settings) noexcept
 {
     if (!std::isfinite(settings.clampMagnitude)
@@ -333,8 +287,7 @@ inline bool ValidSettings(GeneralizedRewardSettings const& settings) noexcept
     {
         return false;
     }
-    return std::all_of(settings.weights.begin(), settings.weights.end(),
-        [](float const weight) { return std::isfinite(weight); });
+    return std::all_of(settings.weights.begin(), settings.weights.end(), &ValidRewardWeight);
 }
 
 } // namespace generalized_reward_detail
@@ -343,19 +296,18 @@ inline bool ValidSettings(GeneralizedRewardSettings const& settings) noexcept
  * @brief Aggregates normalized role-specific and cooperative rewards.
  *
  * Red neutralization credits (1 + pre-loss objective risk) / active N.
- * Its channel lies in [0,2]. Team blue-loss telemetry is
+ * Its channel lies in [0,2]. The shared blue-loss channel is
  * divided by P. OwnLoss is a separate undiluted individual event. Collective
  * rewards remain present after death so earlier actions retain mission credit;
- * result.active masks only physical actions and local responsibility signals.
+ * a mobile dead before the step receives no local responsibility signal.
  * Combat outcome is shared; a no-threat completed-lap bonus goes only to the
  * leader. Only the living leader receives patrol tracking, while teammates
- * receive their own formation signal. The team decomposition averages
- * role/control contributions over P, making its scale independent of team size.
+ * receive their own formation signal.
  *
  * @param roles Stable leader and formation-slot assignment for the episode.
  * @param transition Pre/post masks and pure shaping signals.
- * @param settings Finite weights and scalar clamp configuration.
- * @param result Output reset transactionally before validation.
+ * @param settings Weights and scalar clamp configuration.
+ * @param result Output, reset to zero before validation.
  * @return Applied, or the rejected contract category.
  */
 inline GeneralizedRewardStatus AggregateGeneralizedCooperativeRewards(
@@ -436,16 +388,6 @@ inline GeneralizedRewardStatus AggregateGeneralizedCooperativeRewards(
         breakdown.values[static_cast<std::size_t>(
             GeneralizedRewardChannel::Timeout)] = timeout;
     };
-    shared(result.team);
-
-    float patrolSum = 0.F;
-    float formationSum = 0.F;
-    float pursuitSum = 0.F;
-    float effortSum = 0.F;
-    float separationSum = 0.F;
-    float zoneSum = 0.F;
-    float boundarySum = 0.F;
-    float lowSpeedSum = 0.F;
     for (std::size_t physicalIndex = 0U;
          physicalIndex < blueCount; ++physicalIndex)
     {
@@ -460,17 +402,8 @@ inline GeneralizedRewardStatus AggregateGeneralizedCooperativeRewards(
             breakdown.values[static_cast<std::size_t>(
                 GeneralizedRewardChannel::MissionOutcome)] = 0.F;
         }
-        if (transition.responsibilities.leaderOnlyPursuit
-            && assignment.role != BlueRole::Leader)
-        {
-            breakdown.values[static_cast<std::size_t>(
-                GeneralizedRewardChannel::PursuitProgress)] = 0.F;
-        }
-        pursuitSum += breakdown.values[static_cast<std::size_t>(
-            GeneralizedRewardChannel::PursuitProgress)];
         if (!transition.before.blueAlive[physicalIndex])
             continue;
-        result.active[physicalIndex] = true;
         if (!transition.after.blueAlive[physicalIndex])
             breakdown.values[static_cast<std::size_t>(
                 GeneralizedRewardChannel::OwnLoss)] = -1.F;
@@ -480,7 +413,6 @@ inline GeneralizedRewardStatus AggregateGeneralizedCooperativeRewards(
                 transition.responsibilities.leaderPatrol, -1.F, 1.F);
             breakdown.values[static_cast<std::size_t>(
                 GeneralizedRewardChannel::PatrolTracking)] = patrol;
-            patrolSum += patrol;
         }
         else
         {
@@ -489,13 +421,11 @@ inline GeneralizedRewardStatus AggregateGeneralizedCooperativeRewards(
                     assignment.formationSlot], -1.F, 1.F);
             breakdown.values[static_cast<std::size_t>(
                 GeneralizedRewardChannel::FormationKeeping)] = formation;
-            formationSum += formation;
         }
         float const effort = std::clamp(
             transition.responsibilities.controlEffort[physicalIndex], 0.F, 1.F);
         breakdown.values[static_cast<std::size_t>(
             GeneralizedRewardChannel::ControlEffort)] = -effort;
-        effortSum += effort;
         float const separation = -transition.responsibilities.blueSeparation[
             physicalIndex];
         float const zone = -transition.responsibilities.restrictedZoneClearance[
@@ -512,37 +442,7 @@ inline GeneralizedRewardStatus AggregateGeneralizedCooperativeRewards(
             GeneralizedRewardChannel::RestrictedZoneClearance)] = zone;
         breakdown.values[static_cast<std::size_t>(
             GeneralizedRewardChannel::BoundaryClearance)] = boundary;
-        separationSum += separation;
-        zoneSum += zone;
-        boundarySum += boundary;
-        lowSpeedSum += lowSpeed;
     }
-    result.team.values[static_cast<std::size_t>(
-        GeneralizedRewardChannel::PursuitProgress)] =
-            pursuitSum / static_cast<float>(blueCount);
-    result.team.values[static_cast<std::size_t>(
-        GeneralizedRewardChannel::OwnLoss)] = blueSurvival;
-    result.team.values[static_cast<std::size_t>(
-        GeneralizedRewardChannel::PatrolTracking)] =
-            patrolSum / static_cast<float>(blueCount);
-    result.team.values[static_cast<std::size_t>(
-        GeneralizedRewardChannel::FormationKeeping)] =
-            formationSum / static_cast<float>(blueCount);
-    result.team.values[static_cast<std::size_t>(
-        GeneralizedRewardChannel::ControlEffort)] =
-            -effortSum / static_cast<float>(blueCount);
-    result.team.values[static_cast<std::size_t>(
-        GeneralizedRewardChannel::BlueSeparation)] =
-            separationSum / static_cast<float>(blueCount);
-    result.team.values[static_cast<std::size_t>(
-        GeneralizedRewardChannel::RestrictedZoneClearance)] =
-            zoneSum / static_cast<float>(blueCount);
-    result.team.values[static_cast<std::size_t>(
-        GeneralizedRewardChannel::BoundaryClearance)] =
-            boundarySum / static_cast<float>(blueCount);
-    result.team.values[static_cast<std::size_t>(
-        GeneralizedRewardChannel::LowSpeedRisk)] =
-            lowSpeedSum / static_cast<float>(blueCount);
     return GeneralizedRewardStatus::Applied;
 }
 

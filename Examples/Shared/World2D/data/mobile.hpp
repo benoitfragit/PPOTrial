@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
-* @file Entities/data/mobile.hpp
-* @brief Declarations for mobile.
-* @author PPOTrial
-* @date 2026-03-29
+* @file Examples/Shared/World2D/data/mobile.hpp
+* @brief A mobile of the 2D world, read from a platform file.
 */
 #pragma once
 

@@ -7,7 +7,7 @@
  * Role in the chain: between the aircraft state (JSBSim) and the learning signals. Guide()
  * turns the mission phase and the aircraft state into a commanded direction, a commanded
  * flight-path angle and a reference airspeed. The reward potentials, the observation and
- * the renderer all consume the same Guidance value, so the policy sees exactly what it is
+ * the Visualiseur all use the same Guidance value, so the policy sees exactly what it is
  * rewarded for.
  *
  * Geometry: the glide plane crosses the threshold at Runway::thresholdHeightMeters and
@@ -103,9 +103,6 @@ Vec3 ThresholdPoint(Runway const& runway) noexcept;
  * @return Aim-point distance, in metres: thresholdHeightMeters / tan(glide slope).
  */
 double AimPointAlongMeters(Config const& config) noexcept;
-
-/** @brief World position of the touchdown aim point on the runway centreline. */
-Vec3 AimPoint(Config const& config) noexcept;
 
 /**
  * @brief Height of the approach plane above the deck; used by the observation, the airborne starts and tests.

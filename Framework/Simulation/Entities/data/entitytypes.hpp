@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
-* @file Entities/data/entitytypes.hpp
-* @brief Declarations for entitytypes.
-* @author PPOTrial
-* @date 2026-03-29
+* @file Framework/Simulation/Entities/data/entitytypes.hpp
+* @brief The sides and the types of the entities.
 */
 #pragma once
 
@@ -39,6 +37,7 @@ enum class eEntitySide :
 
 /**
 * @brief Runtime category assigned to one entity.
+* @details The world rows of the environment DLLs hold these numbers: do not renumber them.
 */
 enum class eEntityType :
     unsigned char
@@ -52,21 +51,13 @@ enum class eEntityType :
     */
     Objective = 1,
     /**
-    * @brief Missile-like object.
-    */
-    Missile = 2,
-    /**
     * @brief Movable platform.
     */
     Mobile = 3,
-    // Legacy alias: preserved binary category and persisted values.
-    Aircraft = Mobile,
     /**
     * @brief Stationary restricted area.
     */
-    RestrictedZone = 4,
-    // Legacy alias: preserved binary category and persisted values.
-    SAM = RestrictedZone
+    RestrictedZone = 4
 };
 
 } /* ppo::model */

@@ -6,7 +6,7 @@
  */
 #pragma once
 
-#include "ppo/core/environment.hpp"
+#include "ppo/core/policy.hpp"
 
 #include <cstddef>
 #include <filesystem>

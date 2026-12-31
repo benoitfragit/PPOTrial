@@ -1,0 +1,106 @@
+{
+  "schema": "ppokit.curriculum/1",
+  "id": "triangular-v1",
+  "block_updates": 20,
+  "rehearsal_every_blocks": 8,
+  "stages": [
+    {
+      "name": "1v0",
+      "payload": { "blue": 1, "red": 0, "hostileZones": false },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "mission_success.rate", "threshold": 0.75 },
+      "auto_advance": true,
+      "max_seconds": 14400
+    },
+    {
+      "name": "2v0",
+      "payload": { "blue": 2, "red": 0, "hostileZones": false },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "mission_success.rate", "threshold": 0.75 },
+      "auto_advance": true,
+      "max_seconds": 14400
+    },
+    {
+      "name": "1v1",
+      "payload": { "blue": 1, "red": 1, "hostileZones": false },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "mission_success.rate", "threshold": 0.75 },
+      "auto_advance": true,
+      "max_seconds": 14400
+    },
+    {
+      "name": "2v1",
+      "payload": { "blue": 2, "red": 1, "hostileZones": false },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "mission_success.rate", "threshold": 0.75 },
+      "auto_advance": true,
+      "max_seconds": 14400
+    },
+    {
+      "name": "2v2",
+      "payload": { "blue": 2, "red": 2, "hostileZones": false },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "mission_success.rate", "threshold": 0.75 },
+      "auto_advance": true,
+      "max_seconds": 14400
+    },
+    {
+      "name": "3v0",
+      "payload": { "blue": 3, "red": 0, "hostileZones": false },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "mission_success.rate", "threshold": 0.75 },
+      "auto_advance": true,
+      "max_seconds": 14400
+    },
+    {
+      "name": "3v1",
+      "payload": { "blue": 3, "red": 1, "hostileZones": false },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "mission_success.rate", "threshold": 0.75 },
+      "auto_advance": true,
+      "max_seconds": 14400
+    },
+    {
+      "name": "3v2",
+      "payload": { "blue": 3, "red": 2, "hostileZones": false },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "mission_success.rate", "threshold": 0.75 },
+      "auto_advance": true,
+      "max_seconds": 14400
+    },
+    {
+      "name": "3v3",
+      "payload": { "blue": 3, "red": 3, "hostileZones": false },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "mission_success.rate", "threshold": 0.75 },
+      "auto_advance": true,
+      "max_seconds": 14400
+    },
+    {
+      "name": "4v0",
+      "payload": { "blue": 4, "red": 0, "hostileZones": false },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "mission_success.rate", "threshold": 0.75 },
+      "auto_advance": true,
+      "max_seconds": 14400
+    },
+    {
+      "name": "4v1",
+      "payload": { "blue": 4, "red": 1, "hostileZones": false },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "mission_success.rate", "threshold": 0.75 },
+      "auto_advance": true,
+      "max_seconds": 14400
+    },
+    {
+      "name": "4v2",
+      "payload": { "blue": 4, "red": 2, "hostileZones": false },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "mission_success.rate", "threshold": 0.75 },
+      "auto_advance": true,
+      "max_seconds": 14400
+    },
+    {
+      "name": "4v3",
+      "payload": { "blue": 4, "red": 3, "hostileZones": false },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "mission_success.rate", "threshold": 0.75 },
+      "auto_advance": true,
+      "max_seconds": 14400
+    },
+    {
+      "name": "4v4",
+      "payload": { "blue": 4, "red": 4, "hostileZones": false },
+      "promotion": { "source": "evaluation", "suite": "validation", "metric": "mission_success.rate", "threshold": 0.75 },
+      "auto_advance": true,
+      "max_seconds": 14400
+    }
+  ]
+}

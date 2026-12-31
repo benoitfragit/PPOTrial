@@ -9,18 +9,18 @@
  * evaluation campaign's):
  *
  * - "entities": EntityCapacity entities, EntityValues each, in entity id order: present,
- *   side (0 unknown, 1 hostile, 2 friend), type (1 objective, 2 missile, 3 mobile,
- *   4 restricted zone), north, east, heading (clockwise from north), destroyed, no-escape
- *   radius and half shooting angle (0 without an engagement state), role (0 other,
- *   1 the controlled entity, 2 its primary target);
+ *   side (0 unknown, 1 hostile, 2 friend), type (1 objective, 3 mobile, 4 restricted zone),
+ *   north, east, heading (clockwise from north), destroyed, no-escape radius and half
+ *   shooting angle (0 without an engagement state), role (0 other, 1 the controlled entity,
+ *   2 its primary target);
  * - "scene": work area half extents north and east (sEnvironmentState, as the former PPO.exe's
  *   minimap), entities of the world (may exceed the capacity), the controlled entity's
  *   probability of kill and missiles left.
  */
 #pragma once
 
-#include "airspacecomponents.hpp"
 #include "components.hpp"
+#include "sharedworldcomponents.hpp"
 
 #include "entt/entt.hpp"
 
@@ -102,8 +102,9 @@ inline void WriteScene(entt::registry const& registry, entt::entity controlled, 
     if (registry.ctx().contains<ppo::model::sEnvironmentState>())
     {
         auto const& environment = registry.ctx().get<ppo::model::sEnvironmentState>();
-        values[0] = environment.m_maxNorth;
-        values[1] = environment.m_maxEast;
+        // The work area is centred on the origin: its limits are at half of its size.
+        values[0] = 0.5F * environment.m_maxNorth;
+        values[1] = 0.5F * environment.m_maxEast;
     }
     values[2] = static_cast<float>(entities);
     if (controlled != entt::null && registry.valid(controlled) && registry.all_of<ppo::model::sSNAState>(controlled))

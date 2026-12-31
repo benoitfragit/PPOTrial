@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Simulation/initializer.cpp
- * @brief Initialisation des épisodes, objectifs, rôles et générateur de dispositions.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ * @brief Places the entities at the start of an episode: patrol, roles, objective, reds and zones.
  */
 #include "initializer.hpp"
 #include "spawn.hpp"
@@ -13,43 +11,15 @@
 #include "restrictedzonelidar.hpp"
 #include "patrol_core.hpp"
 #include "blue_team_roles.hpp"
-#include <charconv>
 #include <iostream>
-#include <random>
 #include <optional>
+#include <random>
+#include <string>
 #include <vector>
-#include <string_view>
 
 namespace ppo::examples::bluedefense {
 
 namespace {
-
-/**
- * @brief Parses one canonical generalized blue mobile name.
- * @param name Candidate metadata name.
- * @return Zero-based physical index for blue_1..blue_9, otherwise null.
- */
-std::optional<std::size_t> GeneralizedBlueIndex(
-    std::string_view const name) noexcept
-{
-    constexpr std::string_view prefix{"blue_"};
-    if (name.size() <= prefix.size()
-        || name.substr(0U, prefix.size()) != prefix)
-    {
-        return std::nullopt;
-    }
-    std::size_t oneBased = 0U;
-    char const* first = name.data() + prefix.size();
-    char const* last = name.data() + name.size();
-    auto const parsed = std::from_chars(first, last, oneBased);
-    if (parsed.ec != std::errc{} || parsed.ptr != last || oneBased == 0U
-        || oneBased > defenders::TeamCapacity::MaximumBlueMobiles
-        || (last - first > 1 && *first == '0'))
-    {
-        return std::nullopt;
-    }
-    return oneBased - 1U;
-}
 
 /**
  * @brief Samples the leader patrol solely for the Visualiseur.
@@ -73,9 +43,9 @@ void BuildPatrolTrackOverlay(InitializerContext& config) noexcept
 }
 
 /** @brief Reuse the exact patrol/formation spawn for objective clearance. */
-std::optional<Spawn> InitialBluePose(InitializerContext const& config,
-                                     WorldBounds const& bounds,
-                                     std::size_t physicalIndex)
+Spawn InitialBluePose(InitializerContext const& config,
+                      WorldBounds const& bounds,
+                      std::size_t physicalIndex)
 {
     defenders::Parameters parameters{};
     parameters.halfNorth = bounds.halfNorth;
@@ -84,11 +54,10 @@ std::optional<Spawn> InitialBluePose(InitializerContext const& config,
     parameters.maxRotationRate = config.patrolMaximumRotationRate;
     parameters.collisionDistance = config.patrolCollisionDistance;
     parameters.geometry = config.patrolGeometry;
+    // The roles cover every active blue.
     auto const assignment = config.blueTeamRoles->Assignment(physicalIndex);
-    if (!assignment)
-        return std::nullopt;
     auto const leader = defenders::PatrolReference(
-        parameters, config.side, config.arclength);
+        parameters, config.arclength);
     defenders::Reference reference = leader;
     float speed{};
     if (assignment->role == defenders::BlueRole::Teammate)
@@ -106,15 +75,11 @@ std::optional<Spawn> InitialBluePose(InitializerContext const& config,
     auto const mobile = defenders::OnReference(parameters, reference);
     if (assignment->role == defenders::BlueRole::Leader)
         speed = mobile.speed;
-    return Spawn{mobile.north, mobile.east, mobile.heading, speed, false};
+    return {mobile.north, mobile.east, mobile.heading, speed, false};
 }
 
 } // namespace
 
-/**
- * @brief Initialise ou rétablit l'état selon le contexte courant.
- * @details Consulte ou modifie des composants ECS.
- */
 void InitializeEntity(ppo::model::Entity& entity)
 {
     auto* registry = entity.registry();
@@ -123,15 +88,13 @@ void InitializeEntity(ppo::model::Entity& entity)
         return;
 
     auto& config = registry->ctx().get<InitializerContext>();
-    if (config.count == 0 || config.patrolGeometrySamplingFailed
-        || config.episodeLayoutGenerationFailed)
+    if (config.count == 0 || !config.initializationError.empty())
         return;
     if (config.next == 0)
     {
         config.elapsedSteps = 0U;
         config.patrolReferenceOverlay =
             ppo::model::sPatrolReferenceOverlay{};
-        config.patrolWaypointOverlay.reset();
         auto const& world = registry->ctx().get<ppo::model::sEnvironmentState>();
         auto const bounds = WorldBounds{
             0.5F * world.m_maxNorth, 0.5F * world.m_maxEast};
@@ -145,14 +108,8 @@ void InitializeEntity(ppo::model::Entity& entity)
             p.halfNorth, p.halfEast, p.cruiseSpeed, p.maxRotationRate,
             p.collisionDistance, config.patrolMinimumSeparationMeters,
             config.patrolMaximumSpeed};
-        if (!config.spawnSettings.blueTeam)
-        {
-            config.patrolGeometrySamplingFailed = true;
-            std::cerr << "[BLUE PATROL] Missing active Blue team configuration.\n";
-            return;
-        }
         std::size_t const activeBlueCount =
-            config.spawnSettings.blueTeam->activeCount;
+            config.spawnSettings.blueTeam.activeCount;
         std::optional<float> const evaluationPhase = config.evaluationOverride
             ? std::optional<float>{config.evaluationPhaseFraction}
             : std::nullopt;
@@ -162,17 +119,13 @@ void InitializeEntity(ppo::model::Entity& entity)
         if (!start)
         {
             config.patrolGeometryReady = false;
-            config.patrolGeometrySamplingFailed = true;
             config.patrolTrackOverlay = ppo::model::sPatrolTrackOverlay{};
             config.episodeLayout.reset();
             config.blueTeamRoles.reset();
-            std::cerr << "[BLUE PATROL] Cannot sample collision-safe P="
-                      << activeBlueCount << " racetrack/formation after "
-                      << config.patrolGeometrySettings.maximumSamplingAttempts
-                      << " geometry attempts ("
-                      << (config.evaluationOverride ? "evaluation" : "training")
-                      << ", episode=" << config.episodeIndex + 1U
-                      << "); check the project's config/patrol.json.\n";
+            config.initializationError = "config/patrol.json: patrol.racetrack and patrol.formation: no circuit and "
+                "wedge without collision for " + std::to_string(activeBlueCount) + " blues within the "
+                + std::to_string(config.patrolGeometrySettings.maximumSamplingAttempts)
+                + " attempts of maximumSamplingAttempts";
             return;
         }
         config.patrolGeometry = start->geometry;
@@ -181,16 +134,6 @@ void InitializeEntity(ppo::model::Entity& entity)
         BuildPatrolTrackOverlay(config);
         config.blueTeamRoles = defenders::BlueTeamRoles::Sample(
             activeBlueCount, config.rng);
-        if (!config.blueTeamRoles)
-        {
-            config.patrolGeometryReady = false;
-            config.patrolGeometrySamplingFailed = true;
-            config.episodeLayout.reset();
-            std::cerr << "[BLUE PATROL] Invalid Blue team leader assignment.\n";
-            return;
-        }
-        config.leaderGuardIndex =
-            config.blueTeamRoles->LeaderPhysicalIndex();
         config.side = config.evaluationOverride
             ? (config.evaluationSide < 0 ? -1 : 1)
             : (std::bernoulli_distribution{0.5}(config.rng) ? 1 : -1);
@@ -205,31 +148,18 @@ void InitializeEntity(ppo::model::Entity& entity)
                   << geometry.separationDistance << "m/"
                   << geometry.separationAngle << "rad direction="
                   << (geometry.direction > 0 ? "counter-clockwise" : "clockwise")
-                  << " leader=blue_" << config.leaderGuardIndex + 1U
+                  << " leader=blue_" << config.blueTeamRoles->LeaderPhysicalIndex() + 1U
                   << '\n';
         std::vector<Spawn> initialBlues;
         initialBlues.reserve(activeBlueCount);
         for (std::size_t index = 0U; index < activeBlueCount; ++index)
-        {
-            auto const initial = InitialBluePose(config, bounds, index);
-            if (!initial)
-            {
-                config.episodeLayoutGenerationFailed = true;
-                std::cerr << "[BLUE_DEFENSE] Invalid initial Blue pose.\n";
-                return;
-            }
-            initialBlues.push_back(*initial);
-        }
+            initialBlues.push_back(InitialBluePose(config, bounds, index));
         std::string spawnDiagnostic;
         config.episodeLayout = GenerateEpisodeSpawnLayout(
             config.side, config.spawnSettings, bounds, config.rng,
             &spawnDiagnostic, &initialBlues);
         if (!config.episodeLayout)
-        {
-            config.episodeLayoutGenerationFailed = true;
-            std::cerr << "[BLUE_DEFENSE] Cannot generate episode spawns: "
-                      << spawnDiagnostic << '\n';
-        }
+            config.initializationError = "config/scenario.json: blueDefense: " + spawnDiagnostic;
     }
 
     if (!config.episodeLayout)
@@ -238,21 +168,10 @@ void InitializeEntity(ppo::model::Entity& entity)
     auto const& [metadata] = entity.get<ppo::model::sEntityMetadata>();
     auto const& world = registry->ctx().get<ppo::model::sEnvironmentState>();
     auto const bounds = WorldBounds{0.5F * world.m_maxNorth, 0.5F * world.m_maxEast};
-    auto pose = MakeSpawn(metadata.m_name, *config.episodeLayout,
-                          bounds, config.rng);
-    auto const generalizedBlue = GeneralizedBlueIndex(metadata.m_name);
-    if (generalizedBlue
-        && *generalizedBlue < config.spawnSettings.blueTeam->activeCount)
-    {
-        pose = Spawn{};
-    }
-    if (generalizedBlue
-        && *generalizedBlue < config.spawnSettings.blueTeam->activeCount)
-    {
-        pose = InitialBluePose(config, bounds, *generalizedBlue);
-        if (!pose)
-            return;
-    }
+    auto pose = MakeSpawn(metadata.m_name, *config.episodeLayout);
+    auto const blue = TeamIndex(metadata.m_name, "blue_");
+    if (blue && *blue < config.spawnSettings.blueTeam.activeCount)
+        pose = InitialBluePose(config, bounds, *blue);
     if (pose)
     {
         auto [state] = entity.get<ppo::model::sEntityState>();

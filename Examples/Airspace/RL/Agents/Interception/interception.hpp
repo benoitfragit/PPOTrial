@@ -2,29 +2,19 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
 * @file Examples/Airspace/RL/Agents/Interception/interception.hpp
-* @brief Declarations for Interception.
-* @author PPOTrial
-* @date 2026-03-29
+* @brief RLSNA: an aircraft that intercepts its assigned target.
 */
 #pragma once
-#include "aircraft.hpp"
-#include "trainingagent.hpp"
+#include "baseentity.hpp"
 #include "prodagent.hpp"
-#include "ppo/core/agent_contract.hpp"
-#include "evaluation_campaign.hpp"
+#include "trainingagent.hpp"
 
-#include <map>
-#include <memory>
-#include <string>
 #include <array>
-#include <type_traits>
+#include <memory>
+#include <string_view>
+#include <utility>
 
 namespace rl {
-
-/**
-* @brief Registers evaluation-time factories required by the interception agent.
-*/
-void EnsureInterceptionEvaluationFactoriesRegistered(void);
 
 /**
 * @brief State and action adapter used by interception agents.
@@ -42,27 +32,13 @@ struct StatesAndActions
 
     /**
     * @brief Flattened interception state vector type.
+    * @details The trained policies of RLSNA read these values in this order: another layout needs a new training.
     */
     using STATES = std::array<float, 6>;
     /**
-    * @brief Interception action vector type.
+    * @brief Interception action vector type, in the order the trained policies write it.
     */
     using ACTIONS = std::array<float, 2>;
-
-    // Frozen semantic layouts of the existing trained policies.
-    // Changing either layout ID requires a new trained policy family.
-    inline static constexpr ppo::core::AgentContract kAgentContract =
-        ppo::core::MakeAgentContract<STATES, ACTIONS>(
-            "RLSNA", "rlsna.observation.v1", "rlsna.action.v1");
-
-    /**
-    * @brief Current state buffer.
-    */
-    STATES m_states{};
-    /**
-    * @brief Current action buffer.
-    */
-    ACTIONS m_actions{};
 
     /**
     * @brief Reward channels used by the interception agent.
@@ -112,12 +88,6 @@ struct StatesAndActions
 };
 
 /**
- * @brief Production policy of a model version ("best" or "latest").
- * @details The PPOKit policy (policy.ppokit); null, and an idle agent, when it is absent.
- */
-std::unique_ptr<ppo::core::IPolicy> MakeInterceptionPolicy(std::string const& version);
-
-/**
 * @brief Training agent used for the interception task.
 */
 class SNATrainingAgent :
@@ -153,7 +123,7 @@ private:
 };
 
 /**
-* @brief Production agent used for interception inference and evaluation.
+* @brief The interceptor played by a given policy: ppokit-run's, in the evaluation episodes.
 */
 class SNAProdAgent :
     public ppo::model::ProdAgent<StatesAndActions>
@@ -167,42 +137,12 @@ public:
     /**
     * @brief Creates the interception production agent for one entity.
     * @param entity Controlled entity wrapper.
-    * @param version Model subfolder to load, usually prod or eval.
-    */
-    SNAProdAgent(ppo::model::BaseEntity& entity, std::string const& version = "best") :
-        Base(&(entity.add<StatesAndActions>(entity)), "RLSNAProdAgent", MakeInterceptionPolicy(version))
-    {
-    }
-
-    /**
-    * @brief The same agent playing a given policy (ppokit-run's evaluation through the environment DLL).
-    * @param entity Controlled entity wrapper.
     * @param policy Policy to play.
     */
     SNAProdAgent(ppo::model::BaseEntity& entity, std::unique_ptr<ppo::core::IPolicy> policy) :
-        Base(&(entity.add<StatesAndActions>(entity)), "RLSNAProdAgent", std::move(policy))
+        Base(&(entity.add<StatesAndActions>(entity)), std::move(policy))
     {
     }
 };
-
-/**
-* @brief Registers the production agent factory of the evaluation scenarios (their opponents).
-*/
-inline void
-EnsureInterceptionEvaluationFactoriesRegistered(void)
-{
-    static bool const registered = []()
-    {
-        ppo::evaluation::RegisterAgentFactory(
-            "SNAProdAgent",
-            [](ppo::model::BaseEntity& entity, std::string_view version)
-            {
-                return std::make_shared<SNAProdAgent>(entity, std::string(version));
-            });
-        return true;
-    }();
-
-    (void)registered;
-}
 
 } /* rl */

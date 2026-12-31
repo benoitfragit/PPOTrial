@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
-* @file Initializer/data/randominitializersystem.hpp
-* @brief Declarations for randominitializersystem.
-* @author PPOTrial
-* @date 2026-03-29
+* @file Examples/Airspace/Simulation/Initialization/data/randominitializersystem.hpp
+* @brief Draws the start of an episode for an entity.
 */
 #pragma once
 

@@ -125,7 +125,9 @@ class Recorder:
     def copy(self, folder: Path, name: str) -> Path:
         """The projects and what they read beside them, where a copy may be written."""
         shutil.copytree(self.tree / "Examples", folder / "Examples", ignore=shutil.ignore_patterns("*.cpp", "*.hpp"))
-        shutil.copytree(self.tree / "tools/ci/adaptive_curriculum", folder / "tools/ci/adaptive_curriculum")
+        # The BluePatrol of an older tree has no curriculum.json: it reads this file.
+        if (self.tree / "tools/ci/adaptive_curriculum/gates.json").is_file():
+            shutil.copytree(self.tree / "tools/ci/adaptive_curriculum", folder / "tools/ci/adaptive_curriculum")
         return project_of(folder, name)
 
     def set_seed(self, project: Path, seed):

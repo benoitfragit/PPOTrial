@@ -2,26 +2,25 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/tests/generalized_runtime_state_tests.cpp
- * @brief Tests et assertions déterministes pour generalized runtime state tests.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ * @brief The state read by the agent: observations, threat level, refused values and loss of the team.
  */
+#include "check.hpp"
 #include "generalized_runtime_state.hpp"
 
-#include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <limits>
 #include <string>
+#include <utility>
 
 namespace blue = ppo::examples::bluedefense::defenders;
+using ppo::shared::testing::Check;
+using ppo::shared::testing::Near;
 
 namespace {
 
-/**
- * @brief Réalise l'opération StateFor; voir les préconditions et effets dans son corps C++.
- */
+using Observations = std::array<blue::GeneralizedObservation, blue::TeamCapacity::MaximumBlueMobiles>;
+
 blue::GeneralizedRuntimeState StateFor(std::size_t const blueCount,
                                        std::size_t const redCount) noexcept
 {
@@ -47,9 +46,6 @@ blue::GeneralizedRuntimeState StateFor(std::size_t const blueCount,
     return state;
 }
 
-/**
- * @brief Réalise l'opération MaskCount; voir les préconditions et effets dans son corps C++.
- */
 std::size_t MaskCount(blue::GeneralizedRawObservation const& observation,
                       std::size_t const offset, std::size_t const tracks,
                       std::size_t const features) noexcept
@@ -63,125 +59,79 @@ std::size_t MaskCount(blue::GeneralizedRawObservation const& observation,
     return result;
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
-bool CheckCase(std::size_t const blueCount,
-               std::size_t const redCount,
-               std::size_t const leader) noexcept
+/** @brief Number of the reds an observation shows. */
+std::size_t RedCount(blue::GeneralizedObservation const& observation) noexcept
 {
-    blue::Parameters parameters{};
-    auto const roles = blue::BlueTeamRoles::Create(blueCount, leader);
-    if (!roles)
-        return false;
-    auto const state = StateFor(blueCount, redCount);
-    std::array<blue::GeneralizedObservation,
-               blue::TeamCapacity::MaximumBlueMobiles> observations{};
-    if (!blue::BuildGeneralizedObservations(
-            parameters, state, *roles, observations))
-    {
-        return false;
-    }
-    for (std::size_t index = 0U; index < blueCount; ++index)
-    {
-        auto const& observation = observations[index];
-        if (!blue::Valid(observation)
-            || observation.metadata.activeBlueMobiles != blueCount
-            || observation.metadata.activeRedMobiles != redCount
-            || MaskCount(observation.values,
-                   blue::GeneralizedObservationLayout::RedOffset,
-                   blue::GeneralizedObservationLayout::RedTracks,
-                   blue::GeneralizedObservationLayout::RedFeatures)
-                != redCount
-            || MaskCount(observation.values,
-                   blue::GeneralizedObservationLayout::BlueOffset,
-                   blue::GeneralizedObservationLayout::BlueTracks,
-                   blue::GeneralizedObservationLayout::FriendlyFeatures)
-                != blueCount - 1U
-            || observation.values[
-                   blue::GeneralizedObservationLayout::LidarOffset]
-                != 0.25F + 0.01F * static_cast<float>(index))
-        {
-            return false;
-        }
-        auto const assignment = roles->Assignment(index);
-        float const role = observation.values[
-            blue::GeneralizedObservationLayout::RoleOffset];
-        if (!assignment
-            || (assignment->role == blue::BlueRole::Leader
-                ? role != -1.F : role != 1.F))
-        {
-            return false;
-        }
-    }
-    return true;
+    using Layout = blue::GeneralizedObservationLayout;
+    return MaskCount(observation.values, Layout::RedOffset, Layout::RedTracks, Layout::RedFeatures);
 }
 
-} // namespace
-
-/**
- * @brief Analyse les arguments, charge l'exemple demandé et lance la simulation graphique ou headless avec supervision et checkpoints.
- */
-int main()
+/** @brief Number of the other blues an observation shows. */
+std::size_t TeammateCount(blue::GeneralizedObservation const& observation) noexcept
 {
-    if (!CheckCase(1U, 0U, 0U))
-        return 1;
-    if (!CheckCase(2U, 2U, 1U))
-        return 2;
-    if (!CheckCase(9U, 10U, 4U))
-        return 3;
+    using Layout = blue::GeneralizedObservationLayout;
+    return MaskCount(observation.values, Layout::BlueOffset, Layout::BlueTracks, Layout::FriendlyFeatures);
+}
 
+/** @brief The observations of a team that follows its track. */
+Observations Observe(blue::GeneralizedRuntimeState const& state, blue::BlueTeamRoles const& roles)
+{
+    blue::Parameters const parameters{};
+    Observations observations{};
+    Check(blue::BuildGeneralizedObservations(parameters, state, roles, observations,
+            blue::ComputePatrolTargets(parameters, state, roles)),
+        "a team of " + std::to_string(state.counts.blueMobiles) + " blues can be observed");
+    return observations;
+}
+
+/** @brief Each blue observes every other mobile, its own LIDAR and its role. */
+void TestObservations(std::size_t const blueCount, std::size_t const redCount, std::size_t const leader)
+{
+    std::string const where = " (" + std::to_string(blueCount) + " blues, " + std::to_string(redCount) + " reds)";
+    auto const roles = blue::BlueTeamRoles::Create(blueCount, leader);
+    Check(roles.has_value(), "the team has a leader" + where);
+    Observations const observations = Observe(StateFor(blueCount, redCount), *roles);
+    for (std::size_t index = 0U; index < blueCount; ++index)
+    {
+        std::string const name = "blue_" + std::to_string(index + 1U);
+        auto const& observation = observations[index];
+        Check(blue::Valid(observation), "the observation of " + name + " is valid" + where);
+        Check(observation.metadata.activeBlueMobiles == blueCount && observation.metadata.activeRedMobiles == redCount,
+            "the observation of " + name + " gives the sizes of the teams" + where);
+        Check(RedCount(observation) == redCount, name + " observes every red" + where);
+        Check(TeammateCount(observation) == blueCount - 1U, name + " observes every other blue" + where);
+        Check(observation.values[blue::GeneralizedObservationLayout::LidarOffset]
+                == 0.25F + 0.01F * static_cast<float>(index),
+            name + " observes its own LIDAR" + where);
+        auto const assignment = roles->Assignment(index);
+        Check(assignment.has_value(), name + " has a role" + where);
+        Check(observation.values[blue::GeneralizedObservationLayout::RoleOffset]
+                == (assignment->role == blue::BlueRole::Leader ? -1.F : 1.F),
+            name + " observes its role" + where);
+    }
+}
+
+/** @brief The mobiles that are lost disappear, and a track mask is 0 or 1. */
+void TestTrackMasks()
+{
     auto state = StateFor(9U, 10U);
     state.blues[8U].available = false;
     state.reds[9U].available = false;
-    auto const roles = blue::BlueTeamRoles::Create(9U, 0U);
-    std::array<blue::GeneralizedObservation,
-               blue::TeamCapacity::MaximumBlueMobiles> observations{};
-    if (!roles || !blue::BuildGeneralizedObservations(
-            blue::Parameters{}, state, *roles, observations)
-        || MaskCount(observations[0U].values,
-               blue::GeneralizedObservationLayout::BlueOffset,
-               blue::GeneralizedObservationLayout::BlueTracks,
-               blue::GeneralizedObservationLayout::FriendlyFeatures) != 7U
-        || MaskCount(observations[0U].values,
-               blue::GeneralizedObservationLayout::RedOffset,
-               blue::GeneralizedObservationLayout::RedTracks,
-               blue::GeneralizedObservationLayout::RedFeatures) != 9U)
-    {
-        return 4;
-    }
+    Observations const observations = Observe(state, *blue::BlueTeamRoles::Create(9U, 0U));
+    Check(TeammateCount(observations[0U]) == 7U, "the leader does not observe the lost blue");
+    Check(RedCount(observations[0U]) == 9U, "the leader does not observe the lost red");
+    Check(blue::Valid(observations[0U]), "the observation of the leader is valid");
 
-    // Un masque de piste vaut 0 ou 1 : toute autre valeur est refusée.
     auto badMask = observations[0U];
     badMask.values[blue::GeneralizedTrackMaskIndex(
         blue::GeneralizedObservationLayout::RedOffset, 0U,
         blue::GeneralizedObservationLayout::RedFeatures)] = 0.5F;
-    if (!blue::Valid(observations[0U]) || blue::Valid(badMask))
-        return 25;
+    Check(!blue::Valid(badMask), "an observation with a track mask of 0.5 is refused");
+}
 
-    blue::Parameters equivalentParameters{};
-    equivalentParameters.cruiseSpeed = 300.F;
-    equivalentParameters.maxSpeed = 750.F;
-    equivalentParameters.geometry.direction = -1;
-    auto equivalent = StateFor(2U, 2U);
-    blue::Reference const leader = blue::PatrolReference(
-        equivalentParameters, 1, 1234.F);
-    equivalent.blues[0U] = blue::OnReference(equivalentParameters, leader);
-    equivalent.blues[1U] = blue::OnReference(
-        equivalentParameters,
-        blue::WingmanReference(equivalentParameters, leader));
-    auto const equivalentRoles = blue::BlueTeamRoles::Create(2U, 0U);
-    if (!equivalentRoles || !blue::BuildGeneralizedObservations(
-            equivalentParameters, equivalent, *equivalentRoles, observations)
-        || std::abs(observations[1U].values[
-               blue::GeneralizedObservationLayout::PatrolOffset + 7U] - 1.F)
-               > 1.0e-5F
-        || std::abs(observations[1U].values[
-               blue::GeneralizedObservationLayout::PatrolOffset + 8U] - 1.F)
-               > 1.0e-5F)
-    {
-        return 5;
-    }
+/** @brief The threat level follows the reds that can reach the objective, whatever their order. */
+void TestObjectiveThreatLevel()
+{
     // The dense defensive reward must prioritize a red with imminent risk
     // over one that cannot reach the objective in the threat horizon.
     auto riskState = StateFor(3U, 2U);
@@ -199,17 +149,27 @@ int main()
         farNeutralized, blue::Parameters{});
     float const closeBenefit = beforeRisk - blue::ObjectiveThreatLevel(
         closeNeutralized, blue::Parameters{});
-    if (!(closeBenefit > farBenefit)
-        || closeBenefit <= 0.F || farBenefit < 0.F)
-        return 6;
-    std::swap(riskState.reds[0U], riskState.reds[1U]);
-    if (std::abs(blue::ObjectiveThreatLevel(
-            riskState, blue::Parameters{}) - beforeRisk) > 1.0e-6F)
-        return 7;
-    auto noRed = StateFor(1U, 0U);
-    if (blue::ObjectiveThreatLevel(noRed, blue::Parameters{}) != 0.F)
-        return 8;
+    Check(closeBenefit > 0.F && farBenefit >= 0.F, "the loss of a red never raises the threat level");
+    Check(closeBenefit > farBenefit, "the loss of a close red lowers the threat level more than the loss of a far one");
 
+    std::swap(riskState.reds[0U], riskState.reds[1U]);
+    Check(Near(blue::ObjectiveThreatLevel(riskState, blue::Parameters{}), beforeRisk, 1.0e-6F),
+        "the threat level does not depend on the order of the reds");
+    Check(blue::ObjectiveThreatLevel(StateFor(1U, 0U), blue::Parameters{}) == 0.F, "without a red, there is no threat");
+}
+
+/** @brief Checks that a state is refused and that the explanation names the wrong value. */
+void CheckRefused(blue::GeneralizedRuntimeState const& state, std::string const& value)
+{
+    Check(!blue::Valid(state), "a state whose " + value + " is wrong is refused");
+    std::string const explanation = blue::DescribeInvalidGeneralizedRuntimeState(state);
+    Check(explanation.find(value) != std::string::npos,
+        "the refusal names " + value + " (it was: " + explanation + ")");
+}
+
+/** @brief What a mobile that is lost may hold, and what no mobile may hold. */
+void TestInvalidStates()
+{
     // The flight model marks an aircraft destroyed after speed drops
     // below its minimum; its last finite speed can be negative.
     // Dead tracks must not abort the MAPPO feedback for surviving blues.
@@ -218,91 +178,84 @@ int main()
     destroyed.blues[1U].speed = -12.F;
     destroyed.reds[0U].available = false;
     destroyed.reds[0U].speed = -3.F;
-    auto const destroyedRoles = blue::BlueTeamRoles::Create(2U, 0U);
-    if (!destroyedRoles || !blue::Valid(destroyed)
-        || !blue::BuildGeneralizedObservations(
-            blue::Parameters{}, destroyed, *destroyedRoles, observations))
-        return 9;
+    Check(blue::Valid(destroyed), "the last speed of a lost mobile may be negative");
+    Observe(destroyed, *blue::BlueTeamRoles::Create(2U, 0U));
 
     auto invalidLiveBlue = destroyed;
     invalidLiveBlue.blues[1U].available = true;
-    if (blue::Valid(invalidLiveBlue)
-        || blue::DescribeInvalidGeneralizedRuntimeState(invalidLiveBlue)
-            .find("blue_2.speed") == std::string::npos)
-        return 10;
+    CheckRefused(invalidLiveBlue, "blue_2.speed");
 
     auto invalidLiveRed = destroyed;
     invalidLiveRed.reds[0U].available = true;
-    if (blue::Valid(invalidLiveRed)
-        || blue::DescribeInvalidGeneralizedRuntimeState(invalidLiveRed)
-            .find("red_1.speed") == std::string::npos)
-        return 11;
+    CheckRefused(invalidLiveRed, "red_1.speed");
 
     auto invalidDead = destroyed;
     invalidDead.reds[0U].speed =
         std::numeric_limits<float>::quiet_NaN();
-    if (blue::Valid(invalidDead)
-        || blue::DescribeInvalidGeneralizedRuntimeState(invalidDead)
-            .find("red_1.speed") == std::string::npos)
-        return 12;
+    CheckRefused(invalidDead, "red_1.speed");
 
+    // A malformed danger snapshot is rejected with the physical blue index.
+    for (float const risk : {std::numeric_limits<float>::quiet_NaN(), 1.01F})
+    {
+        auto invalidRisk = StateFor(2U, 0U);
+        invalidRisk.restrictedZoneRisk[1U] = risk;
+        CheckRefused(invalidRisk, "blue_2.restrictedZoneRisk");
+    }
+}
+
+/** @brief The team fails when no blue survives or when a live blue leaves the world. */
+void TestTeamFailure()
+{
+    blue::Parameters const parameters{};
     // Any role can be lost without ending the episode if a blue survives.
     auto partiallyLost = StateFor(3U, 0U);
     constexpr std::size_t leaderIndex = 2U;
     partiallyLost.blues[1U].available = false;
-    if (blue::GeneralizedBlueTeamFailed(
-            partiallyLost, blue::Parameters{}, leaderIndex))
-        return 13;
+    Check(!blue::GeneralizedBlueTeamFailed(partiallyLost, parameters, leaderIndex),
+        "the loss of one blue out of three is not a failure");
     partiallyLost.blues[0U].available = false;
-    if (blue::GeneralizedBlueTeamFailed(
-            partiallyLost, blue::Parameters{}, leaderIndex))
-        return 14;
+    Check(!blue::GeneralizedBlueTeamFailed(partiallyLost, parameters, leaderIndex),
+        "the loss of two blues out of three is not a failure");
     partiallyLost.blues[2U].available = false;
-    if (!blue::GeneralizedBlueTeamFailed(
-            partiallyLost, blue::Parameters{}, leaderIndex))
-        return 15;
+    Check(blue::GeneralizedBlueTeamFailed(partiallyLost, parameters, leaderIndex),
+        "the loss of the last blue is a failure");
 
     // Dead blues cannot terminate a living leader by drifting beyond bounds;
     // surviving blues must still obey the world boundary.
-    blue::Parameters parameters{};
     auto oneSurvivor = StateFor(2U, 0U);
     oneSurvivor.blues[0U].available = false;
     oneSurvivor.blues[0U].north =
         parameters.hardBoundaryScale * parameters.halfNorth + 100.F;
-    if (blue::GeneralizedBlueTeamFailed(oneSurvivor, parameters, 1U))
-        return 16;
+    Check(!blue::GeneralizedBlueTeamFailed(oneSurvivor, parameters, 1U),
+        "a lost blue out of the world is not a failure");
     oneSurvivor.blues[1U].north =
         parameters.hardBoundaryScale * parameters.halfNorth;
-    if (!blue::GeneralizedBlueTeamFailed(oneSurvivor, parameters, 1U))
-        return 17;
+    Check(blue::GeneralizedBlueTeamFailed(oneSurvivor, parameters, 1U), "a live blue out of the world is a failure");
 
     // Same physical losses, different assigned leader: both may continue.
     auto leaderLost = StateFor(3U, 0U);
     leaderLost.blues[0U].available = false;
-    if (blue::GeneralizedBlueTeamFailed(leaderLost, parameters, 0U))
-        return 18;
-    if (blue::GeneralizedBlueTeamFailed(leaderLost, parameters, 1U))
-        return 19;
-    if (!blue::GeneralizedBlueTeamFailed(leaderLost, parameters, 3U))
-        return 24;
+    Check(!blue::GeneralizedBlueTeamFailed(leaderLost, parameters, 0U), "the loss of the leader is not a failure");
+    Check(!blue::GeneralizedBlueTeamFailed(leaderLost, parameters, 1U), "the loss of a teammate is not a failure");
+    Check(blue::GeneralizedBlueTeamFailed(leaderLost, parameters, 3U), "a leader that is not in the team is a failure");
 
     auto solo = StateFor(1U, 0U);
-    if (blue::GeneralizedBlueTeamFailed(solo, parameters, 0U))
-        return 20;
+    Check(!blue::GeneralizedBlueTeamFailed(solo, parameters, 0U), "a live blue alone is not a failure");
     solo.blues[0U].available = false;
-    if (!blue::GeneralizedBlueTeamFailed(solo, parameters, 0U))
-        return 21;
+    Check(blue::GeneralizedBlueTeamFailed(solo, parameters, 0U), "the loss of a blue alone is a failure");
+}
 
-    // A malformed danger snapshot is rejected with the physical blue index.
-    auto invalidRisk = StateFor(2U, 0U);
-    invalidRisk.restrictedZoneRisk[1U] =
-        std::numeric_limits<float>::quiet_NaN();
-    if (blue::Valid(invalidRisk)
-        || blue::DescribeInvalidGeneralizedRuntimeState(invalidRisk)
-            .find("blue_2.restrictedZoneRisk") == std::string::npos)
-        return 22;
-    invalidRisk.restrictedZoneRisk[1U] = 1.01F;
-    if (blue::Valid(invalidRisk))
-        return 23;
-    return 0;
+} // namespace
+
+int main()
+{
+    return ppo::shared::testing::Run("BlueDefense runtime state", [] {
+        TestObservations(1U, 0U, 0U);
+        TestObservations(2U, 2U, 1U);
+        TestObservations(9U, 10U, 4U);
+        TestTrackMasks();
+        TestObjectiveThreatLevel();
+        TestInvalidStates();
+        TestTeamFailure();
+    });
 }

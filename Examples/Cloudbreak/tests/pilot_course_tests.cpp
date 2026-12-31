@@ -231,7 +231,7 @@ void Observation()
     WritePilotObservation(low, goal, LoadoutOf(course.Game(), unit).aircraft.domains, arena, course.Settings(), observation.data());
     Check(Near(margin(Navigation::Feature::FloorMargin), 0.0, 1e-6), "on the floor (in altitude) the floor margin is 0");
     Check(margin(Navigation::Feature::CeilingMargin) > 1.0, "and the ceiling is far");
-    // A generic pilot (README, decision 171): the same flight in its local horizon reads the
+    // A generic pilot (decision 171): the same flight in its local horizon reads the
     // same anywhere, here and 500 km away, where the world plane sees its place, its velocity
     // and its local axes otherwise (a quarter turn of the axes stands for any change).
     std::vector<float> here(PilotObservationSize());
@@ -486,7 +486,7 @@ void MeasuredPeriods()
 }
 
 /**
- * @brief Free flight (README, decision 171): the course's arena has no side wall and every
+ * @brief Free flight (decision 171): the course's arena has no side wall and every
  *        episode starts at the centre. Flying the fastest and the longest stages, the reference
  *        law goes past where the walls of a match stand, and of the old course, without a loss.
  */

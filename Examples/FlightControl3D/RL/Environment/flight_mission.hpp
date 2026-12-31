@@ -6,10 +6,9 @@
  *
  * Role in the chain: JSBSim substep -> **mission** -> rewards -> environment action.
  * AdvanceMission compares the aircraft state before and after one physics substep (physicsDt,
- * 10 ms in the T6 project),
- * detects contact, crash, touchdown, stop and timeout, and returns the weighted rewards of
- * that substep, including the shaping term gamma_sub * Phi(s') - Phi(s) of each potential
- * channel.
+ * 10 ms in the T6 project), detects contact, crash, touchdown, stop and timeout, and returns
+ * the weighted rewards of that substep, including the shaping term gamma_sub * Phi(s') - Phi(s)
+ * of each potential channel.
  *
  * Why per substep and not per action: a hard contact can happen and bounce between two
  * decisions, so contact and limits are checked at the physics rate. The shaping is therefore

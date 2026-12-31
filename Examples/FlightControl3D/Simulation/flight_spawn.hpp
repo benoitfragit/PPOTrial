@@ -45,7 +45,11 @@ struct EpisodeStart final
     bool gearUp{};
 };
 
-/** @brief The historical deterministic environment seed for a training block at a completed update. */
+/**
+ * @brief Environment seed of a training that starts or resumes after `updates` completed updates.
+ * @param base Seed of the scenario (TrainingSettings::seed).
+ * @param updates Updates completed so far: the same number gives the same seed.
+ */
 std::uint32_t TrainingSeed(std::uint32_t base, std::uint64_t updates) noexcept;
 
 /** @brief Inference covers the entire learned task, independently of the saved training frontier. */

@@ -6,78 +6,19 @@
  */
 #include "evaluation_campaign.hpp"
 
-#include "airspacecomponents.hpp"
-#include "entityruntime.hpp"
-#include "mobile.hpp"
-#include "objective.hpp"
-#include "ppo/core/multi_agent.hpp"
-#include "restrictedzone.hpp"
+#include "airspacemeta.hpp"
+#include "external_training.hpp"
+#include "settings_object.hpp"
+#include "sharedworldcomponents.hpp"
 #include "snasystem.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <iostream>
-#include <mutex>
-#include <string_view>
+#include <stdexcept>
 
 namespace ppo::evaluation {
 
 namespace {
-
-/**
-* @brief Returns the mutable global factory registry.
-*/
-std::unordered_map<std::string, AgentFactory>&
-AgentFactories(void)
-{
-    static std::unordered_map<std::string, AgentFactory> factories{};
-    return factories;
-}
-
-/**
-* @brief Returns the mutex protecting the factory registry.
-*/
-std::mutex&
-AgentFactoriesMutex(void)
-{
-    static std::mutex mutex{};
-    return mutex;
-}
-
-/**
-* @brief Creates one registered evaluation agent by name.
-*/
-std::shared_ptr<ppo::model::IAgent>
-CreateRegisteredAgent(std::string const& name,
-                      ppo::model::BaseEntity& entity,
-                      std::string_view version)
-{
-    std::lock_guard<std::mutex> lock{ AgentFactoriesMutex() };
-
-    auto const iter = AgentFactories().find(name);
-    if (iter == AgentFactories().end() || !iter->second)
-        return nullptr;
-
-    return iter->second(entity, version);
-}
-
-/**
-* @brief Instantiates one entity from a parsed scenario definition.
-*/
-std::shared_ptr<ppo::model::Entity>
-CreateEntityFromDefinition(entt::registry& world, ppo::config::ScenarioEntityDefinition const& definition)
-{
-    if (definition.m_type == "Mobile" || definition.m_type == "Aircraft")
-        return std::make_shared<ppo::model::Mobile>(&world, definition.m_platform, definition.m_side);
-
-    if (definition.m_type == "RestrictedZone" || definition.m_type == "SAM")
-        return std::make_shared<ppo::model::RestrictedZone>(&world, definition.m_platform, definition.m_side);
-
-    if (definition.m_type == "Objective")
-        return std::make_shared<ppo::model::Objective>(&world, definition.m_side);
-
-    return nullptr;
-}
 
 /**
 * @brief Returns true when a test state defines planar coordinates.
@@ -106,9 +47,6 @@ void
 ApplyInitialState(std::shared_ptr<ppo::model::Entity> const& entity,
                   ppo::config::EvaluationEntityState const& initialState)
 {
-    if (entity == nullptr)
-        return;
-
     if (entity->has<ppo::model::sEntityState>())
     {
         auto [entityState] = entity->get<ppo::model::sEntityState>();
@@ -131,33 +69,9 @@ ApplyInitialState(std::shared_ptr<ppo::model::Entity> const& entity,
         entityState.m_prevDestroyed = false;
         entityState.m_destroyedById = entt::null;
     }
-
-    if (entity->has<ppo::model::sFlightModelState>())
-    {
-        auto [flightModelState] = entity->get<ppo::model::sFlightModelState>();
-
-        flightModelState.m_accpsi = initialState.m_accpsi.value_or(0.F);
-        flightModelState.m_acc = initialState.m_acc.value_or(0.F);
-    }
 }
 
 } // namespace
-
-void
-LogEvaluatorEvent(std::string const& message)
-{
-    std::cerr << "[EVALUATOR] " << message << std::endl;
-}
-
-/**
-* @brief Registers a named factory used to create evaluator agents.
-*/
-void
-RegisterAgentFactory(std::string_view name, AgentFactory factory)
-{
-    std::lock_guard<std::mutex> lock{ AgentFactoriesMutex() };
-    AgentFactories()[std::string(name)] = std::move(factory);
-}
 
 void
 CaseResult::Add(CaseStep const& step) noexcept
@@ -183,21 +97,18 @@ CaseResult::Score() const noexcept
     return 100.F * (targetDestroyed + primaryPk - playerDestroyed + duration + SecondaryBonus * secondaryDestroyed);
 }
 
-bool
+void
 EvaluationCampaign::Load(std::filesystem::path const& scenario, EvaluatedAgentFactory const& evaluatedAgent)
 {
+    using ppo::serialization::NamingFile;
     m_scenario = ppo::config::LoadScenarioDefinition(scenario);
-    if (!ValidateScenario())
-        return false;
+    NamingFile(scenario, [this] { ValidateScenario(); });
 
     m_cases = ppo::config::LoadEvaluationBufferDefinition(m_scenario.m_evaluation.m_casesFile);
-    if (!ValidateCases())
-        return false;
+    NamingFile(m_cases.m_sourcePath, [this] { ValidateCases(); });
 
     m_agents.clear();
-    m_evaluatedAgents.clear();
     m_entities.clear();
-    m_entityNames.clear();
     p_evaluated.reset();
 
     m_world = entt::registry{};
@@ -211,222 +122,143 @@ EvaluationCampaign::Load(std::filesystem::path const& scenario, EvaluatedAgentFa
     m_stepLimit = std::max(m_scenario.m_evaluation.m_nbSteps, 1);
     m_evaluatedName = m_scenario.m_evaluation.m_evaluatedEntity;
 
-    for (auto const& definition : m_scenario.m_entities)
+    NamingFile(scenario, [this, &evaluatedAgent] {
+        CreateEntities();
+        ResolveTargets();
+        CreateAgents(evaluatedAgent);
+    });
+}
+
+/** @brief The scenario names its evaluated entity, with an agent and a primary target, and a cases file. */
+void
+EvaluationCampaign::ValidateScenario(void) const
+{
+    if (!m_scenario.m_evaluation.m_enabled)
+        throw std::runtime_error("evaluation: missing key");
+
+    std::string const& evaluated = m_scenario.m_evaluation.m_evaluatedEntity;
+    for (auto const& entity : m_scenario.m_entities)
     {
-        auto entity = CreateEntityFromDefinition(m_world, definition);
-        if (entity == nullptr)
+        if (entity.m_name != evaluated)
             continue;
 
-        entity->add<ppo::model::sEntityMetadata>(ppo::model::sEntityMetadata{
-            definition.m_name,
-            definition.m_platform.empty() ? definition.m_type : definition.m_platform
-        });
+        if (entity.m_agents.empty())
+            throw std::runtime_error("entities." + evaluated + ".agents: the evaluated entity needs an agent");
 
-        m_entityNames[entity->uniqid()] = definition.m_name;
+        if (entity.m_target.empty())
+            throw std::runtime_error("entities." + evaluated + ".target: the evaluated entity needs a target");
+
+        return;
+    }
+
+    throw std::runtime_error("evaluation.evaluatedEntity: \"" + evaluated + "\" is not an entity of the scenario");
+}
+
+/** @brief Every case gives every entity of the scenario its mandatory state. */
+void
+EvaluationCampaign::ValidateCases(void) const
+{
+    for (std::size_t index = 0; index < m_cases.m_tests.size(); ++index)
+    {
+        auto const& test = m_cases.m_tests[index];
+        for (auto const& entity : m_scenario.m_entities)
+        {
+            auto const iter = test.m_entities.find(entity.m_name);
+            bool const isMobile = entity.m_type == "Aircraft" || entity.m_type == "Mobile";
+            if (iter != test.m_entities.end()
+                && (isMobile ? RequiresMobileState(iter->second) : RequiresNorthEast(iter->second)))
+                continue;
+
+            throw std::runtime_error("tests[" + std::to_string(index) + "].entities." + entity.m_name
+                + (isMobile ? ": a mobile needs its north, east, heading and speed"
+                            : ": this entity needs its north and east"));
+        }
+    }
+}
+
+/** @brief The entities of the scenario, in its order. */
+void
+EvaluationCampaign::CreateEntities(void)
+{
+    for (auto const& definition : m_scenario.m_entities)
+    {
+        auto entity = ppo::examples::airspace::CreateEntity(
+            definition.m_type, m_world, definition.m_platform, definition.m_side);
+        if (entity == nullptr)
+            throw std::runtime_error("entities." + definition.m_name + ".type: \"" + definition.m_type
+                + "\" is not \"Mobile\", \"RestrictedZone\" or \"Objective\"");
+
         m_entities.emplace(definition.m_name, entity);
         if (definition.m_name == m_evaluatedName)
             p_evaluated = entity;
     }
-
-    if (p_evaluated == nullptr)
-    {
-        LogEvaluatorEvent("evaluated entity instance could not be created");
-        return false;
-    }
-
-    return ResolveTargets() && CreateAgents(evaluatedAgent);
-}
-
-/** @brief The scenario names its evaluated entity, with an agent and a primary target, and a cases file. */
-bool
-EvaluationCampaign::ValidateScenario(void) const
-{
-    if (!m_scenario.m_evaluation.m_enabled)
-    {
-        LogEvaluatorEvent("scenario is missing Evaluation section");
-        return false;
-    }
-
-    if (m_scenario.m_evaluation.m_evaluatedEntity.empty())
-    {
-        LogEvaluatorEvent("Evaluation.evaluatedEntity is empty");
-        return false;
-    }
-
-    if (m_scenario.m_evaluation.m_casesFile.empty())
-    {
-        LogEvaluatorEvent("evaluation.casesFile is empty");
-        return false;
-    }
-
-    for (auto const& entity : m_scenario.m_entities)
-    {
-        if (entity.m_name != m_scenario.m_evaluation.m_evaluatedEntity)
-            continue;
-
-        if (entity.m_agents.empty())
-        {
-            LogEvaluatorEvent("evaluated entity has no agent in scenario");
-            return false;
-        }
-
-        if (entity.m_target.empty())
-        {
-            LogEvaluatorEvent("evaluated entity has no primary target");
-            return false;
-        }
-
-        return true;
-    }
-
-    LogEvaluatorEvent("evaluated entity was not found in scenario");
-    return false;
-}
-
-/** @brief Every case gives every entity of the scenario its mandatory state. */
-bool
-EvaluationCampaign::ValidateCases(void) const
-{
-    if (m_cases.m_tests.empty())
-    {
-        LogEvaluatorEvent("evaluation buffer contains no test");
-        return false;
-    }
-
-    for (auto const& test : m_cases.m_tests)
-    {
-        for (auto const& entity : m_scenario.m_entities)
-        {
-            auto const iter = test.m_entities.find(entity.m_name);
-            if (iter == test.m_entities.end())
-            {
-                LogEvaluatorEvent("one test is missing an entity state: " + entity.m_name);
-                return false;
-            }
-
-            bool const isMobile = entity.m_type == "Aircraft" || entity.m_type == "Mobile";
-            bool const hasMandatoryState = isMobile
-                ? RequiresMobileState(iter->second)
-                : RequiresNorthEast(iter->second);
-            if (!hasMandatoryState)
-            {
-                LogEvaluatorEvent("one test has an incomplete state for entity: " + entity.m_name);
-                return false;
-            }
-        }
-    }
-
-    return true;
 }
 
 /** @brief Gives every SNA its target; the evaluated entity's is the primary target. */
-bool
+void
 EvaluationCampaign::ResolveTargets(void)
 {
-    std::map<std::string, entt::entity> entityIds{};
-    for (auto const& [name, entity] : m_entities)
-    {
-        if (entity == nullptr)
-            continue;
-
-        entityIds[name] = entity->uniqid();
-        m_entityNames[entity->uniqid()] = name;
-    }
-
     m_primaryTargetId = entt::null;
 
     for (auto const& definition : m_scenario.m_entities)
     {
-        if (definition.m_target.empty())
+        auto const& entity = m_entities.at(definition.m_name);
+        if (definition.m_target.empty() || !entity->has<ppo::model::sSNAState>())
             continue;
 
-        auto entityIter = m_entities.find(definition.m_name);
-        auto targetIter = entityIds.find(definition.m_target);
-        if (entityIter == m_entities.end()
-        ||  entityIter->second == nullptr
-        ||  targetIter == entityIds.end()
-        ||  !entityIter->second->has<ppo::model::sSNAState>())
-            continue;
+        auto const target = m_entities.find(definition.m_target);
+        if (target == m_entities.end())
+            throw std::runtime_error("entities." + definition.m_name + ".target: \"" + definition.m_target
+                + "\" is not an entity of the scenario");
 
-        auto [snaState] = entityIter->second->get<ppo::model::sSNAState>();
-        snaState.m_target = targetIter->second;
+        auto [snaState] = entity->get<ppo::model::sSNAState>();
+        snaState.m_target = target->second->uniqid();
 
         if (definition.m_name == m_evaluatedName)
-        {
-            m_primaryTargetId = targetIter->second;
-        }
+            m_primaryTargetId = snaState.m_target;
     }
 
     if (m_primaryTargetId == entt::null)
-    {
-        LogEvaluatorEvent("could not resolve the evaluated entity primary target");
-        return false;
-    }
-
-    return true;
+        throw std::runtime_error("evaluation.evaluatedEntity: \"" + m_evaluatedName
+            + "\" has no missile for its target");
 }
 
-/** @brief The scenario's agents: "latest" (or `evaluatedAgent`) for the evaluated entity, "best" for the others. */
-bool
+/** @brief The scenario's agents: `evaluatedAgent` for the evaluated entity, production agents for the others. */
+void
 EvaluationCampaign::CreateAgents(EvaluatedAgentFactory const& evaluatedAgent)
 {
     for (auto const& definition : m_scenario.m_entities)
     {
-        auto entityIter = m_entities.find(definition.m_name);
-        if (entityIter == m_entities.end() || entityIter->second == nullptr)
-            continue;
-
+        auto const& entity = m_entities.at(definition.m_name);
         bool const evaluated = definition.m_name == m_evaluatedName;
         for (auto const& agentName : definition.m_agents)
         {
-            std::string_view version = evaluated ? "latest" : "best";
-            ppo::model::BaseEntity entityHandle{ entityIter->second->registry(), entityIter->second->uniqid() };
-            auto agent = evaluated && evaluatedAgent
-                ? evaluatedAgent(entityHandle)
-                : CreateRegisteredAgent(agentName, entityHandle, version);
-            if (agent == nullptr)
-            {
-                LogEvaluatorEvent("could not instantiate agent '" + agentName + "' for entity '" + definition.m_name + "'");
-                return false;
-            }
+            auto agent = evaluated
+                ? evaluatedAgent(*entity)
+                : ppo::examples::airspace::CreateAgent(agentName, *entity);
+            // Nobody drives the training agent of an opponent.
+            if (agent == nullptr || dynamic_cast<ppo::model::IExternalTrainingAgent*>(agent.get()) != nullptr)
+                throw std::runtime_error("entities." + definition.m_name + ".agents: \"" + agentName
+                    + "\" is not the production agent of RLMission");
 
-            if (evaluated)
-                m_evaluatedAgents.push_back(agent);
             m_agents.push_back(std::move(agent));
         }
     }
-
-    return true;
 }
 
-bool
+void
 EvaluationCampaign::ResetCase(std::size_t index)
 {
-    if (index >= m_cases.m_tests.size())
-        return false;
-
-    auto const& test = m_cases.m_tests[index];
+    auto const& test = m_cases.m_tests.at(index);
     for (auto const& [name, entity] : m_entities)
     {
-        if (entity == nullptr)
-            continue;
-
         entity->Init();
-
-        auto const stateIter = test.m_entities.find(name);
-        if (stateIter == test.m_entities.end())
-        {
-            LogEvaluatorEvent("missing test state for entity: " + name);
-            return false;
-        }
-
-        ApplyInitialState(entity, stateIter->second);
+        ApplyInitialState(entity, test.m_entities.at(name));
     }
 
-    ppo::core::ResetAgents(
-        m_agents, [](ppo::model::IAgent& agent) { agent.Init(); });
-
-    return true;
+    // Agents read their first observation: every entity must have its state before.
+    for (auto const& agent : m_agents)
+        agent->Init();
 }
 
 /** @brief An SNA whose Pk on another entity exceeds 0.95 destroys it. */
@@ -435,8 +267,7 @@ EvaluationCampaign::ResolveDestructions(void)
 {
     for (auto& [_, entity] : m_entities)
     {
-        if (entity == nullptr
-        ||  !entity->has<ppo::model::sEntityState, ppo::model::sSNAState>())
+        if (!entity->has<ppo::model::sEntityState, ppo::model::sSNAState>())
             continue;
 
         auto const [entityState, __] = entity->get<ppo::model::sEntityState, ppo::model::sSNAState>();
@@ -446,7 +277,6 @@ EvaluationCampaign::ResolveDestructions(void)
         for (auto& [__, otherEntity] : m_entities)
         {
             if (otherEntity == entity
-            ||  otherEntity == nullptr
             || !otherEntity->has<ppo::model::sEntityState>())
                 continue;
 
@@ -471,17 +301,14 @@ EvaluationCampaign::ResolveDestructions(void)
 CaseStep
 EvaluationCampaign::Step()
 {
-    // All agents act before any entity advances, then all observe.
-    (void)ppo::core::StepAgents(
-        m_agents,
-        [](ppo::model::IAgent& agent) { agent.ChooseAction(); },
-        [&]()
-        {
-            ppo::model::AdvanceLivingEntities(
-                m_entities, [](auto& entry) -> auto& { return entry.second; });
-        },
-        [&]() { ResolveDestructions(); },
-        [](ppo::model::IAgent& agent) { return agent.SetNewState(); });
+    // Every agent acts before any entity moves, and observes once the destructions are resolved.
+    for (auto const& agent : m_agents)
+        agent->ChooseAction();
+    for (auto const& [name, entity] : m_entities)
+        entity->Advance();
+    ResolveDestructions();
+    for (auto const& agent : m_agents)
+        (void)agent->SetNewState();
 
     CaseStep step{};
     if (p_evaluated->has<ppo::model::sSNAState>())

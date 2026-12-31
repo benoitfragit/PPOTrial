@@ -42,7 +42,6 @@ void RecordFirstContact(Config const& config, MissionState& mission, AircraftSta
         return;
     }
     mission.contactAttempted = true;
-    mission.firstWheelContact = after.weightOnWheels;
     // The contact point is the first wheel on the ground, or the CG without wheel data.
     auto contactPoint = after.position;
     if (after.wheelDataValid)
@@ -64,28 +63,6 @@ void RecordFirstContact(Config const& config, MissionState& mission, AircraftSta
     auto const velocityBefore = DeckRelativeVelocity(config.runway, before.velocity);
     mission.touchdownSinkMps = std::max(-velocityBefore.up, -guidance.relativeVelocity.up);
     mission.touchdownSpeedMps = std::hypot(guidance.relativeVelocity.north, guidance.relativeVelocity.east);
-    mission.touchdownGearPosition = after.gearPosition;
-}
-
-/** @brief Crash rules: invalid state, unsafe or off-surface contact, or leaving the runway while rolling. */
-bool Crashed(Config const& config, MissionState const& mission, AircraftState const& before,
-    AircraftState const& after, Guidance const& guidance, bool contact) noexcept
-{
-    if (!IsFinite(before) || !IsFinite(after))
-    {
-        return true;
-    }
-    // "contact" is also true on every rolling substep, so these rules guard the rollout too.
-    bool const onSurface = OnLandingSurface(config.runway, guidance.along, guidance.cross)
-        && WheelsInside(config, after);
-    // Landing before the last route gate is a shortcut, never a completed mission.
-    bool const routeIncomplete = mission.nextGate < mission.route.count;
-    if (contact && (!onSurface || !LandingSafe(config, before, after) || !after.weightOnWheels
-        || routeIncomplete))
-    {
-        return true;
-    }
-    return mission.phase == Phase::Rollout && !onSurface;
 }
 
 /** @brief Converts the first safe contact into the rollout phase and pays the touchdown reward. */
@@ -222,18 +199,17 @@ StepResult AdvanceMission(Config const& config, MissionState& mission, AircraftS
     {
         RecordFirstContact(config, mission, before, after, guidance);
     }
-    bool const outsideLimits = guidance.distance > config.mission.maxDistanceMeters
-        || guidance.height > config.mission.maxAltitudeMeters;
-    if (Crashed(config, mission, before, after, guidance, contact))
+    auto const report = DiagnoseCrash(config, mission, guidance, before, after, contact);
+    if (Crashed(report))
     {
         if (crashDiagnostic)
         {
-            *crashDiagnostic = DiagnoseCrash(config, mission, before, after, contact);
+            *crashDiagnostic = report;
         }
         mission.outcome = Outcome::Crash;
         SetReward(result, config, Reward::Crash, CrashEventValue);
     }
-    else if (outsideLimits)
+    else if (OutsideLimits(report))
     {
         mission.outcome = Outcome::Timeout;
     }
@@ -242,10 +218,6 @@ StepResult AdvanceMission(Config const& config, MissionState& mission, AircraftS
         AdvanceNominal(config, mission, before, after, guidance, contact, result);
     }
     AddShaping(config, mission, after, previousPotentials, result);
-    for (double const reward : result.rewards)
-    {
-        result.reward += reward;
-    }
     result.terminated = mission.outcome == Outcome::Crash || mission.outcome == Outcome::Stopped;
     result.truncated = mission.outcome == Outcome::Timeout;
     return result;

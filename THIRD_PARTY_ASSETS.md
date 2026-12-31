@@ -1,27 +1,33 @@
 # Third-Party Assets
 
-This repository uses third-party simulation assets that are not covered by the
-license of the project source code.
+PPOTrial builds on programs, libraries and flight models made by others. The [license](LICENSE) of this repository does not cover
+them: each one keeps its own. None of them is stored here. The first configuration of the build downloads them.
 
-## FlightControl3D simulation data
+## Libraries and programs
 
-FetchContent pins JSBSim 1.3.3 at `66f7fafc07fe13e7ede9db20873030fed2881713`.
-The JSBSim library declares LGPL. The original T-6 folder, engine/system XML
-notices and JSBSim `COPYING` are preserved when staged under the build's
-FlightControl3D data. The T-6 model's own notice restricts its use and sale.
-These upstream simulation assets are not relicensed under PPOTrial's license.
+| Name | Version | Used by | License | Pinned in |
+|---|---|---|---|---|
+| [PPOStudio](https://benoitfragit.github.io/ppostudio-production/) | `PPOSTUDIO_VERSION` in the file of the last column | every project | PolyForm Noncommercial 1.0.0: free for noncommercial use | [cmake/PPOStudio.cmake](cmake/PPOStudio.cmake) |
+| [nlohmann/json](https://github.com/nlohmann/json) | 3.12.0 | every project | MIT | comes with PPOStudio |
+| [JSBSim](https://github.com/JSBSim-Team/jsbsim) | 1.3.3, commit `66f7fafc07fe13e7ede9db20873030fed2881713` | FlightControl3D, Cloudbreak | GNU LGPL 2.1 (its `COPYING` file) | [cmake/JSBSim.cmake](cmake/JSBSim.cmake) |
+| [EnTT](https://github.com/skypjack/entt) | 3.16.0 | Airspace, BlueDefense | MIT | [cmake/EnTT.cmake](cmake/EnTT.cmake) |
 
-## Cloudbreak simulation data
+The license of PPOStudio and the notices of the components inside it are in `<build>/ppostudio/share/doc/PPOStudio`.
 
-Cloudbreak's game aircraft, called `jet` in the game, is flown by a flight model that the
-build stages from the same pinned JSBSim sources under the game's own name: JSBSim's
-`aircraft/f16` folder (copied as `aircraft/jet`, its description file renamed `jet.xml`)
-and `engine/F100-PW-229.xml`. Nothing of them is stored in this repository. The model's
-file header declares the GPL and states that it was made from publicly available data and
-is in no way related to the manufacturer of the real aircraft; that header is kept as it
-is in the staged copy. Only the flight dynamics are used: the game's weapon, sensors and
-tactics are simple game rules of its own. These upstream assets are not relicensed under
-PPOTrial's license.
+## Flight models
+
+The aircraft come from the same JSBSim sources. The build copies their files to `<build>/resources/jsbsim`, headers included, with the
+`COPYING` file of JSBSim. Only the flight dynamics are used.
+
+| Aircraft | Files of JSBSim | What the header of the model says |
+|---|---|---|
+| T-6, in FlightControl3D | `aircraft/t6texan2`, `engine/PT6A-68.xml`, `engine/direct.xml` | for educational and entertainment purposes only; not endorsed by the manufacturer; **not to be sold** |
+| PC-7, in FlightControl3D | `aircraft/pc7`, which holds its engine and its propeller | for educational and entertainment purposes only; not endorsed by the manufacturer |
+| `jet`, in Cloudbreak | `aircraft/f16`, copied as `aircraft/jet` with `f16.xml` renamed `jet.xml`; `engine/F100-PW-229.xml`, `engine/direct.xml` | GNU GPL; made from publicly available data; in no way related to the manufacturer of the real aircraft |
+
+The build also copies `systems/GNCUtilities.xml`, by Jon Berndt, from the same sources.
+
+The weapon, the sensors and the tactics of Cloudbreak are simple rules of the game: they come from no real system.
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

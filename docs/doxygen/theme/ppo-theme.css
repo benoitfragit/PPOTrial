@@ -72,15 +72,16 @@ body {
 .tabs2 a,
 .tabs3 a {
   background: transparent !important;
-  color: #d8e8ff !important;
+  color: var(--ppo-text) !important;
   font-weight: 600;
+  text-shadow: none !important;
 }
 
 .sm-dox a:hover,
 .tabs a:hover,
 .tabs2 a:hover,
 .tabs3 a:hover {
-  color: #ffffff !important;
+  color: var(--ppo-accent-strong) !important;
 }
 
 #nav-path ul {
@@ -260,22 +261,28 @@ tt {
 }
 
 #MSearchBox {
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid var(--ppo-border-strong);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.10);
+  background: var(--ppo-surface-strong);
 }
 
 #MSearchField {
-  color: #ffffff;
+  color: var(--ppo-text);
 }
 
 #MSearchField::placeholder {
-  color: rgba(255, 255, 255, 0.66);
+  color: var(--ppo-muted);
 }
 
 hr {
   border: 0;
   border-top: 1px solid var(--ppo-border);
+}
+
+/* The pictures of the guides are wider than the page, above all two by two in a table. */
+div.contents img {
+  max-width: 100%;
+  height: auto;
 }
 
 @media (max-width: 1024px) {

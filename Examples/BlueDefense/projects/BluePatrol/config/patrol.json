@@ -43,8 +43,7 @@
       "deactivationDistanceMeters": 110000,
       "protectedRadiusMeters": 10000,
       "timeToIntrusionSeconds": 300,
-      "teammateThreatDistanceMeters": 30000,
-      "teammateVulnerabilityWeight": 0.75
+      "teammateThreatDistanceMeters": 30000
     }
   },
   "training": {
@@ -60,9 +59,6 @@
       "lowSpeedRiskWeight": 5
     },
     "shaping": {
-      "patrolProgressWeight": 0.5,
-      "patrolCrossTrackWeight": 0.75,
-      "patrolCrossTrackScaleMeters": 4000,
       "formationErrorWeight": 2,
       "formationToleranceFraction": 0.03,
       "controlEffortWeight": 0.002

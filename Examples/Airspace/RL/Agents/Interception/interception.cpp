@@ -2,13 +2,10 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
 * @file Examples/Airspace/RL/Agents/Interception/interception.cpp
-* @brief Implementation for Interception.
-* @author PPOTrial
-* @date 2026-03-29
+* @brief RLSNA: observation, action and reward of the interception agent.
 */
 #include "interception.hpp"
-#include "network_policy.hpp"
-#include "airspacecomponents.hpp"
+#include "sharedworldcomponents.hpp"
 #include "entity.hpp"
 #include "utils.hpp"
 
@@ -95,10 +92,8 @@ SNATrainingAgent::RewardFunction(void) noexcept
     float                   y               { entityState.m_y };
 
     float                   fuelconsumption { flightModelState.m_fuelconsumption };
-    float                   maxSpeed        { flightModelState.m_maxSpeed };
 
     float                   closingSpeed    { snaState.m_closingspeed};
-    ppo::model::EntityId    targetId        { snaState.m_target };
 
     float                   LOS             { snaState.m_target_los };
     float                   LOSrate         { snaState.m_target_los_rate};
@@ -113,7 +108,6 @@ SNATrainingAgent::RewardFunction(void) noexcept
     float                   R_navapn_act    { 0.F };
     float                   R_navapn        { -std::fabs(LOSrate) };
     bool                    done            { false };
-    float                   pkEntity        { 0.F };
 
     if (registry->all_of<ppo::model::sEntityState>(snaState.m_target))
     {
@@ -121,8 +115,6 @@ SNATrainingAgent::RewardFunction(void) noexcept
 
         float const tx { targetState.m_x };
         float const ty { targetState.m_y };
-        float const dtx{ targetState.m_dx };
-        float const dty{ targetState.m_dy };
         float const d  { static_cast<float>(sqrt(pow(x - tx, 2.F) + pow(y - ty, 2.F))) };
 
         R_navpn_act = std::exp(-d / 20000.F);
@@ -161,19 +153,4 @@ SNATrainingAgent::RewardFunction(void) noexcept
     return done;
 }
 
-
-std::unique_ptr<ppo::core::IPolicy> MakeInterceptionPolicy(std::string const& version)
-{
-    constexpr std::size_t ObservationSize = std::tuple_size<StatesAndActions::STATES>::value;
-    constexpr std::size_t ActionSize = std::tuple_size<StatesAndActions::ACTIONS>::value;
-    std::filesystem::path const project{RLSNA_PROJECT};
-    std::filesystem::path const checkpoint = project / "checkpoints" / version / "policy.ppokit";
-    if (std::filesystem::exists(checkpoint))
-    {
-        return std::make_unique<ppo::model::NetworkPolicy>(
-            project, checkpoint, ObservationSize, ActionSize);
-    }
-    return nullptr;
-}
-
-}  /* rl */
+} /* rl */

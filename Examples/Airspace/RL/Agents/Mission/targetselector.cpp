@@ -1,15 +1,13 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
-* @file Agents/mission/src/targetselector.cpp
-* @brief Implementation for targetselector.
-* @author PPOTrial
-* @date 2026-03-29
+* @file Examples/Airspace/RL/Agents/Mission/targetselector.cpp
+* @brief RLMission: observation, action and reward of the mission agent.
 */
 #include "targetselector.hpp"
 #include "network_policy.hpp"
 #include "missiontrackfilter.hpp"
-#include "airspacecomponents.hpp"
+#include "sharedworldcomponents.hpp"
 #include "utils.hpp"
 #include "snasystem.hpp"
 #include "restrictedzonelidar.hpp"
@@ -17,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <vector>
 
@@ -355,8 +354,7 @@ StatesAndActionsForMission::SetNewState(STATES& state) noexcept
 }
 
 /**
- * @brief Initialise ou rétablit l'état de TargetSelectorTrainingAgent selon le contexte courant.
- * @details Consulte ou modifie des composants ECS.
+ * @brief Starts an episode: the reward forgets the previous one, the pseudo-lidar reads nothing yet.
  */
 void
 TargetSelectorTrainingAgent::Init(void)
@@ -591,7 +589,7 @@ TargetSelectorTrainingAgent::RewardFunction(void) noexcept
             kMissionFailureReward;
     }
 
-    for (auto i = 0; i < rewards.size(); ++i)
+    for (std::size_t i = 0; i < rewards.size(); ++i)
         AddReward(static_cast<StatesAndActionsForMission::RewardType>(i), rewards[i]);
 
     done = entityState.m_destroyed || targetDestroyed || (nbEntitiesToBeDestroyed == 0);
@@ -612,7 +610,7 @@ TargetSelectorTrainingAgent::RewardFunction(void) noexcept
 }
 
 /**
- * @brief Initialise ou rétablit l'état de TargetSelectorProdAgent selon le contexte courant.
+ * @brief Starts an episode: the pseudo-lidar reads nothing yet.
  */
 void
 TargetSelectorProdAgent::Init()
@@ -628,10 +626,10 @@ TargetSelectorProdAgent::Init()
     stateActions.Init();
 }
 
-std::unique_ptr<ppo::core::IPolicy> MakeMissionPolicy(std::string const& version)
+std::unique_ptr<ppo::core::IPolicy> MakeMissionPolicy()
 {
     std::filesystem::path const project{RLMISSION_PROJECT};
-    std::filesystem::path const checkpoint = project / "checkpoints" / version / "policy.ppokit";
+    std::filesystem::path const checkpoint = project / "checkpoints" / "best" / "policy.ppokit";
     if (std::filesystem::exists(checkpoint))
     {
         return std::make_unique<ppo::model::NetworkPolicy>(project, checkpoint,

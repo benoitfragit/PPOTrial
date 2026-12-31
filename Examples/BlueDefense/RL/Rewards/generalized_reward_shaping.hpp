@@ -3,8 +3,6 @@
 /**
  * @file Examples/BlueDefense/RL/Rewards/generalized_reward_shaping.hpp
  * @brief Façonnage dense de patrouille, formation, proximité, frontière et basse vitesse.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
  */
 #pragma once
 
@@ -246,41 +244,6 @@ inline float GeneralizedLowSpeedTransitionPenalty(
 }
 
 /**
- * @brief Rewards physical progress along the racetrack, penalizing lateral and
- * heading errors. Unlike a pure arclength term, leaving the track costs reward.
- */
-inline float GeneralizedLeaderTrackingReward(
-    Parameters const& parameters, GeneralizedRuntimeState const& before,
-    GeneralizedRuntimeState const& after, BlueTeamRoles const& roles) noexcept
-{
-    std::size_t const index = roles.LeaderPhysicalIndex();
-    Mobile const& previous = before.blues[index];
-    Mobile const& current = after.blues[index];
-    if (!previous.available || !current.available)
-        return -1.F;
-    auto const from = ProjectOnPatrolCurve(
-        parameters.geometry, previous.north, previous.east);
-    auto const to = ProjectOnPatrolCurve(
-        parameters.geometry, current.north, current.east);
-    float const progress = Clamp(
-        std::remainder(to.pose.arclength - from.pose.arclength,
-                       CircuitLength(parameters))
-            / std::max(parameters.cruiseSpeed * parameters.dt, 1.F),
-        -1.F, 1.F);
-    float const crossTrack = Clamp(
-        std::abs(to.signedCrossTrackError)
-            / std::max(parameters.patrolCrossTrackScale, 1.F),
-        0.F, 2.F);
-    float const headingError = 0.5F * (
-        1.F - std::cos(current.heading - to.pose.heading));
-    return Clamp(
-        parameters.patrolProgressWeight * progress
-            - parameters.patrolCrossTrackWeight * crossTrack
-            - 0.25F * headingError,
-        -1.F, 1.F);
-}
-
-/**
  * @brief Moving-blue-only progress towards the hostile set. Threat positions
  * are held at their pre-step values so red autopilot motion alone earns nothing.
  * Alive blues compete for nearest coverage; no target index is assigned.
@@ -331,7 +294,6 @@ inline float GeneralizedPursuitProgress(
         ? Clamp(weightedProgress / totalWeight, -1.F, 1.F) : 0.F;
 }
 
-
 /** @brief Number of physically visible Reds (delayed spawns are masked). */
 inline std::size_t GeneralizedLiveRedCount(
     GeneralizedRuntimeState const& state) noexcept
@@ -371,36 +333,6 @@ inline float GeneralizedFrozenWaypointProgress(
         after.north - targetNorth, after.east - targetEast);
     return Clamp((oldDistance - newDistance)
         / std::max(parameters.maxSpeed * parameters.dt, 1.F), -1.F, 1.F);
-}
-
-/**
- * @brief Progress of the physical leader towards the sole visible Red.
- * The Red is held at its before-step location, as in team pursuit shaping.
- * Combat scale remains maxSpeed*dt, matching the existing group pursuit.
- */
-inline float GeneralizedSingleRedLeaderProgress(
-    Parameters const& parameters, GeneralizedRuntimeState const& before,
-    GeneralizedRuntimeState const& after, BlueTeamRoles const& roles) noexcept
-{
-    if (!roles.IsValid() || before.counts.blueMobiles != after.counts.blueMobiles
-        || before.counts.redMobiles != after.counts.redMobiles
-        || roles.ActiveBlueCount() != before.counts.blueMobiles
-        || GeneralizedLiveRedCount(before) != 1U
-        || GeneralizedLiveRedCount(after) != 1U)
-        return 0.F;
-    std::size_t const leader = roles.LeaderPhysicalIndex();
-    if (!before.blues[leader].available || !after.blues[leader].available)
-        return 0.F;
-    for (std::size_t red = 0U; red < before.counts.redMobiles; ++red)
-    {
-        if (!before.reds[red].available || !after.reds[red].available)
-            continue;
-        Mobile const& hostile = before.reds[red];
-        return GeneralizedFrozenWaypointProgress(parameters,
-            before.blues[leader], after.blues[leader],
-            hostile.north, hostile.east);
-    }
-    return 0.F;
 }
 
 /** @brief Individually normalized position, speed and heading errors. */
@@ -451,17 +383,6 @@ inline GeneralizedPatrolError GeneralizedNoThreatError(
     };
 }
 
-/** @brief Convenience overload; the runtime passes its already-computed target. */
-inline GeneralizedPatrolError GeneralizedNoThreatError(
-    Parameters const& parameters, GeneralizedRuntimeState const& state,
-    BlueTeamRoles const& roles, std::size_t const physicalIndex,
-    PatrolNoThreatSettings const& settings) noexcept
-{
-    return GeneralizedNoThreatError(state,
-        GeneralizedNoThreatTarget(parameters, state, roles, physicalIndex),
-        physicalIndex, settings);
-}
-
 /** @brief Bounded physical advance; projection jumps or station keeping earn zero. */
 inline float GeneralizedPatrolAdvance(
     Parameters const& parameters, GeneralizedPatrolTarget const& before,
@@ -476,120 +397,6 @@ inline float GeneralizedPatrolAdvance(
         return 0.F;
     return Clamp(forward / std::max(parameters.cruiseSpeed * parameters.dt, 1.F),
         0.F, 1.F);
-}
-
-/**
- * @brief Bounded tracking improvement plus correctly flown forward motion.
- * Targets belong to their respective before/after snapshots. The quality term
- * is multiplied by physical progress, so parking on the curve earns no bonus.
- * The runtime compensates the formation-channel weight to keep effective
- * patrol and formation magnitudes comparable to stepRewardScale.
- */
-inline float GeneralizedPatrolTransitionShaping(
-    Parameters const& parameters, GeneralizedRuntimeState const& before,
-    GeneralizedRuntimeState const& after,
-    GeneralizedPatrolTargets const& beforeTargets,
-    GeneralizedPatrolTargets const& afterTargets, BlueTeamRoles const& roles,
-    std::size_t const index, PatrolNoThreatSettings const& settings) noexcept
-{
-    if (!settings.enabled || !roles.IsValid()
-        || !Valid(before.counts) || !Valid(after.counts)
-        || roles.ActiveBlueCount() != before.counts.blueMobiles
-        || roles.ActiveBlueCount() != after.counts.blueMobiles
-        || index >= before.counts.blueMobiles
-        || index >= after.counts.blueMobiles
-        || !beforeTargets[index].valid || !afterTargets[index].valid)
-        return 0.F;
-    auto const previous = GeneralizedNoThreatError(
-        before, beforeTargets[index], index, settings);
-    auto const current = GeneralizedNoThreatError(
-        after, afterTargets[index], index, settings);
-    float const cost = current.BoundedCost();
-    float const improvement = Clamp(
-        (previous.BoundedCost() - cost) * settings.positionToleranceMeters
-            / std::max(parameters.cruiseSpeed * parameters.dt, 1.F), -1.F, 1.F);
-    float const tracking = Clamp(1.F - std::max(
-        current.position, std::max(current.speed, current.heading)), 0.F, 1.F);
-    std::size_t const leader = roles.LeaderPhysicalIndex();
-    float const forward = GeneralizedPatrolAdvance(
-        parameters, beforeTargets[leader], afterTargets[leader]);
-    return settings.stepRewardScale * Clamp(
-        0.5F * improvement + forward * (0.25F * (1.F - cost) + 0.75F * tracking)
-            - 0.25F * cost, -1.F, 1.F);
-}
-
-
-/**
- * @brief Pvs0 convergence at the same reward scale as single-Red pursuit.
- *
- * The current waypoint is frozen for the whole physics step. Far off-track,
- * use the closest projected reference instead of paying for parallel flight
- * towards a perpetual lookahead. The reward strongly prefers cruise speed
- * over a saturated 750 m/s chase, without making recovery gradients vanish.
- */
-inline float GeneralizedPatrolConvergenceShaping(
-    Parameters const& parameters, GeneralizedRuntimeState const& before,
-    GeneralizedRuntimeState const& after,
-    GeneralizedPatrolTargets const& beforeTargets,
-    GeneralizedPatrolTargets const& afterTargets, BlueTeamRoles const& roles,
-    std::size_t const index, PatrolNoThreatSettings const& settings) noexcept
-{
-    if (!settings.enabled || !roles.IsValid()
-        || !Valid(before.counts) || !Valid(after.counts)
-        || roles.ActiveBlueCount() != before.counts.blueMobiles
-        || roles.ActiveBlueCount() != after.counts.blueMobiles
-        || index >= before.counts.blueMobiles
-        || index >= after.counts.blueMobiles
-        || !before.blues[index].available || !after.blues[index].available
-        || !beforeTargets[index].valid || !afterTargets[index].valid)
-        return 0.F;
-
-    Mobile const& previous = before.blues[index];
-    Mobile const& current = after.blues[index];
-    PatrolCurvePose const& track = beforeTargets[index].pose;
-    PatrolCurvePose const& waypoint = beforeTargets[index].guidancePose;
-    GeneralizedPatrolError const error = GeneralizedNoThreatError(
-        after, afterTargets[index], index, settings);
-    float const trackGate = Clamp(1.F - error.position, 0.F, 1.F);
-    float const waypointClosing = GeneralizedFrozenWaypointProgress(
-        parameters, previous, current, waypoint.north, waypoint.east);
-    float const trackClosing = GeneralizedFrozenWaypointProgress(
-        parameters, previous, current, track.north, track.east);
-    float const closing = trackGate * waypointClosing
-        + (1.F - trackGate) * trackClosing;
-    // At 300 m/s, 60 m of correct flight earns approximately +0.8, the
-    // same as a 60-m step towards one Red (weight 2, maxSpeed*dt = 150 m).
-    // Beyond cruise speed, this bounded penalty defeats the incentive to
-    // accelerate solely to maximize lookahead-distance reduction.
-    float const speedPenalty = 0.4F * error.speed / (1.F + error.speed);
-    float const alignment = Clamp(
-        1.F - std::max(error.speed, error.heading), 0.F, 1.F);
-    std::size_t const leader = roles.LeaderPhysicalIndex();
-    float const forward = GeneralizedPatrolAdvance(
-        parameters, beforeTargets[leader], afterTargets[leader]);
-    // Saturate the progress bonus BEFORE applying the speed penalty:
-    // otherwise 2*closing can exceed one and the final clamp conceals
-    // the overspeed penalty (750 m/s would still earn the maximum).
-    float const progressReward = Clamp(2.F * closing, -1.F, 1.F);
-    return Clamp(
-        progressReward - speedPenalty
-            + settings.stepRewardScale * (
-                forward * trackGate * alignment
-                - 0.15F * error.BoundedCost()),
-        -1.F, 1.F);
-}
-
-/**
- * @brief Physical Pvs0 wedge qualification, distinct from numeric tracking.
- * Unreachable references retain observations and their speed/position errors.
- */
-inline bool GeneralizedPvs0WedgeHeld(
-    GeneralizedRuntimeState const& state,
-    GeneralizedPatrolTarget const& target, std::size_t const index,
-    PatrolNoThreatSettings const& settings) noexcept
-{
-    return target.valid && target.physicallyFeasible
-        && GeneralizedNoThreatError(state, target, index, settings).InTolerance();
 }
 
 /**
@@ -652,7 +459,6 @@ inline float GeneralizedUnifiedPatrolConvergenceShaping(
                 - 0.15F * error.BoundedCost()),
         -1.F, 1.F);
 }
-
 
 /**
  * @brief Accumulates one full physically attainable correctly flown lap.
@@ -725,17 +531,6 @@ public:
                 return Invalidate("insufficient_qualified_distance");
         }
         return completed_;
-    }
-
-    /** @brief Convenience overload for domain tests without a snapshot cache. */
-    bool Observe(
-        Parameters const& parameters, GeneralizedRuntimeState const& before,
-        GeneralizedRuntimeState const& after, BlueTeamRoles const& roles,
-        PatrolNoThreatSettings const& settings) noexcept
-    {
-        return Observe(parameters, before, after, roles, settings,
-            ComputePatrolTargets(parameters, before, roles, settings.lookaheadSeconds),
-            ComputePatrolTargets(parameters, after, roles, settings.lookaheadSeconds));
     }
 
 private:

@@ -4,7 +4,7 @@
  * @file Examples/FlightControl3D/RL/Visualiser/flight_visualiser.cpp
  * @brief The FlightControl3D Visualiseur: an observer that sends the world row of each step
  *        (RL/Environment/flight_world.hpp), the action and the rewards, and the view of ppokit-viewer
- *        that draws them as the desktop renderer of FlightControl3D did.
+ *        that draws them.
  * @details The view draws, through the viewer's drawing table:
  * - the 3D scene: sea, swell crests and Kelvin wake of a moving deck, the elevated landing
  *   area, the runway and its markings, the guidance target with the commanded direction,
@@ -27,8 +27,8 @@
  *
  * The view is an observer: nothing it does goes back to the simulation.
  *
- * What the desktop showed of the learner (PPO statistics, validation, BEST) is in the
- * PPOKit Studio, which reads the run journal; the panel says so.
+ * The learner (PPO statistics, validation, BEST) is not shown here but in the PPOKit Studio,
+ * which reads the run journal; the panel says so.
  *
  * World frame of the simulation: north, east, up in metres. Render frame: x east, y up,
  * z south, in units of RenderMeters (the viewer's far plane is 1000 units: 100 km).
@@ -178,7 +178,7 @@ struct DiagnosticsView final
     std::array<double, flight::RewardCount> rewardMeans{}; /**< Mean reward per action and channel. */
 };
 
-/** @brief One step of the run as the view draws it (the desktop's FlightSnapshot, from the world row). */
+/** @brief One step of the run as the view draws it, decoded from a frame. */
 struct Scene final
 {
     flight::Runway runway{}; /**< Runway of the episode, world frame. */
@@ -711,7 +711,7 @@ Vec3 Orbit(Vec3 offset, double yaw, double pitch) noexcept
     return {turned.north * scale, turned.east * scale, length * std::sin(limited)};
 }
 
-/** @brief Chase camera behind and above the aircraft, turned by the mouse (no turn: the desktop's). */
+/** @brief Chase camera behind and above the aircraft, turned by the mouse. */
 ViewCamera ChaseCamera(Scene const& scene, double distance, double yaw, double pitch) noexcept
 {
     Vec3 const behind = AircraftPoint(scene.aircraft, -distance, 0, distance * 0.3);
@@ -845,7 +845,7 @@ bool Project(
 }
 
 // ---------------------------------------------------------------------------------------
-// The 3D scene (ported from the desktop renderer of FlightControl3D.exe, flight_view.cpp).
+// The 3D scene.
 // ---------------------------------------------------------------------------------------
 
 /** @brief A marking in runway coordinates, in metres, slightly above the surface. */
@@ -993,12 +993,39 @@ void DrawWake(Draw3d const& draw, flight::Runway const& runway, flight::DeckStat
     }
 }
 
+/** @brief The centreline: dashes of half the dash period, starting after the threshold bar. */
+void DrawCentreline(Draw3d const& draw, flight::Runway const& runway, double thresholdDepth)
+{
+    constexpr int Dashes = 24;
+    double const dashWidth = std::min(6.0, runway.widthMeters * 0.08);
+    for (int dash = 0; dash < Dashes; ++dash)
+    {
+        double const along = runway.lengthMeters * static_cast<double>(dash) / Dashes;
+        RunwayMarking(draw, runway, std::max(along, thresholdDepth), along + runway.lengthMeters / 48, -dashWidth / 2,
+            dashWidth / 2, Rgba(255, 255, 255));
+    }
+}
+
+/** @brief The stripes after the threshold bar, on both sides of the centreline: they show the entry end. */
+void DrawThresholdStripes(Draw3d const& draw, flight::Runway const& runway, double thresholdDepth)
+{
+    constexpr int StripesPerSide = 4;
+    double const end = std::min(55.0, runway.lengthMeters * 0.08);
+    double const start = thresholdDepth + (end - thresholdDepth) * 0.1;
+    double const halfWidth = runway.widthMeters * 0.0175;
+    for (double const side : {-1.0, 1.0})
+    {
+        for (int stripe = 0; stripe < StripesPerSide; ++stripe)
+        {
+            double const centre = side * runway.widthMeters * (0.06 + 0.09 * stripe);
+            RunwayMarking(draw, runway, start, end, centre - halfWidth, centre + halfWidth, Rgba(255, 255, 255));
+        }
+    }
+}
+
 /** @brief The runway and its high-contrast markings at their exact dimensions. */
 void DrawRunway(Draw3d const& draw, flight::Runway const& runway)
 {
-    constexpr int CentrelineDashes = 24;
-    constexpr int StripesPerSide = 4;
-    PpokitColor const white = Rgba(255, 255, 255);
     PpokitColor const edgeColor = Rgba(255, 210, 48);
     double const halfWidth = runway.widthMeters / 2;
     draw.Quad(flight::FromRunway(runway, 0, -halfWidth, 0),
@@ -1008,29 +1035,10 @@ void DrawRunway(Draw3d const& draw, flight::Runway const& runway)
     double const edgeWidth = std::min(5.0, runway.widthMeters * 0.04);
     RunwayMarking(draw, runway, 0, runway.lengthMeters, -halfWidth, -halfWidth + edgeWidth, edgeColor);
     RunwayMarking(draw, runway, 0, runway.lengthMeters, halfWidth - edgeWidth, halfWidth, edgeColor);
-    // Centreline: dashes of half the dash period, starting after the threshold bar.
     double const thresholdDepth = std::min(12.0, runway.lengthMeters * 0.02);
-    double const dashWidth = std::min(6.0, runway.widthMeters * 0.08);
-    for (int dash = 0; dash < CentrelineDashes; ++dash)
-    {
-        double const along = runway.lengthMeters * static_cast<double>(dash) / CentrelineDashes;
-        RunwayMarking(draw, runway, std::max(along, thresholdDepth), along + runway.lengthMeters / 48, -dashWidth / 2,
-            dashWidth / 2, white);
-    }
-    // Threshold markings stay inside the physical surface and distinguish its entry end.
+    DrawCentreline(draw, runway, thresholdDepth);
     RunwayMarking(draw, runway, 0, thresholdDepth, -halfWidth + edgeWidth, halfWidth - edgeWidth, edgeColor);
-    double const stripeEnd = std::min(55.0, runway.lengthMeters * 0.08);
-    double const stripeStart = thresholdDepth + (stripeEnd - thresholdDepth) * 0.1;
-    double const stripeHalfWidth = runway.widthMeters * 0.0175;
-    for (double const side : {-1.0, 1.0})
-    {
-        for (int stripe = 0; stripe < StripesPerSide; ++stripe)
-        {
-            double const centre = side * runway.widthMeters * (0.06 + 0.09 * stripe);
-            RunwayMarking(
-                draw, runway, stripeStart, stripeEnd, centre - stripeHalfWidth, centre + stripeHalfWidth, white);
-        }
-    }
+    DrawThresholdStripes(draw, runway, thresholdDepth);
 }
 
 /** @brief The target point and the commanded direction, the reference the policy and the rewards use. */
@@ -1049,7 +1057,7 @@ void DrawGuidance(Draw3d const& draw, Scene const& scene)
         CommandColor);
 }
 
-/** @brief Draw the eight-sided tapered fuselage of the original desktop silhouette. */
+/** @brief Draws the eight-sided tapered fuselage of the silhouette. */
 void DrawFuselage(Draw3d const& draw, flight::AircraftState const& aircraft, PpokitColor color)
 {
     constexpr int Sides = 8;
@@ -1077,7 +1085,7 @@ void DrawFuselage(Draw3d const& draw, flight::AircraftState const& aircraft, Ppo
     }
 }
 
-/** @brief The desktop's simplified silhouette: fuselage, wing, tailplane and fin. */
+/** @brief The simplified silhouette of an aircraft: fuselage, wing, tailplane and fin. */
 void DrawSilhouette(Draw3d const& draw, flight::AircraftState const& aircraft, PpokitColor color)
 {
     PpokitColor const white = Rgba(255, 255, 255);
@@ -1161,9 +1169,10 @@ char const* OutcomeName(flight::Outcome outcome) noexcept
     case flight::Outcome::Crash:
         return "Crash";
     case flight::Outcome::Timeout:
-        return "Time limit";
+        break;
     }
-    return "Time limit";
+    // A Timeout truncates at any limit of the episode: time, distance or altitude.
+    return "Limit reached";
 }
 
 /** @brief Panel text of a guidance mode. */
@@ -1377,11 +1386,10 @@ enum PanelTab
 /** @brief Tab labels, in PanelTab order. */
 constexpr std::array<char const*, PanelTabs> TabNames = {"Flight", "Controls", "Diagnostics", "Crash"};
 
-/** @brief Deck-relative sink rate commanded by the guidance, positive down, in m/s. */
+/** @brief Deck-relative sink rate the VerticalSpeed reward aims at, positive down, in m/s. */
 double TargetSink(Scene const& scene) noexcept
 {
-    return -scene.guidance.targetSpeed *
-           flight::Dot(scene.guidance.targetDirection, flight::RunwayNormal(scene.runway));
+    return -flight::TargetVerticalSpeed(scene.guidance);
 }
 
 /** @brief Phase, outcome, aircraft, run mode, curriculum and guidance summary. */
@@ -1408,7 +1416,7 @@ void DrawStatus(Column& column, Scene const& scene)
     }
     column.Format(TextColor, "Episodes %zu | Touchdowns %zu | Stops %zu", mission.episodes, mission.touchdowns,
         mission.stops);
-    column.Format(TextColor, "Crashes %zu | Timeouts %zu", mission.crashes, mission.timeouts);
+    column.Format(TextColor, "Crashes %zu | Limits reached %zu", mission.crashes, mission.timeouts);
     column.Line("Validation, BEST, PPO: see PPOKit Studio", DimTextColor);
     column.Format(TextColor, "Guidance: %s", GuidanceModeName(scene.guidance.mode));
     column.Format(TextColor, "Aim point: %.0f m past the threshold", scene.aimAlong);
@@ -1684,7 +1692,7 @@ void DrawCrashDetails(Column& column, Scene const& scene)
 }
 
 // ---------------------------------------------------------------------------------------
-// Approach profile (ported from the desktop renderer, flight_profile_view.cpp).
+// Approach profile.
 // ---------------------------------------------------------------------------------------
 
 /** @brief Maps runway-relative metres (along, height) to a pixel box. */
@@ -1753,46 +1761,24 @@ void ProfileMarker(Draw2d const& draw, ProfileCanvas const& canvas, double along
     draw.Text(label, x + 5.F, y - 15.F, 13.F, color);
 }
 
-/** @brief The runway-relative vertical approach profile in `area`. */
-void DrawApproachProfile(Draw2d const& draw, Box const& area, Scene const& scene)
+/**
+ * @brief The plot of the approach profile: the runway, the glide plane, the altitude error, the
+ *        aircraft and its velocity.
+ * @param reference The runway and the glide slope of the scene, all that the glide-plane helpers need.
+ */
+void DrawProfilePlot(Draw2d const& draw, Box const& plot, Scene const& scene, flight::Config const& reference)
 {
     constexpr double MinimumViewStartMeters = -2500.0;
     constexpr double VelocityProjectionSeconds = 4;
     constexpr PpokitColor GlidePlaneColor = Rgba(92, 208, 166);
     constexpr PpokitColor ThresholdColor = Rgba(245, 192, 85);
-    draw.Fill(area, OpaquePanelColor);
-    float const left = area.x + 10.F;
-    draw.Text("Approach profile | runway-relative", left, area.y + 4.F, 15.F, HeaderColor);
     flight::Guidance const& guidance = scene.guidance;
-    bool const valid =
-        flight::IsFinite(scene.aircraft) && std::isfinite(guidance.along) && std::isfinite(guidance.height);
-    if (!valid)
-    {
-        draw.Text("Approach profile unavailable for this flight.", left, area.y + 24.F, 14.F, DimTextColor);
-        return;
-    }
-    // Only the runway and the glide slope are needed by the glide-plane helpers.
-    flight::Config reference{};
-    reference.runway = scene.runway;
-    reference.mission.glideDegrees = scene.glideDegrees;
     double const aimAlong = flight::AimPointAlongMeters(reference);
     double const along = guidance.along;
     // Horizontal extent: from 2.5 km out (or further, around the aircraft) to past the aim point.
     double const startAlong = std::min(MinimumViewStartMeters, along - std::max(100.0, std::abs(along) * 0.1));
     double const endAlong = std::max(aimAlong + 400.0, along + 100.0);
-    double const aircraftPathHeight = flight::ApproachPathHeight(reference, along);
     double const startHeight = flight::ApproachPathHeight(reference, startAlong);
-    char text[192];
-    std::snprintf(text, sizeof(text), "Height %.1f m | path error %+.1f m | sink %.2f / target %.2f m/s",
-        guidance.height, guidance.height - aircraftPathHeight, -guidance.relativeVelocity.up, TargetSink(scene));
-    draw.Text(text, left, area.y + 22.F, 14.F, TextColor);
-    draw.Text("Green: glide plane to the aim point | Blue: aircraft and 4 s velocity | Amber: altitude error", left,
-        area.y + 39.F, 13.F, DimTextColor);
-    Box const plot{area.x + 10.F, area.y + 58.F, area.width - 20.F, area.height - 64.F};
-    if (plot.width < 80.F || plot.height < 35.F)
-    {
-        return;
-    }
     draw.Fill(plot, Rgba(12, 24, 35));
     // Vertical extent: the deck, the aircraft and the glide plane at the left edge, with 12 % padding.
     double const maxHeight = std::max({10.0, guidance.height, startHeight});
@@ -1806,7 +1792,8 @@ void DrawApproachProfile(Draw2d const& draw, Box const& area, Scene const& scene
     ProfileSegment(draw, canvas, startAlong, startHeight, aimAlong, 0, 2.F, GlidePlaneColor);
     ProfileMarker(draw, canvas, 0, scene.runway.thresholdHeightMeters, ThresholdColor, "Threshold");
     ProfileMarker(draw, canvas, aimAlong, 0, GlidePlaneColor, "Aim point");
-    ProfileSegment(draw, canvas, along, aircraftPathHeight, along, guidance.height, 1.5F, Rgba(255, 181, 93, 220));
+    ProfileSegment(draw, canvas, along, flight::ApproachPathHeight(reference, along), along, guidance.height, 1.5F,
+        Rgba(255, 181, 93, 220));
     double const projectedAlong = along + guidance.relativeVelocity.north * VelocityProjectionSeconds;
     double const projectedHeight = guidance.height + guidance.relativeVelocity.up * VelocityProjectionSeconds;
     ProfileSegment(
@@ -1817,6 +1804,35 @@ void DrawApproachProfile(Draw2d const& draw, Box const& area, Scene const& scene
     if (plot.Contains(x, y))
     {
         draw.Triangle(x + 7.F, y, x - 6.F, y - 4.F, x - 6.F, y + 4.F, Rgba(133, 208, 255));
+    }
+}
+
+/** @brief The runway-relative vertical approach profile in `area`: its values in words, then its plot. */
+void DrawApproachProfile(Draw2d const& draw, Box const& area, Scene const& scene)
+{
+    draw.Fill(area, OpaquePanelColor);
+    float const left = area.x + 10.F;
+    draw.Text("Approach profile | runway-relative", left, area.y + 4.F, 15.F, HeaderColor);
+    flight::Guidance const& guidance = scene.guidance;
+    if (!flight::IsFinite(scene.aircraft) || !std::isfinite(guidance.along) || !std::isfinite(guidance.height))
+    {
+        draw.Text("Approach profile unavailable for this flight.", left, area.y + 24.F, 14.F, DimTextColor);
+        return;
+    }
+    flight::Config reference{};
+    reference.runway = scene.runway;
+    reference.mission.glideDegrees = scene.glideDegrees;
+    char text[192];
+    std::snprintf(text, sizeof(text), "Height %.1f m | path error %+.1f m | sink %.2f / target %.2f m/s",
+        guidance.height, guidance.height - flight::ApproachPathHeight(reference, guidance.along),
+        -guidance.relativeVelocity.up, TargetSink(scene));
+    draw.Text(text, left, area.y + 22.F, 14.F, TextColor);
+    draw.Text("Green: glide plane to the aim point | Blue: aircraft and 4 s velocity | Amber: altitude error", left,
+        area.y + 39.F, 13.F, DimTextColor);
+    Box const plot{area.x + 10.F, area.y + 58.F, area.width - 20.F, area.height - 64.F};
+    if (plot.width >= 80.F && plot.height >= 35.F)
+    {
+        DrawProfilePlot(draw, plot, scene, reference);
     }
 }
 
@@ -1893,19 +1909,44 @@ void DrawThresholdLabel(
     draw.Text(label, textX, textY, FontSize, ThresholdLabelColor);
 }
 
+/** @brief The rows of the aircraft tag in `box`: labels on the left, values on the right. */
+void DrawTagRows(Draw2d const& draw, Box const& box, Scene const& scene)
+{
+    constexpr float FontSize = 16.F;
+    constexpr float RowHeight = 21.F;
+    double heading = std::fmod(Degrees(scene.aircraft.heading), 360.0);
+    if (heading < 0)
+    {
+        heading += 360.0;
+    }
+    int const roundedHeading = static_cast<int>(std::floor(heading + 0.5)) % 360;
+    char values[5][40];
+    // The position is in the runway's local tangent frame: the altitude is approximate away from its origin.
+    std::snprintf(values[0], sizeof(values[0]), "~%.0f m", scene.runway.elevationMeters + scene.aircraft.position.up);
+    std::snprintf(values[1], sizeof(values[1]), "%.0f m", scene.guidance.height);
+    std::snprintf(values[2], sizeof(values[2]), "%.1f m/s", scene.aircraft.airspeed);
+    std::snprintf(values[3], sizeof(values[3]), "%03d deg", roundedHeading);
+    std::snprintf(values[4], sizeof(values[4]), "%+.1f deg", flight::DisplaySlopeDegrees(scene.guidance));
+    constexpr std::array<char const*, 5> labels{"ALT", "H / RWY", "SPEED", "HEADING", "SLOPE"};
+    for (std::size_t row = 0; row < labels.size(); ++row)
+    {
+        float const y = box.y + 39.F + static_cast<float>(row) * RowHeight;
+        draw.Text(labels[row], box.x + 12.F, y, FontSize, DimTextColor);
+        draw.Text(values[row], box.x + box.width - 12.F - draw.Width(values[row], FontSize), y, FontSize, TextColor);
+    }
+}
+
 /** @brief A compact instrument tag joined to the projected aircraft. */
 void DrawAircraftTag(Draw2d const& draw, Layout const& layout, ViewCamera const& camera, Scene const& scene)
 {
     constexpr float Width = 190.F;
     constexpr float Height = 146.F;
     constexpr float Margin = 8.F;
-    constexpr float FontSize = 16.F;
-    constexpr float RowHeight = 21.F;
     constexpr float TagOffset = 28.F;
     Box const& area = layout.scene;
-    double const slope = flight::DisplaySlopeDegrees(scene.guidance);
     if (area.width < Width + 2 * Margin || area.height < Height + 2 * Margin || !flight::IsFinite(scene.aircraft) ||
-        !std::isfinite(scene.guidance.height) || !std::isfinite(slope) || !std::isfinite(scene.runway.elevationMeters))
+        !std::isfinite(scene.guidance.height) || !std::isfinite(flight::DisplaySlopeDegrees(scene.guidance)) ||
+        !std::isfinite(scene.runway.elevationMeters))
     {
         return;
     }
@@ -1929,26 +1970,7 @@ void DrawAircraftTag(Draw2d const& draw, Layout const& layout, ViewCamera const&
     draw.Fill(Box{panelX, panelY + 10.F, 3.F, 18.F}, accent);
     draw.Text("AIRCRAFT", panelX + 12.F, panelY + 10.F, 15.F, accent);
     draw.Line(panelX + 12.F, panelY + 31.F, panelX + Width - 12.F, panelY + 31.F, 1.F, SeparatorColor);
-    double heading = std::fmod(Degrees(scene.aircraft.heading), 360.0);
-    if (heading < 0)
-    {
-        heading += 360.0;
-    }
-    int const roundedHeading = static_cast<int>(std::floor(heading + 0.5)) % 360;
-    char values[5][40];
-    // The position is in the runway's local tangent frame: the altitude is approximate away from its origin.
-    std::snprintf(values[0], sizeof(values[0]), "~%.0f m", scene.runway.elevationMeters + scene.aircraft.position.up);
-    std::snprintf(values[1], sizeof(values[1]), "%.0f m", scene.guidance.height);
-    std::snprintf(values[2], sizeof(values[2]), "%.1f m/s", scene.aircraft.airspeed);
-    std::snprintf(values[3], sizeof(values[3]), "%03d deg", roundedHeading);
-    std::snprintf(values[4], sizeof(values[4]), "%+.1f deg", slope);
-    constexpr std::array<char const*, 5> labels{"ALT", "H / RWY", "SPEED", "HEADING", "SLOPE"};
-    for (std::size_t row = 0; row < labels.size(); ++row)
-    {
-        float const rowY = panelY + 39.F + static_cast<float>(row) * RowHeight;
-        draw.Text(labels[row], panelX + 12.F, rowY, FontSize, DimTextColor);
-        draw.Text(values[row], panelX + Width - 12.F - draw.Width(values[row], FontSize), rowY, FontSize, TextColor);
-    }
+    DrawTagRows(draw, Box{panelX, panelY, Width, Height}, scene);
 }
 
 /** @brief Deck speed, swell and present heave, at the bottom left of the scene. */

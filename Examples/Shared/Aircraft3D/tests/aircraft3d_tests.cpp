@@ -41,7 +41,7 @@ constexpr LevelFlightTrim Pc7Trim{80.0, -0.0031, 0.0088, 0.7397};
 
 char const* DataRoot()
 {
-    return PPO_SHARED_JSBSIM_DATA_ROOT;
+    return PPO_JSBSIM_DATA_ROOT;
 }
 
 FlightControls TrimControls(LevelFlightTrim const& trim)

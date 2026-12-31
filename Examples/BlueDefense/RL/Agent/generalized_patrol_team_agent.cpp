@@ -2,12 +2,9 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/RL/Agent/generalized_patrol_team_agent.cpp
- * @brief Contrôleur ECS MAPPO partagé des Bleus : états, observations, actions, récompenses, évaluations et checkpoints.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ * @brief The blue team's controller: state, observations, actions, rewards, scene and diagnostic rows.
  */
 #include "generalized_patrol_team_agent.hpp"
-#include "generalized_episode_outcome.hpp"
 #include "generalized_leader_succession.hpp"
 
 #include "generalized_cooperative_reward.hpp"
@@ -22,6 +19,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -36,10 +34,7 @@ namespace {
  */
 std::atomic<std::size_t> externalCampaignsStarted{0U};
 
-/**
- * @brief Réalise l'opération GeneralizedMobileFromEcs; voir les préconditions et effets dans son corps C++.
- * @details Consulte ou modifie des composants ECS.
- */
+/** @brief Place, heading, speed, turn rate and availability of a mobile of the world. */
 Mobile GeneralizedMobileFromEcs(ppo::model::BaseEntity& entity)
 {
     auto const [state] = entity.get<ppo::model::sEntityState>();
@@ -87,11 +82,8 @@ float GeneralizedRestrictedZoneRisk(
     return risk;
 }
 
+/** @brief How many of the first `activeCount` mobiles are alive. */
 template<std::size_t Capacity>
-/**
- * @brief Réalise l'opération AliveCount; voir les préconditions et effets dans son corps C++.
- * @details Consulte ou modifie des composants ECS.
- */
 std::size_t AliveCount(std::array<Mobile, Capacity> const& mobiles,
                        std::size_t const activeCount) noexcept
 {
@@ -140,43 +132,12 @@ void PublishPatrolReferenceOverlay(
         overlay.m_references[roleIndex] = {
             target.pose.north,
             target.pose.east,
-            target.guidancePose.north,
-            target.guidancePose.east,
             target.guidancePose.heading,
             true};
     }
 }
 
-/**
- * @brief Publishes the frozen leader waypoint sequence for rendering only.
- * @param context Scenario context receiving the fixed-size snapshot view.
- * @param sequencer Leader-owned RALLY/FOLLOW state.
- */
-void PublishPatrolWaypointOverlay(
-    InitializerContext& context,
-    GeneralizedPatrolWaypointSequencer const& sequencer) noexcept
-{
-    if (!sequencer.Following())
-    {
-        context.patrolWaypointOverlay.reset();
-        return;
-    }
-    ppo::model::sPatrolWaypointOverlay overlay{};
-    overlay.m_activeWaypointIndex = sequencer.ActiveWaypointIndex();
-    overlay.m_validatedWaypointCount = sequencer.ValidatedWaypointCount();
-    for (std::size_t index = 0U;
-         index < GeneralizedPatrolWaypointSequencer::WaypointCount; ++index)
-    {
-        PatrolCurvePose const& pose = sequencer.Waypoints()[index].pose;
-        overlay.m_waypoints[index] = {pose.north, pose.east, pose.heading};
-    }
-    context.patrolWaypointOverlay = overlay;
-}
-
-/**
- * @brief Réalise l'opération CombatMask; voir les préconditions et effets dans son corps C++.
- * @details Consulte ou modifie des composants ECS.
- */
+/** @brief Who takes part in the episode, who is alive, and whether the objective is. */
 GeneralizedCombatStateMask CombatMask(
     GeneralizedRuntimeState const& state) noexcept
 {
@@ -193,6 +154,23 @@ GeneralizedCombatStateMask CombatMask(
     }
     result.objectiveAvailable = state.objectiveAvailable;
     return result;
+}
+
+/** @brief The smallest distance between two living blues; empty when fewer than two are alive. */
+std::optional<float> SmallestSpacing(GeneralizedRuntimeState const& state)
+{
+    std::optional<float> spacing;
+    for (std::size_t first = 0U; first < state.counts.blueMobiles; ++first)
+        for (std::size_t second = first + 1U; second < state.counts.blueMobiles; ++second)
+        {
+            if (!state.blues[first].available || !state.blues[second].available)
+                continue;
+            float const distance = std::hypot(
+                state.blues[first].north - state.blues[second].north,
+                state.blues[first].east - state.blues[second].east);
+            spacing = spacing ? std::min(*spacing, distance) : distance;
+        }
+    return spacing;
 }
 
 /**
@@ -337,10 +315,6 @@ void GeneralizedPatrolMappoAgent::Init()
     episodeDone_ = false;
 }
 
-/**
- * @brief Lit et vérifie des données depuis l'état ou les entrées de GeneralizedPatrolMappoAgent.
- * @details Consulte ou modifie des composants ECS.
- */
 Parameters GeneralizedPatrolMappoAgent::ReadParameters() const
 {
     Parameters result = parameters_;
@@ -369,35 +343,21 @@ Parameters GeneralizedPatrolMappoAgent::ReadParameters() const
     return result;
 }
 
-/**
- * @brief Projette les composants ECS en tableaux compacts de Bleus, Rouges, rayons LiDAR, objectif et disponibilité; vérifie la validité cinématique.
- * @details Consulte ou modifie des composants ECS. Peut signaler un état invalide par exception.
- */
 GeneralizedRuntimeState GeneralizedPatrolMappoAgent::ReadState(
     Parameters const& parameters) const
 {
     if (registry_->ctx().contains<InitializerContext>())
     {
         auto const& context = registry_->ctx().get<InitializerContext>();
-        if (context.patrolGeometrySamplingFailed
-            || context.episodeLayoutGenerationFailed
-            || !context.patrolGeometryReady)
+        if (!context.initializationError.empty() || !context.patrolGeometryReady)
         {
-            throw std::runtime_error(
-                "Generalized episode initialization failed (geometry="
-                + std::to_string(context.patrolGeometrySamplingFailed)
-                + ", red_layout="
-                + std::to_string(context.episodeLayoutGenerationFailed)
-                + ", ready=" + std::to_string(context.patrolGeometryReady)
-                + ", evaluation=" + std::to_string(context.evaluationOverride)
-                + ", episode=" + std::to_string(context.episodeIndex) + ")");
+            throw std::runtime_error(std::string{context.evaluationOverride ? "an evaluation" : "a training"}
+                + " episode cannot start: " + (context.initializationError.empty()
+                    ? "no patrol circuit was drawn" : context.initializationError));
         }
     }
     GeneralizedRuntimeState result{};
     result.counts = counts_;
-    result.step = episodeStep_;
-    if (registry_->ctx().contains<InitializerContext>())
-        result.side = registry_->ctx().get<InitializerContext>().side;
 
     for (std::size_t index = 0U; index < counts_.blueMobiles; ++index)
     {
@@ -441,10 +401,6 @@ GeneralizedRuntimeState GeneralizedPatrolMappoAgent::ReadState(
     return result;
 }
 
-/**
- * @brief Réalise l'opération Roles de GeneralizedPatrolMappoAgent; voir les préconditions et effets dans son corps C++.
- * @details Consulte ou modifie des composants ECS. Peut signaler un état invalide par exception.
- */
 BlueTeamRoles const& GeneralizedPatrolMappoAgent::Roles() const
 {
     if (!registry_->ctx().contains<InitializerContext>())
@@ -458,10 +414,6 @@ BlueTeamRoles const& GeneralizedPatrolMappoAgent::Roles() const
     return *context.blueTeamRoles;
 }
 
-/**
- * @brief Calcule les observations de chacun des P Bleus et refuse les masques, rôles et valeurs invalides.
- * @details Peut signaler un état invalide par exception.
- */
 void GeneralizedPatrolMappoAgent::BuildObservations(
     Parameters const& parameters, GeneralizedRuntimeState const& state,
     std::array<GeneralizedObservation,
@@ -479,10 +431,8 @@ void GeneralizedPatrolMappoAgent::BuildObservations(
     if (!roles.IsValid())
         throw std::runtime_error("Invalid generalized blue role assignment");
 
-    // The generalized runtime is deliberately stricter than the pure-domain
-    // helper: every controlled ECS mobile must consume the sensor populated by
-    // world rules so hostile restricted zones cannot disappear behind a
-    // boundary-only fallback.
+    // Every controlled mobile needs the sensor filled by the world rules:
+    // without it, hostile restricted zones would vanish from its observation.
     for (std::size_t index = 0U; index < counts_.blueMobiles; ++index)
     {
         if (!state.lidarAvailable[index])
@@ -494,7 +444,7 @@ void GeneralizedPatrolMappoAgent::BuildObservations(
     }
 
     if (BuildGeneralizedObservations(
-            parameters, state, roles, observations, &targets))
+            parameters, state, roles, observations, targets))
     {
         return;
     }
@@ -511,13 +461,9 @@ void GeneralizedPatrolMappoAgent::BuildObservations(
     throw std::runtime_error("Invalid generalized blue observation");
 }
 
-/**
- * @brief Construit les métriques d'un épisode de campagne à partir de l'objectif, de la survie et de la qualité du suivi de patrouille et de formation.
- * @details Applique des bornes numériques.
- */
 GeneralizedEvaluationSample
 GeneralizedPatrolMappoAgent::BuildEvaluationSample(
-    Parameters const& parameters, GeneralizedRuntimeState const& state,
+    GeneralizedRuntimeState const& state,
     bool const missionFailed, bool const timeout,
     bool const patrolCompleted, GeneralizedPatrolTargets const& targets) const
 {
@@ -579,19 +525,7 @@ void GeneralizedPatrolMappoAgent::WritePatrolDiagnostics(
     GeneralizedPatrolTargets const& targets, char const* const phase,
     char const* const terminationCause) const
 {
-    float spacing = 0.F;
-    bool pair = false;
-    for (std::size_t first = 0U; first < counts_.blueMobiles; ++first)
-        for (std::size_t second = first + 1U; second < counts_.blueMobiles; ++second)
-        {
-            if (!state.blues[first].available || !state.blues[second].available)
-                continue;
-            float const distance = std::hypot(
-                state.blues[first].north - state.blues[second].north,
-                state.blues[first].east - state.blues[second].east);
-            spacing = pair ? std::min(spacing, distance) : distance;
-            pair = true;
-        }
+    std::optional<float> const spacing = SmallestSpacing(state);
     auto const& roles = Roles();
     std::size_t const leaderIndex = roles.LeaderPhysicalIndex();
     Mobile const& leader = state.blues[leaderIndex];
@@ -633,10 +567,18 @@ void GeneralizedPatrolMappoAgent::WritePatrolDiagnostics(
               << " reset_cause=" << noThreatLap_.LastResetCause()
               << " tracking_violations=" << noThreatLap_.TrackingViolationSteps()
               << " termination=" << terminationCause
-              << " spacing_applicable=" << pair
-              << " spacing_margin_m=" << (pair ? spacing - std::max(
+              << " spacing_applicable=" << spacing.has_value()
+              << " spacing_margin_m=" << (spacing ? *spacing - std::max(
                     training_.noThreatPatrol.minimumSeparationMeters,
                     parameters.collisionDistance) : 0.F) << '\n';
+    WritePatrolErrors(state, targets);
+    WriteRoleRewards();
+}
+
+void GeneralizedPatrolMappoAgent::WritePatrolErrors(
+    GeneralizedRuntimeState const& state, GeneralizedPatrolTargets const& targets) const
+{
+    BlueTeamRoles const& roles = Roles();
     for (std::size_t index = 0U; index < counts_.blueMobiles; ++index)
     {
         auto const error = GeneralizedNoThreatError(
@@ -649,6 +591,10 @@ void GeneralizedPatrolMappoAgent::WritePatrolDiagnostics(
                   << " speed_tolerances=" << error.speed
                   << " heading_tolerances=" << error.heading << '\n';
     }
+}
+
+void GeneralizedPatrolMappoAgent::WriteRoleRewards() const
+{
     for (std::size_t role = 0U; role < roleRewardSteps_.size(); ++role)
     {
         if (roleRewardSteps_[role] == 0U)
@@ -700,7 +646,6 @@ void GeneralizedPatrolMappoAgent::PrepareStep(
         auto& context = registry_->ctx().get<InitializerContext>();
         PublishPatrolReferenceOverlay(
             context, beforeTargets_, roles, beforeStep_);
-        PublishPatrolWaypointOverlay(context, waypointSequencer_);
     }
     BuildObservations(parameters, beforeStep_, observations, beforeTargets_);
 
@@ -749,8 +694,7 @@ void GeneralizedPatrolMappoAgent::CaptureScene(
     scene.leader = roles.IsValid() ? roles.LeaderPhysicalIndex() : 0U;
     // The defended area and the outer failure rectangle: half the world's bounds, the outer
     // one scaled by hardBoundaryScale.
-    scene.hasDefendedArea = registry_->ctx().contains<ppo::model::sEnvironmentState>();
-    if (scene.hasDefendedArea)
+    if (registry_->ctx().contains<ppo::model::sEnvironmentState>())
     {
         auto const& world = registry_->ctx().get<ppo::model::sEnvironmentState>();
         scene.defendedArea = {0.F, 0.F, 0.5F * world.m_maxNorth, 0.5F * world.m_maxEast};
@@ -1011,265 +955,272 @@ void GeneralizedPatrolMappoAgent::WriteEvaluationEpisode(
 
 void GeneralizedPatrolMappoAgent::SetRewardWeights(GeneralizedRewardValues const& weights)
 {
-    for (std::size_t index = 0; index < weights.size(); ++index)
+    for (std::size_t index = 0U; index < weights.size(); ++index)
     {
-        float const weight = weights[index];
-        // The historical slider limits only changed channels. The configured
-        // own-loss weight is 24 and must survive changes to other channels.
-        if (!std::isfinite(weight) || weight < 0.F
-            || (weight > 10.F && weight != rewardWeights_[index]))
-            throw std::invalid_argument("Changed Blue reward weights must be finite, from 0 to 10");
+        if (!ValidRewardWeight(weights[index]))
+            throw std::invalid_argument(std::string{"The weight of the Blue reward channel \""}
+                + kGeneralizedRewardChannelNames[index] + "\" must be a finite number, 0 or more, not "
+                + std::to_string(weights[index]));
     }
     rewardWeights_ = weights;
 }
 
+GeneralizedPatrolTargets GeneralizedPatrolMappoAgent::FrozenTargets(
+    Parameters const& parameters, GeneralizedRuntimeState const& after,
+    BlueTeamRoles const& roles) const
+{
+    std::size_t const leaderIndex = roles.LeaderPhysicalIndex();
+    GeneralizedPatrolTargets const baselineFrozenTargets =
+        beforeTargets_[leaderIndex].valid
+        ? ComputePatrolWaypointTargets(parameters, after, roles,
+            beforeTargets_[leaderIndex].guidancePose)
+        : ComputePatrolTargets(parameters, after, roles,
+            training_.noThreatPatrol.lookaheadSeconds);
+    return ComputePhysicalWedgeTargets(
+        parameters, after, roles, baselineFrozenTargets);
+}
+
+void GeneralizedPatrolMappoAgent::SignalFight(
+    Parameters const& parameters, GeneralizedRuntimeState const& after,
+    GeneralizedResponsibilitySignals& signals) const
+{
+    // Dense shared signal: interception of an imminent attacker reduces
+    // objective danger more than neutralizing a distant attacker.
+    signals.threatContainment = Clamp(
+        ObjectiveThreatLevel(beforeStep_, parameters)
+            - ObjectiveThreatLevel(after, parameters), -1.F, 1.F);
+    DefenseTrack const objectiveBefore{beforeStep_.objectiveNorth,
+        beforeStep_.objectiveEast, 0.F, 0.F, beforeStep_.objectiveAvailable};
+    for (std::size_t index = 0U; index < counts_.redMobiles; ++index)
+    {
+        Mobile const& red = beforeStep_.reds[index];
+        if (red.available && !after.reds[index].available)
+            signals.redNeutralizationRiskBefore[index] =
+                ObjectiveThreatRisk(parameters.defense,
+                    {red.north, red.east, red.heading, red.speed, red.available},
+                    objectiveBefore);
+    }
+    // No distance gate: a far-away live Red still requires interception.
+    signals.pursuitProgress =
+        GeneralizedPursuitProgress(parameters, beforeStep_, after);
+}
+
+void GeneralizedPatrolMappoAgent::SignalPatrol(
+    Parameters const& parameters, GeneralizedRuntimeState const& after,
+    BlueTeamRoles const& roles, GeneralizedPatrolTargets const& afterTargets,
+    GeneralizedResponsibilitySignals& signals) const
+{
+    float const patrolWeight = rewardWeights_[static_cast<std::size_t>(
+        GeneralizedRewardChannel::PatrolTracking)];
+    float const formationWeight = rewardWeights_[static_cast<std::size_t>(
+        GeneralizedRewardChannel::FormationKeeping)];
+    // Reward the objective applicable to the observed physical state.
+    // This is NOT a controller switch: the same MAPPO actor always picks
+    // actions using all Red masks, objective and guidance observations.
+    // Never reward tracking an unrelated racetrack during an interception.
+    bool const patrolRelevant =
+        GeneralizedPatrolRewardRelevant(beforeStep_, after);
+    signals.leaderPatrol = patrolRelevant
+        ? GeneralizedUnifiedPatrolConvergenceShaping(
+            parameters, beforeStep_, after, beforeTargets_, afterTargets,
+            roles, roles.LeaderPhysicalIndex(), training_.noThreatPatrol)
+            / std::max(patrolWeight, 1.F)
+        : 0.F;
+    for (std::size_t index = 0U; index < counts_.blueMobiles; ++index)
+    {
+        BlueRoleAssignment const assignment = *roles.Assignment(index);
+        if (assignment.role != BlueRole::Teammate)
+            continue;
+        signals.formationSlots[assignment.formationSlot] =
+            patrolRelevant
+            ? GeneralizedUnifiedPatrolConvergenceShaping(
+                parameters, beforeStep_, after, beforeTargets_, afterTargets,
+                roles, index, training_.noThreatPatrol)
+                / std::max(formationWeight, 1.F)
+            : GeneralizedCooperationWeight(parameters, beforeStep_)
+                * GeneralizedFormationProgressReward(
+                    parameters, beforeStep_, after, roles, index);
+    }
+}
+
+void GeneralizedPatrolMappoAgent::SignalSafety(
+    Parameters const& parameters, GeneralizedRuntimeState const& after,
+    GeneralizedResponsibilitySignals& signals) const
+{
+    for (std::size_t index = 0U; index < counts_.blueMobiles; ++index)
+    {
+        signals.controlEffort[index] =
+            GeneralizedControlEffortPenalty(
+                parameters, lastActions_[index]);
+        if (!beforeAvailability_[index])
+            continue;
+        signals.blueSeparation[index] =
+            GeneralizedSafetyPenalty(
+                GeneralizedBlueSeparationRisk(
+                    parameters, beforeStep_, index),
+                GeneralizedBlueSeparationRisk(parameters, after, index));
+        signals.restrictedZoneClearance[index] =
+            GeneralizedSafetyPenalty(
+                beforeStep_.restrictedZoneRisk[index],
+                after.restrictedZoneRisk[index]);
+        signals.boundaryClearance[index] =
+            GeneralizedSafetyPenalty(
+                GeneralizedBoundaryRisk(
+                    parameters, beforeStep_.blues[index]),
+                GeneralizedBoundaryRisk(parameters, after.blues[index]));
+        signals.lowSpeedRisk[index] =
+            GeneralizedLowSpeedTransitionPenalty(
+                parameters, beforeStep_.blues[index], after.blues[index]);
+    }
+}
+
+GeneralizedRewardTransition GeneralizedPatrolMappoAgent::BuildRewardTransition(
+    Parameters const& parameters, GeneralizedRuntimeState const& after,
+    BlueTeamRoles const& roles, GeneralizedPatrolTargets const& afterTargets,
+    generalized_episode_detail::EpisodeOutcome const& outcome, bool const pendingThreats) const
+{
+    GeneralizedRewardTransition transition{};
+    transition.before = CombatMask(beforeStep_);
+    transition.after = CombatMask(after);
+    transition.missionFailed = outcome.missionFailed;
+    transition.pendingThreats = pendingThreats;
+    transition.timeout = outcome.truncated;
+    transition.patrolCompleted = outcome.patrolCompleted;
+    SignalFight(parameters, after, transition.responsibilities);
+    SignalPatrol(parameters, after, roles, afterTargets, transition.responsibilities);
+    SignalSafety(parameters, after, transition.responsibilities);
+    return transition;
+}
+
+void GeneralizedPatrolMappoAgent::AccumulateRoleRewards(
+    BlueTeamRoles const& roles, GeneralizedCooperativeRewards const& breakdown)
+{
+    for (std::size_t index = 0U; index < counts_.blueMobiles; ++index)
+    {
+        if (!beforeAvailability_[index])
+            continue;
+        std::size_t const role = roles.Assignment(index)->role == BlueRole::Leader
+            ? 0U : 1U;
+        ++roleRewardSteps_[role];
+        for (std::size_t channel = 0U; channel < rewardWeights_.size(); ++channel)
+            roleRewardSums_[role][channel] += rewardWeights_[channel]
+                * breakdown.perBlue[index].values[channel];
+    }
+}
+
 /**
- * @brief Traite le résultat ECS; l'entraînement produit les rewards et transitions, tandis que l'inférence ne conserve que la terminaison.
- * @details Consulte ou modifie des composants ECS.
+ * @brief Reads the resolved world, then publishes the step's rewards, outcome, next observations and scene.
+ * @throws std::runtime_error naming the invalid state; the caller of the world step receives it.
  */
 bool GeneralizedPatrolMappoAgent::SetNewState()
 {
     if (!hasBeforeStep_)
         return episodeDone_;
     ++episodeStep_;
-    try
+    Parameters const parameters = ReadParameters();
+    GeneralizedRuntimeState const after = ReadState(parameters);
+    std::array<GeneralizedObservation,
+               TeamCapacity::MaximumBlueMobiles> observations{};
+    // The action and its reward belong to the roles before physics. The
+    // next observation may already describe a promoted physical teammate.
+    BlueTeamRoles const roles = Roles();
+    GeneralizedPatrolTargets const frozenAfterTargets = FrozenTargets(parameters, after, roles);
+    bool const sequenceWasValid = waypointSequencer_.CircuitValid();
+    GeneralizedWaypointUpdate const waypointUpdate =
+        counts_.redMobiles == 0U
+        ? waypointSequencer_.Observe(parameters, beforeStep_, after,
+            roles, training_.noThreatPatrol)
+        : GeneralizedWaypointUpdate::None;
+    if (waypointUpdate == GeneralizedWaypointUpdate::EnteredFollow)
     {
-        Parameters const parameters = ReadParameters();
-        GeneralizedRuntimeState const after = ReadState(parameters);
-        std::array<GeneralizedObservation,
-                   TeamCapacity::MaximumBlueMobiles> observations{};
-        // The action and its reward belong to the roles before physics. The
-        // next observation may already describe a promoted physical teammate.
-        BlueTeamRoles const roles = Roles();
-        std::size_t const leaderIndex = roles.LeaderPhysicalIndex();
-        GeneralizedPatrolTargets const baselineFrozenTargets =
-            beforeTargets_[leaderIndex].valid
-            ? ComputePatrolWaypointTargets(parameters, after, roles,
-                beforeTargets_[leaderIndex].guidancePose)
-            : ComputePatrolTargets(parameters, after, roles,
-                training_.noThreatPatrol.lookaheadSeconds);
-        GeneralizedPatrolTargets const frozenAfterTargets =
-            ComputePhysicalWedgeTargets(
-                parameters, after, roles, baselineFrozenTargets);
-        bool const sequenceWasValid = waypointSequencer_.CircuitValid();
-        GeneralizedWaypointUpdate const waypointUpdate =
-            counts_.redMobiles == 0U
-            ? waypointSequencer_.Observe(parameters, beforeStep_, after,
-                roles, training_.noThreatPatrol)
-            : GeneralizedWaypointUpdate::None;
-        if (waypointUpdate == GeneralizedWaypointUpdate::EnteredFollow)
-        {
-            followTransitionStep_ = episodeStep_;
-            noThreatLap_.Reset();
-        }
-        GeneralizedPatrolTargets afterTargets =
-            waypointSequencer_.PhysicalTargets(
-                parameters, after, roles, training_.noThreatPatrol);
-        for (std::size_t index = 0U; index < counts_.blueMobiles; ++index)
-        {
-            if (roles.Assignment(index)->role != BlueRole::Teammate
-                || !afterTargets[index].valid)
-                continue;
-            afterTargets[index].physicallyFeasible =
-                GeneralizedPhysicalSlotRotationFeasible(
-                    parameters, beforeTargets_[index], afterTargets[index]);
-        }
-        GeneralizedPatrolTargets const rewardAfterTargets = afterTargets;
-        auto& context = registry_->ctx().get<InitializerContext>();
-        if (RelieveGeneralizedLeader(after, *context.blueTeamRoles,
-                waypointSequencer_, noThreatLap_))
-        {
-            followTransitionStep_ = 0U;
-            afterTargets = waypointSequencer_.PhysicalTargets(
-                parameters, after, Roles(), training_.noThreatPatrol);
-        }
-        BuildObservations(parameters, after, observations, afterTargets);
-        // Refresh from the resolved state, including spawn/loss transitions,
-        // so the next renderer snapshot cannot retain pre-step visibility.
-        PublishPatrolReferenceOverlay(context, afterTargets, Roles(), after);
-        PublishPatrolWaypointOverlay(context, waypointSequencer_);
+        followTransitionStep_ = episodeStep_;
+        noThreatLap_.Reset();
+    }
+    GeneralizedPatrolTargets afterTargets =
+        waypointSequencer_.PhysicalTargets(
+            parameters, after, roles, training_.noThreatPatrol);
+    GeneralizedPatrolTargets const rewardAfterTargets = afterTargets;
+    auto& context = registry_->ctx().get<InitializerContext>();
+    if (RelieveGeneralizedLeader(after, *context.blueTeamRoles,
+            waypointSequencer_, noThreatLap_))
+    {
+        followTransitionStep_ = 0U;
+        afterTargets = waypointSequencer_.PhysicalTargets(
+            parameters, after, Roles(), training_.noThreatPatrol);
+    }
+    BuildObservations(parameters, after, observations, afterTargets);
+    // Refresh from the resolved state, including spawn/loss transitions,
+    // so the next renderer snapshot cannot retain pre-step visibility.
+    PublishPatrolReferenceOverlay(context, afterTargets, Roles(), after);
 
-        std::array<bool, TeamCapacity::MaximumBlueMobiles> availability{};
-        for (std::size_t index = 0U; index < counts_.blueMobiles; ++index)
-            availability[index] = after.blues[index].available;
+    std::array<bool, TeamCapacity::MaximumBlueMobiles> availability{};
+    for (std::size_t index = 0U; index < counts_.blueMobiles; ++index)
+        availability[index] = after.blues[index].available;
 
-        bool pendingThreats = false;
-        if (registry_->ctx().contains<InitializerContext>())
-        {
-            auto const& context = registry_->ctx().get<InitializerContext>();
-            pendingThreats = context.episodeLayout
-                && HasPendingThreats(*context.episodeLayout,
-                                     context.elapsedSteps);
-        }
-        // N=0 can end successfully after one correctly flown lap.
-        // Pending red activations never trigger the no-red mission outcome.
-        bool lapCompleted = false;
-        if (counts_.redMobiles == 0U && !pendingThreats
-            && waypointSequencer_.Following()
-            && waypointUpdate != GeneralizedWaypointUpdate::EnteredFollow)
-        {
-            lapCompleted = noThreatLap_.Observe(
-                parameters, beforeStep_, after, roles,
-                training_.noThreatPatrol, beforeTargets_, frozenAfterTargets);
-        }
-        auto const outcome = generalized_episode_detail::EvaluateOutcome(
-            after, pendingThreats, waypointSequencer_,
-            Roles().LeaderPhysicalIndex(), lapCompleted,
-            training_.noThreatPatrol, parameters.dt, episodeStep_,
-            EvaluationEpisode()
-                ? training_.evaluationMaxSteps : parameters.episodeSteps);
-        bool const noThreatRemains = outcome.noThreatRemains;
-        bool const patrolCompleted = outcome.patrolCompleted;
-        bool const missionFailed = outcome.missionFailed;
-        bool const terminated = outcome.terminated;
-        bool const truncated = outcome.truncated;
+    bool const pendingThreats = context.episodeLayout
+        && HasPendingThreats(*context.episodeLayout, context.elapsedSteps);
+    // N=0 can end successfully after one correctly flown lap.
+    // Pending red activations never trigger the no-red mission outcome.
+    bool lapCompleted = false;
+    if (counts_.redMobiles == 0U && !pendingThreats
+        && waypointSequencer_.Following()
+        && waypointUpdate != GeneralizedWaypointUpdate::EnteredFollow)
+    {
+        lapCompleted = noThreatLap_.Observe(
+            parameters, beforeStep_, after, roles,
+            training_.noThreatPatrol, beforeTargets_, frozenAfterTargets);
+    }
+    auto const outcome = generalized_episode_detail::EvaluateOutcome(
+        after, pendingThreats, waypointSequencer_,
+        Roles().LeaderPhysicalIndex(), lapCompleted,
+        training_.noThreatPatrol, parameters.dt, episodeStep_,
+        EvaluationEpisode()
+            ? training_.evaluationMaxSteps : parameters.episodeSteps);
 
-        if (waypointUpdate != GeneralizedWaypointUpdate::Invalidated
-            || sequenceWasValid)
-        {
-            WritePatrolProgress(parameters, waypointUpdate);
-        }
+    if (waypointUpdate != GeneralizedWaypointUpdate::Invalidated
+        || sequenceWasValid)
+    {
+        WritePatrolProgress(parameters, waypointUpdate);
+    }
 
-        GeneralizedRewardTransition transition{};
-        transition.before = CombatMask(beforeStep_);
-        transition.after = CombatMask(after);
-        transition.missionFailed = missionFailed;
-        transition.pendingThreats = pendingThreats;
-        transition.timeout = truncated;
-        transition.patrolCompleted = patrolCompleted;
-        // Dense shared signal: interception of an imminent attacker reduces
-        // objective danger more than neutralizing a distant attacker.
-        transition.responsibilities.threatContainment = Clamp(
-            ObjectiveThreatLevel(beforeStep_, parameters)
-                - ObjectiveThreatLevel(after, parameters), -1.F, 1.F);
-        DefenseTrack const objectiveBefore{beforeStep_.objectiveNorth,
-            beforeStep_.objectiveEast, 0.F, 0.F, beforeStep_.objectiveAvailable};
-        for (std::size_t index = 0U; index < counts_.redMobiles; ++index)
-        {
-            Mobile const& red = beforeStep_.reds[index];
-            if (red.available && !after.reds[index].available)
-                transition.responsibilities.redNeutralizationRiskBefore[index] =
-                    ObjectiveThreatRisk(parameters.defense,
-                        {red.north, red.east, red.heading, red.speed, red.available},
-                        objectiveBefore);
-        }
-        float const patrolWeight = rewardWeights_[static_cast<std::size_t>(
-            GeneralizedRewardChannel::PatrolTracking)];
-        float const formationWeight = rewardWeights_[static_cast<std::size_t>(
-            GeneralizedRewardChannel::FormationKeeping)];
-        // Reward the objective applicable to the observed physical state.
-        // This is NOT a controller switch: the same MAPPO actor always picks
-        // actions using all Red masks, objective and guidance observations.
-        // Never reward tracking an unrelated racetrack during an interception.
-        bool const patrolRelevant =
-            GeneralizedPatrolRewardRelevant(beforeStep_, after);
-        transition.responsibilities.leaderPatrol = patrolRelevant
-            ? GeneralizedUnifiedPatrolConvergenceShaping(
-                parameters, beforeStep_, after, beforeTargets_, rewardAfterTargets,
-                roles, roles.LeaderPhysicalIndex(), training_.noThreatPatrol)
-                / std::max(patrolWeight, 1.F)
-            : 0.F;
-        transition.responsibilities.leaderOnlyPursuit = false;
-        // No distance gate: a far-away live Red still requires interception.
-        transition.responsibilities.pursuitProgress =
-            GeneralizedPursuitProgress(parameters, beforeStep_, after);
-        for (std::size_t index = 0U; index < counts_.blueMobiles; ++index)
-        {
-            BlueRoleAssignment const assignment = *roles.Assignment(index);
-            if (assignment.role == BlueRole::Teammate)
-            {
-                transition.responsibilities.formationSlots[assignment.formationSlot] =
-                    patrolRelevant
-                    ? GeneralizedUnifiedPatrolConvergenceShaping(
-                        parameters, beforeStep_, after, beforeTargets_, rewardAfterTargets,
-                        roles, index, training_.noThreatPatrol)
-                        / std::max(formationWeight, 1.F)
-                    : GeneralizedCooperationWeight(parameters, beforeStep_)
-                        * GeneralizedFormationProgressReward(
-                            parameters, beforeStep_, after, roles, index);
-            }
-            transition.responsibilities.controlEffort[index] =
-                GeneralizedControlEffortPenalty(
-                    parameters, lastActions_[index]);
-            if (beforeAvailability_[index])
-            {
-                transition.responsibilities.blueSeparation[index] =
-                    GeneralizedSafetyPenalty(
-                        GeneralizedBlueSeparationRisk(
-                            parameters, beforeStep_, index),
-                        GeneralizedBlueSeparationRisk(parameters, after, index));
-                transition.responsibilities.restrictedZoneClearance[index] =
-                    GeneralizedSafetyPenalty(
-                        beforeStep_.restrictedZoneRisk[index],
-                        after.restrictedZoneRisk[index]);
-                transition.responsibilities.boundaryClearance[index] =
-                    GeneralizedSafetyPenalty(
-                        GeneralizedBoundaryRisk(
-                            parameters, beforeStep_.blues[index]),
-                        GeneralizedBoundaryRisk(parameters, after.blues[index]));
-                transition.responsibilities.lowSpeedRisk[index] =
-                    GeneralizedLowSpeedTransitionPenalty(
-                        parameters, beforeStep_.blues[index], after.blues[index]);
-            }
-        }
+    GeneralizedRewardSettings rewardSettings{};
+    rewardSettings.weights = rewardWeights_;
+    rewardSettings.clampMagnitude = training_.rewardClamp;
+    GeneralizedCooperativeRewards rewardBreakdown{};
+    if (AggregateGeneralizedCooperativeRewards(roles,
+            BuildRewardTransition(parameters, after, roles, rewardAfterTargets, outcome, pendingThreats),
+            rewardSettings, rewardBreakdown)
+        != GeneralizedRewardStatus::Applied)
+    {
+        throw std::runtime_error("Invalid generalized reward transition");
+    }
+    std::array<float, TeamCapacity::MaximumBlueMobiles> rewards{};
+    for (std::size_t index = 0U; index < counts_.blueMobiles; ++index)
+        rewards[index] = rewardBreakdown.perBlue[index].Total(rewardSettings);
+    AccumulateRoleRewards(roles, rewardBreakdown);
 
-        GeneralizedRewardSettings rewardSettings{};
-        rewardSettings.weights = rewardWeights_;
-        rewardSettings.clampMagnitude = training_.rewardClamp;
-        GeneralizedCooperativeRewards rewardBreakdown{};
-        if (AggregateGeneralizedCooperativeRewards(
-                roles, transition, rewardSettings, rewardBreakdown)
-            != GeneralizedRewardStatus::Applied)
-        {
-            throw std::runtime_error("Invalid generalized reward transition");
-        }
-        std::array<float, TeamCapacity::MaximumBlueMobiles> rewards{};
-        for (std::size_t index = 0U; index < counts_.blueMobiles; ++index)
-        {
-            rewards[index] = rewardBreakdown.perBlue[index].Total(
-                rewardSettings);
-            if (beforeAvailability_[index])
-            {
-                std::size_t const role = roles.Assignment(index)->role == BlueRole::Leader
-                    ? 0U : 1U;
-                ++roleRewardSteps_[role];
-                for (std::size_t channel = 0U; channel < rewardWeights_.size(); ++channel)
-                    roleRewardSums_[role][channel] += rewardWeights_[channel]
-                        * rewardBreakdown.perBlue[index].values[channel];
-            }
-        }
+    if (externalEvaluation_)
+        WriteEvaluationLosses(ExternalCaseLabel(), after);
+    GeneralizedEvaluationSample sample{};
+    if (outcome.terminated || outcome.truncated)
+    {
+        WritePatrolDiagnostics(parameters, after, afterTargets,
+            externalEvaluation_ ? "evaluation" : "training", outcome.DiagnosticCause());
+        sample = BuildEvaluationSample(after,
+            outcome.missionFailed, outcome.truncated, outcome.patrolCompleted, afterTargets);
         if (externalEvaluation_)
-            WriteEvaluationLosses(ExternalCaseLabel(), after);
-        if (terminated || truncated)
-            WritePatrolDiagnostics(parameters, after, afterTargets,
-                externalEvaluation_ ? "evaluation" : "training", outcome.DiagnosticCause());
-
-        GeneralizedEvaluationSample sample{};
-        if (terminated || truncated)
-            sample = BuildEvaluationSample(parameters, after,
-                missionFailed, truncated, patrolCompleted, afterTargets);
-        if (externalEvaluation_ && (terminated || truncated))
         {
             WriteEvaluationEpisode(ExternalCaseLabel(), after,
-                EvaluationTerminal(after, noThreatRemains, patrolCompleted, truncated), sample);
+                EvaluationTerminal(after, outcome.noThreatRemains, outcome.patrolCompleted, outcome.truncated),
+                sample);
         }
-        PublishExternalStep(observations, availability, rewards,
-            rewardBreakdown, terminated, truncated, sample);
-        CaptureScene(after, afterTargets);
-        hasBeforeStep_ = false;
-        episodeDone_ = terminated || truncated;
-        return episodeDone_;
     }
-    catch (std::exception const& error)
-    {
-        std::cerr << "[BLUE MAPPO V10][MAPPO_ERROR] caught_at="
-                  << __FILE__ << ':' << __LINE__
-                  << " phase=SetNewState episode_step=" << episodeStep_
-                  << " cause=" << error.what() << '\n';
-        hasBeforeStep_ = false;
-        episodeDone_ = true;
-        return true;
-    }
+    PublishExternalStep(observations, availability, rewards,
+        rewardBreakdown, outcome.terminated, outcome.truncated, sample);
+    CaptureScene(after, afterTargets);
+    hasBeforeStep_ = false;
+    episodeDone_ = outcome.terminated || outcome.truncated;
+    return episodeDone_;
 }
 
 /** @brief Ends an evaluation case's reset overrides: the next reset draws a training episode. */
@@ -1283,7 +1234,7 @@ void GeneralizedPatrolMappoAgent::RestoreTrainingInitializer() noexcept
     auto& context = registry_->ctx().get<InitializerContext>();
     context.evaluationOverride = false;
     context.next = 0U;
-    context.ClearEpisodeInitializationFailures();
+    context.initializationError.clear();
 }
 
 } // namespace ppo::examples::bluedefense::defenders

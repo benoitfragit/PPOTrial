@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/RL/Evaluation/generalized_evaluation_metrics.hpp
- * @brief Comptabilisation des scores et métriques par épisode et campagne.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ * @brief The results of an evaluation episode and its score.
  */
 #pragma once
 

@@ -13,8 +13,6 @@
             "MaxNoEscapeZoneRange": 8000,
             "MaxShootAngle": 1.0471980571746826
         },
-        "SNAControl": {
-            "Available": true
-        }
+        "SNAControl": {}
     }
 }

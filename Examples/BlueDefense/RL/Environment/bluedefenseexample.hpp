@@ -7,6 +7,8 @@
  */
 #pragma once
 
+#include <nlohmann/json.hpp>
+
 #include <filesystem>
 #include <memory>
 
@@ -27,14 +29,22 @@ class GeneralizedPatrolMappoAgent;
 std::filesystem::path PatrolFileOf(std::filesystem::path const& scenario);
 
 /**
+ * @brief The "blueDefense" object of a scenario document: its teams and their placement (ParseSpawnSettings).
+ * @throws std::exception naming the file when it cannot be read or has no such key.
+ */
+nlohmann::json ReadBlueDefense(std::filesystem::path const& scenario);
+
+/**
  * @brief Loads a BlueDefense scenario whose blue team is driven from outside the world:
  *        the environment DLL of ppokit-run.
- * @param path BlueDefense scenario document (config/scenario.json of a BluePatrol project).
+ * @param path Scenario document (config/scenario.json of a BluePatrol project): its entities are created
+ *        with the patrol settings beside it.
+ * @param blueDefense The teams and their placement: ReadBlueDefense(path), or an edited copy.
  * @param environment Destination ECS environment, stepped by its caller.
- * @return The blue team's controller, or null when the scenario is invalid.
- * @details Register the Airspace reflection (RegisterAirspaceMeta) first. The world then
- *          has the time step and limits of the shared Environment.json.
+ * @return The blue team's controller, never null.
+ * @throws std::exception naming the file, the key and the value that cannot be used.
+ * @details The world has the time step and limits of the shared Environment.json.
  */
 std::shared_ptr<defenders::GeneralizedPatrolMappoAgent> LoadExternalScenario(
-    std::filesystem::path const& path, ppo::model::Environment& environment);
+    std::filesystem::path const& path, nlohmann::json const& blueDefense, ppo::model::Environment& environment);
 }

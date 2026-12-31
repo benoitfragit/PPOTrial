@@ -2,130 +2,178 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/RL/Agent/patrol_config.hpp
- * @brief Chargement JSON et validation des réglages de patrouille et MAPPO.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ * @brief Reads the settings of the blue team: config/patrol.json of its project and the shared world files.
+ * @details config/patrol.json holds exactly the keys read here: a missing or an unknown key is an error.
+ * The retired settings of an older project are accepted: a personal copy goes on working (docs/ancien-rangement.md).
  */
 #pragma once
 
 #include "patrol_core.hpp"
 #include "patrol_training_settings.hpp"
-#include <cmath>
+
+#include "settings_object.hpp"
+
+#include <cstdint>
 #include <filesystem>
-#include <fstream>
-#include <nlohmann/json.hpp>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <string>
 
 namespace ppo::examples::bluedefense::defenders {
 
+using ppo::serialization::SettingsObject;
+
+/** @brief The settings of the blue team and of its world. */
+struct PatrolSettings final
+{
+    /** @brief World limits, time step, blue vehicle, defense and reward shaping, with one feasible geometry. */
+    Parameters parameters{};
+    /** @brief The racetracks and wedges an episode draws from. */
+    PatrolGeometrySettings geometry{};
+    /** @brief Episode seed, evaluation length and rewards. */
+    PatrolTrainingSettings training{};
+};
+
 namespace patrol_config_detail {
 
-/**
- * @brief Réalise l'opération FiniteNumber; voir les préconditions et effets dans son corps C++.
- * @details Utilise des fichiers ou chemins. Peut signaler un état invalide par exception.
- */
-inline float FiniteNumber(nlohmann::json const& object, char const* key)
+/** @brief A range of metres of config/patrol.json. */
+inline PatrolRange Meters(SettingsObject const& object, char const* const key)
 {
-    auto const item = object.find(key);
-    if (item == object.end() || !item->is_number())
-        throw std::invalid_argument(
-            std::string{"Missing numeric patrol setting: "} + key);
-    float const value = item->get<float>();
-    if (!std::isfinite(value))
-        throw std::invalid_argument(
-            std::string{"Nonfinite patrol setting: "} + key);
-    return value;
+    auto const [minimum, maximum] = object.Range(key, "min", "max");
+    return {minimum, maximum};
 }
 
-/**
- * @brief Réalise l'opération Range; voir les préconditions et effets dans son corps C++.
- * @details Utilise des fichiers ou chemins. Peut signaler un état invalide par exception.
- */
-inline PatrolRange Range(nlohmann::json const& object, char const* key)
+/** @brief A range of degrees of config/patrol.json, in radians. */
+inline PatrolRange Degrees(SettingsObject const& object, char const* const key)
 {
-    auto const item = object.find(key);
-    if (item == object.end() || !item->is_object())
-        throw std::invalid_argument(
-            std::string{"Missing patrol range: "} + key);
-    PatrolRange const result{
-        FiniteNumber(*item, "min"), FiniteNumber(*item, "max")};
-    if (result.minimum > result.maximum)
-        throw std::invalid_argument(
-            std::string{"Invalid patrol range (min > max): "} + key);
+    constexpr float degreesToRadians = kPatrolPi / 180.F;
+    auto const [minimum, maximum] = object.Range(key, "min", "max");
+    return {minimum * degreesToRadians, maximum * degreesToRadians};
+}
+
+/** @brief "patrol.racetrack" and "patrol.formation". */
+inline PatrolGeometrySettings ReadGeometry(SettingsObject const& patrol)
+{
+    PatrolGeometrySettings result{};
+    SettingsObject const racetrack = patrol.Object("racetrack");
+    result.lengthMeters = Meters(racetrack, "lengthMeters");
+    result.widthMeters = Meters(racetrack, "widthMeters");
+    result.headingRadians = Degrees(racetrack, "headingDegrees");
+    result.anchorNorthMeters = Meters(racetrack, "anchorNorthMeters");
+    result.anchorEastMeters = Meters(racetrack, "anchorEastMeters");
+    result.boundaryMarginMeters = racetrack.Number("boundaryMarginMeters");
+    result.maximumSamplingAttempts = racetrack.Integer(
+        "maximumSamplingAttempts", 1U, std::numeric_limits<std::size_t>::max());
+    result.clockwise = racetrack.Flag("clockwise");
+    racetrack.Finish();
+
+    SettingsObject const formation = patrol.Object("formation");
+    result.separationDistanceMeters = Meters(formation, "separationDistanceMeters");
+    result.separationAngleRadians = Degrees(formation, "separationAngleDegrees");
+    formation.Finish();
+    if (char const* const key = InvalidField(result))
+        patrol.Fail(key, "is out of range");
     return result;
+}
+
+/** @brief "patrol.defense". */
+inline DefenseSettings ReadDefense(SettingsObject const& patrol)
+{
+    DefenseSettings result{};
+    SettingsObject const defense = patrol.Object("defense");
+    result.activationRisk = defense.Number("activationRisk");
+    result.deactivationRisk = defense.Number("deactivationRisk");
+    result.activationDistanceMeters = defense.Number("activationDistanceMeters");
+    result.deactivationDistanceMeters = defense.Number("deactivationDistanceMeters");
+    result.protectedRadiusMeters = defense.Number("protectedRadiusMeters");
+    result.timeToIntrusionSeconds = defense.Number("timeToIntrusionSeconds");
+    result.teammateThreatDistanceMeters = defense.Number("teammateThreatDistanceMeters");
+    defense.Retired({"teammateVulnerabilityWeight"});
+    defense.Finish();
+    if (char const* const key = InvalidField(result))
+        defense.Fail(key, "is out of range");
+    return result;
+}
+
+/** @brief "rewards.noThreatPatrol". */
+inline PatrolNoThreatSettings ReadNoThreatPatrol(SettingsObject const& rewards)
+{
+    PatrolNoThreatSettings result{};
+    SettingsObject const patrol = rewards.Object("noThreatPatrol");
+    result.enabled = patrol.Flag("enabled");
+    result.positionToleranceMeters = patrol.Number("positionToleranceMeters");
+    result.speedToleranceFraction = patrol.Number("speedToleranceFraction");
+    result.headingToleranceRadians = patrol.Number("headingToleranceRadians");
+    result.stepRewardScale = patrol.Number("stepRewardScale");
+    result.minimumSeparationMeters = patrol.Number("minimumSeparationMeters");
+    result.lookaheadSeconds = patrol.Number("lookaheadSeconds");
+    result.minimumQualifiedFraction = patrol.Number("minimumQualifiedFraction");
+    result.rallyEnterDistanceMeters = patrol.Number("rallyEnterDistanceMeters");
+    result.rallyExitDistanceMeters = patrol.Number("rallyExitDistanceMeters");
+    result.maxEpisodeSeconds = patrol.Number("maxEpisodeSeconds");
+    patrol.Finish();
+    if (char const* const key = InvalidField(result))
+        patrol.Fail(key, "is out of range");
+    return result;
+}
+
+/** @brief "rewards": the clamp, the weights, the shaping of `parameters` and the patrol without red. */
+inline void ReadRewards(SettingsObject const& document, Parameters& parameters, PatrolTrainingSettings& training)
+{
+    SettingsObject const rewards = document.Object("rewards");
+    training.rewardClamp = rewards.Above("clamp", 0.F);
+
+    SettingsObject const weights = rewards.Object("weights");
+    for (std::size_t channel = 0U; channel < kRewardChannelNames.size(); ++channel)
+        training.rewardWeights[channel] = weights.NotNegative(kRewardChannelNames[channel]);
+    weights.Finish();
+
+    SettingsObject const generalized = rewards.Object("generalized");
+    training.ownLossWeight = generalized.NotNegative("ownLossWeight");
+    training.lowSpeedRiskWeight = generalized.NotNegative("lowSpeedRiskWeight");
+    generalized.Finish();
+
+    SettingsObject const shaping = rewards.Object("shaping");
+    parameters.formationErrorWeight = shaping.NotNegative("formationErrorWeight");
+    parameters.formationTolerance = shaping.NotNegative("formationToleranceFraction");
+    parameters.controlEffortWeight = shaping.NotNegative("controlEffortWeight");
+    shaping.Retired({"patrolProgressWeight", "patrolCrossTrackWeight", "patrolCrossTrackScaleMeters"});
+    shaping.Finish();
+
+    training.noThreatPatrol = ReadNoThreatPatrol(rewards);
+    rewards.Finish();
 }
 
 } // namespace patrol_config_detail
 
 /**
- * @brief Lit et vérifie des données depuis l'état ou les entrées.
- * @details Utilise des fichiers ou chemins. Peut signaler un état invalide par exception.
+ * @brief Reads config/patrol.json.
+ * @param settings The whole document.
+ * @return Its settings; the world and the vehicle of the parameters keep their defaults.
+ * @throws std::runtime_error naming a missing, unknown or invalid key.
  */
-inline nlohmann::json ReadPatrolJson(std::filesystem::path const& path)
+inline PatrolSettings ParsePatrolSettings(SettingsObject const& settings)
 {
-    std::ifstream stream{path};
-    if (!stream)
-        throw std::runtime_error("Cannot open patrol configuration: " + path.string());
-    nlohmann::json document;
-    stream >> document;
-    if (document.at("formatVersion").get<int>() != 2)
-        throw std::runtime_error("Unsupported patrol configuration version");
-    return document;
-}
+    PatrolSettings result{};
+    SettingsObject const patrol = settings.Object("patrol");
+    result.geometry = patrol_config_detail::ReadGeometry(patrol);
+    result.parameters.defense = patrol_config_detail::ReadDefense(patrol);
+    patrol.Finish();
 
-/**
- * @brief Parses and validates episode-level racetrack and wedge ranges.
- * @param document Full BluePatrol JSON document.
- * @return Validated ranges expressed in metres and radians.
- */
-inline PatrolGeometrySettings
-ParsePatrolGeometrySettings(nlohmann::json const& document)
-{
-    constexpr float degreesToRadians = kPatrolPi / 180.F;
-    auto const patrolItem = document.find("patrol");
-    if (patrolItem == document.end() || !patrolItem->is_object())
-        throw std::invalid_argument("Missing BluePatrol patrol settings");
-    auto const racetrackItem = patrolItem->find("racetrack");
-    auto const formationItem = patrolItem->find("formation");
-    if (racetrackItem == patrolItem->end() || !racetrackItem->is_object()
-        || formationItem == patrolItem->end() || !formationItem->is_object())
-        throw std::invalid_argument(
-            "Missing BluePatrol racetrack or formation settings");
+    SettingsObject const training = settings.Object("training");
+    result.training.seed = static_cast<std::uint32_t>(
+        training.Integer("seed", 0U, std::numeric_limits<std::uint32_t>::max()));
+    training.Retired({"rolloutSteps", "maxUpdates", "checkpointEvery", "saveEveryUpdates"});
+    training.Finish();
 
-    PatrolGeometrySettings result{};
-    result.lengthMeters = patrol_config_detail::Range(
-        *racetrackItem, "lengthMeters");
-    result.widthMeters = patrol_config_detail::Range(
-        *racetrackItem, "widthMeters");
-    result.headingRadians = patrol_config_detail::Range(
-        *racetrackItem, "headingDegrees");
-    result.headingRadians.minimum *= degreesToRadians;
-    result.headingRadians.maximum *= degreesToRadians;
-    result.anchorNorthMeters = patrol_config_detail::Range(
-        *racetrackItem, "anchorNorthMeters");
-    result.anchorEastMeters = patrol_config_detail::Range(
-        *racetrackItem, "anchorEastMeters");
-    result.boundaryMarginMeters = patrol_config_detail::FiniteNumber(
-        *racetrackItem, "boundaryMarginMeters");
-    auto const attempts = racetrackItem->find("maximumSamplingAttempts");
-    auto const clockwise = racetrackItem->find("clockwise");
-    if (attempts == racetrackItem->end() || !attempts->is_number_unsigned()
-        || clockwise == racetrackItem->end() || !clockwise->is_boolean())
-        throw std::invalid_argument(
-            "Invalid racetrack sampling attempts or direction");
-    result.maximumSamplingAttempts = attempts->get<std::size_t>();
-    result.clockwise = clockwise->get<bool>();
+    SettingsObject const evaluation = settings.Object("evaluation");
+    result.training.evaluationMaxSteps = evaluation.Integer("maxSteps", 1U, MaximumEvaluationSteps);
+    evaluation.Retired({"episodes", "seed", "minimumTrackingFraction"});
+    evaluation.Finish();
 
-    result.separationDistanceMeters = patrol_config_detail::Range(
-        *formationItem, "separationDistanceMeters");
-    result.separationAngleRadians = patrol_config_detail::Range(
-        *formationItem, "separationAngleDegrees");
-    result.separationAngleRadians.minimum *= degreesToRadians;
-    result.separationAngleRadians.maximum *= degreesToRadians;
-    if (!Valid(result))
-        throw std::invalid_argument("Invalid BluePatrol patrol geometry ranges");
+    patrol_config_detail::ReadRewards(settings, result.parameters, result.training);
+    settings.Finish();
     return result;
 }
 
@@ -156,172 +204,43 @@ inline PatrolSettingsFiles PatrolSettingsIn(std::filesystem::path const& shared,
 }
 
 /**
- * @brief Loads and validates the episode-level racetrack and wedge ranges.
- * @param files Settings files (only the training file is read).
- * @return Validated ranges expressed in metres and radians.
- */
-inline PatrolGeometrySettings
-LoadPatrolGeometrySettings(PatrolSettingsFiles const& files)
-{
-    return ParsePatrolGeometrySettings(ReadPatrolJson(files.training));
-}
-
-/**
- * @brief Lit et vérifie des données depuis l'état ou les entrées.
+ * @brief Reads all the settings of the blue team and checks that an episode can draw a racetrack.
  * @param files Settings files: world, defender platform and training.
+ * @return Valid settings.
+ * @throws std::exception whose text names the file, the key and its value.
  */
-inline Parameters LoadPatrolParameters(PatrolSettingsFiles const& files)
+inline PatrolSettings LoadPatrolSettings(PatrolSettingsFiles const& files)
 {
-    auto const world = ReadPatrolJson(files.environment).at("environment");
-    auto const flight = ReadPatrolJson(files.defenderPlatform)
-        .at("parameters").at("FlightModel");
-    auto const patrolDocument = ReadPatrolJson(files.training);
-    Parameters parameters{};
-    parameters.halfNorth = 0.5F * world.at("maxNorth").get<float>();
-    parameters.halfEast = 0.5F * world.at("maxEast").get<float>();
-    parameters.dt = world.at("timeStep").get<float>();
-    parameters.cruiseSpeed = flight.at("CruiseSpeed").get<float>();
-    parameters.maxSpeed = flight.at("MaxSpeed").get<float>();
-    parameters.maxAcceleration = flight.at("MaxAcceleration").get<float>();
-    parameters.maxRotationRate = flight.at("MaxRotAcceleration").get<float>();
-    auto const& shaping = patrolDocument.at("rewards").at("shaping");
-    parameters.patrolProgressWeight = patrol_config_detail::FiniteNumber(
-        shaping, "patrolProgressWeight");
-    parameters.patrolCrossTrackWeight = patrol_config_detail::FiniteNumber(
-        shaping, "patrolCrossTrackWeight");
-    parameters.patrolCrossTrackScale = patrol_config_detail::FiniteNumber(
-        shaping, "patrolCrossTrackScaleMeters");
-    parameters.formationErrorWeight = patrol_config_detail::FiniteNumber(
-        shaping, "formationErrorWeight");
-    parameters.formationTolerance = patrol_config_detail::FiniteNumber(
-        shaping, "formationToleranceFraction");
-    parameters.controlEffortWeight = patrol_config_detail::FiniteNumber(
-        shaping, "controlEffortWeight");
-    auto const& defense = patrolDocument.at("patrol").at("defense");
-    parameters.defense.activationRisk = patrol_config_detail::FiniteNumber(
-        defense, "activationRisk");
-    parameters.defense.deactivationRisk = patrol_config_detail::FiniteNumber(
-        defense, "deactivationRisk");
-    parameters.defense.activationDistanceMeters =
-        patrol_config_detail::FiniteNumber(
-            defense, "activationDistanceMeters");
-    parameters.defense.deactivationDistanceMeters =
-        patrol_config_detail::FiniteNumber(
-            defense, "deactivationDistanceMeters");
-    parameters.defense.protectedRadiusMeters =
-        patrol_config_detail::FiniteNumber(defense, "protectedRadiusMeters");
-    parameters.defense.timeToIntrusionSeconds =
-        patrol_config_detail::FiniteNumber(defense, "timeToIntrusionSeconds");
-    parameters.defense.teammateThreatDistanceMeters =
-        patrol_config_detail::FiniteNumber(
-            defense, "teammateThreatDistanceMeters");
-    parameters.defense.teammateVulnerabilityWeight =
-        patrol_config_detail::FiniteNumber(
-            defense, "teammateVulnerabilityWeight");
+    PatrolSettings result = ParsePatrolSettings(SettingsObject::Open(files.training));
+    Parameters& parameters = result.parameters;
+    // The two shared files hold other keys, read by the world itself.
+    SettingsObject const world = SettingsObject::Open(files.environment).Object("environment");
+    parameters.halfNorth = 0.5F * world.Above("maxNorth", 2000.F);
+    parameters.halfEast = 0.5F * world.Above("maxEast", 2000.F);
+    parameters.dt = world.Above("timeStep", 0.F);
+    if (parameters.dt > 1.F)
+        world.Fail("timeStep", "is above 1 second");
 
-    PatrolGeometrySettings const geometrySettings =
-        LoadPatrolGeometrySettings(files);
+    SettingsObject const flight =
+        SettingsObject::Open(files.defenderPlatform).Object("parameters").Object("FlightModel");
+    parameters.cruiseSpeed = flight.Above("CruiseSpeed", 0.F);
+    parameters.maxSpeed = flight.Number("MaxSpeed");
+    if (parameters.maxSpeed < parameters.cruiseSpeed)
+        flight.Fail("MaxSpeed", "is below CruiseSpeed");
+    parameters.maxAcceleration = flight.Above("MaxAcceleration", 0.F);
+    parameters.maxRotationRate = flight.Above("MaxRotAcceleration", 0.F);
+
     PatrolSamplingConstraints const constraints{
         parameters.halfNorth, parameters.halfEast, parameters.cruiseSpeed,
         parameters.maxRotationRate, parameters.collisionDistance};
     std::mt19937 validationRng{0U};
-    auto const geometry = SamplePatrolGeometry(
-        geometrySettings, constraints, validationRng);
+    auto const geometry = SamplePatrolGeometry(result.geometry, constraints, validationRng);
     if (!geometry)
-        throw std::invalid_argument(
-            "BluePatrol geometry has no feasible sample within the attempt limit");
+        throw std::invalid_argument(files.training.string()
+            + ": patrol.racetrack and patrol.formation: no circuit fits the world within the "
+            + std::to_string(result.geometry.maximumSamplingAttempts) + " attempts of maximumSamplingAttempts");
     parameters.geometry = *geometry;
-    if (!Valid(parameters))
-        throw std::invalid_argument("Invalid patrol world or vehicle parameters");
-    return parameters;
-}
-
-/**
- * @brief Parses the episode seed, the evaluation length and the reward settings.
- * @param document Full BluePatrol JSON document.
- * @return Validated blue training settings.
- */
-inline PatrolTrainingSettings
-ParsePatrolTrainingSettings(nlohmann::json const& document)
-{
-    auto const& training = document.at("training");
-    auto const& rewards = document.at("rewards");
-    auto const& weights = rewards.at("weights");
-
-    PatrolTrainingSettings result{};
-    result.seed = training.at("seed").get<std::uint32_t>();
-    result.evaluationMaxSteps = document.at("evaluation").at("maxSteps").get<std::size_t>();
-    result.rewardClamp = rewards.at("clamp").get<float>();
-    for (std::size_t i = 0; i < kRewardChannelNames.size(); ++i)
-        result.rewardWeights[i] = weights.at(kRewardChannelNames[i]).get<float>();
-
-    // Optional to preserve existing blue configuration files.
-    auto const generalized = rewards.find("generalized");
-    if (generalized != rewards.end())
-    {
-        if (!generalized->is_object())
-            throw std::invalid_argument("Invalid generalized blue reward settings");
-        result.ownLossWeight = patrol_config_detail::FiniteNumber(
-            *generalized, "ownLossWeight");
-        result.lowSpeedRiskWeight = patrol_config_detail::FiniteNumber(
-            *generalized, "lowSpeedRiskWeight");
-    }
-
-    // Explicit opt-in: historical JSON retains its former reward contract.
-    auto const noThreat = rewards.find("noThreatPatrol");
-    if (noThreat != rewards.end())
-    {
-        if (!noThreat->is_object()
-            || !noThreat->contains("enabled")
-            || !(*noThreat)["enabled"].is_boolean())
-            throw std::invalid_argument("Invalid no-threat patrol configuration");
-        result.noThreatPatrol.enabled = noThreat->at("enabled").get<bool>();
-        result.noThreatPatrol.positionToleranceMeters =
-            patrol_config_detail::FiniteNumber(
-                *noThreat, "positionToleranceMeters");
-        result.noThreatPatrol.speedToleranceFraction =
-            patrol_config_detail::FiniteNumber(
-                *noThreat, "speedToleranceFraction");
-        result.noThreatPatrol.headingToleranceRadians =
-            patrol_config_detail::FiniteNumber(
-                *noThreat, "headingToleranceRadians");
-        result.noThreatPatrol.stepRewardScale =
-            patrol_config_detail::FiniteNumber(
-                *noThreat, "stepRewardScale");
-        result.noThreatPatrol.minimumSeparationMeters =
-            patrol_config_detail::FiniteNumber(
-                *noThreat, "minimumSeparationMeters");
-        if (noThreat->contains("lookaheadSeconds"))
-            result.noThreatPatrol.lookaheadSeconds =
-                patrol_config_detail::FiniteNumber(*noThreat, "lookaheadSeconds");
-        if (noThreat->contains("minimumQualifiedFraction"))
-            result.noThreatPatrol.minimumQualifiedFraction =
-                patrol_config_detail::FiniteNumber(*noThreat, "minimumQualifiedFraction");
-        if (noThreat->contains("rallyEnterDistanceMeters"))
-            result.noThreatPatrol.rallyEnterDistanceMeters =
-                patrol_config_detail::FiniteNumber(
-                    *noThreat, "rallyEnterDistanceMeters");
-        if (noThreat->contains("rallyExitDistanceMeters"))
-            result.noThreatPatrol.rallyExitDistanceMeters =
-                patrol_config_detail::FiniteNumber(
-                    *noThreat, "rallyExitDistanceMeters");
-        if (noThreat->contains("maxEpisodeSeconds"))
-            result.noThreatPatrol.maxEpisodeSeconds =
-                patrol_config_detail::FiniteNumber(
-                    *noThreat, "maxEpisodeSeconds");
-    }
-
-    if (!Valid(result) || !weights.is_object()
-        || weights.size() != kRewardChannelNames.size())
-        throw std::invalid_argument("Invalid BluePatrol MAPPO training settings");
     return result;
-}
-
-/** @brief Loads validated blue MAPPO settings from the training file. */
-inline PatrolTrainingSettings
-LoadPatrolTrainingSettings(PatrolSettingsFiles const& files)
-{
-    return ParsePatrolTrainingSettings(ReadPatrolJson(files.training));
 }
 
 } // namespace ppo::examples::bluedefense::defenders

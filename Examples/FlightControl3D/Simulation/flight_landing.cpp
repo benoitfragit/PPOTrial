@@ -8,7 +8,7 @@
  * axes, heading from the body forward axis in runway axes. Each touchdown measurement takes
  * the worst value of the before and after snapshots.
  *
- * Read next: flight_landing.hpp, flight_mission.cpp (Crashed, the authoritative rule).
+ * Read next: flight_landing.hpp, flight_mission.cpp (how a crash ends the episode).
  */
 #include "flight_landing.hpp"
 #include <algorithm>
@@ -191,20 +191,8 @@ bool AllWheelsDown(AircraftState const& aircraft) noexcept
     return true;
 }
 
-bool LandingSafe(Config const& config, AircraftState const& before, AircraftState const& after) noexcept
-{
-    auto const& limits = config.mission;
-    auto const measured = Measure(config.runway, before, after);
-    return after.gearPosition >= limits.gearDownMinimum && !after.structuralContact
-        && measured.sink <= limits.maxTouchdownSink && measured.speed <= limits.maxTouchdownSpeed
-        && measured.roll <= limits.maxTouchdownRollDegrees * DegreesToRadians
-        && measured.pitchLow >= limits.minTouchdownPitchDegrees * DegreesToRadians
-        && measured.pitchHigh <= limits.maxTouchdownPitchDegrees * DegreesToRadians
-        && measured.heading <= limits.maxTouchdownHeadingDegrees * DegreesToRadians;
-}
-
-CrashDiagnostic DiagnoseCrash(Config const& config, MissionState const& mission, AircraftState const& before,
-    AircraftState const& after, bool contact) noexcept
+CrashDiagnostic DiagnoseCrash(Config const& config, MissionState const& mission, Guidance const& guidance,
+    AircraftState const& before, AircraftState const& after, bool contact) noexcept
 {
     auto const& limits = config.mission;
     CrashDiagnostic report{};
@@ -214,25 +202,24 @@ CrashDiagnostic DiagnoseCrash(Config const& config, MissionState const& mission,
     {
         return report;
     }
-    // Envelope limits, evaluated in every phase.
-    auto const local = DeckCoordinates(config.runway, after.position);
-    double const distance = std::hypot(local.north, local.east);
-    SetCrashCondition(report, CrashReason::Distance, distance > limits.maxDistanceMeters, distance,
+    // Episode limits, evaluated in every phase.
+    SetCrashCondition(report, CrashReason::Distance, guidance.distance > limits.maxDistanceMeters, guidance.distance,
         limits.maxDistanceMeters);
-    SetCrashCondition(report, CrashReason::Altitude, local.up > limits.maxAltitudeMeters, local.up,
+    SetCrashCondition(report, CrashReason::Altitude, guidance.height > limits.maxAltitudeMeters, guidance.height,
         limits.maxAltitudeMeters);
     // Surface limits, once on the ground.
     if (contact || mission.phase == Phase::Rollout)
     {
         SetCrashCondition(report, CrashReason::LandingArea,
-            !OnLandingSurface(config.runway, local.north, local.east));
+            !OnLandingSurface(config.runway, guidance.along, guidance.cross));
         SetCrashCondition(report, CrashReason::WheelsOutside, !WheelsInside(config, after));
     }
     if (!contact)
     {
         return report;
     }
-    // Touchdown limits, only on a contact substep.
+    // Touchdown limits, on every contact substep: they guard the ground roll too. Landing before the
+    // last route gate is a shortcut, never a completed mission.
     SetCrashCondition(report, CrashReason::Gear, after.gearPosition < limits.gearDownMinimum,
         after.gearPosition, limits.gearDownMinimum);
     SetCrashCondition(report, CrashReason::StructuralContact, after.structuralContact);
@@ -241,5 +228,24 @@ CrashDiagnostic DiagnoseCrash(Config const& config, MissionState const& mission,
         static_cast<double>(mission.nextGate), static_cast<double>(mission.route.count));
     DiagnoseTouchdownLimits(report, limits, Measure(config.runway, before, after));
     return report;
+}
+
+bool OutsideLimits(CrashDiagnostic const& report) noexcept
+{
+    return report.Failed(CrashReason::Distance) || report.Failed(CrashReason::Altitude);
+}
+
+bool Crashed(CrashDiagnostic const& report) noexcept
+{
+    for (std::size_t index = 0; index < CrashReasonCount; ++index)
+    {
+        auto const reason = static_cast<CrashReason>(index);
+        bool const episodeLimit = reason == CrashReason::Distance || reason == CrashReason::Altitude;
+        if (!episodeLimit && report.Failed(reason))
+        {
+            return true;
+        }
+    }
+    return false;
 }
 } // namespace ppo::examples::flight

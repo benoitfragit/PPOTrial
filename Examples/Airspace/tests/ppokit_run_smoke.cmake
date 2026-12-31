@@ -4,9 +4,6 @@
 # projects: the repository's checkpoints are never written. Each project versions its LATEST
 # (checkpoints/latest: what training resumes and overwrites) and its BEST (checkpoints/best).
 # Arguments: RUN (ppokit-run), SOURCE (repository root), WORK (scratch folder).
-if(DEFINED ENV{PPOKIT_RUN_TEST_EXECUTABLE})
-    set(RUN "$ENV{PPOKIT_RUN_TEST_EXECUTABLE}")
-endif()
 file(REMOVE_RECURSE "${WORK}")
 foreach(folder Examples/Airspace/projects Examples/Shared/settings)
     get_filename_component(parent "${WORK}/${folder}" DIRECTORY)

@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Simulation/patrol_defense.hpp
- * @brief Interface ou implémentation du composant patrol defense.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ * @brief How dangerous a red is for the objective.
  */
 #pragma once
 
@@ -27,7 +25,6 @@ struct DefenseSettings final
     float protectedRadiusMeters{10000.F};
     float timeToIntrusionSeconds{300.F};
     float teammateThreatDistanceMeters{30000.F};
-    float teammateVulnerabilityWeight{0.75F};
 };
 
 /**
@@ -42,43 +39,39 @@ struct DefenseTrack final
     bool available{};
 };
 
-
 /**
- * @brief Validates finite risk thresholds and their inner/outer ordering.
+ * @brief Checks the risk thresholds and the order of the inner and outer distances.
  * @param settings Candidate settings.
+ * @return The first invalid field, a key of "patrol.defense" in config/patrol.json, or null.
  */
+inline char const* InvalidField(DefenseSettings const& settings) noexcept
+{
+    auto const positive = [](float const value) { return std::isfinite(value) && value > 0.F; };
+    if (!positive(settings.activationRisk) || settings.activationRisk > 1.F) return "activationRisk";
+    if (!std::isfinite(settings.deactivationRisk) || settings.deactivationRisk < 0.F
+        || settings.deactivationRisk >= settings.activationRisk)
+        return "deactivationRisk";
+    if (!positive(settings.activationDistanceMeters)) return "activationDistanceMeters";
+    if (!positive(settings.deactivationDistanceMeters)
+        || settings.deactivationDistanceMeters <= settings.activationDistanceMeters)
+        return "deactivationDistanceMeters";
+    if (!positive(settings.protectedRadiusMeters)
+        || settings.protectedRadiusMeters >= settings.activationDistanceMeters)
+        return "protectedRadiusMeters";
+    if (!positive(settings.timeToIntrusionSeconds)) return "timeToIntrusionSeconds";
+    if (!positive(settings.teammateThreatDistanceMeters)) return "teammateThreatDistanceMeters";
+    return nullptr;
+}
+
+/** @brief Whether every value can be applied. */
 inline bool Valid(DefenseSettings const& settings) noexcept
 {
-    auto const finite = [](float value) { return std::isfinite(value); };
-    return finite(settings.activationRisk)
-        && finite(settings.deactivationRisk)
-        && settings.activationRisk > settings.deactivationRisk
-        && settings.activationRisk <= 1.F
-        && settings.deactivationRisk >= 0.F
-        && finite(settings.activationDistanceMeters)
-        && finite(settings.deactivationDistanceMeters)
-        && settings.activationDistanceMeters > 0.F
-        && settings.deactivationDistanceMeters
-            > settings.activationDistanceMeters
-        && finite(settings.protectedRadiusMeters)
-        && settings.protectedRadiusMeters > 0.F
-        && settings.protectedRadiusMeters
-            < settings.activationDistanceMeters
-        && finite(settings.timeToIntrusionSeconds)
-        && settings.timeToIntrusionSeconds > 0.F
-        && finite(settings.teammateThreatDistanceMeters)
-        && settings.teammateThreatDistanceMeters > 0.F
-        && finite(settings.teammateVulnerabilityWeight)
-        && settings.teammateVulnerabilityWeight >= 0.F
-        && settings.teammateVulnerabilityWeight <= 1.F;
+    return InvalidField(settings) == nullptr;
 }
 
 namespace patrol_defense_detail {
 
-/**
- * @brief Réalise l'opération Clamp01; voir les préconditions et effets dans son corps C++.
- * @details Applique des bornes numériques.
- */
+/** @brief The value brought back into [0, 1]. */
 inline float Clamp01(float value) noexcept
 {
     return std::max(0.F, std::min(value, 1.F));
@@ -91,20 +84,14 @@ inline float Distance(DefenseTrack const& first,
                       first.east - second.east);
 }
 
-/**
- * @brief Réalise l'opération Velocity; voir les préconditions et effets dans son corps C++.
- * @details Applique des bornes numériques.
- */
+/** @brief North and east components of the velocity. */
 inline std::array<float, 2> Velocity(DefenseTrack const& track) noexcept
 {
     return {track.speed * std::cos(track.heading),
             track.speed * std::sin(track.heading)};
 }
 
-/**
- * @brief Réalise l'opération ClosingSpeed; voir les préconditions et effets dans son corps C++.
- * @details Applique des bornes numériques.
- */
+/** @brief Speed at which the two mobiles come closer; negative when they move apart. */
 inline float ClosingSpeed(DefenseTrack const& source,
                           DefenseTrack const& target) noexcept
 {
@@ -116,7 +103,6 @@ inline float ClosingSpeed(DefenseTrack const& source,
     return ((sourceVelocity[0] - targetVelocity[0]) * north
           + (sourceVelocity[1] - targetVelocity[1]) * east) / distance;
 }
-
 
 } // namespace patrol_defense_detail
 
@@ -171,41 +157,5 @@ inline float ObjectiveThreatRisk(DefenseSettings const& settings,
     return objectiveDistance <= settings.protectedRadiusMeters
         ? 1.F : Clamp01(objectiveRisk);
 }
-
-/**
- * @brief Computes the instantaneous credibility of one hostile track.
- * @param settings Valid risk thresholds.
- * @param attacker Hostile kinematics.
- * @param objective Fixed defended objective.
- * @param guards Current blue-team kinematics.
- * @return Risk in [0, 1], including objective and teammate vulnerability.
- */
-inline float ThreatRisk(DefenseSettings const& settings,
-                        DefenseTrack const& attacker,
-                        DefenseTrack const& objective,
-                        std::array<DefenseTrack, 2> const& guards) noexcept
-{
-    using namespace patrol_defense_detail;
-    if (!attacker.available)
-        return 0.F;
-
-    float const objectiveRisk = ObjectiveThreatRisk(settings, attacker, objective);
-    float teammateRisk = 0.F;
-    for (DefenseTrack const& guard : guards)
-    {
-        if (!guard.available)
-            continue;
-        float const distance = Distance(attacker, guard);
-        float const closing = ClosingSpeed(attacker, guard);
-        float const proximity = 1.F - Clamp01(
-            distance / settings.teammateThreatDistanceMeters);
-        float const pursuit = closing > 0.F ? 1.F : 0.2F;
-        teammateRisk = std::max(teammateRisk, proximity * pursuit);
-    }
-    return Clamp01(std::max(
-        objectiveRisk,
-        settings.teammateVulnerabilityWeight * teammateRisk));
-}
-
 
 } // namespace ppo::examples::bluedefense::defenders

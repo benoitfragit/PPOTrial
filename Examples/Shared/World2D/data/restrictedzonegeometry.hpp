@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/World2D/data/restrictedzonegeometry.hpp
- * @brief Interface ou implémentation du composant restrictedzonegeometry.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ * @brief Whether a point or a path is inside a circular restricted zone.
  */
 #pragma once
 

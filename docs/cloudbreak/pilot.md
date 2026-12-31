@@ -51,7 +51,7 @@ The two have separate networks, settings and saved models. No training signal pa
 other. The pilot learns first, then it is frozen, and the copilot learns on top of it.
 
 "Decisions 1 to 187" on this page are entries of the project's
-[decision journal](../../Examples/Cloudbreak/README.md) (in French).
+[decision journal](journal.md) (in French).
 
 ## The goal it receives
 
@@ -412,8 +412,11 @@ controls to the end, and one that shakes. Two things are checked:
 1. the reference passes the stage, so the stage is possible;
 2. the reference earns more than the bad pilots, so the reward points the right way.
 
-```text
-cloudbreak_pilot_audit --project projects/CloudbreakPilot --stage heading --suite confirmation
+From the root of the repository, after a complete build (Linux shown). The tool runs for a few minutes:
+
+```sh
+build/release/Examples/Cloudbreak/cloudbreak_pilot_audit \
+  --project Examples/Cloudbreak/projects/CloudbreakPilot --stage heading --suite confirmation
 ```
 
 It plays exactly the flights the training exam plays. The reference never loses an aircraft. It earns
@@ -503,12 +506,13 @@ flies is a setting of the copilot's project,
 `{ "kind": "reference" }` puts the hand-written pilot in its place. The network only flies the type of
 aircraft it was trained on; any other type keeps the hand-written laws.
 
-**A copilot is tied to its pilot.** Every saved copilot records the SHA-256 of the pilot it learned
-with, and the game refuses to load it with another one. The reason is an experiment: a copilot trained
-on the reference pilot passed 0 matches out of 26 with the learned pilot, although that pilot could fly
-the goals of the scripted ace 26 times out of 26 (decision 144). A copilot learns the habits of its
-pilot, like a rally co-driver who knows how late the driver brakes. To swap anyway, the setting must
-name the pilot it replaces (`"replaces"`, decision 132).
+**A copilot is tied to its pilot.** A saved copilot records the SHA-256 of the pilot it learned
+with, and the game refuses to load it with another one. The versioned LATEST is the exception: it has no
+such record. The reason of the rule is an experiment: a copilot trained on the reference pilot passed 0
+matches out of 26 with the learned pilot, although that pilot could fly the goals of the scripted ace 26
+times out of 26 (decision 144). A copilot learns the habits of its pilot, like a rally co-driver who knows
+how late the driver brakes. To swap anyway, the setting must name the pilot it replaces (`"replaces"`,
+decision 132).
 
 ## Limits
 

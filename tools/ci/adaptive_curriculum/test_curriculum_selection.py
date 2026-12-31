@@ -1,57 +1,37 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 # SPDX-License-Identifier: LicenseRef-AllRightsReserved
-"""Tests for one canonical MAPPO schedule and CI max_team_size selection."""
+"""The stages of the BluePatrol curriculum, and the size that the GitHub workflows give to a run."""
 from __future__ import annotations
 
 import json
 from pathlib import Path
 import unittest
 
-import gate_schedule as gate
+import common_plan
 
 
 ROOT = Path(__file__).resolve().parents[3]
-GATES = ROOT / "tools/ci/adaptive_curriculum/gates.json"
+STAGES = json.loads(common_plan.CURRICULUM.read_text(encoding="utf-8"))["stages"]
 
 
 class CurriculumSelectionTests(unittest.TestCase):
-    def test_single_schedule_includes_exact_fourteen_gates(self):
-        source = GATES.read_bytes()
-        document = json.loads(source)
-        self.assertEqual(document["formatVersion"], 2)
-        self.assertEqual(document["contractId"], "triangular-v1")
+    def test_curriculum_has_the_fourteen_stages_from_1v0_to_4v4(self):
         expected = ["1v0", "2v0", "1v1", "2v1", "2v2"]
         for blue in (3, 4):
             expected.extend(f"{blue}v{red}" for red in range(blue + 1))
-        self.assertEqual([s["id"] for s in gate.validate_gates(document)], expected)
-        self.assertEqual(len(document["gates"]), 14)
-        self.assertTrue(all(s["red"] <= s["blue"] for s in document["gates"]))
-        self.assertTrue(all(not s["hostileZones"] for s in document["gates"]))
+        self.assertEqual([stage["name"] for stage in STAGES], expected)
+        for stage in STAGES:
+            payload = stage["payload"]
+            self.assertEqual(stage["name"], f"{payload['blue']}v{payload['red']}")
+            self.assertIs(payload["hostileZones"], False)
 
-    def test_only_team_size_selects_two_three_four(self):
-        document = json.loads(GATES.read_bytes())
+    def test_team_size_selects_the_first_stages(self):
+        names = [stage["name"] for stage in STAGES]
         for size, count in ((2, 5), (3, 9), (4, 14)):
             with self.subTest(max_team_size=size):
-                selected = gate.select_curriculum(document, size)
-                self.assertEqual(len(selected), count)
-                self.assertEqual(selected[-1]["id"], f"{size}v{size}")
-                self.assertEqual(selected, document["gates"][:count])
-        for invalid in (1, 5, "4", True, None):
-            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
-                gate.select_curriculum(document, invalid)
-
-    def test_invalid_gate_order_and_red_majority_are_rejected(self):
-        document = json.loads(GATES.read_bytes())
-        for blue, red in ((1, 2), (2, 3), (3, 4)):
-            copy = json.loads(json.dumps(document))
-            copy["gates"][-1] = dict(copy["gates"][-1],
-                                      id=f"{blue}v{red}", blue=blue, red=red)
-            with self.assertRaisesRegex(ValueError, "triangular"):
-                gate.select_curriculum(copy, 4)
-        copy = json.loads(json.dumps(document))
-        copy["contractId"] = "unknown"
-        with self.assertRaises(ValueError):
-            gate.select_curriculum(copy, 4)
+                plan = common_plan.build_plan(size, "balanced_v1", None, False, "fixed")
+                self.assertEqual([stage["name"] for stage in plan["stages"]], names[:count])
+                self.assertEqual(names[count - 1], f"{size}v{size}")
 
     def test_ci_workflows_offer_one_size_control(self):
         for workflow in ("mappo-training-windows.yml",

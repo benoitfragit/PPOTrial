@@ -27,7 +27,7 @@
     ]
   },
   "settings": "config/scenario.json",
-  "externalCurriculum": "../../../../tools/ci/adaptive_curriculum/gates.json",
+  "externalCurriculum": "curriculum.json",
   "externalCurriculumProgress": "checkpoints/shared/curriculum-status.json",
   "libraries": {
     "environment": "runtime/blue_environment",

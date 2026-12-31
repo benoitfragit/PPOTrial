@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
-* @file Agents/mission/data/missionlayout.hpp
+* @file Examples/Airspace/RL/Agents/Mission/missionlayout.hpp
 * @brief Shared layout constants for mission observations and actions.
-* @author PPOTrial
-* @date 2026-03-30
 */
 #pragma once
 

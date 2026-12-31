@@ -39,7 +39,6 @@ jobs:
           cmake -S . -B ${{ matrix.build_dir }} -G "Visual Studio 17 2022" -A x64
           -DCMAKE_CONFIGURATION_TYPES=${{ matrix.configuration }}
           -DPPO_BUILD_DESKTOP=ON -DPPO_BUILD_CORE_TESTS=ON
-          -DPPO_BUILD_CHECKPOINT_TESTS=ON
       - name: Build ${{ matrix.configuration }}
         run: cmake --build ${{ matrix.build_dir }} --config ${{ matrix.configuration }} --parallel 2
       - name: CTest ${{ matrix.configuration }}

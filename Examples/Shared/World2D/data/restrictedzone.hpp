@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
-* @file Entities/data/restrictedzone.hpp
-* @brief Declarations for restrictedzone.
-* @author PPOTrial
-* @date 2026-03-29
+* @file Examples/Shared/World2D/data/restrictedzone.hpp
+* @brief A fixed zone that destroys the hostile mobiles inside it, read from a platform file.
 */
 #pragma once
 

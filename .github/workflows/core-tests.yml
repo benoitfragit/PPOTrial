@@ -2,10 +2,7 @@
 # SPDX-License-Identifier: LicenseRef-AllRightsReserved
 name: Core C++17 tests
 on:
-  push:
-    branches:
-      - refactor/master-generic-rl-core-20261023
-  # Run generic RL core tests even for example-only changes.
+  # No path filter: every pull request runs these tests.
   pull_request:
 jobs:
   core:
@@ -21,13 +18,7 @@ jobs:
         run: cmake --build build/release --config Release
       - name: Test
         run: ctest --test-dir build/release -C Release --output-on-failure
-      - name: MAPPO telemetry Python tests
-        run: python -m unittest discover -s tools/ci -p "test_mappo_metrics.py" -v
-      - name: Blue checkpoint Python tests
-        run: python -m unittest discover -s tools/ci -p "test_blue_checkpoint.py" -v
-      - name: MAPPO gate schedule and curriculum plan Python tests
-        run: python -m unittest discover -s tools/ci/adaptive_curriculum -p "test_*.py" -v
-      - name: Workflow trigger tests
-        run: python -m unittest discover -s tools/ci -p "test_workflow_triggers.py" -v
-      - name: Simulation and RL separation test
-        run: python -m unittest discover -s tools/ci -p "test_simulation_layout.py" -v
+      - name: Python tests of tools/ci
+        run: python -m unittest discover -s tools/ci -v
+      - name: Python tests of the BluePatrol curriculum plan
+        run: python -m unittest discover -s tools/ci/adaptive_curriculum -v

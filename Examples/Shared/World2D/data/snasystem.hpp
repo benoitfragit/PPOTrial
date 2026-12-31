@@ -1,14 +1,12 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
-* @file Entities/data/snasystem.hpp
-* @brief Declarations for snasystem.
-* @author PPOTrial
-* @date 2026-03-29
+* @file Examples/Shared/World2D/data/snasystem.hpp
+* @brief The engagement of an entity: geometry to its target and probability of kill.
 */
 #pragma once
 
-#include "serializer.hpp"
+#include "settings_object.hpp"
 #include "components.hpp"
 #include "sharedworldcomponents.hpp"
 
@@ -33,11 +31,12 @@ public:
     */
     static void Run(BaseEntity& entity);
     /**
-    * @brief Creates SNA components from JSON configuration.
-    * @param entity Entity receiving the components.
-    * @param ar JSON configuration archive.
+    * @brief Adds the component that the "SNA" of a platform file describes; none without this key.
+    * @param entity Entity receiving the component.
+    * @param platform The "parameters" of the platform file.
+    * @throws std::runtime_error naming the file, the key and the value it refuses.
     */
-    static void Create(BaseEntity& entity, ppo::serialization::json& ar);
+    static void Create(BaseEntity& entity, ppo::serialization::SettingsObject const& platform);
     /**
     * @brief Evaluates the destruction probability of one entity against another.
     * @param entity Shooter or threat entity.

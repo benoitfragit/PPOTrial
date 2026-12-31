@@ -3,8 +3,6 @@
 /**
  * @file Examples/BlueDefense/RL/Agent/generalized_runtime_state.hpp
  * @brief État physique compact et construction des observations v10 depuis le registre ECS.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
  */
 #pragma once
 
@@ -46,10 +44,6 @@ struct GeneralizedRuntimeState final
     float objectiveEast{};
     /** @brief True while the fixed objective survives. */
     bool objectiveAvailable{true};
-    /** @brief Objective side, normalized to -1 or +1. */
-    int side{1};
-    /** @brief Synchronized team-step counter. */
-    std::size_t step{};
     /** @brief Team failure: no survivors or a living blue outside. */
     bool failed{};
 };
@@ -249,10 +243,7 @@ inline void WriteRelativeTrack(
     observation[offset++] = 1.F;
 }
 
-/**
- * @brief Réalise l'opération ThreatPressure; voir les préconditions et effets dans son corps C++.
- * @details Applique des bornes numériques.
- */
+/** @brief The highest risk a red is for the objective, in [0, 1]. */
 inline float ThreatPressure(GeneralizedRuntimeState const& state,
                             Parameters const& parameters) noexcept
 {
@@ -300,8 +291,6 @@ struct GeneralizedPatrolTarget final
     PatrolCurvePose guidancePose{};
     float guidanceSpeed{};
     bool valid{};
-    /** Physical feasibility is independent from an observable valid target. */
-    bool physicallyFeasible{true};
 };
 using GeneralizedPatrolTargets = std::array<GeneralizedPatrolTarget,
     TeamCapacity::MaximumBlueMobiles>;
@@ -480,8 +469,7 @@ inline GeneralizedPatrolTarget GeneralizedPhysicalSlot(
     if (!FinitePatrolPose(pose) || !std::isfinite(slotSpeed))
         return {};
     // Do not clamp slotSpeed: a saturated target would contradict its pose.
-    return {pose, slotSpeed, pose, slotSpeed, true,
-        slotSpeed <= parameters.maxSpeed};
+    return {pose, slotSpeed, pose, slotSpeed, true};
 }
 
 /**
@@ -526,37 +514,6 @@ inline GeneralizedPatrolTargets ComputePhysicalWedgeTargets(
     return targets;
 }
 
-
-/**
- * @brief Physical slot turn feasibility from two resolved physical snapshots.
- * A missing before reference cannot certify rotation but never masks guidance.
- */
-inline bool GeneralizedPhysicalSlotRotationFeasible(
-    Parameters const& parameters, GeneralizedPatrolTarget const& before,
-    GeneralizedPatrolTarget const& after) noexcept
-{
-    if (!before.valid || !after.valid || !after.physicallyFeasible
-        || !std::isfinite(before.pose.heading)
-        || !std::isfinite(after.pose.heading)
-        || !std::isfinite(parameters.dt) || parameters.dt <= 0.F)
-        return false;
-    float const turnRate = std::abs(std::remainder(
-        after.pose.heading - before.pose.heading, kPatrolTwoPi))
-        / parameters.dt;
-    return std::isfinite(turnRate)
-        && turnRate <= parameters.maxRotationRate;
-}
-
-/** @brief Compatibility convenience for tests; production reuses snapshot targets. */
-inline GeneralizedPatrolTarget GeneralizedNoThreatTarget(
-    Parameters const& parameters, GeneralizedRuntimeState const& state,
-    BlueTeamRoles const& roles, std::size_t const index) noexcept
-{
-    return index < state.counts.blueMobiles
-        ? ComputePatrolTargets(parameters, state, roles)[index]
-        : GeneralizedPatrolTarget{};
-}
-
 /**
  * @brief Builds exactly P decentralized generalized observations.
  *
@@ -565,9 +522,10 @@ inline GeneralizedPatrolTarget GeneralizedNoThreatTarget(
  * changes the semantic offsets of patrol, objective or count features.
  *
  * @param parameters Valid patrol/world normalization parameters.
- * @param state Finite fixed-capacity runtime snapshot.
+ * @param state Finite fixed-capacity runtime snapshot; the LiDAR rows of the P blues must be filled.
  * @param roles Exactly-one-leader episode assignment.
  * @param observations Output array; only `[0, P)` is populated.
+ * @param targets Patrol references by physical blue index, from the same snapshot.
  * @return True on success, false when any contract is invalid.
  */
 inline bool BuildGeneralizedObservations(
@@ -575,7 +533,7 @@ inline bool BuildGeneralizedObservations(
     BlueTeamRoles const& roles,
     std::array<GeneralizedObservation,
                TeamCapacity::MaximumBlueMobiles>& observations,
-    GeneralizedPatrolTargets const* const snapshotTargets = nullptr) noexcept
+    GeneralizedPatrolTargets const& targets) noexcept
 {
     observations = {};
     if (!Valid(parameters) || !Valid(state) || !roles.IsValid()
@@ -586,11 +544,6 @@ inline bool BuildGeneralizedObservations(
 
     float const diagonal = std::hypot(parameters.halfNorth,
                                       parameters.halfEast);
-    GeneralizedPatrolTargets const computed = snapshotTargets == nullptr
-        ? ComputePatrolTargets(parameters, state, roles)
-        : GeneralizedPatrolTargets{};
-    GeneralizedPatrolTargets const& targets = snapshotTargets != nullptr
-        ? *snapshotTargets : computed;
     float const pressure = GeneralizedEngagementWeight(parameters, state);
 
     for (std::size_t physicalIndex = 0U;
@@ -616,20 +569,8 @@ inline bool BuildGeneralizedObservations(
         for (std::size_t ray = 0U;
              ray < GeneralizedObservationLayout::Lidar; ++ray)
         {
-            if (state.lidarAvailable[physicalIndex])
-            {
-                observation[offset++] = Clamp(
-                    state.lidar[physicalIndex][ray], 0.F, 1.F);
-            }
-            else
-            {
-                float const angle = own.heading - kPi
-                    + static_cast<float>(ray) * (kTwoPi / 60.F);
-                float const distance = RayDistanceToBounds(
-                    parameters, own, angle);
-                observation[offset++] = distance < 0.F
-                    ? 1.F : distance / (distance + diagonal);
-            }
+            observation[offset++] = Clamp(
+                state.lidar[physicalIndex][ray], 0.F, 1.F);
         }
         EncodeGeneralizedRole(observation, assignment);
 

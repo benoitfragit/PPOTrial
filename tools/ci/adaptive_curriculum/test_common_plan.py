@@ -1,61 +1,34 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 # SPDX-License-Identifier: LicenseRef-AllRightsReserved
-"""Deterministic equivalence tests for the common curriculum configuration client."""
+"""The plans that common_plan.py makes from the curriculum of BluePatrol."""
 
 from __future__ import annotations
 
 import json
 import unittest
-from collections import Counter
-from pathlib import Path
 
 import common_plan
-import gate_schedule
-import rehearsal_profiles
 
 
 class CommonPlanTests(unittest.TestCase):
-    """Historical gate policies must translate without becoming a runtime engine."""
+    def test_legacy_plan_is_the_curriculum_of_the_project_up_to_2v2(self) -> None:
+        curriculum = json.loads(common_plan.CURRICULUM.read_text(encoding="utf-8"))
+        stages = [dict(stage, payload=dict(stage["payload"], objectiveLayout="fixed"))
+                  for stage in curriculum["stages"][:5]]
+        self.assertEqual(common_plan.build_plan(2, "legacy", None, False, "fixed"),
+                         dict(curriculum, id="triangular-v1-2-legacy", stages=stages))
 
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.gates_file = Path(__file__).with_name("gates.json")
-        cls.document = json.loads(cls.gates_file.read_text(encoding="utf-8"))
-
-    def test_legacy_plan_preserves_gates_thresholds_and_rehearsal_period(self) -> None:
-        plan = common_plan.build_plan(
-            self.gates_file, 2, "legacy", None, False, "fixed")
-        gates = gate_schedule.select_curriculum(self.document, 2)
-        self.assertEqual(plan["schema"], "ppokit.curriculum/1")
-        self.assertEqual(plan["rehearsal_every_blocks"],
-                         self.document["rehearsalEveryBlocks"])
-        self.assertEqual([stage["name"] for stage in plan["stages"]],
-                         [gate["id"] for gate in gates])
-        for stage, gate in zip(plan["stages"], gates):
-            self.assertEqual(stage["payload"], {
-                "blue": gate["blue"], "red": gate["red"],
-                "hostileZones": False, "objectiveLayout": "fixed"})
-            self.assertEqual(stage["promotion"]["threshold"],
-                             gate["thresholdPercent"] / 100.0)
-            self.assertEqual(stage["max_seconds"], gate["maxSeconds"])
-
-    def test_weighted_plan_matches_the_historical_profile_schedule(self) -> None:
-        plan = common_plan.build_plan(
-            self.gates_file, 3, "balanced_v1", 87.5, True, "randomized")
-        gates = gate_schedule.select_curriculum(self.document, 3)
-        validated: list[str] = []
-        for index, (stage, gate) in enumerate(zip(plan["stages"], gates)):
-            length = rehearsal_profiles.weighted_cycle_length(
-                gates, index, validated, "balanced_v1")
-            expected = Counter(
-                rehearsal_profiles.select_weighted_stage(
-                    gates, index, block, validated, "balanced_v1")["id"]
-                for block in range(length))
-            self.assertEqual(stage["rehearsal_weights"], dict(expected))
+    def test_options_of_the_run_apply_to_every_stage(self) -> None:
+        plan = common_plan.build_plan(3, "balanced_v1", 87.5, True, "randomized")
+        self.assertEqual(plan["id"], "triangular-v1-3-balanced_v1")
+        self.assertNotIn("rehearsal_every_blocks", plan)
+        for stage in plan["stages"]:
             self.assertEqual(stage["promotion"]["threshold"], 0.875)
-            self.assertTrue(stage["payload"]["hostileZones"])
+            self.assertIs(stage["payload"]["hostileZones"], True)
             self.assertEqual(stage["payload"]["objectiveLayout"], "randomized")
-            validated.append(gate["id"])
+        self.assertEqual(plan["stages"][0]["rehearsal_weights"], {"1v0": 3})
+        self.assertEqual(plan["stages"][-1]["rehearsal_weights"], {
+            "1v0": 2, "2v0": 3, "1v1": 2, "2v1": 2, "2v2": 3, "3v0": 3, "3v1": 2, "3v2": 2, "3v3": 20})
 
 
 if __name__ == "__main__":

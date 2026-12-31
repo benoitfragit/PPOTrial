@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 # SPDX-License-Identifier: LicenseRef-AllRightsReserved
-cmake_minimum_required(VERSION 3.19)
+cmake_minimum_required(VERSION 3.24)
 project(TopPPO LANGUAGES CXX)
 
 # Example libraries also go into DLLs (environment, network and Visualiseur libraries).
@@ -19,16 +19,16 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-ffp-contract=off)
 endif()
 
-option(PPO_BUILD_DESKTOP "Build every example (ECS world, FlightControl3D) for the desktop programs of PPOStudio" ON)
+option(PPO_BUILD_DESKTOP "Build every example" ON)
+option(PPO_BUILD_WORLD "Build the 2D examples (Airspace, BlueDefense) on the ECS world" ${PPO_BUILD_DESKTOP})
+option(PPO_BUILD_FLIGHT_CONTROL "Build FlightControl3D (JSBSim)" ${PPO_BUILD_DESKTOP})
+option(PPO_BUILD_CLOUDBREAK "Build Cloudbreak (JSBSim)" ${PPO_BUILD_DESKTOP})
+# A build folder made before keeps WORLD=OFF in its cache: the whole build has every example.
+if (PPO_BUILD_DESKTOP)
+    set(PPO_BUILD_WORLD ON)
+endif()
 # Tests are opt-in for local development; CI workflows enable them explicitly.
-option(PPO_BUILD_CORE_TESTS "Build dependency-free RL core tests" OFF)
-option(PPO_BUILD_CHECKPOINT_TESTS "Verify existing policy checkpoints without training" OFF)
-option(PPO_BUILD_FLIGHT_CONTROL "Build the native JSBSim FlightControl3D example" ${PPO_BUILD_DESKTOP})
-option(PPO_BUILD_CLOUDBREAK "Build the Cloudbreak example (JSBSim 3D air-combat game under ppokit-run)" ${PPO_BUILD_DESKTOP})
-# The ECS world of the 2D examples without graphics (EnTT only): the environment and network
-# DLLs of BlueDefense for ppokit-run. The desktop build always has it.
-option(PPO_BUILD_WORLD "Build the ECS world of the 2D examples without graphics (BlueDefense DLLs)" OFF)
-
+option(PPO_BUILD_CORE_TESTS "Build the tests" OFF)
 if (PPO_BUILD_CORE_TESTS)
     enable_testing()
 endif()
@@ -45,7 +45,7 @@ target_compile_definitions(PPOLayout INTERFACE
 
 # PPOStudio (PPOKit programs and SDK, nlohmann_json), from its release, is shared by
 # every build flavour.
-include(${CMAKE_SOURCE_DIR}/cmake/PPOStudio.cmake)
+include(cmake/PPOStudio.cmake)
 
 if (PPO_BUILD_CORE_TESTS)
     # The repository's checkpoints through the network and environment ABIs; each example
@@ -59,69 +59,31 @@ if (PPO_BUILD_CORE_TESTS)
     target_link_libraries(project_trace PRIVATE PPOKit::Network PPOKit::Evaluation PPOKit::Schema PPOKit::Artifacts
         PPOKit::Training)
 endif()
-add_subdirectory(Framework/RL/Core Core)
-add_subdirectory(Framework/RL/Runtime Runtime)
-
-# The ECS world (EnTT) and the 2D examples on it, without graphics.
-macro(ppo_add_world)
-    add_subdirectory(Framework/Support/Serialization Serialization)
-    add_subdirectory(Framework/Simulation/Entities Entities)
-    add_subdirectory(Examples/Shared/World2D SharedWorld)
-    add_subdirectory(Examples/Airspace/RL/Agents/Bindings Bindings)
-    add_subdirectory(Framework/Simulation/Env Env)
-    add_subdirectory(Framework/Simulation/Meta Meta)
-endmacro()
-
-# Core contracts deliberately compile independently of EnTT and graphics.
-if (NOT PPO_BUILD_DESKTOP)
-    if (PPO_BUILD_FLIGHT_CONTROL)
-        add_subdirectory(Examples/FlightControl3D)
-    endif()
-    if (PPO_BUILD_CLOUDBREAK)
-        add_subdirectory(Examples/Cloudbreak)
-    endif()
-    if (PPO_BUILD_WORLD)
-        include(${CMAKE_SOURCE_DIR}/world_dependencies.cmake)
-        ppo_add_world()
-        # Examples/ without the desktop programs.
-        add_subdirectory(Examples)
-    endif()
-    if (PPO_BUILD_CORE_TESTS)
-        # The world's examples already define the shared regressions; this adds the others.
-        add_subdirectory(Examples/BlueDefense/tests BlueDefenseCoreTests)
-    endif()
-    if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
-        ppo_add_install_test()
-    endif()
-    ppokit_write_program_registry()
-    return()
+if (PPO_BUILD_WORLD)
+    include(cmake/EnTT.cmake)
 endif()
-
-# The desktop build targets x64 (Visual Studio 2022).
-set(CMAKE_GENERATOR_PLATFORM x64)
-
-# The ECS world of the 2D examples (EnTT); the programs and their GUI come from PPOStudio.
-include(${CMAKE_SOURCE_DIR}/world_dependencies.cmake)
-
-ppo_add_world()
-add_subdirectory(Examples)
-if (PPO_BUILD_CORE_TESTS)
-    # The shared contract tests also apply to the desktop build; existing world tests are skipped.
-    add_subdirectory(Examples/BlueDefense/tests BlueDefenseCoreTests)
+# Without the world: only the reader of the settings files, then the headers of BlueDefense and their tests.
+add_subdirectory(Framework)
+if (PPO_BUILD_WORLD)
+    add_subdirectory(Examples/Shared/World2D)
+    add_subdirectory(Examples/Shared/View2D)
+    add_subdirectory(Examples/Airspace)
+endif()
+add_subdirectory(Examples/BlueDefense)
+if (PPO_BUILD_FLIGHT_CONTROL OR PPO_BUILD_CLOUDBREAK)
+    include(cmake/JSBSim.cmake)
 endif()
 if (PPO_BUILD_FLIGHT_CONTROL)
-    # Runs under ppokit-run (environment, network and Visualiseur DLLs): no desktop part.
     add_subdirectory(Examples/FlightControl3D)
 endif()
 if (PPO_BUILD_CLOUDBREAK)
-    # Runs under ppokit-run only, like FlightControl3D.
+    # The 3D bricks: small libraries without reinforcement learning nor PPOKit.
+    foreach (brick IN ITEMS Math3D ObsNorm World3D Aircraft3D Sensors3D Ballistics Combat)
+        add_subdirectory(Examples/Shared/${brick})
+    endforeach()
     add_subdirectory(Examples/Cloudbreak)
 endif()
-if (PPO_BUILD_CHECKPOINT_TESTS)
-    enable_testing()
-endif()
-
-if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
+if (PPO_BUILD_CORE_TESTS)
     ppo_add_install_test()
 endif()
 ppokit_write_program_registry()

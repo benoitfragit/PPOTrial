@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Simulation/bluedefenserules.hpp
- * @brief Règles de monde ECS : collisions, zones, destruction et activation des menaces.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ * @brief World rules of BlueDefense: collisions, restricted zones and delayed reds.
  */
 #pragma once
 #include "airspaceworldrules.hpp"
@@ -16,20 +14,10 @@ namespace ppo::examples::bluedefense {
  */
 class BlueDefenseWorldRules final : public ppo::model::IWorldRules {
 public:
-/**
- * @brief Réalise l'opération BeforeStep; voir les préconditions et effets dans son corps C++.
- * @details Consulte ou modifie des composants ECS.
- */
+    /** @brief Before the agents choose: the reds whose delay is over enter, then the blues' LiDARs are updated. */
     void BeforeStep(ppo::model::WorldEntities& entities) override;
-/**
- * @brief Traite les entrées et applique les effets associés à Resolve.
- * @details Consulte ou modifie des composants ECS.
- */
+    /** @brief After the entities moved: collisions, zones and missiles, then the blues' LiDARs are updated. */
     void Resolve(ppo::model::WorldEntities& entities) override;
-/**
- * @brief Réalise l'opération AfterStep; voir les préconditions et effets dans son corps C++.
- * @details Consulte ou modifie des composants ECS.
- */
     void AfterStep() override;
 private:
     /**
