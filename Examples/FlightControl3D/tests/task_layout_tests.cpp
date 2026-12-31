@@ -10,16 +10,15 @@
  *
  * Why it matters: a mismatch would feed the network shifted values without any error.
  */
+#include "check.hpp"
 #include "flight_observation.hpp"
 #include "flight_policy.hpp"
 #include "flight_task_layout.hpp"
 
-#include <cstring>
-#include <iostream>
-#include <stdexcept>
 #include <string>
 
 using namespace ppo::examples::flight;
+using ppo::shared::testing::Check;
 using Layout = task::TaskLayout;
 
 static_assert(Layout::Observation::Size == ObservationSize, "observation size");
@@ -35,17 +34,20 @@ static_assert(Layout::MaximumAgents == 1, "single aircraft");
 
 namespace {
 
+/** @brief A name of task.json is the one of the code. */
+void CheckSameName(std::string const& generated, std::string const& handWritten, std::string const& where)
+{
+    Check(generated == handWritten, where + ": '" + generated + "' in task.json, '" + handWritten + "' in the code");
+}
+
 /** @brief Compares the first `count` names of two tables, reporting the first difference. */
 template<typename Generated, typename HandWritten>
-void CheckSameNames(Generated const& generated, HandWritten const& handWritten, std::size_t count, char const* table)
+void CheckSameNames(Generated const& generated, HandWritten const& handWritten, std::size_t count,
+    std::string const& table)
 {
     for (std::size_t index = 0; index < count; ++index)
     {
-        if (std::strcmp(generated[index], handWritten[index]) != 0)
-        {
-            throw std::runtime_error(std::string(table) + " differs at index " + std::to_string(index) + ": '"
-                + generated[index] + "' in task.json, '" + handWritten[index] + "' in the code");
-        }
+        CheckSameName(generated[index], handWritten[index], table + " " + std::to_string(index));
     }
 }
 
@@ -53,21 +55,10 @@ void CheckSameNames(Generated const& generated, HandWritten const& handWritten, 
 
 int main()
 {
-    try
-    {
-        CheckSameNames(Layout::Observation::SlotNames, ObservationNames, ObservationSize, "observation slot names");
-        CheckSameNames(Layout::Action::ComponentNames, ActionNames, ContinuousActions, "continuous action names");
-        if (std::strcmp(Layout::Action::ComponentNames[GearOutput], "gear") != 0)
-        {
-            throw std::runtime_error("the gear component is not named 'gear' in task.json");
-        }
-        CheckSameNames(Layout::Reward::Names, RewardNames, RewardCount, "reward channel names");
-        std::cout << "FlightControl3D task.json matches the code contract\n";
-        return 0;
-    }
-    catch (std::exception const& error)
-    {
-        std::cerr << "FAILED: " << error.what() << '\n';
-        return 1;
-    }
+    return ppo::shared::testing::Run("FlightControl3D task.json layout", [] {
+        CheckSameNames(Layout::Observation::SlotNames, ObservationNames, ObservationSize, "observation slot");
+        CheckSameNames(Layout::Action::ComponentNames, ActionNames, ContinuousActions, "continuous action");
+        CheckSameName(Layout::Action::ComponentNames[GearOutput], "gear", "gear action");
+        CheckSameNames(Layout::Reward::Names, RewardNames, RewardCount, "reward channel");
+    });
 }

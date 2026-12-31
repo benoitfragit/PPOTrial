@@ -10,16 +10,13 @@
  * envelope), the run profile of ppokit-run (budget, seeds) and the diagnostics.
  *
  * Not here: the loaded Config is changed only in two ways. The environment DLL replaces reward
- * weights on a request of the studio (see flight_reward_tuning.hpp), and FlightEnvironment
- * works on a per-episode copy whose runway pose is redrawn (and moved with a moving deck).
+ * weights on a request of the studio, and FlightEnvironment works on a per-episode copy whose
+ * runway pose is redrawn (and moved with a moving deck). The learner's own settings are in the
+ * project's training.json and network.json.
  *
- * The task-defining JSON sections form the checkpoint signature. A change of meaning of an input or
- * output needs a new contract version (flight_config.cpp, ContractVersion). Some structs are
- * filled by aggregate initialization, so their member order matters to the parser.
- *
- * The "training" section also holds PPO hyperparameters. This example validates them, but
- * only reads the seeds, the budget, "gamma" and the start scale (see TrainingSettings):
- * the learner's own settings are in the project's training.json and network.json.
+ * A change of meaning of a network input or output needs a new contract version
+ * (flight_config.cpp, ContractVersion). Some structs are filled by aggregate initialization, so
+ * their member order matters to the parser.
  *
  * Units are encoded in the field names (Meters, Mps, Degrees, Seconds); fields without a
  * suffix are documented individually.
@@ -37,7 +34,7 @@
 namespace ppo::examples::flight {
 
 /**
- * @brief Static runway pose and dimensions; the origin is the threshold centre on the deck surface.
+ * @brief Runway pose, velocity and dimensions; the origin is the threshold centre on the deck surface.
  *
  * Read from the "runway" JSON section; origin and headingDegrees are then redrawn for each
  * episode by SampleRunway.
@@ -336,7 +333,7 @@ struct TrainingSettings final
     std::uint32_t seed{};
     /** @brief Draw a fresh environment seed for each training session when enabled. */
     bool randomizeEnvironmentSeed{};
-    /** @brief Total (or additional, see TrainingBudget) PPO update budget. */
+    /** @brief Update the training stops at, counted from the first update of the run. */
     std::size_t maxUpdates{};
     /** @brief Updates between two saves of the latest checkpoint. */
     std::size_t checkpointEvery{};
@@ -344,7 +341,7 @@ struct TrainingSettings final
      * @brief Discount factor per action (0.1 s in the T6 project), in (0, 1].
      *
      * The environment discounts the potential shaping with it, so it has to equal "ppo.gamma"
-     * of training.json for the shaping to telescope; nothing here checks that.
+     * of training.json for the shaping to telescope: see RequireLearnerDiscount.
      */
     double gamma{};
     /** @brief Resume from the latest checkpoint when it exists. */
@@ -362,7 +359,7 @@ struct DiagnosticsSettings final
     double saturationThreshold{0.98};
 };
 
-/** @brief Project options outside the checkpoint signature ("runtime" JSON section). */
+/** @brief Guidance profile of the project ("runtime" JSON section). */
 struct RuntimeSettings final
 {
     /**
@@ -375,16 +372,16 @@ struct RuntimeSettings final
 };
 
 /**
- * @brief Independent validation campaigns ("evaluation" JSON section).
+ * @brief Inference campaign ("evaluation" JSON section): the episodes that `ppokit-run play` plays.
  *
- * seed and episodes go to ppokit-run in the run profile; the period and the pass criterion
- * of a campaign are set in the project's eval/validation.json.
+ * They go to ppokit-run in the run profile. The validations have their own seeds, episodes, period
+ * and gates in the project's eval/validation.json.
  */
 struct EvaluationSettings final
 {
-    /** @brief Seed of the first validation episode; episode i uses seed + i. */
+    /** @brief Seed of the first inference episode; episode i uses seed + i. */
     std::uint32_t seed{};
-    /** @brief Episodes per validation campaign. */
+    /** @brief Episodes of the inference campaign. */
     std::size_t episodes{};
 };
 
@@ -401,20 +398,18 @@ struct Config final
     InitialSettings initial{};
     /** @brief Reward weights and Path scale. */
     RewardSettings reward{};
-    /** @brief PPO, run budget and start scale. */
+    /** @brief Seeds, run budget, discount and start scale. */
     TrainingSettings training{};
-    /** @brief Validation campaign. */
+    /** @brief Inference campaign. */
     EvaluationSettings evaluation{};
     /** @brief Convergence telemetry. */
     DiagnosticsSettings diagnostics{};
-    /** @brief Options outside the signature. */
+    /** @brief Guidance profile. */
     RuntimeSettings runtime{};
     /** @brief JSBSim aircraft model name. */
     std::string aircraft;
     /** @brief Model-derived performance of the aircraft, resolved from its name when loading. */
     AircraftPerformance performance{};
-    /** @brief Canonical JSON of every task-defining setting; only unit tests compare it. */
-    std::string checkpointSignature;
 
     /** @brief Duration of one policy action, in seconds (physicsDt * actionSubsteps). */
     double StepSeconds() const noexcept
@@ -426,12 +421,26 @@ struct Config final
 /**
  * @brief Loads and validates a scenario.
  *
- * Strict versioned JSON: missing, unknown and non-finite fields are errors.
+ * Strict versioned JSON: missing, unknown, mistyped and out-of-bounds fields are errors.
  * @param path Scenario JSON file.
- * @return Validated configuration with its checkpoint signature.
- * @throws std::invalid_argument for an invalid document, std::exception for unreadable JSON.
+ * @return Validated configuration.
+ * @throws std::invalid_argument naming the file, and the key and its value when one is at fault.
  */
 Config LoadConfig(std::filesystem::path const& path);
+
+/**
+ * @brief Refuses a project whose learner and scenario have different discounts.
+ *
+ * The shaping gamma * next - current leaves the best policy unchanged only with the learner's
+ * own gamma, and the two values are in two files.
+ * @param project Project folder: its training.json holds the learner's "ppo.gamma".
+ * @param scenario Scenario file of `config`, for the message.
+ * @param config Loaded scenario: its "training.gamma" discounts the shaping.
+ * @throws std::invalid_argument naming both files and both values when they differ, or when
+ *         training.json does not give "ppo.gamma".
+ */
+void RequireLearnerDiscount(std::filesystem::path const& project, std::filesystem::path const& scenario,
+    Config const& config);
 
 /**
  * @brief The environment a policy of this configuration is trained in, as task.json
@@ -441,18 +450,10 @@ Config LoadConfig(std::filesystem::path const& path);
 std::string EnvironmentContract(Config const& config);
 
 /**
- * @brief Checks the cross-field invariants of a configuration.
+ * @brief Checks the bounds and the cross-field invariants of a configuration.
  * @param config Configuration to validate.
- * @throws std::invalid_argument naming the first violated rule.
+ * @throws std::invalid_argument naming the first setting at fault, its value and the bound.
  */
 void Validate(Config const& config);
-
-/**
- * @brief Checks whether a stored learner can warm-start the current training contract.
- * @param stored Serialized checkpoint signature from the stored learner.
- * @param current Serialized checkpoint signature for the requested session.
- * @return True when only reward weights or start ranges differ; BEST still requires an exact contract.
- */
-bool CompatibleTrainingSignature(std::string const& stored, std::string const& current);
 
 } // namespace ppo::examples::flight

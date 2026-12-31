@@ -247,8 +247,7 @@ jobs:
             -DCMAKE_CONFIGURATION_TYPES=Release `
             -DPPO_BUILD_DESKTOP=OFF `
             -DPPO_BUILD_WORLD=ON `
-            -DPPO_BUILD_CORE_TESTS=OFF `
-            -DPPO_BUILD_CHECKPOINT_TESTS=OFF
+            -DPPO_BUILD_CORE_TESTS=OFF
           if ($LASTEXITCODE -ne 0) { throw "Release configure failed" }
 
       - name: Compile the BlueDefense DLLs (Release)

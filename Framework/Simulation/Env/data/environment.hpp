@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
-* @file Env/data/environment.hpp
+* @file Framework/Simulation/Env/data/environment.hpp
 * @brief The ECS world of the 2D examples, stepped by its caller (an environment DLL).
-* @author PPOTrial
-* @date 2026-03-29
 */
 #pragma once
 #include "components.hpp"
@@ -15,6 +13,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <utility>
+#include <vector>
 
 namespace ppo::model {
 
@@ -25,68 +25,44 @@ namespace ppo::model {
 * ended episode) and EndStep (agents choose, entities advance, rules resolve, agents read the
 * new state). The caller observes the world between them (SteppedWorld).
 */
-class Environment
+class Environment final
 {
 public:
     /**
-    * @brief Creates an empty environment.
+    * @brief Creates a world without entities, with the default limits and time step (sEnvironmentState).
     */
     Environment(void);
 
+    // The entities hold the address of the world.
+    Environment(Environment const&) = delete;
+    Environment& operator=(Environment const&) = delete;
+
     /**
-    * @brief Destroys the environment.
+    * @brief Adds an entity created in World(): the environment initializes and steps it, after those it has.
+    * @param entity The entity.
     */
-    virtual ~Environment(void);
-
-    Environment(Environment&) = delete;
-    Environment(Environment&&) = delete;
-    Environment& operator=(Environment&) = delete;
-    Environment& operator=(Environment&&) = delete;
+    void AddEntity(std::shared_ptr<Entity> entity);
 
     /**
-    * @brief Creates and registers one entity instance.
-    * @tparam T Entity type.
-    * @param args Constructor arguments.
-    * @return Created entity or nullptr.
+    * @brief Adds an agent, called after those the environment has.
+    * @param agent The agent.
     */
-    template<typename T, typename... Args>
-    std::shared_ptr<T>
-    CreateEntity(Args&&... args)
-    {
-        if constexpr (!std::is_base_of_v<Entity, T>)
-            return nullptr;
-
-        auto entity{ std::make_shared<T>(GetRegistry(), std::forward<Args>(args)...) };
-
-        if (entity != nullptr)
-        {
-            if (auto initializer = GetEntityInitializer(); initializer != nullptr)
-                entity->SetInitializerSystem(initializer);
-            AddEntity(entity);
-        }
-
-        return entity;
-    };
+    void AddAgent(std::shared_ptr<IAgent> agent);
 
     /**
-    * @brief Creates and registers one agent instance.
+    * @brief Creates and adds one agent.
     * @tparam Ag Agent type.
     * @param args Constructor arguments.
-    * @return Created agent or nullptr.
+    * @return The agent.
     */
     template<typename Ag, typename... Args>
     std::shared_ptr<Ag>
     CreateAgent(Args&&... args)
     {
-        if constexpr (!std::is_base_of_v<IAgent, Ag>)
-            return nullptr;
-
         auto agent{ std::make_shared<Ag>(std::forward<Args>(args)...) };
-        if (agent != nullptr)
-            AddAgent(agent);
-
+        AddAgent(agent);
         return agent;
-    };
+    }
 
     /**
     * @brief Installs the scenario's outcome rules.
@@ -95,7 +71,7 @@ public:
     bool SetWorldRules(std::unique_ptr<IWorldRules> rules);
 
     /**
-    * @brief Sets the initializer given to the entities created next (episode resets).
+    * @brief Sets the initializer given to the entities added next (episode resets).
     * @return Always true.
     */
     bool SetEntityInitializer(Entity::InitializerSystem initializer) noexcept;
@@ -118,6 +94,11 @@ public:
     */
     entt::registry const& SteppedWorld(void) const noexcept;
     /**
+    * @brief The world, to create its entities in.
+    * @return The world's registry.
+    */
+    entt::registry& World(void) noexcept;
+    /**
     * @brief The next BeginStep re-initializes the entities and agents, as after an episode
     *        an agent ended (a caller that starts a new episode in the middle of one).
     */
@@ -131,33 +112,18 @@ public:
     /**
     * @brief Applies an Environment.json: the world's limits and time step.
     * @param file The settings file.
-    * @throws std::runtime_error When the file has no "environment" section.
+    * @throws std::runtime_error naming the file, the key and the value it refuses.
     */
     void LoadSettings(std::filesystem::path const& file);
 
 private:
-    /**
-    * @brief Returns the live registry pointer used for entity creation.
-    */
-    entt::registry* GetRegistry(void) noexcept;
-
-    /**
-    * @brief The initializer given to new entities.
-    */
-    Entity::InitializerSystem GetEntityInitializer(void) const noexcept;
-
-    /**
-    * @brief Stores one entity in the managed entity list.
-    */
-    void AddEntity(std::shared_ptr<Entity> entity);
-
-    /**
-    * @brief Stores one agent, once.
-    */
-    void AddAgent(std::shared_ptr<IAgent> pAgent);
-
-    struct Impl;
-    std::unique_ptr<Impl> p_impl;
+    entt::registry                       m_world{};
+    std::vector<std::shared_ptr<Entity>> m_entities{};
+    std::vector<std::shared_ptr<IAgent>> m_agents{};
+    std::unique_ptr<IWorldRules>         m_worldRules{};
+    Entity::InitializerSystem            m_entityInitializer{ nullptr };
+    /** @brief An agent ended the episode: the next step re-initializes entities and agents. */
+    bool                                 m_reinitRequest{ false };
 };
 
 } /* ppo::model */

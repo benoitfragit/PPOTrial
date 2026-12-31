@@ -5,7 +5,7 @@
  * @brief Vector algebra and conversions between the world, runway and body frames.
  *
  * Role in the chain: pure geometry used by guidance, landing checks, rewards,
- * observations, spawns, the JSBSim ground callback and the renderer.
+ * observations, spawns, the JSBSim ground callback and the Visualiseur.
  *
  * Frames:
  * - world: local tangent plane at the configured runway reference point, (north, east, up);

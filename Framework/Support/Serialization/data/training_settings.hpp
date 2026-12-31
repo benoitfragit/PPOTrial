@@ -1,15 +1,15 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
- * @file training_settings.hpp
+ * @file Framework/Support/Serialization/data/training_settings.hpp
  * @brief Application-independent training settings parsed from the version 2 JSON.
  *
  * Reward channel identities are supplied by the model in their actual order.
  */
 #pragma once
-#include "serializer.hpp"
-#include <vector>
+#include <filesystem>
 #include <string>
+#include <vector>
 
 namespace ppo::serialization {
 
@@ -24,10 +24,13 @@ struct TrainingSettings
     std::vector<float> rewardWeights{};
 };
 
-/** Parse the sole supported training format (formatVersion = 2).
- *  @throws std::exception on missing, invalid or mismatched values.
+/**
+ * @brief The settings of a rewards.json.
+ * @param file The file, whose weights have exactly the names of the channels.
+ * @param rewardNames The reward channels of the model, in their order.
+ * @throws std::runtime_error naming the file, the key and the value it refuses.
  */
-TrainingSettings ReadTrainingSettings(
-    json const& document, std::vector<std::string> const& rewardNames);
+TrainingSettings LoadTrainingSettings(
+    std::filesystem::path const& file, std::vector<std::string> const& rewardNames);
 
 } // namespace ppo::serialization

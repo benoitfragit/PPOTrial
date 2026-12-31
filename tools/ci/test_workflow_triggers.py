@@ -60,9 +60,8 @@ class WorkflowTriggerTests(unittest.TestCase):
                 self.assertIn(f"run: {command} build/release ", workflow)
 
     def test_flight_runs_when_the_shared_engine_changes(self) -> None:
-        self.assert_triggered_by("flight-control.yml", "cmake/**", "Framework/**",
-                                 "Examples/FlightControl3D/**", "CMakeLists.txt",
-                                 "world_dependencies.cmake", "tools/flight/**")
+        self.assert_triggered_by("flight-control.yml", "cmake/**", "Framework/**", "Examples/Shared/Testing/**",
+                                 "Examples/FlightControl3D/**", "CMakeLists.txt", "tools/flight/**")
 
     def test_linux_flight_jobs_use_pinned_compiler(self) -> None:
         workflow = (WORKFLOWS / "flight-control.yml").read_text(encoding="utf-8")

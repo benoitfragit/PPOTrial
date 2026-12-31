@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
-* @file Entities/src/snacontrolsystem.cpp
-* @brief Implementation for snacontrolsystem.
-* @author PPOTrial
-* @date 2026-03-29
+* @file Examples/Shared/World2D/src/snacontrolsystem.cpp
+* @brief The commands that an agent gives to its mobile (FlightModelSystem applies them).
 */
 #include "snacontrolsystem.hpp"
 #include "sharedworldcomponents.hpp"
@@ -14,24 +12,13 @@
 namespace ppo::model {
 
 /**
-* @brief Creates the control component from serialized platform data.
-* @param entity Entity that receives the control state.
-* @param ar Serialized platform section.
+* @brief Lets an agent command the entity, if its platform says so.
 */
-void 
-SNAControlSystem::Create(BaseEntity& entity, ppo::serialization::json& ar)
+void
+SNAControlSystem::Create(BaseEntity& entity, ppo::serialization::SettingsObject const& platform)
 {
-    if (ar.contains("SNAControl"))
-    {
-        auto section = ar["SNAControl"];
-
-        sSNAControlState& state{ entity.add<sSNAControlState>() };
-
-        state.m_accCmd = 0.F;
-        state.m_rotSpeedCmd = 0.F;
-
-        bool available = section["Available"];
-    }
+    if (platform.Has("SNAControl"))
+        entity.add<sSNAControlState>();
 }
 
 /**
@@ -48,21 +35,6 @@ SNAControlSystem::Init(BaseEntity& entity)
 
     snaControlState.m_accCmd = 0.F;
     snaControlState.m_rotSpeedCmd = 0.F;
-}
-
-/**
-* @brief Converts normalized commands into flight-model accelerations.
-* @param entity Entity that owns the control and flight-model states.
-*/
-void
-SNAControlSystem::Run(BaseEntity& entity)
-{
-    if (!entity.has<sFlightModelState, sSNAControlState>())
-        return;
-
-    auto [flightModelState, snaControlState] = entity.get<sFlightModelState, sSNAControlState>();
-    flightModelState.m_accpsi = flightModelState.m_maxAccRot * snaControlState.m_rotSpeedCmd;
-    flightModelState.m_acc    = flightModelState.m_maxAcc    * snaControlState.m_accCmd;
 }
 
 }

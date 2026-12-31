@@ -2,241 +2,252 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/World2D/tests/restrictedzone_lidar_tests.cpp
- * @brief Tests et assertions déterministes pour restrictedzone lidar tests.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ * @brief The pseudo-lidar (restricted zones, world boundary, teammates), the geometry of the zones and the
+ *        destructions keep their values: the trained models observe them.
  */
-#include "restrictedzonelidar.hpp"
+#include "check.hpp"
 #include "restrictedzonegeometry.hpp"
+#include "restrictedzonelidar.hpp"
 #include "snasystem.hpp"
-#include "entitytypes.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstddef>
-#include <stdexcept>
-#include <type_traits>
+#include <string>
 
 namespace {
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- * @details Consulte ou modifie des composants ECS. Peut signaler un état invalide par exception.
- */
-void RequireNear(float actual, float expected, char const* message)
+
+using namespace ppo::model;
+using ppo::shared::testing::Check;
+
+static_assert(kRestrictedZoneLidarBins == 61U, "RLMission uses exactly 61 pseudo-lidar beams");
+static_assert(static_cast<unsigned>(eEntityType::Mobile) == 3U);
+static_assert(static_cast<unsigned>(eEntityType::RestrictedZone) == 4U);
+
+/** @brief The beam straight ahead. */
+constexpr std::size_t kAhead = 30U;
+/** @brief Full size of the world, in metres: its boundary is 200 m from the centre. */
+constexpr float kWorldSize = 400.F;
+
+/** @brief Compares a range or a distance to 1e-4. */
+void CheckNear(float actual, float expected, std::string const& message)
 {
-    if (std::fabs(actual - expected) > 1.0e-4F)
-        throw std::runtime_error(message);
+    Check(ppo::shared::testing::Near(actual, expected, 1.0e-4F), message + " (" + std::to_string(actual) + ")");
 }
+
+/** @brief What the 61 beams read: 1 and 0 when they hit nothing. */
+struct Beams final
+{
+    Beams()
+    {
+        ranges.fill(1.F);
+        distances.fill(0.F);
+    }
+
+    std::array<float, kRestrictedZoneLidarBins> ranges{};
+    std::array<float, kRestrictedZoneLidarBins> distances{};
+};
+
+/** @brief A friendly mobile at the centre, heading north, and a hostile zone of radius 20 m, 100 m ahead. */
+struct Scene final
+{
+    Scene()
+    {
+        auto& world = registry.ctx().emplace<sEnvironmentState>();
+        world.m_maxNorth = kWorldSize;
+        world.m_maxEast = kWorldSize;
+        registry.emplace<sSNAState>(zone.m_entityId).m_noescapezone = 20.F;
+    }
+
+    sEntityState& Add(eEntitySide side, eEntityType type, float north)
+    {
+        auto const id = registry.create();
+        auto& state = registry.emplace<sEntityState>(id);
+        state.m_entityId = id;
+        state.m_side = side;
+        state.m_type = type;
+        state.m_x = north;
+        return state;
+    }
+
+    sSNAState& ZoneReach() { return registry.get<sSNAState>(zone.m_entityId); }
+
+    /** @brief The beams of the mobile on the hostile zones alone. */
+    Beams ZoneBeams()
+    {
+        Beams beams;
+        BaseEntity handle{ &registry, own.m_entityId };
+        BuildRestrictedZonePseudoLidar(registry, handle, own, beams.ranges, beams.distances);
+        return beams;
+    }
+
+    /** @brief The component that the agents read, after an update of the friendly mobiles. */
+    sPseudoLidarState const& Publish(float teammateRadius = 0.F, float boundaryScale = 1.F)
+    {
+        UpdateRestrictedZonePseudoLidars(registry, eEntitySide::Friend, teammateRadius, boundaryScale);
+        return registry.get<sPseudoLidarState>(own.m_entityId);
+    }
+
+    entt::registry registry;
+    sEntityState& own = Add(eEntitySide::Friend, eEntityType::Mobile, 0.F);
+    sEntityState& zone = Add(eEntitySide::Hostile, eEntityType::RestrictedZone, 100.F);
+};
+
+void TestZoneGeometry()
+{
+    CheckNear(RestrictedZoneWarningRadius(20.F), 22.F, "the warning radius is 1.1 times the lethal one");
+    Check(!IsInsideRestrictedZone({ 0.F, 0.F }, { 30.F, 0.F }, 20.F), "30 m from the centre of a 20 m zone is inside");
+    Check(IsInsideRestrictedZone({ 10.F, 0.F }, { 30.F, 0.F }, 20.F), "the edge of a zone is not inside");
+    Check(CrossesRestrictedZone({ 0.F, 0.F }, { 60.F, 0.F }, { 30.F, 0.F }, 5.F), "a path through a zone misses it");
 }
+
+/** @brief Only a living hostile zone is read, by its warning radius; inside it every beam reads 0. */
+void TestZoneBeams()
+{
+    Scene scene;
+    Beams beams = scene.ZoneBeams();
+    CheckNear(beams.distances[kAhead], 78.F, "the distance to a zone changed");
+    CheckNear(beams.ranges[kAhead], 78.F / (78.F + 22.F), "the normalization of a zone changed");
+
+    scene.zone.m_side = eEntitySide::Friend;
+    beams = scene.ZoneBeams();
+    CheckNear(beams.ranges[kAhead], 1.F, "a friendly zone is read");
+    CheckNear(beams.distances[kAhead], 0.F, "a friendly zone has a distance");
+
+    scene.zone.m_side = eEntitySide::Hostile;
+    scene.zone.m_destroyed = true;
+    CheckNear(scene.ZoneBeams().ranges[kAhead], 1.F, "a destroyed zone is read");
+
+    scene.zone.m_destroyed = false;
+    scene.own.m_x = 100.F;
+    beams = scene.ZoneBeams();
+    CheckNear(beams.ranges[kAhead], 0.F, "a beam inside a zone does not read 0");
+    CheckNear(beams.distances[kAhead], 0.F, "a beam inside a zone has a distance");
+}
+
+/** @brief The world's boundary, at half its size; BlueDefense reads the outer one, at a scale of 2. */
+void TestBoundaryBeams()
+{
+    sEnvironmentState world{};
+    world.m_maxNorth = kWorldSize;
+    world.m_maxEast = kWorldSize;
+    sEntityState own{};
+    auto const read = [&](float scale)
+    {
+        Beams beams;
+        BuildZoneBoundaryPseudoLidar(own, world, beams.ranges, beams.distances, scale);
+        return beams;
+    };
+    float const halfDiagonal = std::sqrt(200.F * 200.F + 200.F * 200.F);
+
+    Beams beams;
+    BuildZoneBoundaryPseudoLidar(own, world, beams.ranges, beams.distances);
+    CheckNear(beams.distances[kAhead], 200.F, "the distance to the boundary changed");
+    CheckNear(beams.ranges[kAhead], 200.F / (200.F + halfDiagonal), "the normalization of the boundary changed");
+
+    beams = read(2.F);
+    CheckNear(beams.distances[kAhead], 400.F, "the outer boundary is not read to the north");
+    CheckNear(beams.ranges[kAhead], 400.F / (400.F + 2.F * halfDiagonal),
+        "the normalization of the outer boundary changed");
+    own.m_rotation = 1.5707963267948966F;
+    CheckNear(read(2.F).distances[kAhead], 400.F, "the outer boundary is not read to the east");
+
+    own.m_rotation = 0.F;
+    beams = read(0.F);
+    CheckNear(beams.distances[kAhead], 0.F, "a scale of 0 has a distance");
+    CheckNear(beams.ranges[kAhead], 1.F, "a scale of 0 is read");
+}
+
+/** @brief A mobile destroys a hostile ahead of it only; a zone, all around it, but no other zone. */
+void TestDestruction()
+{
+    Scene scene;
+    auto const destroys = [&](sEntityState const& shooter, sEntityState const& target)
+    {
+        BaseEntity shooterHandle{ &scene.registry, shooter.m_entityId };
+        BaseEntity targetHandle{ &scene.registry, target.m_entityId };
+        return SNASystem::EvaluateDestruction(shooterHandle, targetHandle);
+    };
+    auto& reach = scene.registry.emplace<sSNAState>(scene.own.m_entityId);
+    reach.m_noescapezone = 10.F;
+    reach.m_escapezone = 20.F;
+    reach.m_maxShootAngle = 1.F;
+
+    sEntityState& target = scene.Add(eEntitySide::Hostile, eEntityType::Mobile, 5.F);
+    CheckNear(destroys(scene.own, target), 1.F, "a mobile does not destroy a hostile ahead");
+    target.m_x = -5.F;
+    CheckNear(destroys(scene.own, target), 0.F, "a mobile destroys a hostile behind it");
+    target.m_side = eEntitySide::Friend;
+    CheckNear(destroys(scene.own, target), 0.F, "a mobile destroys a friend");
+
+    target.m_side = eEntitySide::Hostile;
+    scene.zone.m_side = eEntitySide::Friend;
+    scene.zone.m_x = 0.F;
+    scene.zone.m_rotation = 3.F;
+    scene.ZoneReach() = reach;
+    CheckNear(destroys(scene.zone, target), 1.F, "a zone does not destroy a hostile inside it");
+    target.m_type = eEntityType::RestrictedZone;
+    CheckNear(destroys(scene.zone, target), 0.F, "a zone destroys a zone");
+}
+
+/** @brief The published beams: the nearest of the zones, of the boundary and of the living teammates. */
+void TestPublishedBeams()
+{
+    Scene scene;
+    scene.registry.emplace<sPseudoLidarState>(scene.own.m_entityId);
+    CheckNear(scene.Publish().m_nearestCollisionDistances[kAhead], 78.F, "the zone is not published");
+
+    scene.zone.m_destroyed = true;
+    sEntityState& nearest = scene.Add(eEntitySide::Friend, eEntityType::Mobile, 100.F);
+    sEntityState& farther = scene.Add(eEntitySide::Friend, eEntityType::Mobile, 160.F);
+    sPseudoLidarState const& beams = scene.Publish(20.F);
+    CheckNear(beams.m_nearestCollisionDistances[kAhead], 80.F, "the nearest teammate is not read");
+    CheckNear(beams.m_nearestCollisionRanges[kAhead], 0.8F, "the normalization of a teammate changed");
+    nearest.m_destroyed = true;
+    CheckNear(scene.Publish(20.F).m_nearestCollisionDistances[kAhead], 140.F, "a destroyed teammate is read");
+
+    farther.m_side = eEntitySide::Hostile;
+    CheckNear(scene.Publish(20.F).m_nearestCollisionDistances[kAhead], 200.F, "a hostile is read as a teammate");
+    CheckNear(scene.Publish(20.F, 2.F).m_nearestCollisionDistances[kAhead], 400.F,
+        "the outer boundary is not published");
+
+    farther.m_side = eEntitySide::Friend;
+    farther.m_x = 0.F;
+    scene.Publish(20.F);
+    CheckNear(beams.m_nearestCollisionDistances[kAhead], 20.F, "a teammate at the same place has no exit ahead");
+    CheckNear(beams.m_nearestCollisionDistances[0], 20.F, "a teammate at the same place has no exit behind");
+
+    farther.m_destroyed = true;
+    CheckNear(scene.Publish().m_nearestCollisionDistances[kAhead], 200.F, "the boundary is not read without teammates");
+}
+
+/** @brief Inside a hostile zone every beam reads 0, whatever the boundary and the teammates. */
+void TestInsideZone()
+{
+    Scene scene;
+    scene.registry.emplace<sPseudoLidarState>(scene.own.m_entityId);
+    scene.zone.m_x = 0.F;
+    scene.ZoneReach().m_noescapezone = 10.F;
+    scene.Add(eEntitySide::Friend, eEntityType::Mobile, 30.F);
+    sPseudoLidarState const& beams = scene.Publish(20.F);
+    for (std::size_t beam = 0U; beam < kRestrictedZoneLidarBins; ++beam)
+    {
+        CheckNear(beams.m_nearestCollisionRanges[beam], 0.F, "a teammate hides the zone around the mobile");
+        CheckNear(beams.m_nearestCollisionDistances[beam], 0.F, "the boundary hides the zone around the mobile");
+    }
+}
+
+} // namespace
 
 int main()
 {
-    using namespace ppo::model;
-    static_assert(kRestrictedZoneLidarBins == 61U,
-                  "Legacy RLMission uses exactly 61 pseudo-LiDAR beams");
-    static_assert(static_cast<unsigned>(eEntityType::Mobile) == 3U);
-    static_assert(static_cast<unsigned>(eEntityType::Aircraft) == 3U);
-    static_assert(static_cast<unsigned>(eEntityType::RestrictedZone) == 4U);
-    static_assert(static_cast<unsigned>(eEntityType::SAM) == 4U);
-
-    entt::registry registry;
-    auto const ownId = registry.create();
-    auto& ownState = registry.emplace<sEntityState>(ownId);
-    ownState.m_entityId = ownId;
-    ownState.m_side = eEntitySide::Friend;
-    ownState.m_type = eEntityType::Mobile;
-    ownState.m_rotation = 0.F;
-
-    auto const zoneId = registry.create();
-    auto& zoneState = registry.emplace<sEntityState>(zoneId);
-    zoneState.m_entityId = zoneId;
-    zoneState.m_side = eEntitySide::Hostile;
-    zoneState.m_type = eEntityType::RestrictedZone;
-    zoneState.m_x = 100.F;
-    zoneState.m_y = 0.F;
-    auto& zoneSense = registry.emplace<sSNAState>(zoneId);
-    zoneSense.m_noescapezone = 20.F;
-
-    BaseEntity own{&registry, ownId};
-    std::array<float, kRestrictedZoneLidarBins> ranges{};
-    std::array<float, kRestrictedZoneLidarBins> distances{};
-    BuildRestrictedZonePseudoLidar(registry, own, ownState, ranges, distances);
-    RequireNear(distances[30], 78.F, "Near intersection changed");
-    RequireNear(ranges[30], 78.F / (78.F + 22.F), "Legacy normalization changed");
-    RequireNear(RestrictedZoneWarningRadius(20.F), 22.F,
-                "warning radius no longer differs explicitly from lethal radius");
-    if (IsInsideRestrictedZone({0.F, 0.F}, {30.F, 0.F}, 20.F)
-        || !IsInsideRestrictedZone({10.F, 0.F}, {30.F, 0.F}, 20.F)
-        || !CrossesRestrictedZone({0.F, 0.F}, {60.F, 0.F},
-                                  {30.F, 0.F}, 5.F))
-        throw std::runtime_error("pure restricted-zone geometry changed");
-
-    auto& environment = registry.ctx().emplace<sEnvironmentState>();
-    environment.m_maxNorth = 400.F;
-    environment.m_maxEast = 400.F;
-    auto& published = registry.emplace<sPseudoLidarState>(ownId);
-    UpdateRestrictedZonePseudoLidars(registry, eEntitySide::Friend);
-    RequireNear(published.m_nearestCollisionDistances[30], 78.F,
-                "ECS pseudo-lidar publication changed");
-
-    zoneState.m_side = eEntitySide::Friend;
-    BuildRestrictedZonePseudoLidar(registry, own, ownState, ranges, distances);
-    RequireNear(ranges[30], 1.F, "Friendly restricted zone must be ignored");
-    RequireNear(distances[30], 0.F, "Ignored zone must have no measured distance");
-
-    zoneState.m_side = eEntitySide::Hostile;
-    zoneState.m_destroyed = true;
-    BuildRestrictedZonePseudoLidar(registry, own, ownState, ranges, distances);
-    RequireNear(ranges[30], 1.F, "Destroyed restricted zone must be ignored");
-
-    zoneState.m_destroyed = false;
-    ownState.m_x = 100.F;
-    BuildRestrictedZonePseudoLidar(registry, own, ownState, ranges, distances);
-    RequireNear(ranges[30], 0.F, "Inside restricted zone must read zero");
-    RequireNear(distances[30], 0.F, "Inside restricted zone distance must be zero");
-
-    ownState.m_x = 0.F;
-    sEnvironmentState bounds{};
-    bounds.m_maxNorth = 400.F;
-    bounds.m_maxEast = 400.F;
-    ranges.fill(1.F);
-    distances.fill(0.F);
-    BuildZoneBoundaryPseudoLidar(ownState, bounds, ranges, distances);
-    RequireNear(distances[30], 200.F, "Forward world boundary hit changed");
-    auto const halfDiagonal = std::sqrt(200.F * 200.F + 200.F * 200.F);
-    RequireNear(ranges[30], 200.F / (200.F + halfDiagonal),
-                "World boundary normalization changed");
-
-    // Historical sensing is unchanged at scale=1. MAPPO senses the
-    // outer failure boundary instead, including its native normalization.
-    ranges.fill(1.F);
-    distances.fill(0.F);
-    BuildZoneBoundaryPseudoLidar(ownState, bounds, ranges, distances, 2.F);
-    RequireNear(distances[30], 400.F,
-                "MAPPO must detect the hard North boundary");
-    RequireNear(ranges[30], 400.F / (400.F + 2.F * halfDiagonal),
-                "Hard-boundary normalization changed");
-    ownState.m_rotation = 1.5707963267948966F;
-    ranges.fill(1.F);
-    distances.fill(0.F);
-    BuildZoneBoundaryPseudoLidar(ownState, bounds, ranges, distances, 2.F);
-    RequireNear(distances[30], 400.F,
-                "MAPPO must detect the hard East boundary");
-    ownState.m_rotation = 0.F;
-    ranges.fill(1.F);
-    distances.fill(0.F);
-    BuildZoneBoundaryPseudoLidar(ownState, bounds, ranges, distances, 0.F);
-    RequireNear(distances[30], 0.F,
-                "Invalid boundary scale must not emit an intersection");
-    RequireNear(ranges[30], 1.F,
-                "Invalid boundary scale must retain empty rays");
-    // Preserve angle-sensitive mobile elimination and angle-free stationary
-    // restricted zone elimination, including historical side/type gates.
-    auto const victimId = registry.create();
-    auto& victim = registry.emplace<sEntityState>(victimId);
-    victim.m_entityId = victimId;
-    victim.m_side = eEntitySide::Hostile;
-    victim.m_type = eEntityType::Mobile;
-    victim.m_x = 5.F;
-    victim.m_y = 0.F;
-    ownState.m_x = 0.F;
-    ownState.m_y = 0.F;
-    ownState.m_rotation = 0.F;
-    ownState.m_type = eEntityType::Mobile;
-    auto& ownSense = registry.emplace<sSNAState>(ownId);
-    ownSense.m_noescapezone = 10.F;
-    ownSense.m_escapezone = 20.F;
-    ownSense.m_maxShootAngle = 1.F;
-    BaseEntity victimHandle{&registry, victimId};
-    RequireNear(SNASystem::EvaluateDestruction(own, victimHandle), 1.F,
-                "Mobile frontal elimination changed");
-    victim.m_x = -5.F;
-    RequireNear(SNASystem::EvaluateDestruction(own, victimHandle), 0.F,
-                "Mobile rear elimination must remain blocked by angle");
-    victim.m_side = eEntitySide::Friend;
-    RequireNear(SNASystem::EvaluateDestruction(own, victimHandle), 0.F,
-                "Same-team elimination must remain blocked");
-    victim.m_side = eEntitySide::Hostile;
-    zoneState.m_side = eEntitySide::Friend;
-
-    zoneSense.m_noescapezone = 10.F;
-    zoneSense.m_escapezone = 20.F;
-    zoneSense.m_maxShootAngle = 1.F;
-    zoneState.m_type = eEntityType::RestrictedZone;
-    zoneState.m_x = 0.F;
-    zoneState.m_y = 0.F;
-    zoneState.m_rotation = 3.F;
-    BaseEntity zoneHandle{&registry, zoneId};
-    RequireNear(SNASystem::EvaluateDestruction(zoneHandle, victimHandle), 1.F,
-                "Stationary restricted zone must remain independent of angle");
-    victim.m_type = eEntityType::RestrictedZone;
-    RequireNear(SNASystem::EvaluateDestruction(zoneHandle, victimHandle), 0.F,
-                "Restricted zones must not eliminate other restricted zones");
-
-
-    // Dynamic sensing detects nearest teammates without changing physical
-    // collisions or the stationary-zone sensor contract.
-    zoneState.m_destroyed = true;
-    auto const nearId = registry.create();
-    auto& nearBlue = registry.emplace<sEntityState>(nearId);
-    nearBlue.m_entityId = nearId;
-    nearBlue.m_side = eEntitySide::Friend;
-    nearBlue.m_type = eEntityType::Mobile;
-    nearBlue.m_x = 100.F;
-    auto const farId = registry.create();
-    auto& farBlue = registry.emplace<sEntityState>(farId);
-    farBlue.m_entityId = farId;
-    farBlue.m_side = eEntitySide::Friend;
-    farBlue.m_type = eEntityType::Mobile;
-    farBlue.m_x = 160.F;
-    UpdateRestrictedZonePseudoLidars(registry, eEntitySide::Friend, 20.F);
-    RequireNear(published.m_nearestCollisionDistances[30], 80.F,
-                "Nearest friendly envelope must win");
-    RequireNear(published.m_nearestCollisionRanges[30], 0.8F,
-                "Friendly envelope normalization changed");
-
-    nearBlue.m_destroyed = true;
-    UpdateRestrictedZonePseudoLidars(registry, eEntitySide::Friend, 20.F);
-    RequireNear(published.m_nearestCollisionDistances[30], 140.F,
-                "Destroyed friendlies must be excluded");
-
-    farBlue.m_side = eEntitySide::Hostile;
-    UpdateRestrictedZonePseudoLidars(registry, eEntitySide::Friend, 20.F);
-    RequireNear(published.m_nearestCollisionDistances[30], 200.F,
-                "Hostiles must not count as friendly safety obstacles");
-    UpdateRestrictedZonePseudoLidars(registry, eEntitySide::Friend, 20.F, 2.F);
-    RequireNear(published.m_nearestCollisionDistances[30], 400.F,
-                "Blue ECS LiDAR must publish outer-boundary range");
-
-    farBlue.m_side = eEntitySide::Friend;
-    farBlue.m_x = 0.F;
-    UpdateRestrictedZonePseudoLidars(registry, eEntitySide::Friend, 20.F);
-    RequireNear(published.m_nearestCollisionDistances[30], 20.F,
-                "Overlap must retain a finite directional exit range");
-    RequireNear(published.m_nearestCollisionDistances[0], 20.F,
-                "Rear obstacles must be sensed");
-
-    farBlue.m_destroyed = true;
-    UpdateRestrictedZonePseudoLidars(registry, eEntitySide::Friend);
-    RequireNear(published.m_nearestCollisionDistances[30], 200.F,
-                "Disabled dynamic sensing must retain world-boundary hits");
-
-    // A danger-zone penetration must stay saturated when both the world
-    // boundary and a teammate safety envelope overlap the same ray.
-    zoneState.m_side = eEntitySide::Hostile;
-    zoneState.m_destroyed = false;
-    zoneState.m_x = ownState.m_x;
-    zoneState.m_y = ownState.m_y;
-    zoneSense.m_noescapezone = 10.F;
-    farBlue.m_destroyed = false;
-    farBlue.m_x = ownState.m_x + 30.F;
-    farBlue.m_y = ownState.m_y;
-    UpdateRestrictedZonePseudoLidars(registry, eEntitySide::Friend, 20.F);
-    for (std::size_t ray = 0U; ray < kRestrictedZoneLidarBins; ++ray)
-    {
-        RequireNear(published.m_nearestCollisionRanges[ray], 0.F,
-                    "A teammate hid a penetrated restricted-zone alert");
-        RequireNear(published.m_nearestCollisionDistances[ray], 0.F,
-                    "A boundary changed a saturated restricted-zone distance");
-    }
-    return 0;
+    return ppo::shared::testing::Run("restricted zones and pseudo-lidar", []
+        {
+            TestZoneGeometry();
+            TestZoneBeams();
+            TestBoundaryBeams();
+            TestDestruction();
+            TestPublishedBeams();
+            TestInsideZone();
+        });
 }

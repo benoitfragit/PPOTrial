@@ -41,24 +41,24 @@ bool WheelsInside(Config const& config, AircraftState const& aircraft) noexcept;
 bool AllWheelsDown(AircraftState const& aircraft) noexcept;
 
 /**
- * @brief Checks the touchdown limits on both snapshots around the contact substep.
- * @param config Episode configuration and landing limits.
- * @param before Aircraft state before the substep.
- * @param after Aircraft state after the substep.
- * @return True when gear, structure, sink, speed and attitude are all within limits.
- */
-bool LandingSafe(Config const& config, AircraftState const& before, AircraftState const& after) noexcept;
-
-/**
- * @brief Capture every failed crash condition using the same snapshots as the mission.
+ * @brief Checks every crash condition of a substep: the only place where these limits are written.
+ *
+ * The mission ends the episode from this report, and the crash panel shows the same one.
  * @param config Episode configuration and runway pose.
  * @param mission Mission state used by the crash checks: phase and route progress.
+ * @param guidance Guidance of `after`: its position relative to the runway.
  * @param before Aircraft state before the substep.
  * @param after Aircraft state after the substep.
  * @param contact Whether the contact detector fired.
- * @return Fixed-capacity terminal diagnostic; angles are reported in degrees.
+ * @return One condition per CrashReason; angles are reported in degrees.
  */
-CrashDiagnostic DiagnoseCrash(Config const& config, MissionState const& mission, AircraftState const& before,
-    AircraftState const& after, bool contact) noexcept;
+CrashDiagnostic DiagnoseCrash(Config const& config, MissionState const& mission, Guidance const& guidance,
+    AircraftState const& before, AircraftState const& after, bool contact) noexcept;
+
+/** @brief Whether the flight leaves its episode limits, distance or altitude: alone, they truncate it. */
+bool OutsideLimits(CrashDiagnostic const& report) noexcept;
+
+/** @brief Whether the flight crashes: any failed condition other than the episode limits. */
+bool Crashed(CrashDiagnostic const& report) noexcept;
 
 } // namespace ppo::examples::flight

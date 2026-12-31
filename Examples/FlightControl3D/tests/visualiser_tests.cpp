@@ -8,215 +8,63 @@
  *   test's port; the frames arrive in UDP and FlightView draws the last one on a recording
  *   canvas: the 3D scene (runway surfaces), the profile, and each tab of the panel, chosen
  *   by clicks as a user would.
- * - FlightView on known frames: the values the desktop instruments showed (targets, slope,
- *   episode clock, deck motion, sink rates, profile, reward bars, crash reasons), written
- *   as the panels write them.
+ * - FlightView on known frames: the values of its instruments (targets, slope, episode clock,
+ *   deck motion, sink rates, profile, reward bars, crash reasons), written as the panels write
+ *   them.
  * - The environment DLL starts its episodes up to the level a curriculum stage gives it
  *   (ppokit-run runs the project's curriculum.json), reports whether an episode measures
- *   that level, and saves the level with its training stream.
+ *   that level, and saves the level with its training stream. It refuses a learner whose
+ *   discount is not the scenario's, and applies the studio's reward weights whole or not at all.
  *
  * Why it matters: the panel is how a person judges a training, and the curriculum level must
  * survive a checkpoint and a resume.
  */
+#include "check.hpp"
+#include "end_to_end.hpp"
 #include "flight_world.hpp"
+#include "recording_canvas.hpp"
 
 #include "ppokit/environment/environment_library.hpp"
 #include "ppokit/view/frames.hpp"
 #include "ppokit/view/view_library.hpp"
 
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
 #include <array>
-#include <atomic>
-#include <chrono>
 #include <cmath>
-#include <cstdlib>
+#include <cstdint>
 #include <filesystem>
-#include <memory>
 #include <stdexcept>
-#include <fstream>
-#include <iostream>
 #include <string>
-#include <thread>
 #include <vector>
-
-#if !defined(_WIN32)
-#include <sys/wait.h>
-#endif
 
 namespace {
 
 namespace fs = std::filesystem;
 namespace world = ppo::examples::flight::world;
-using Json = nlohmann::json;
-/** @brief network.json keeps its order: the order of the blocks is part of the networks' identity. */
-using OrderedJson = nlohmann::ordered_json;
-
-int failures = 0;
-
-void Check(bool condition, std::string const& description)
-{
-    if (!condition)
-    {
-        std::cerr << "FAILED: " << description << '\n';
-        ++failures;
-    }
-}
-
-Json ReadJson(fs::path const& path)
-{
-    std::ifstream stream(path);
-    return Json::parse(stream);
-}
-
-template<typename Document>
-void WriteJson(fs::path const& path, Document const& json)
-{
-    std::ofstream(path) << json.dump(2) << '\n';
-}
-
-/** @brief What the view drew: texts, and how many 3D triangles and 2D triangles. */
-struct Recording final
-{
-    std::vector<std::string> texts;
-    std::size_t triangles3d = 0;
-    std::size_t triangles2d = 0;
-    std::size_t scenes = 0;
-    std::size_t modelLoads = 0;
-    std::size_t modelsDrawn = 0;
-    std::size_t blueAircraftTriangles = 0;
-    std::size_t redAircraftTriangles = 0;
-    std::vector<std::array<float, 3>> blueAircraftVertices;
-};
-
-Recording& Of(void* context)
-{
-    return *static_cast<Recording*>(context);
-}
-
-void RecordClear(void*, PpokitColor) {}
-void RecordLine(void*, float, float, float, float, float, PpokitColor) {}
-void RecordCircle(void*, float, float, float, int, PpokitColor) {}
-void RecordRectangle(void*, float, float, float, float, int, PpokitColor) {}
-void RecordText(void* context, char const* text, float, float, float, PpokitColor)
-{
-    Of(context).texts.emplace_back(text);
-}
-void RecordBegin3d(void* context, float const*, float const*, float const*, float)
-{
-    ++Of(context).scenes;
-}
-void RecordEnd3d(void*) {}
-void RecordLine3d(void*, float const*, float const*, PpokitColor) {}
-void RecordSphere(void*, float const*, float, PpokitColor) {}
-void RecordBox(void*, float const*, float const*, PpokitColor) {}
-void RecordGrid(void*, int, float) {}
-std::int32_t RecordLoadModel(void* context, char const*)
-{
-    ++Of(context).modelLoads;
-    return 0;
-}
-void RecordDrawModel(void* context, std::int32_t, float const*, PpokitColor) { ++Of(context).modelsDrawn; }
-void RecordTriangle2d(void* context, float, float, float, float, float, float, PpokitColor)
-{
-    ++Of(context).triangles2d;
-}
-void RecordTriangle3d(void* context, float const* first, float const* second, float const* third, PpokitColor color)
-{
-    Recording& recording = Of(context);
-    ++recording.triangles3d;
-    if (color == 0x66bfffffU)
-    {
-        ++recording.blueAircraftTriangles;
-        for (float const* vertex : {first, second, third})
-            recording.blueAircraftVertices.push_back({vertex[0], vertex[1], vertex[2]});
-    }
-    if (color == 0xe62937ffU) ++recording.redAircraftTriangles;
-}
-/** @brief A fixed-width font: 8 pixels a character at size 16. */
-float RecordMeasure(void*, char const* text, float size)
-{
-    return static_cast<float>(std::string(text).size()) * size * 0.5F;
-}
-
-PpokitDraw RecordingDraw(Recording& recording)
-{
-    PpokitDraw draw{};
-    draw.context = &recording;
-    draw.width = 1280.F;
-    draw.height = 720.F;
-    draw.clear = &RecordClear;
-    draw.line2d = &RecordLine;
-    draw.circle2d = &RecordCircle;
-    draw.rectangle2d = &RecordRectangle;
-    draw.text2d = &RecordText;
-    draw.begin3d = &RecordBegin3d;
-    draw.end3d = &RecordEnd3d;
-    draw.line3d = &RecordLine3d;
-    draw.sphere3d = &RecordSphere;
-    draw.box3d = &RecordBox;
-    draw.grid3d = &RecordGrid;
-    draw.loadModel = &RecordLoadModel;
-    draw.drawModel = &RecordDrawModel;
-    draw.triangle2d = &RecordTriangle2d;
-    draw.triangle3d = &RecordTriangle3d;
-    draw.measureText = &RecordMeasure;
-    return draw;
-}
-
-/** @brief Whether a text starts with `prefix`. */
-bool Drew(Recording const& recording, std::string const& prefix)
-{
-    return std::any_of(recording.texts.begin(), recording.texts.end(),
-        [&prefix](std::string const& text) { return text.rfind(prefix, 0) == 0; });
-}
+using namespace ppo::shared::testing;
 
 /** @brief A copy of T6 whose Visualiseur sends to `port`, at its highest rate. */
 fs::path CopyProject(fs::path const& folder, int port)
 {
     fs::path const original(PPO_FLIGHT_T6_PROJECT);
-    fs::create_directories(folder / "checkpoints" / "latest");
-    fs::create_directories(folder / "checkpoints" / "best");
-    fs::create_directories(folder / "eval");
-    fs::create_directories(folder / "config");
-    fs::create_directories(folder / "runtime");
-    for (char const* file : {"config/scenario.json", "task.json", "training.json", "eval/validation.json",
-             "checkpoints/best/validation.json", "checkpoints/best/policy.ppokit", "checkpoints/best/training.ppokit",
-             "checkpoints/latest/policy.ppokit", "curriculum.json"})
+    for (char const* file : {"config/scenario.json", "network.json", "project.json", "task.json", "training.json",
+             "curriculum.json", "eval/validation.json", "checkpoints/best/validation.json",
+             "checkpoints/best/policy.ppokit", "checkpoints/best/training.ppokit", "checkpoints/latest/policy.ppokit"})
     {
-        fs::copy_file(original / file, folder / file, fs::copy_options::overwrite_existing);
+        fs::create_directories((folder / file).parent_path());
+        fs::copy_file(original / file, folder / file);
     }
-    std::ifstream networkFile(original / "network.json");
-    OrderedJson network = OrderedJson::parse(networkFile);
-    network["observers"]["nodes"]["watch"]["config"] = {{"port", port}, {"rate", 240}};
-    WriteJson(folder / "network.json", network);
-    Json project = ReadJson(original / "project.json");
-    project["libraries"] = {{"environment", FLIGHT_ENVIRONMENT_LIBRARY}, {"network", FLIGHT_NETWORK_LIBRARY}};
-    WriteJson(folder / "project.json", project);
+    EditJson(folder / "network.json", [port](Json& network) {
+        network["observers"]["nodes"]["watch"]["config"] = {{"port", port}, {"rate", 240}};
+    });
+    EditJson(folder / "project.json", [](Json& project) {
+        project["libraries"] = {{"environment", FLIGHT_ENVIRONMENT_LIBRARY}, {"network", FLIGHT_NETWORK_LIBRARY}};
+    });
     // network.json names its Visualiseur: the component library sits in runtime/.
     fs::path const visualiser(FLIGHT_VISUALISER_LIBRARY);
-    fs::copy_file(visualiser, folder / "runtime" / visualiser.filename(), fs::copy_options::overwrite_existing);
+    fs::create_directories(folder / "runtime");
+    fs::copy_file(visualiser, folder / "runtime" / visualiser.filename());
     return folder;
-}
-
-/** @brief Runs ppokit-run with `arguments` (its output discarded); returns its exit code. */
-int RunPpokit(std::string const& arguments)
-{
-    char const* const overrideProgram = std::getenv("PPOKIT_RUN_TEST_EXECUTABLE");
-    std::string const program = overrideProgram != nullptr && overrideProgram[0] != '\0'
-        ? overrideProgram : PPOKIT_RUN;
-#if defined(_WIN32)
-    std::string const command = "\"\"" + program + "\" " + arguments + " > NUL 2>&1\"";
-#else
-    std::string const command = "\"" + program + "\" " + arguments + " > /dev/null 2>&1";
-#endif
-    int const status = std::system(command.c_str());
-#if defined(_WIN32)
-    return status;
-#else
-    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-#endif
 }
 
 /** @brief A left click at (x, y): pressed in one frame, released in the next. */
@@ -231,12 +79,12 @@ void Click(ppokit::view::ViewerSession& session, float x, float y)
     session.Input(input);
 }
 
-/** @brief Renders the session's view on a new recording. */
-Recording Rendered(ppokit::view::ViewerSession& session)
+/** @brief The centre of the panel's tab `tab` in a 1280 x 720 window. */
+float TabX(int tab)
 {
-    Recording recording;
-    session.Render(RecordingDraw(recording));
-    return recording;
+    float const panelX = 1280.F - 470.F;
+    float const tabWidth = (470.F - 20.F) / 4.F;
+    return panelX + 10.F + (static_cast<float>(tab) + 0.5F) * tabWidth;
 }
 
 /** @brief Plays T6 with its Visualiseur and checks what the view draws of the frames. */
@@ -249,19 +97,9 @@ void CheckPlayedEpisode(fs::path const& root)
     Check(!waiting.texts.empty() && waiting.texts[0].find("waiting") == 0, "the view says it waits");
 
     fs::path const project = CopyProject(root / "T6", session.Port());
-    std::atomic<int> code{-1};
-    std::thread run([&] {
-        code = RunPpokit("play --episodes 1 --realtime --step-seconds 0.002 --project \"" + project.string() + "\"");
-    });
-    // Receive while the episode plays, so the socket's buffer never fills.
-    while (code.load() < 0)
-    {
-        session.Poll();
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    run.join();
-    session.Poll();
-    Check(code.load() == 0, "ppokit-run plays T6 with its Visualiseur");
+    int const code = RunWhileReceiving(
+        "play --episodes 1 --realtime --step-seconds 0.002 --project \"" + project.string() + "\"", session);
+    Check(code == 0, "ppokit-run plays T6 with its Visualiseur");
     Check(session.Received() > 100, "the frames of the episode arrive in UDP");
 
     // The flight tab (the first): status, guidance, runway, landing; the scene and the profile.
@@ -285,18 +123,16 @@ void CheckPlayedEpisode(fs::path const& root)
     Check(Drew(flight, "Aircraft chase") && Drew(flight, "Runway / flightplan") && Drew(flight, "Runway"),
         "the three cameras can be chosen");
 
-    // Each tab, chosen by a click on its label (the panel is on the right of a 1280 x 720 window).
-    float const panelX = 1280.F - 470.F;
-    float const tabWidth = (470.F - 20.F) / 4.F;
-    Click(session, panelX + 10.F + 1.5F * tabWidth, 20.F);
+    // Each tab, chosen by a click on its label.
+    Click(session, TabX(1), 20.F);
     Recording const controls = Rendered(session);
     Check(Drew(controls, "Network mean") && Drew(controls, "elevator") && Drew(controls, "Episode rewards"),
         "the controls tab shows the played network mean, the applied controls and the reward bars");
-    Click(session, panelX + 10.F + 2.5F * tabWidth, 20.F);
+    Click(session, TabX(2), 20.F);
     Recording const diagnostics = Rendered(session);
     Check(Drew(diagnostics, "Window: the last") && Drew(diagnostics, "Observation"),
         "the diagnostics tab shows the window of the episode and the observations");
-    Click(session, panelX + 10.F + 3.5F * tabWidth, 20.F);
+    Click(session, TabX(3), 20.F);
     Recording const crash = Rendered(session);
     Check(Drew(crash, "Last crash reasons"), "the crash tab lists the last crash reasons");
     // The overview camera draws the aircraft's marker in the same scene.
@@ -306,9 +142,10 @@ void CheckPlayedEpisode(fs::path const& root)
         overview.scenes == 1 && overview.triangles3d == flight.triangles3d, "the overview camera draws the same scene");
 }
 
-/** @brief A world row, an action and rewards, sent to a view as flight_watch@3 sends them. */
+/** @brief A world row, an action and rewards. */
 struct KnownFrame final
 {
+    std::uint64_t sequence = 0; /**< Of the last time it was sent. */
     std::vector<float> row = std::vector<float>(world::Size, 0.F);
     std::vector<float> action = std::vector<float>(6, 0.F);
     std::vector<float> rewards = std::vector<float>(7, 0.F);
@@ -316,84 +153,35 @@ struct KnownFrame final
     float& At(std::size_t group, std::size_t index) { return row[group + index]; }
 };
 
-/** @brief The view of the DLL, fed one frame at a time and drawn on a recording. */
-class DirectView final
+/** @brief Hands the frame to the view as flight_watch@3 sends it. */
+void Send(KnownFrame& frame, ppokit::view::ViewerSession& view)
 {
-public:
-    explicit DirectView(std::shared_ptr<ppokit::view::ViewLibrary const> library)
-        : library_(std::move(library)), api_(library_->Find(""))
+    static std::vector<ppokit::view::FramePort> const ports = {{"aircraft", world::AircraftSize},
+        {"airfield", world::AirfieldSize}, {"deck", world::DeckSize}, {"guidance", world::GuidanceSize},
+        {"mission", world::MissionSize}, {"landing", world::LandingSize}, {"crash", world::CrashSize},
+        {"episode_rewards", world::EpisodeRewardsSize}, {"diagnostics", world::DiagnosticsSize},
+        {"action", 6}, {"rewards", 7}};
+    std::vector<float const*> values;
+    for (std::size_t const offset : {world::AircraftAt, world::AirfieldAt, world::DeckAt, world::GuidanceAt,
+             world::MissionAt, world::LandingAt, world::CrashAt, world::EpisodeRewardsAt, world::DiagnosticsAt})
     {
-        char error[256] = {};
-        view_ = api_.create("{}", error, sizeof(error));
-        if (view_ == nullptr)
-        {
-            throw std::runtime_error(std::string("the flight view cannot be created: ") + error);
-        }
+        values.push_back(frame.row.data() + offset);
     }
-    ~DirectView() { api_.destroy(view_); }
-    DirectView(DirectView const&) = delete;
-    DirectView& operator=(DirectView const&) = delete;
-
-    void Send(KnownFrame const& frame)
-    {
-        static std::vector<ppokit::view::FramePort> const ports = {{"aircraft", world::AircraftSize},
-            {"airfield", world::AirfieldSize}, {"deck", world::DeckSize}, {"guidance", world::GuidanceSize},
-            {"mission", world::MissionSize}, {"landing", world::LandingSize}, {"crash", world::CrashSize},
-            {"episode_rewards", world::EpisodeRewardsSize}, {"diagnostics", world::DiagnosticsSize},
-            {"action", 6}, {"rewards", 7}};
-        ppokit::view::FrameWriter writer(ports, 1);
-        std::size_t const offsets[] = {world::AircraftAt, world::AirfieldAt, world::DeckAt, world::GuidanceAt,
-            world::MissionAt, world::LandingAt, world::CrashAt, world::EpisodeRewardsAt, world::DiagnosticsAt};
-        std::vector<float const*> values;
-        for (std::size_t const offset : offsets)
-        {
-            values.push_back(frame.row.data() + offset);
-        }
-        values.push_back(frame.action.data());
-        values.push_back(frame.rewards.data());
-        std::size_t const size = writer.Write(++sequence_, 1, values.data());
-        api_.receive(view_, writer.Data(), size);
-    }
-
-    void Click(float x, float y)
-    {
-        PpokitViewInput input{};
-        input.mouseX = x;
-        input.mouseY = y;
-        input.buttons = 1U;
-        api_.input(view_, &input);
-        input.buttons = 0U;
-        api_.input(view_, &input);
-    }
-
-    Recording Render()
-    {
-        Recording recording;
-        PpokitDraw const draw = RecordingDraw(recording);
-        api_.render(view_, &draw);
-        return recording;
-    }
-
-private:
-    std::shared_ptr<ppokit::view::ViewLibrary const> library_;
-    PpokitViewApi const& api_;
-    void* view_ = nullptr;
-    std::uint64_t sequence_ = 0;
-};
-
-/** @brief The centre of the panel's tab `tab` in a 1280 x 720 window. */
-float TabX(int tab)
-{
-    float const panelX = 1280.F - 470.F;
-    float const tabWidth = (470.F - 20.F) / 4.F;
-    return panelX + 10.F + (static_cast<float>(tab) + 0.5F) * tabWidth;
+    values.push_back(frame.action.data());
+    values.push_back(frame.rewards.data());
+    ppokit::view::FrameWriter writer(ports, 1);
+    std::size_t const size = writer.Write(++frame.sequence, 1, values.data());
+    view.Show(writer.Data(), size);
 }
 
-/** @brief The instruments of the desktop, on frames with known values. */
+/** @brief The instruments of the panels, on frames with known values. */
 void CheckKnownFrames()
 {
     constexpr double DegreesToRadians = 3.14159265358979323846 / 180.0;
-    DirectView view(ppokit::view::ViewLibrary::Open(FLIGHT_VISUALISER_LIBRARY));
+    constexpr PpokitColor Blue = 0x66bfffffU;
+    constexpr PpokitColor Red = 0xe62937ffU;
+    constexpr std::size_t SilhouetteCorners = 3 * 36;
+    ppokit::view::ViewerSession view(ppokit::view::ViewLibrary::Open(FLIGHT_VISUALISER_LIBRARY), "", 0);
     KnownFrame frame;
     frame.At(world::AircraftAt, world::AircraftAirspeed) = 61.5F;
     frame.At(world::AircraftAt, world::AircraftPitch) = static_cast<float>(8 * DegreesToRadians);
@@ -413,13 +201,14 @@ void CheckKnownFrames()
     frame.At(world::MissionAt, world::LastOutcome) = 2.F; // Crash
     frame.At(world::MissionAt, world::LastSeconds) = 7.5F;
     frame.At(world::MissionAt, world::AircraftType) = static_cast<float>(world::Pc7);
-    view.Send(frame);
-    Recording flight = view.Render();
-    bool const leftWing = std::any_of(flight.blueAircraftVertices.begin(), flight.blueAircraftVertices.end(),
-        [](auto const& vertex) { return std::abs(vertex[0] + 0.06F) < 1e-5F; });
-    bool const rightWing = std::any_of(flight.blueAircraftVertices.begin(), flight.blueAircraftVertices.end(),
-        [](auto const& vertex) { return std::abs(vertex[0] - 0.06F) < 1e-5F; });
-    Check(flight.modelLoads == 0 && flight.modelsDrawn == 0 && flight.blueAircraftTriangles == 36
+    Send(frame, view);
+    Recording flight = Rendered(view);
+    auto const& silhouette = flight.corners3d[Blue];
+    bool const leftWing = std::any_of(silhouette.begin(), silhouette.end(),
+        [](auto const& corner) { return std::abs(corner[0] + 0.06F) < 1e-5F; });
+    bool const rightWing = std::any_of(silhouette.begin(), silhouette.end(),
+        [](auto const& corner) { return std::abs(corner[0] - 0.06F) < 1e-5F; });
+    Check(flight.modelLoads == 0 && flight.modelsDrawn == 0 && silhouette.size() == SilhouetteCorners
             && leftWing && rightWing,
         "the master silhouette has its closed tapered fuselage and twelve metre wingspan without a fighter model");
     Check(Drew(flight, "Aircraft dynamics: Pilatus PC-7"), "the status names the aircraft of the scenario");
@@ -440,35 +229,45 @@ void CheckKnownFrames()
     frame.At(world::DeckAt, world::DeckVerticalSpeed) = 0.25F;
     frame.At(world::GuidanceAt, world::DirectionUp) = -0.05F;
     frame.At(world::GuidanceAt, world::RelativeUp) = -4.F;
-    view.Send(frame);
-    Recording const moving = view.Render();
+    Send(frame, view);
+    Recording const moving = Rendered(view);
     Check(Drew(moving, "Deck speed: 6.0 m/s along the runway") && Drew(moving, "Deck vertical speed: +0.25 m/s")
             && Drew(moving, "Swell: +/-0.60 m, period 9.0 s, wavelength 126 m") && Drew(moving, "heave +0.30 m"),
         "a moving deck shows its speed, its swell and the present heave");
-    Check(Drew(moving, "Sink rate target / actual: 2.80 / 4.00 m/s"), "the status compares the sink rates");
+    // The target of the VerticalSpeed reward: 100 m/s over the deck along the 3-degree slope.
+    Check(Drew(moving, "Sink rate target / actual: 5.24 / 4.00 m/s"), "the status compares the sink rates");
     Check(Drew(moving, "Approach profile | runway-relative") && Drew(moving, "Height 40.0 m | path error "),
         "the profile shows the height and its error to the glide plane");
     Check(Drew(moving, "DECK 6.0 m/s (12 kt)   SWELL +/-0.6 m, 9 s   HEAVE +0.30 m"), "the scene shows the deck banner");
 
     frame.At(world::MissionAt, world::Outcome) = 2.F;
-    view.Send(frame);
-    Check(view.Render().redAircraftTriangles == 36, "the original silhouette turns red for a crash");
+    Send(frame, view);
+    Check(Rendered(view).corners3d[Red].size() == SilhouetteCorners, "the original silhouette turns red for a crash");
+    // A truncated episode reached its time, distance or altitude limit: the row does not say which.
+    frame.At(world::MissionAt, world::Outcome) = 3.F;
+    frame.At(world::MissionAt, world::LastOutcome) = 3.F;
+    frame.At(world::MissionAt, world::Timeouts) = 4.F;
+    Send(frame, view);
+    Recording const truncated = Rendered(view);
+    Check(Drew(truncated, "Approach | Limit reached") && Drew(truncated, "Crashes 0 | Limits reached 4")
+            && Drew(truncated, "Last episode: Limit reached after 7.5 simulated s"),
+        "a truncated episode is not said to be out of time");
     frame.At(world::MissionAt, world::Outcome) = 0.F;
 
     // The episode's reward bars, against the active Stop and Crash weights.
     frame.At(world::EpisodeRewardsAt, world::EpisodeSums) = -25.F;
     frame.At(world::EpisodeRewardsAt, world::ActiveWeights + 5) = 100.F;
     frame.At(world::EpisodeRewardsAt, world::ActiveWeights + 6) = -100.F;
-    view.Send(frame);
-    view.Click(TabX(1), 20.F);
-    Recording const controls = view.Render();
+    Send(frame, view);
+    Click(view, TabX(1), 20.F);
+    Recording const controls = Rendered(view);
     Check(Drew(controls, "Path  -25.00"), "the reward bars show the signed episode sum");
 
     // The crash panel: each failed measurement and its limit.
     std::size_t const speed = world::CrashConditions + 8 * world::CrashConditionValues;
     std::size_t const pitchLow = world::CrashConditions + 10 * world::CrashConditionValues;
-    view.Click(TabX(3), 20.F);
-    Check(Drew(view.Render(), "No crash recorded"), "the crash panel has an explicit empty state");
+    Click(view, TabX(3), 20.F);
+    Check(Drew(Rendered(view), "No crash recorded"), "the crash panel has an explicit empty state");
     frame.At(world::CrashAt, world::HasCrash) = 1.F;
     frame.At(world::CrashAt, speed) = 1.F;
     frame.At(world::CrashAt, speed + 1) = 65.F;
@@ -476,8 +275,8 @@ void CheckKnownFrames()
     frame.At(world::CrashAt, pitchLow) = 1.F;
     frame.At(world::CrashAt, pitchLow + 1) = -7.F;
     frame.At(world::CrashAt, pitchLow + 2) = -5.F;
-    view.Send(frame);
-    Recording const crash = view.Render();
+    Send(frame, view);
+    Recording const crash = Rendered(view);
     Check(Drew(crash, "Speed (deck-relative)") && Drew(crash, "65.0 / max 60.0 m/s") && Drew(crash, "Pitch")
             && Drew(crash, "-7.0 / min -5.0 deg"),
         "the crash panel shows each failed measurement and its minimum or maximum");
@@ -556,21 +355,6 @@ PlayedEpisode PlayEpisode(ppokit::environment::Environment& environment, bool ai
     throw std::runtime_error(std::string("no ") + (airborne ? "airborne" : "rolling") + " episode in the training stream");
 }
 
-/** @brief Whether `operation` fails with a message containing `expected`. */
-template<typename Operation>
-bool Fails(Operation&& operation, std::string const& expected)
-{
-    try
-    {
-        operation();
-    }
-    catch (std::exception const& error)
-    {
-        return std::string(error.what()).find(expected) != std::string::npos;
-    }
-    return false;
-}
-
 /**
  * @brief The first observation of the last episode of a campaign of 20 seeded episodes.
  * @param inference True for an inference campaign (reset_inference), false for a validation.
@@ -608,9 +392,8 @@ void CheckCurriculumStage(fs::path const& root)
 {
     fs::path const project = CopyProject(root / "T6_stage", 47999);
     // Half of the starts roll, so that both kinds of episode come soon in the training stream.
-    Json scenario = ReadJson(project / "config" / "scenario.json");
-    scenario["training"]["startScale"]["rolloutStartShare"] = 0.5;
-    WriteJson(project / "config" / "scenario.json", scenario);
+    EditJson(project / "config" / "scenario.json",
+        [](Json& scenario) { scenario["training"]["startScale"]["rolloutStartShare"] = 0.5; });
     // With its run profile, as ppokit-run opens it for a project that declares one (reset_inference).
     auto const library = ppokit::environment::EnvironmentLibrary::Open(FLIGHT_ENVIRONMENT_LIBRARY, {}, true);
     Check(library->Info().worldSize == world::Size, "the environment writes the world row of flight_world.hpp");
@@ -646,16 +429,50 @@ void CheckCurriculumStage(fs::path const& root)
     Check(CampaignStart(environment, false) != CampaignStart(fullTaskEnvironment, false),
         "a validation campaign plays up to the level of the stage");
 
-    Check(Fails([&] { environment.ApplyCurriculumStage("beyond", R"({"level": 13})"); },
-              "level 13 of a start scale of 13 levels"),
-        "a stage beyond the start scale is refused");
-    Check(Fails([&] { environment.ApplyCurriculumStage("empty", "{}"); }, "its payload must be {\"level\": n}")
-            && Fails([&] { environment.ApplyCurriculumStage("more", R"({"level": 1, "window": 30})"); },
-                   "its payload must be {\"level\": n}")
-            && Fails([&] { environment.ApplyCurriculumStage("text", R"({"level": "1"})"); },
-                   "its payload must be {\"level\": n}"),
-        "a stage payload that is not exactly a level is refused");
+    RejectsNaming([&] { environment.ApplyCurriculumStage("beyond", R"({"level": 13})"); },
+        "level 13 of a start scale of 13 levels", "a stage beyond the start scale is refused");
+    for (char const* payload : {"{}", R"({"level": 1, "window": 30})", R"({"level": "1"})"})
+    {
+        RejectsNaming([&] { environment.ApplyCurriculumStage("wrong", payload); }, "its payload must be {\"level\": n}",
+            "a stage payload that is not exactly a level is refused");
+    }
     Check(Json::parse(environment.TrainingState()).at("level") == StageLevel, "a refused stage leaves the level");
+}
+
+/** @brief The environment does not start for a learner which discounts otherwise than the rewards. */
+void CheckLearnerDiscount(fs::path const& root)
+{
+    fs::path const project = CopyProject(root / "T6_discount", 47997);
+    EditJson(project / "training.json", [](Json& training) { training["ppo"]["gamma"] = 0.99; });
+    auto const library = ppokit::environment::EnvironmentLibrary::Open(FLIGHT_ENVIRONMENT_LIBRARY);
+    RejectsNaming([&] { ppokit::environment::Environment const environment(library, project, 11); },
+        "ppo.gamma is 0.99", "two discounts in training.json and scenario.json are refused");
+}
+
+/** @brief The active reward weights, in the order of flight::Reward: Path first, Crash last. */
+std::vector<double> WeightsOf(ppokit::environment::Environment const& environment)
+{
+    std::vector<double> weights(environment.Info().rewardChannels);
+    environment.Weights(weights.data());
+    return weights;
+}
+
+/** @brief The studio replaces all the reward weights, or none when one of them is refused. */
+void CheckRewardWeights(fs::path const& root)
+{
+    fs::path const project = CopyProject(root / "T6_weights", 47996);
+    auto const library = ppokit::environment::EnvironmentLibrary::Open(FLIGHT_ENVIRONMENT_LIBRARY);
+    ppokit::environment::Environment environment(library, project, 11);
+    std::vector<double> const initial = WeightsOf(environment);
+    std::vector<double> weights = initial;
+    weights.front() = 3.0;
+    weights.back() = 1.0;
+    RejectsNaming([&] { environment.SetWeights(weights.data()); }, "reward.weights.Crash: 1 must be at most 0",
+        "a crash cannot be rewarded");
+    Check(WeightsOf(environment) == initial, "a refused weight leaves all the others");
+    weights.back() = -2.0;
+    environment.SetWeights(weights.data());
+    Check(WeightsOf(environment) == weights, "valid weights replace the scenario's");
 }
 
 /** @brief The training state of the environment, parsed. */
@@ -717,16 +534,17 @@ void CheckTrainingState(fs::path const& root)
 
     Json beyond = state;
     beyond["level"] = 99;
-    Check(Fails([&] { resumed.RestoreTrainingState(beyond.dump()); }, "outside the start scale of 13 levels"),
+    RejectsNaming([&] { resumed.RestoreTrainingState(beyond.dump()); }, "outside the start scale of 13 levels",
         "a level beyond the start scale is refused");
-    Check(Fails([&] { resumed.RestoreTrainingState("{}"); }, "not a flight.training_state/1"),
+    RejectsNaming([&] { resumed.RestoreTrainingState("{}"); }, "not a flight.training_state/1",
         "a state of another schema is refused");
-    Check(Fails([&] { resumed.RestoreTrainingState("level 3"); }, "training state"), "a state that is not JSON is refused");
+    RejectsNaming([&] { resumed.RestoreTrainingState("level 3"); }, "training state",
+        "a state that is not JSON is refused");
     Check(StateOf(resumed).at("level") == LastLevel, "a refused state leaves the level");
 
     // The BEST of a project records the level it was evaluated at; only a played actor takes it.
     std::string const evaluationLevel = R"({"level": 3, "schema": "flight.evaluation_level/1"})";
-    Check(Fails([&] { resumed.RestoreTrainingState(evaluationLevel); }, "not a flight.training_state/1"),
+    RejectsNaming([&] { resumed.RestoreTrainingState(evaluationLevel); }, "not a flight.training_state/1",
         "a training run refuses an evaluation level");
     resumed.SetLearning(false);
     resumed.RestoreTrainingState(evaluationLevel);
@@ -737,27 +555,13 @@ void CheckTrainingState(fs::path const& root)
 
 int main()
 {
-    fs::path const root = fs::temp_directory_path() / "flight_visualiser";
-    std::error_code ignored;
-    fs::remove_all(root, ignored);
-    try
-    {
+    return Run("FlightControl3D Visualiseur", [] {
+        ScratchFolder const scratch("flight-visualiser");
         CheckKnownFrames();
-        CheckPlayedEpisode(root);
-        CheckCurriculumStage(root);
-        CheckTrainingState(root);
-    }
-    catch (std::exception const& error)
-    {
-        std::cerr << "FAILED: " << error.what() << '\n';
-        ++failures;
-    }
-    fs::remove_all(root, ignored);
-    if (failures != 0)
-    {
-        std::cerr << failures << " FlightControl3D Visualiseur check(s) failed\n";
-        return EXIT_FAILURE;
-    }
-    std::cout << "FlightControl3D Visualiseur tests passed\n";
-    return EXIT_SUCCESS;
+        CheckPlayedEpisode(scratch.Path());
+        CheckCurriculumStage(scratch.Path());
+        CheckTrainingState(scratch.Path());
+        CheckLearnerDiscount(scratch.Path());
+        CheckRewardWeights(scratch.Path());
+    });
 }

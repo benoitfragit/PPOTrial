@@ -5,46 +5,6 @@
 # projects/CloudbreakPilot) flies flight goals; the copilots (MAPPO, projects/Cloudbreak) give
 # the goals. Reds are scripted, then played by the frozen blue BEST (self-play). See
 # README.md and docs/cloudbreak/.
-include(FetchContent)
-
-if (NOT TARGET nlohmann_json::nlohmann_json)
-    FetchContent_Declare(json GIT_REPOSITORY https://github.com/nlohmann/json.git GIT_TAG v3.12.0)
-    FetchContent_MakeAvailable(json)
-endif()
-
-# JSBSim 1.3.3, the immutable release commit FlightControl3D pins too. Cloudbreak declares its
-# own copy and its own aircraft data, so that neither example depends on the other.
-set(BUILD_PYTHON_MODULE OFF CACHE BOOL "" FORCE)
-set(BUILD_JULIA_PACKAGE OFF CACHE BOOL "" FORCE)
-set(BUILD_MATLAB_SFUNCTION OFF CACHE BOOL "" FORCE)
-set(BUILD_DOCS OFF CACHE BOOL "" FORCE)
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(jsbsim
-    GIT_REPOSITORY https://github.com/JSBSim-Team/jsbsim.git
-    GIT_TAG 66f7fafc07fe13e7ede9db20873030fed2881713
-    GIT_SUBMODULES "")
-FetchContent_MakeAvailable(jsbsim)
-
-set(CLOUDBREAK_JSBSIM_DATA_ROOT "${CMAKE_BINARY_DIR}/resources/Cloudbreak/jsbsim")
-file(MAKE_DIRECTORY "${CLOUDBREAK_JSBSIM_DATA_ROOT}/aircraft" "${CLOUDBREAK_JSBSIM_DATA_ROOT}/engine"
-    "${CLOUDBREAK_JSBSIM_DATA_ROOT}/systems")
-file(COPY "${jsbsim_SOURCE_DIR}/aircraft/t6texan2" "${jsbsim_SOURCE_DIR}/aircraft/pc7"
-    DESTINATION "${CLOUDBREAK_JSBSIM_DATA_ROOT}/aircraft")
-# The game's `jet`: a fast flight model staged under the game's own name (the folder and its
-# main file renamed; the model's files are JSBSim's, unchanged).
-file(REMOVE_RECURSE "${CLOUDBREAK_JSBSIM_DATA_ROOT}/aircraft/jet")
-file(COPY "${jsbsim_SOURCE_DIR}/aircraft/f16/" DESTINATION "${CLOUDBREAK_JSBSIM_DATA_ROOT}/aircraft/jet")
-file(RENAME "${CLOUDBREAK_JSBSIM_DATA_ROOT}/aircraft/jet/f16.xml" "${CLOUDBREAK_JSBSIM_DATA_ROOT}/aircraft/jet/jet.xml")
-file(COPY "${jsbsim_SOURCE_DIR}/engine/PT6A-68.xml" "${jsbsim_SOURCE_DIR}/engine/direct.xml"
-    "${jsbsim_SOURCE_DIR}/engine/F100-PW-229.xml"
-    DESTINATION "${CLOUDBREAK_JSBSIM_DATA_ROOT}/engine")
-file(COPY "${jsbsim_SOURCE_DIR}/systems/GNCUtilities.xml" DESTINATION "${CLOUDBREAK_JSBSIM_DATA_ROOT}/systems")
-file(COPY "${jsbsim_SOURCE_DIR}/COPYING" DESTINATION "${CLOUDBREAK_JSBSIM_DATA_ROOT}")
-
-# Shared 3D bricks (no reinforcement learning, no PPOKit), new with this example.
-include("${CMAKE_SOURCE_DIR}/Examples/Shared/Bricks3D.cmake")
-ppo_add_shared_bricks_3d(JSBSIM_DATA_ROOT "${CLOUDBREAK_JSBSIM_DATA_ROOT}")
-
 set(CLOUDBREAK_PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/projects/Cloudbreak")
 set(CLOUDBREAK_PILOT_PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/projects/CloudbreakPilot")
 
@@ -61,7 +21,6 @@ add_library(CloudbreakGame STATIC
     Simulation/Game/stage.hpp Simulation/Game/stage.cpp
     Simulation/Game/state.hpp
     Simulation/Game/threat.hpp Simulation/Game/threat.cpp)
-target_compile_features(CloudbreakGame PUBLIC cxx_std_17)
 target_include_directories(CloudbreakGame PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Simulation/Game")
 target_link_libraries(CloudbreakGame PUBLIC SharedMath3D SharedWorld3D SharedAircraft3D SharedSensors3D SharedBallistics SharedCombat
     SharedObsNorm nlohmann_json::nlohmann_json)
@@ -124,38 +83,26 @@ target_link_libraries(CloudbreakFrozenPilot PUBLIC CloudbreakObservation Cloudbr
 
 # The environment DLL of the copilots: the only assembler of the game, the observation, the
 # rewards, the pilot and the PPOKit adaptation. ppokit-run owns MAPPO, evaluation and inference.
-add_library(cloudbreak_environment SHARED RL/Environment/environment.cpp
-    RL/Environment/world_writer.hpp RL/Environment/world_writer.cpp RL/Environment/world_ports.hpp)
+ppo_add_environment(cloudbreak_environment TASK projects/Cloudbreak/task.json HEADER cloudbreak_layout.hpp
+    SOURCES RL/Environment/environment.cpp RL/Environment/world_writer.hpp RL/Environment/world_writer.cpp
+        RL/Environment/world_ports.hpp
+    LIBRARIES CloudbreakObservation CloudbreakRewards CloudbreakPilots CloudbreakFrozenPilot CloudbreakMissionControl
+        PPOKit::Core)
 target_include_directories(cloudbreak_environment PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/RL/Environment")
-target_link_libraries(cloudbreak_environment PRIVATE CloudbreakObservation CloudbreakRewards CloudbreakPilots
-    CloudbreakFrozenPilot CloudbreakMissionControl PPOKit::Core)
 target_compile_definitions(cloudbreak_environment PRIVATE
-    CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}"
+    CLOUDBREAK_JSBSIM_DATA_ROOT="${PPO_JSBSIM_DATA_ROOT}"
     CLOUDBREAK_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
-set_target_properties(cloudbreak_environment PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
-    PREFIX "")
-ppokit_bind_task_contract(TARGET cloudbreak_environment TASK projects/Cloudbreak/task.json HEADER cloudbreak_layout.hpp)
-ppokit_register_program(cloudbreak_environment)
 
 # The environment DLL of the pilot (single-agent PPO on the pilot's course).
-add_library(cloudbreak_pilot_environment SHARED RL/Environment/pilot_environment.cpp)
-target_link_libraries(cloudbreak_pilot_environment PRIVATE CloudbreakPilotCourse PPOKit::Core)
-target_compile_definitions(cloudbreak_pilot_environment PRIVATE
-    CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}")
-set_target_properties(cloudbreak_pilot_environment PROPERTIES CXX_VISIBILITY_PRESET hidden
-    VISIBILITY_INLINES_HIDDEN ON PREFIX "")
-ppokit_bind_task_contract(TARGET cloudbreak_pilot_environment TASK projects/CloudbreakPilot/task.json
-    HEADER cloudbreak_pilot_layout.hpp)
-ppokit_register_program(cloudbreak_pilot_environment)
+ppo_add_environment(cloudbreak_pilot_environment TASK projects/CloudbreakPilot/task.json
+    HEADER cloudbreak_pilot_layout.hpp
+    SOURCES RL/Environment/pilot_environment.cpp LIBRARIES CloudbreakPilotCourse PPOKit::Core)
+target_compile_definitions(cloudbreak_pilot_environment PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${PPO_JSBSIM_DATA_ROOT}")
 
 # The Cloudbreak Visualiseur: an observer block of network.json and a 3D view for ppokit-viewer.
 # It shares the world ports' layout with the environment, and nothing else.
-add_library(cloudbreak_visualiser MODULE RL/Visualiser/cloudbreak_visualiser.cpp RL/Environment/world_ports.hpp)
+ppo_add_visualiser(cloudbreak_visualiser SOURCES RL/Visualiser/cloudbreak_visualiser.cpp RL/Environment/world_ports.hpp)
 target_include_directories(cloudbreak_visualiser PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/RL/Environment")
-target_link_libraries(cloudbreak_visualiser PRIVATE PPOKit::ComponentSdk PPOKit::Live)
-set_target_properties(cloudbreak_visualiser PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
-    PREFIX "")
-ppokit_register_program(cloudbreak_visualiser)
 # Each project is the entry point of ppokit-run: cmake --install <build> --component projects
 # puts its DLLs in its runtime/ (with the ppokit_graph_network of PPOStudio).
 ppo_install_project(PROJECT projects/Cloudbreak TARGETS cloudbreak_environment cloudbreak_visualiser)
@@ -164,24 +111,17 @@ ppo_install_project(PROJECT projects/CloudbreakPilot TARGETS cloudbreak_pilot_en
 # The versioned copilot and pilot: their BEST and LATEST load, decide and resume whole. The
 # copilot's environment flies the pilot named by config/mission_control.json. A project whose
 # model is not versioned yet (a new environment contract, before its first training) has no test.
-if (TARGET PPOKitPublishedModelsTests)
-    add_dependencies(PPOKitPublishedModelsTests cloudbreak_environment cloudbreak_pilot_environment)
-    foreach (cloudbreak_published Cloudbreak CloudbreakPilot)
-        if (NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/projects/${cloudbreak_published}/checkpoints/latest/policy.ppokit")
-            continue()
-        endif()
-        add_test(NAME PPOKitPublishedModels_${cloudbreak_published} COMMAND PPOKitPublishedModelsTests
-            "${CMAKE_CURRENT_SOURCE_DIR}/projects/${cloudbreak_published}"
-            "${CMAKE_CURRENT_BINARY_DIR}/published_models_${cloudbreak_published}" resume)
-        ppo_requires_installed_projects(PPOKitPublishedModels_${cloudbreak_published})
-    endforeach()
-endif()
+foreach (project IN ITEMS Cloudbreak CloudbreakPilot)
+    if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/projects/${project}/checkpoints/latest/policy.ppokit")
+        ppo_test_published_models(projects/${project} resume cloudbreak_environment cloudbreak_pilot_environment)
+    endif()
+endforeach()
 
 # Steps per second of the environment's work, with one environment per thread.
 add_executable(cloudbreak_benchmark Tools/cloudbreak_benchmark.cpp)
 target_link_libraries(cloudbreak_benchmark PRIVATE CloudbreakObservation CloudbreakRewards CloudbreakPilots
     CloudbreakFrozenPilot)
-target_compile_definitions(cloudbreak_benchmark PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}"
+target_compile_definitions(cloudbreak_benchmark PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${PPO_JSBSIM_DATA_ROOT}"
     CLOUDBREAK_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
 find_package(Threads REQUIRED)
 target_link_libraries(cloudbreak_benchmark PRIVATE Threads::Threads)
@@ -190,29 +130,28 @@ target_link_libraries(cloudbreak_benchmark PRIVATE Threads::Threads)
 # copilots' curriculum, and reference and faulty pilots on a stage of the pilot's.
 add_executable(cloudbreak_reward_audit Tools/cloudbreak_reward_audit.cpp)
 target_link_libraries(cloudbreak_reward_audit PRIVATE CloudbreakMissionControl CloudbreakPilots CloudbreakObservation)
-target_compile_definitions(cloudbreak_reward_audit PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}"
+target_compile_definitions(cloudbreak_reward_audit PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${PPO_JSBSIM_DATA_ROOT}"
     CLOUDBREAK_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
 # Where the start generator of a stage places the Reds, over many draws (reports/qualification.json).
 add_executable(cloudbreak_start_audit Tools/cloudbreak_start_audit.cpp)
 target_link_libraries(cloudbreak_start_audit PRIVATE CloudbreakGame)
-target_compile_definitions(cloudbreak_start_audit PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}")
+target_compile_definitions(cloudbreak_start_audit PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${PPO_JSBSIM_DATA_ROOT}")
 add_executable(cloudbreak_pilot_audit Tools/cloudbreak_pilot_audit.cpp)
 target_link_libraries(cloudbreak_pilot_audit PRIVATE CloudbreakPilotCourse)
-target_compile_definitions(cloudbreak_pilot_audit PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}")
+target_compile_definitions(cloudbreak_pilot_audit PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${PPO_JSBSIM_DATA_ROOT}")
 
 # Computes the trim table of an aircraft type, to record in config/aircraft/<name>.json.
 add_executable(cloudbreak_trim Tools/cloudbreak_trim.cpp)
 target_link_libraries(cloudbreak_trim PRIVATE CloudbreakGame)
-target_compile_definitions(cloudbreak_trim PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}")
+target_compile_definitions(cloudbreak_trim PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${PPO_JSBSIM_DATA_ROOT}")
 
 # Adds the test program <name> from tests/<source>, linked to <libraries>; it knows the
 # repository's project and the JSBSim data.
 function(cloudbreak_add_test name source)
     add_executable(${name} tests/${source})
-    target_compile_features(${name} PRIVATE cxx_std_17)
     target_include_directories(${name} PRIVATE "${CMAKE_SOURCE_DIR}/Examples/Shared/Testing")
     target_compile_definitions(${name} PRIVATE CLOUDBREAK_PROJECT="${CLOUDBREAK_PROJECT}"
-        CLOUDBREAK_JSBSIM_DATA_ROOT="${CLOUDBREAK_JSBSIM_DATA_ROOT}"
+        CLOUDBREAK_JSBSIM_DATA_ROOT="${PPO_JSBSIM_DATA_ROOT}"
         CLOUDBREAK_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
     target_link_libraries(${name} PRIVATE ${ARGN})
     # A test function may hold several game states (about 35 KB each): an MSVC Debug frame
@@ -222,8 +161,7 @@ function(cloudbreak_add_test name source)
     add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
-if (PPO_BUILD_CORE_TESTS OR PPO_BUILD_CHECKPOINT_TESTS)
-    enable_testing()
+if (PPO_BUILD_CORE_TESTS)
     cloudbreak_add_test(CloudbreakSettingsTests settings_tests.cpp CloudbreakGame)
     cloudbreak_add_test(CloudbreakRacetrackTests racetrack_tests.cpp CloudbreakGame)
     cloudbreak_add_test(CloudbreakRulesTests rules_tests.cpp CloudbreakGame)

@@ -1,38 +1,23 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
-* @file Env/src/scenarioconfig.cpp
-* @brief Implementation for scenarioconfig.
-* @author PPOTrial
-* @date 2026-03-29
+* @file Framework/Simulation/Env/src/scenarioconfig.cpp
+* @brief What a scenario file holds: entities, agents and evaluation.
 */
 #include "scenarioconfig.hpp"
 
-#include "serializer.hpp"
+#include "settings_object.hpp"
 
-#include <iostream>
+#include <utility>
 
 namespace ppo::config {
 
 namespace {
 
-/**
-* @brief Converts one scenario-side string into the runtime enumeration.
-*/
-ppo::model::eEntitySide
-ParseEntitySide(std::string const& name) noexcept
-{
-    if (name == "Hostile")
-        return ppo::model::eEntitySide::Hostile;
-
-    if (name == "Friend")
-        return ppo::model::eEntitySide::Friend;
-
-    return ppo::model::eEntitySide::Unknown;
-}
+using ppo::serialization::SettingsObject;
 
 /**
-* @brief Resolves a relative path from either the source file or the resource root.
+* @brief Resolves a path of a scenario file, relative to the folder of that file.
 */
 std::filesystem::path
 ResolveRelativePath(std::filesystem::path const& sourcePath, std::filesystem::path const& candidate)
@@ -40,212 +25,170 @@ ResolveRelativePath(std::filesystem::path const& sourcePath, std::filesystem::pa
     if (candidate.is_absolute())
         return candidate;
 
-    // All V2 references are resolved relative to their declaring file.
     return (sourcePath.parent_path() / candidate).lexically_normal();
 }
 
 /**
-* @brief Emits one scenario parsing error message.
+* @brief Reads the side of an entity; an entity without a side is neutral (Unknown).
 */
-void
-LogScenarioError(std::string const& message, std::filesystem::path const& path)
+ppo::model::eEntitySide
+ReadSide(SettingsObject const& entity)
 {
-    std::cerr << "[SCENARIO_CONFIG] file='" << path.string() << "' message='" << message << "'" << std::endl;
+    std::string const name = entity.OptionalText("side");
+    if (name == "Hostile")
+        return ppo::model::eEntitySide::Hostile;
+
+    if (name == "Friend")
+        return ppo::model::eEntitySide::Friend;
+
+    if (!name.empty() && name != "Unknown")
+        entity.Fail("side", "is not \"Friend\", \"Hostile\" or \"Unknown\"");
+
+    return ppo::model::eEntitySide::Unknown;
+}
+
+/**
+* @brief Opens the agent profiles a scenario refers to, when it names their file.
+*/
+std::optional<SettingsObject>
+OpenAgentProfiles(std::filesystem::path const& scenarioPath, SettingsObject const& scenario)
+{
+    std::string const name = scenario.OptionalText("agentProfiles");
+    if (name.empty())
+        return std::nullopt;
+
+    return SettingsObject::Open(ResolveRelativePath(scenarioPath, name)).Object("profiles");
+}
+
+/**
+* @brief Reads the agents of an entity: the agent type each profile and mode stand for.
+*/
+std::vector<std::string>
+ReadAgents(SettingsObject const& entity, std::optional<SettingsObject> const& profiles)
+{
+    std::vector<std::string> agents;
+    if (!entity.Has("agents"))
+        return agents;
+
+    for (SettingsObject const& agent : entity.Objects("agents"))
+    {
+        std::string const profile = agent.Text("profile");
+        std::string const mode = agent.Text("mode");
+        if (!profiles || !profiles->Has(profile))
+            agent.Fail("profile", "is not a profile of the scenario's agentProfiles file");
+
+        SettingsObject const modes = profiles->Object(profile);
+        if (!modes.Has(mode))
+            agent.Fail("mode", "is not a mode of the profile \"" + profile + "\"");
+
+        agents.push_back(modes.Text(mode));
+    }
+    return agents;
+}
+
+/**
+* @brief Reads one entity of a scenario.
+*/
+ScenarioEntityDefinition
+ReadEntity(std::string const& name, SettingsObject const& section, std::optional<SettingsObject> const& profiles)
+{
+    ScenarioEntityDefinition entity{};
+    entity.m_name = name;
+    entity.m_type = section.Text("type");
+    entity.m_platform = section.OptionalText("platform");
+    entity.m_side = ReadSide(section);
+    entity.m_target = section.OptionalText("target");
+    entity.m_agents = ReadAgents(section, profiles);
+    return entity;
+}
+
+/**
+* @brief Reads a number that may be left out.
+*/
+std::optional<float>
+ReadOptionalNumber(SettingsObject const& section, char const* key)
+{
+    return section.Has(key) ? std::optional<float>{ section.Number(key) } : std::nullopt;
+}
+
+/**
+* @brief Reads the evaluation settings of a scenario.
+*/
+EvaluationDefinition
+ReadEvaluation(std::filesystem::path const& scenarioPath, SettingsObject const& section)
+{
+    EvaluationDefinition evaluation{};
+    evaluation.m_enabled = true;
+    evaluation.m_evaluatedEntity = section.OptionalText("evaluatedEntity");
+    evaluation.m_casesFile = ResolveRelativePath(scenarioPath, section.Text("casesFile"));
+    if (section.Has("nbTests"))
+        evaluation.m_nbTests = static_cast<int>(section.Integer("nbTests"));
+    if (section.Has("nbSteps"))
+        evaluation.m_nbSteps = static_cast<int>(section.Integer("nbSteps"));
+    evaluation.m_timeStep = ReadOptionalNumber(section, "timeStep").value_or(evaluation.m_timeStep);
+    evaluation.m_maxNorth = ReadOptionalNumber(section, "maxNorth").value_or(evaluation.m_maxNorth);
+    evaluation.m_maxEast = ReadOptionalNumber(section, "maxEast").value_or(evaluation.m_maxEast);
+    return evaluation;
+}
+
+/**
+* @brief Reads the state an evaluation case gives to an entity.
+*/
+EvaluationEntityState
+ReadState(SettingsObject const& section)
+{
+    EvaluationEntityState state{};
+    state.m_north = ReadOptionalNumber(section, "north");
+    state.m_east = ReadOptionalNumber(section, "east");
+    state.m_heading = ReadOptionalNumber(section, "heading");
+    state.m_speed = ReadOptionalNumber(section, "speed");
+    return state;
 }
 
 } // namespace
 
-/**
-* @brief Resolves a relative scenario path against the shared settings folder.
-* @details Examples pass absolute scenario paths; a relative one names a file of
-*          Examples/Shared/settings.
-*/
-std::filesystem::path
-ResolveResourcePath(std::filesystem::path const& path)
-{
-    if (path.is_absolute())
-        return path;
-
-    return (std::filesystem::path{ PPO_SHARED_SETTINGS } / path).lexically_normal();
-}
-
-/**
-* @brief Loads one scenario JSON file into a typed runtime definition.
-*/
 ScenarioDefinition
 LoadScenarioDefinition(std::filesystem::path const& scenarioPath)
 {
     ScenarioDefinition definition{};
     definition.m_sourcePath = scenarioPath;
 
-    auto const resolvedPath = ResolveResourcePath(scenarioPath);
-    auto content = ppo::serialization::Serializer::Parse(resolvedPath);
-    if (!content.is_object())
-    {
-        LogScenarioError("scenario must contain an object", resolvedPath);
-        return definition;
-    }
+    SettingsObject const scenario = SettingsObject::Open(definition.m_sourcePath);
+    std::optional<SettingsObject> const profiles = OpenAgentProfiles(definition.m_sourcePath, scenario);
 
-    if (!content.contains("formatVersion")
-        || !content["formatVersion"].is_number_integer()
-        || content["formatVersion"].get<int>() != 2)
-    {
-        LogScenarioError("scenario requires formatVersion = 2", resolvedPath);
-        return definition;
-    }
+    SettingsObject const entities = scenario.Object("entities");
+    for (std::string const& name : entities.Keys())
+        definition.m_entities.push_back(ReadEntity(name, entities.Object(name), profiles));
+    if (definition.m_entities.empty())
+        scenario.Fail("entities", "has no entity");
 
-    auto const& scenarioSection = content;
-    if (!scenarioSection.contains("entities") || !scenarioSection["entities"].is_object())
-    {
-        LogScenarioError("missing entities object", resolvedPath);
-        return definition;
-    }
+    if (scenario.Has("evaluation"))
+        definition.m_evaluation = ReadEvaluation(definition.m_sourcePath, scenario.Object("evaluation"));
 
-    // V2 scenario files can use one logical agent profile in different modes.
-    // The catalog is owned by the application, not by GenericRLCore, and
-    // resolves to the same registered factories used by the runtime.
-    ppo::serialization::json agentProfiles{};
-    if (content.contains("agentProfiles") && content["agentProfiles"].is_string())
-    {
-        auto const catalogFile = ResolveRelativePath(
-            resolvedPath, content["agentProfiles"].get<std::string>());
-        auto const catalog = ppo::serialization::Serializer::Parse(catalogFile);
-        if (!catalog.is_object()
-        || !catalog.contains("formatVersion")
-        || !catalog["formatVersion"].is_number_integer()
-        || catalog["formatVersion"].get<int>() != 2
-        || !catalog.contains("profiles")
-        || !catalog["profiles"].is_object())
-        {
-            LogScenarioError("cannot load agent profile catalog", catalogFile);
-            return definition;
-        }
-        agentProfiles = catalog["profiles"];
-    }
-
-    for (auto const& [name, entitySection] : scenarioSection["entities"].items())
-    {
-        if (!entitySection.is_object())
-            continue;
-
-        ScenarioEntityDefinition entity{};
-        entity.m_name = name;
-        entity.m_type = entitySection.value("type", "");
-        entity.m_platform = entitySection.value("platform", "");
-        entity.m_side = ParseEntitySide(entitySection.value("side", ""));
-        entity.m_target = entitySection.value("target", "");
-
-        if (entitySection.contains("agents") && entitySection["agents"].is_array())
-        {
-            for (auto const& agent : entitySection["agents"])
-            {
-                if (!agent.is_object()
-                || !agent.contains("profile") || !agent["profile"].is_string()
-                || !agent.contains("mode") || !agent["mode"].is_string())
-                {
-                    LogScenarioError("invalid agent declaration for entity '" + name + "'", resolvedPath);
-                    return ScenarioDefinition{};
-                }
-
-                auto const profileName = agent["profile"].get<std::string>();
-                auto const modeName = agent["mode"].get<std::string>();
-                if (!agentProfiles.is_object()
-                || !agentProfiles.contains(profileName)
-                || !agentProfiles[profileName].is_object()
-                || !agentProfiles[profileName].contains(modeName)
-                || !agentProfiles[profileName][modeName].is_string())
-                {
-                    LogScenarioError("unresolved agent profile '" + profileName
-                                     + "' mode '" + modeName + "' for entity '" + name + "'", resolvedPath);
-                    return ScenarioDefinition{};
-                }
-
-                entity.m_agents.push_back(
-                    agentProfiles[profileName][modeName].get<std::string>());
-            }
-        }
-
-        if (!entity.m_name.empty() && !entity.m_type.empty())
-            definition.m_entities.push_back(std::move(entity));
-    }
-
-    if (content.contains("evaluation") && content["evaluation"].is_object())
-    {
-        auto const& evaluationSection = content["evaluation"];
-        definition.m_evaluation.m_enabled = true;
-        definition.m_evaluation.m_evaluatedEntity = evaluationSection.value("evaluatedEntity", "");
-        definition.m_evaluation.m_nbTests = evaluationSection.value("nbTests", 0);
-        definition.m_evaluation.m_nbSteps = evaluationSection.value("nbSteps", 0);
-        definition.m_evaluation.m_timeStep = evaluationSection.value("timeStep", definition.m_evaluation.m_timeStep);
-        definition.m_evaluation.m_maxNorth = evaluationSection.value("maxNorth", definition.m_evaluation.m_maxNorth);
-        definition.m_evaluation.m_maxEast = evaluationSection.value("maxEast", definition.m_evaluation.m_maxEast);
-
-        if (evaluationSection.contains("casesFile") && evaluationSection["casesFile"].is_string())
-        {
-            definition.m_evaluation.m_casesFile = ResolveRelativePath(
-                resolvedPath,
-                std::filesystem::path{ evaluationSection["casesFile"].get<std::string>() });
-        }
-    }
-
-    definition.m_sourcePath = resolvedPath;
     return definition;
 }
 
-/**
-* @brief Loads one evaluation buffer JSON file into typed test cases.
-*/
 EvaluationBufferDefinition
 LoadEvaluationBufferDefinition(std::filesystem::path const& bufferPath)
 {
     EvaluationBufferDefinition definition{};
     definition.m_sourcePath = bufferPath;
 
-    auto const resolvedPath = ResolveResourcePath(bufferPath);
-    auto content = ppo::serialization::Serializer::Parse(resolvedPath);
-    if (!content.is_object()
-    || !content.contains("formatVersion")
-    || !content["formatVersion"].is_number_integer()
-    || content["formatVersion"].get<int>() != 2)
+    SettingsObject const content = SettingsObject::Open(definition.m_sourcePath);
+    for (SettingsObject const& section : content.Objects("tests"))
     {
-        LogScenarioError("evaluation cases require formatVersion = 2", resolvedPath);
-        return definition;
-    }
-
-    if (!content.contains("tests") || !content["tests"].is_array())
-    {
-        LogScenarioError("missing tests array", resolvedPath);
-        return definition;
-    }
-
-    for (auto const& testSection : content["tests"])
-    {
-        if (!testSection.is_object() || !testSection.contains("entities") || !testSection["entities"].is_object())
-            continue;
-
         EvaluationTestDefinition test{};
-        test.m_name = testSection.value("name", "");
+        test.m_name = section.OptionalText("name");
 
-        for (auto const& [entityName, stateSection] : testSection["entities"].items())
-        {
-            if (!stateSection.is_object())
-                continue;
-
-            EvaluationEntityState state{};
-            if (stateSection.contains("north"))   state.m_north = stateSection["north"].get<float>();
-            if (stateSection.contains("east"))    state.m_east = stateSection["east"].get<float>();
-            if (stateSection.contains("heading")) state.m_heading = stateSection["heading"].get<float>();
-            if (stateSection.contains("speed"))   state.m_speed = stateSection["speed"].get<float>();
-            if (stateSection.contains("accpsi"))  state.m_accpsi = stateSection["accpsi"].get<float>();
-            if (stateSection.contains("acc"))     state.m_acc = stateSection["acc"].get<float>();
-
-            test.m_entities.emplace(entityName, std::move(state));
-        }
+        SettingsObject const entities = section.Object("entities");
+        for (std::string const& name : entities.Keys())
+            test.m_entities.emplace(name, ReadState(entities.Object(name)));
 
         definition.m_tests.push_back(std::move(test));
     }
+    if (definition.m_tests.empty())
+        content.Fail("tests", "has no evaluation case");
 
-    definition.m_sourcePath = resolvedPath;
     return definition;
 }
 

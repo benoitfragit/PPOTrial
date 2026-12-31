@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
-* @file Entities/src/utils.cpp
-* @brief Implementation for utils.
-* @author PPOTrial
-* @date 2026-03-29
+* @file Framework/Simulation/Entities/src/utils.cpp
+* @brief Angles, random draws and constants of the 2D world.
 */
 #include "utils.hpp"
 #include "components.hpp"

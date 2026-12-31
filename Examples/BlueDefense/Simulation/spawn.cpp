@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Simulation/spawn.cpp
- * @brief Placement physique des Bleus, Rouges et zones selon le scénario.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ * @brief Where the reds, the objective and the restricted zones of an episode start.
  */
 #include "spawn.hpp"
 #include "restrictedzonegeometry.hpp"
@@ -24,9 +22,6 @@ constexpr float kHeadingJitter = 0.12F;
 constexpr float kNominalRedSpeed = 220.F;
 constexpr float kRedSpeedJitter = 40.F;
 
-/**
- * @brief Réalise l'opération FiniteRange; voir les préconditions et effets dans son corps C++.
- */
 bool FiniteRange(SpawnRange const& range) noexcept
 {
     return std::isfinite(range.minimum) && std::isfinite(range.maximum)
@@ -39,18 +34,12 @@ bool ValidWorld(WorldBounds const& world) noexcept
         && world.halfNorth > 0.F && world.halfEast > 0.F;
 }
 
-/**
- * @brief Construit, transforme ou échantillonne les données produites par Sample.
- */
 float Sample(SpawnRange const& range, std::mt19937& rng)
 {
     return std::uniform_real_distribution<float>{
         range.minimum, range.maximum}(rng);
 }
 
-/**
- * @brief Construit, transforme ou échantillonne les données produites par SampleStep.
- */
 std::size_t SampleStep(std::array<std::size_t, 2> const& range,
                        std::mt19937& rng)
 {
@@ -58,10 +47,6 @@ std::size_t SampleStep(std::array<std::size_t, 2> const& range,
         range[0], range[1]}(rng);
 }
 
-/**
- * @brief Réalise l'opération Probability; voir les préconditions et effets dans son corps C++.
- * @details Applique des bornes numériques.
- */
 bool Probability(float value) noexcept
 {
     return std::isfinite(value) && value >= 0.F && value <= 1.F;
@@ -73,10 +58,6 @@ bool ValidDelayRange(std::array<std::size_t, 2> const& range) noexcept
         && range[1] < EpisodeSpawnLayout::NeverActivate / 2U;
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- * @details Applique des bornes numériques.
- */
 bool ValidRestrictedZone(RestrictedZoneSpawnSettings const& zone) noexcept
 {
     if (zone.id.empty() || zone.platform.empty()
@@ -91,7 +72,7 @@ bool ValidRestrictedZone(RestrictedZoneSpawnSettings const& zone) noexcept
         && FiniteRange(zone.randomNorth) && FiniteRange(zone.randomEast);
 }
 
-/** @brief Déclare le type Position, utilisé par Placement physique des Bleus, Rouges et zones selon le scénario. */
+/** @brief A place of the world, in metres. */
 struct Position final
 {
     float north{};
@@ -99,8 +80,8 @@ struct Position final
 };
 
 /**
- * @brief Réalise l'opération PositionOnExpandedBoundary; voir les préconditions et effets dans son corps C++.
- * @details Applique des bornes numériques.
+ * @brief The place at `bearing` on the rectangle of the world enlarged by `scale`.
+ * @param bearing Angle in radians from the direction opposite to the objective.
  */
 Position PositionOnExpandedBoundary(float bearing, float scale, float side,
                                     WorldBounds const& world) noexcept
@@ -115,9 +96,6 @@ Position PositionOnExpandedBoundary(float bearing, float scale, float side,
     };
 }
 
-/**
- * @brief Construit, transforme ou échantillonne les données produites par SampleRedPosition.
- */
 Position SampleRedPosition(RedSpawnSettings const& settings, float side,
                            WorldBounds const& world, std::mt19937& rng)
 {
@@ -132,9 +110,6 @@ float Separation(Position const& first, Position const& second) noexcept
                       first.east - second.east);
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
 bool IsSeparatedFromAll(Position const& candidate,
                         std::vector<Position> const& accepted,
                         float minimumSeparation) noexcept
@@ -146,31 +121,6 @@ bool IsSeparatedFromAll(Position const& candidate,
         });
 }
 
-/**
- * @brief Réalise l'opération RedIndex; voir les préconditions et effets dans son corps C++.
- */
-std::optional<std::size_t> RedIndex(std::string_view name) noexcept
-{
-    constexpr std::string_view prefix{"red_"};
-    if (name.size() <= prefix.size()
-        || name.substr(0U, prefix.size()) != prefix)
-        return std::nullopt;
-
-    std::string_view const suffix = name.substr(prefix.size());
-    if (suffix.front() == '0')
-        return std::nullopt;
-    std::size_t oneBasedIndex = 0U;
-    auto const result = std::from_chars(
-        suffix.data(), suffix.data() + suffix.size(), oneBasedIndex);
-    if (result.ec != std::errc{} || result.ptr != suffix.data() + suffix.size()
-        || oneBasedIndex == 0U)
-        return std::nullopt;
-    return oneBasedIndex - 1U;
-}
-
-/**
- * @brief Construit, transforme ou échantillonne les données produites par MakeRedSpawn.
- */
 Spawn MakeRedSpawn(Position const& position, Position const& objective,
                    std::mt19937& rng, bool destroyed)
 {
@@ -254,18 +204,14 @@ bool SafeObjective(Position const& candidate,
 
 } // namespace
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
 bool Valid(SpawnSettings const& settings) noexcept
 {
     auto const fractionRange = [](SpawnRange const& range) {
         return FiniteRange(range)
             && range.minimum >= -1.F && range.maximum <= 1.F;
     };
-    if (!settings.blueTeam || !settings.redTeam
-        || !defenders::Valid(defenders::ActiveTeamCounts{
-            settings.blueTeam->activeCount, settings.redTeam->activeCount}))
+    if (!defenders::Valid(defenders::ActiveTeamCounts{
+            settings.blueTeam.activeCount, settings.redTeam.activeCount}))
         return false;
 
     bool const baseValid = FiniteRange(settings.red.worldScale)
@@ -281,7 +227,7 @@ bool Valid(SpawnSettings const& settings) noexcept
     if (!baseValid)
         return false;
 
-    auto const& team = *settings.redTeam;
+    auto const& team = settings.redTeam;
     if (team.maximumPlacementAttempts == 0U
         || team.maximumPlacementAttempts
             > RedTeamSpawnSettings::MaximumPlacementAttempts
@@ -321,9 +267,6 @@ bool Valid(SpawnSettings const& settings) noexcept
     return true;
 }
 
-/**
- * @brief Construit, transforme ou échantillonne les données produites par GenerateEpisodeSpawnLayout.
- */
 std::optional<EpisodeSpawnLayout> GenerateEpisodeSpawnLayout(
     int side, SpawnSettings const& settings, WorldBounds const& world,
     std::mt19937& rng, std::string* diagnostic,
@@ -348,33 +291,30 @@ std::optional<EpisodeSpawnLayout> GenerateEpisodeSpawnLayout(
     bool const randomized =
         settings.objective.mode == ObjectiveSpawnMode::Randomized;
 
+    auto const& team = settings.redTeam;
     std::vector<Position> positions;
-    if (settings.redTeam)
+    positions.reserve(team.activeCount);
+    for (std::size_t red = 0U; red < team.activeCount; ++red)
     {
-        auto const& team = *settings.redTeam;
-        positions.reserve(team.activeCount);
-        for (std::size_t red = 0U; red < team.activeCount; ++red)
+        bool placed = false;
+        for (std::size_t attempt = 0U;
+             attempt < team.maximumPlacementAttempts; ++attempt)
         {
-            bool placed = false;
-            for (std::size_t attempt = 0U;
-                 attempt < team.maximumPlacementAttempts; ++attempt)
-            {
-                Position const candidate = SampleRedPosition(
-                    settings.red, normalizedSide, world, rng);
-                if (!IsSeparatedFromAll(candidate, positions,
-                                        settings.red.minimumSeparation))
-                    continue;
-                positions.push_back(candidate);
-                placed = true;
-                break;
-            }
-            if (!placed)
-                return fail("redTeam: unable to place red_"
-                    + std::to_string(red + 1U) + " after "
-                    + std::to_string(team.maximumPlacementAttempts)
-                    + " attempts while enforcing minimumSeparation="
-                    + std::to_string(settings.red.minimumSeparation));
+            Position const candidate = SampleRedPosition(
+                settings.red, normalizedSide, world, rng);
+            if (!IsSeparatedFromAll(candidate, positions,
+                                    settings.red.minimumSeparation))
+                continue;
+            positions.push_back(candidate);
+            placed = true;
+            break;
         }
+        if (!placed)
+            return fail("redTeam: unable to place red_"
+                + std::to_string(red + 1U) + " after "
+                + std::to_string(team.maximumPlacementAttempts)
+                + " attempts while enforcing minimumSeparation="
+                + std::to_string(settings.red.minimumSeparation));
     }
 
     if (randomized)
@@ -382,8 +322,8 @@ std::optional<EpisodeSpawnLayout> GenerateEpisodeSpawnLayout(
         // Sample hostile-zone centres before the defended objective: never
         // accept an overlap, even if both distributions are randomized.
         SampleRestrictedZones(settings, normalizedSide, rng, result);
-        if (initialBlues != nullptr && settings.blueTeam
-            && initialBlues->size() != settings.blueTeam->activeCount)
+        if (initialBlues != nullptr
+            && initialBlues->size() != settings.blueTeam.activeCount)
             return fail("objectiveSpawn: initial Blue count mismatch");
         if (settings.restrictedZones.enabled)
             for (auto const& zone : settings.restrictedZones.items)
@@ -416,21 +356,17 @@ std::optional<EpisodeSpawnLayout> GenerateEpisodeSpawnLayout(
                 + " attempts");
     }
 
-    if (settings.redTeam)
+    result.red.reserve(team.activeCount);
+    result.redActivationSteps.reserve(team.activeCount);
+    Position const objective{result.objective.north, result.objective.east};
+    for (Position const& position : positions)
     {
-        auto const& team = *settings.redTeam;
-        result.red.reserve(team.activeCount);
-        result.redActivationSteps.reserve(team.activeCount);
-        Position const objective{result.objective.north, result.objective.east};
-        for (Position const& position : positions)
-        {
-            std::size_t const activationStep = std::bernoulli_distribution{
-                static_cast<double>(team.delayedActivationProbability)}(rng)
-                ? SampleStep(team.activationDelaySteps, rng) : 0U;
-            result.red.push_back(MakeRedSpawn(
-                position, objective, rng, activationStep != 0U));
-            result.redActivationSteps.push_back(activationStep);
-        }
+        std::size_t const activationStep = std::bernoulli_distribution{
+            static_cast<double>(team.delayedActivationProbability)}(rng)
+            ? SampleStep(team.activationDelaySteps, rng) : 0U;
+        result.red.push_back(MakeRedSpawn(
+            position, objective, rng, activationStep != 0U));
+        result.redActivationSteps.push_back(activationStep);
     }
     bool const friendlyZoneEnabled = std::bernoulli_distribution{
         static_cast<double>(
@@ -452,22 +388,13 @@ std::optional<EpisodeSpawnLayout> GenerateEpisodeSpawnLayout(
     return result;
 }
 
-/**
- * @brief Construit, transforme ou échantillonne les données produites par MakeSpawn.
- */
-std::optional<Spawn> MakeSpawn(std::string_view name,
-                               EpisodeSpawnLayout const& layout,
-                               WorldBounds const& world,
-                               std::mt19937&)
+std::optional<Spawn> MakeSpawn(std::string_view name, EpisodeSpawnLayout const& layout)
 {
-    if (!ValidWorld(world))
-        return std::nullopt;
-
     if (name == "blue_objective")
         return layout.objective;
     if (name == "blue_restricted_zone")
         return layout.friendlyRestrictedZone;
-    if (auto const red = RedIndex(name); red && *red < layout.red.size())
+    if (auto const red = TeamIndex(name, "red_"); red && *red < layout.red.size())
         return layout.red[*red];
     auto const zone = std::find_if(
         layout.restrictedZones.begin(), layout.restrictedZones.end(),
@@ -477,6 +404,20 @@ std::optional<Spawn> MakeSpawn(std::string_view name,
     if (zone != layout.restrictedZones.end())
         return zone->spawn;
     return std::nullopt;
+}
+
+std::optional<std::size_t> TeamIndex(std::string_view name, std::string_view prefix) noexcept
+{
+    if (name.size() <= prefix.size() || name.substr(0U, prefix.size()) != prefix)
+        return std::nullopt;
+    std::string_view const number = name.substr(prefix.size());
+    if (number.front() == '0')
+        return std::nullopt;
+    std::size_t rank = 0U;
+    auto const result = std::from_chars(number.data(), number.data() + number.size(), rank);
+    if (result.ec != std::errc{} || result.ptr != number.data() + number.size())
+        return std::nullopt;
+    return rank - 1U;
 }
 
 } // namespace ppo::examples::bluedefense

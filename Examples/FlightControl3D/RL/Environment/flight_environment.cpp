@@ -229,7 +229,6 @@ Observation FlightEnvironment::StartRolling()
     // An already-landed start practises braking without a free touchdown reward.
     mission_.touchedDown = true;
     mission_.contactAttempted = true;
-    mission_.firstWheelContact = true;
     aircraft_ = ResetOnWheels(SampleRolloutStart(config_, episodeConfig_.runway, rng_));
     return ObservationNow();
 }
@@ -409,10 +408,6 @@ StepResult FlightEnvironment::Step(Controls const& action)
     StepResult total{};
     std::size_t const executed = RunSubsteps(controls, total);
     CorrectPartialTimeout(executed, total);
-    for (double const reward : total.rewards)
-    {
-        total.reward += reward;
-    }
     return total;
 }
 } // namespace ppo::examples::flight

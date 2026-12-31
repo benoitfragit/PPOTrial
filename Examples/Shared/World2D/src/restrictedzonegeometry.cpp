@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/World2D/src/restrictedzonegeometry.cpp
- * @brief Interface ou implémentation du composant restrictedzonegeometry.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ * @brief Whether a point or a path is inside a circular restricted zone.
  */
 #include "restrictedzonegeometry.hpp"
 
@@ -14,9 +12,7 @@
 namespace ppo::model {
 namespace {
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
+/** @brief Whether both coordinates are finite. */
 bool Valid(PlanarPosition position) noexcept
 {
     return std::isfinite(position.north) && std::isfinite(position.east);
@@ -30,10 +26,6 @@ float RestrictedZoneWarningRadius(float lethalRadius) noexcept
         ? kRestrictedZoneWarningRadiusScale * lethalRadius : 0.F;
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- * @details Applique des bornes numériques.
- */
 bool IsInsideRestrictedZone(PlanarPosition point,
                             PlanarPosition centre,
                             float lethalRadius) noexcept

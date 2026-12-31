@@ -6,13 +6,13 @@
  */
 #pragma once
 
-#include "ppo/core/agent_contract.hpp"
-#include "ppo/core/buffers.hpp"
-#include "ppo/core/environment.hpp"
+#include "ppo/core/policy.hpp"
 #include "ppo/runtime/iagent.hpp"
 
+#include <algorithm>
 #include <memory>
-#include <string>
+#include <stdexcept>
+#include <utility>
 
 namespace ppo::model {
 
@@ -29,19 +29,12 @@ public:
     using StateVector = typename Model::STATES;
     using ActionVector = typename Model::ACTIONS;
 
-    /** @brief Optional descriptor of the observation and action contract. */
-    static constexpr ppo::core::AgentContract Contract() noexcept
-    {
-        return ppo::core::AgentContractOf<Model>();
-    }
-
     /**
      * @param model Domain model, owned by its entity.
-     * @param name Agent name.
      * @param policy Production policy, or null to stay idle.
      */
-    ProdAgent(Model* const model, std::string const& name, std::unique_ptr<ppo::core::IPolicy> policy)
-        : p_model{model}, m_name{name}, p_policy{std::move(policy)}
+    ProdAgent(Model* const model, std::unique_ptr<ppo::core::IPolicy> policy)
+        : p_model{model}, p_policy{std::move(policy)}
     {
     }
 
@@ -55,7 +48,12 @@ public:
     {
         if (p_model == nullptr || p_policy == nullptr)
             return;
-        ppo::core::CopyAction(m_actionVector, p_policy->ChooseAction(ppo::core::CopyObservation(m_stateVector)));
+
+        ppo::core::Observation const observation(m_stateVector.begin(), m_stateVector.end());
+        ppo::core::Action const action = p_policy->ChooseAction(observation);
+        if (action.size() != m_actionVector.size())
+            throw std::invalid_argument("the policy's action does not have the size of the agent's");
+        std::copy(action.begin(), action.end(), m_actionVector.begin());
         p_model->SetNextAction(m_actionVector);
     }
 
@@ -73,7 +71,6 @@ private:
     Model* p_model{nullptr};
     StateVector m_stateVector{};
     ActionVector m_actionVector{};
-    std::string m_name{};
     std::unique_ptr<ppo::core::IPolicy> p_policy{nullptr};
 };
 

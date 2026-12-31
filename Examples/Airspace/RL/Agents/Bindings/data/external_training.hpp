@@ -9,9 +9,10 @@
  */
 #pragma once
 
-#include "ppo/core/environment.hpp"
+#include "ppo/core/policy.hpp"
 
 #include <cstddef>
+#include <filesystem>
 #include <vector>
 
 namespace ppo::model {
@@ -41,6 +42,11 @@ public:
 
     /** @brief The exchange of the current step. */
     virtual ExternalStep& External() noexcept = 0;
+    /**
+     * @brief Reads the agent's settings (rewards.json): rollout size, reward clamp, channel weights.
+     * @throws std::runtime_error naming the file, when it is missing or not valid.
+     */
+    virtual void LoadSettings(std::filesystem::path const& rewards) = 0;
     /** @brief Steps of one rollout of the agent's settings: the episode's step limit. */
     virtual std::size_t RolloutSteps() const noexcept = 0;
     /** @brief Sets the weights of the reward channels (Reward.Scaling), in REWARDS order. */

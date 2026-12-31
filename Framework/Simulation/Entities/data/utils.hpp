@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
-* @file Entities/data/utils.hpp
-* @brief Declarations for utils.
-* @author PPOTrial
-* @date 2026-03-29
+* @file Framework/Simulation/Entities/data/utils.hpp
+* @brief Angles, random draws and constants of the 2D world.
 */
 #pragma once
 
@@ -13,7 +11,6 @@
 #include <functional>
 #include <random>
 #include <vector>
-#include <atomic>
 
 #include "entt/entt.hpp"
 
@@ -33,29 +30,6 @@ constexpr double TWOPI = 2.0 * PI;
 constexpr double HALFPI = PI / 2.0;
 
 /**
-* @brief Degrees-to-radians conversion factor.
-*/
-constexpr double DEG_TO_RAD = PI / 180.0;
-
-/**
-* @brief Knots-to-meters-per-second conversion factor.
-*/
-constexpr float KT_TO_MS = 0.51444444F;
-/**
-* @brief Meters-per-second-to-knots conversion factor.
-*/
-constexpr float MS_TO_KT = 1.94384F;
-
-/**
-* @brief Euler number.
-*/
-constexpr double EULER = 2.7182818284;
-
-/**
-* @brief Minimum allowed platform speed.
-*/
-constexpr float MIN_VELOCITY = 100.F * KT_TO_MS;
-/**
 * @brief Constant fuel-consumption term.
 */
 constexpr float C0 = 0.6F;
@@ -67,10 +41,6 @@ constexpr float CV3 = 8e-6F;
 * @brief Rotational fuel-consumption coefficient.
 */
 constexpr float CROT = 1.5F;
-/**
-* @brief Generic numerical epsilon.
-*/
-constexpr double EPS = 1e-8;
 
 /**
 * @brief Wraps an angle to the range [-pi, pi].
@@ -118,27 +88,6 @@ public:
     }
 
     /**
-    * @brief Registers an integral attribute for random generation.
-    * @tparam T Integral attribute type.
-    * @param attr Attribute to mutate.
-    * @param min Minimum generated value.
-    * @param max Maximum generated value.
-    */
-    template<typename T>
-    std::enable_if_t<std::is_integral_v<T> && !std::is_same_v<T, bool>>
-    registerAttr(T& attr, T min = 0, T max = 100)
-    {
-        m_generators.push_back([this, &attr, min, max]()
-        {
-/**
- * @brief Réalise l'opération dist; voir les préconditions et effets dans son corps C++.
- */
-            std::uniform_int_distribution<T> dist(min, max);
-            attr = dist(m_rng);
-        });
-    }
-
-    /**
     * @brief Registers a floating-point attribute for random generation.
     * @tparam T Floating-point attribute type.
     * @param attr Attribute to mutate.
@@ -151,9 +100,6 @@ public:
     {
         m_generators.push_back([this, &attr, min, max]()
         {
-/**
- * @brief Réalise l'opération dist; voir les préconditions et effets dans son corps C++.
- */
             std::uniform_real_distribution<T> dist(min, max);
             attr = dist(m_rng);
         });
@@ -171,9 +117,6 @@ public:
     {
         m_generators.push_back([this, &attr, probability]()
         {
-/**
- * @brief Réalise l'opération dist; voir les préconditions et effets dans son corps C++.
- */
             std::bernoulli_distribution dist(probability);
             attr = dist(m_rng);
         });
@@ -186,14 +129,6 @@ public:
     {
         for (auto& gen : m_generators)
             gen();
-    }
-
-    /**
-    * @brief Removes every registered attribute generator.
-    */
-    void clear()
-    {
-        m_generators.clear();
     }
 };
 

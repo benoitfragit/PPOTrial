@@ -16,13 +16,15 @@ FULL_PATH_NAMES         = YES
 STRIP_FROM_PATH         = .
 CASE_SENSE_NAMES        = YES
 
-# Point capital : scanner l'arborescence ACTUELLE et non les anciens dossiers.
-# Script tools/generatedoc.ps1 exécute Doxygen depuis la racine du dépôt.
-INPUT                   = README.md AGENTS.md Framework Examples tools tests docs
+# tools/generatedoc.ps1 exécute Doxygen depuis la racine du dépôt.
+INPUT                   = README.md AGENTS.md THIRD_PARTY_ASSETS.md Framework Examples tools tests docs
 FILE_PATTERNS           = *.hpp *.cpp *.h *.c *.cc *.cxx *.hxx *.inl *.md *.dox
 RECURSIVE               = YES
 EXCLUDE_PATTERNS        = */.git/* */.vs/* */build/* */out/* */docs/generated/* */__pycache__/*
-USE_MDFILE_AS_MAINPAGE  = docs/doxygen/mainpage.md
+# Le README est la page d'accueil. Sans « ./ », Doxygen prendrait aussi les README.md des sous-dossiers.
+USE_MDFILE_AS_MAINPAGE  = ./README.md
+# Images du README ; tools/generatedoc.ps1 copie celles des guides (../images).
+IMAGE_PATH              = docs/images
 
 # Afficher toute l'API, y compris .cpp, symboles privés, anonymes et locaux.
 EXTRACT_ALL             = YES

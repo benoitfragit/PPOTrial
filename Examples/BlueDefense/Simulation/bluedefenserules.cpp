@@ -2,13 +2,10 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Simulation/bluedefenserules.cpp
- * @brief Règles de monde ECS : collisions, zones, destruction et activation des menaces.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ * @brief World rules of BlueDefense: collisions, restricted zones and delayed reds.
  */
 #include "bluedefenserules.hpp"
 #include "initializer.hpp"
-#include "airspacecomponents.hpp"
 #include "baseentity.hpp"
 #include "entity.hpp"
 #include "components.hpp"
@@ -18,10 +15,8 @@
 #include "patrol_core.hpp"
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
-#include <optional>
-#include <string_view>
+#include <cstddef>
 
 namespace {
 
@@ -54,56 +49,47 @@ float MinimumStepSeparation(ppo::model::sEntityState const& first,
                       previousEast + closestTime * deltaEast);
 }
 
-/**
- * @brief Decodes the stable one-based `red_<index>` runtime metadata.
- * @param name Entity metadata name.
- * @return Zero-based red-team index, or no value for malformed metadata.
- */
-std::optional<std::size_t> RedEntityIndex(std::string_view name) noexcept
+/** @brief The world of the entities, null when none is in a world. */
+entt::registry* RegistryOf(ppo::model::WorldEntities const& entities) noexcept
 {
-    constexpr std::string_view prefix{"red_"};
-    if (name.size() <= prefix.size()
-        || name.substr(0U, prefix.size()) != prefix)
-        return std::nullopt;
+    for (auto const& entity : entities)
+        if (entity && entity->registry() != nullptr)
+            return entity->registry();
+    return nullptr;
+}
 
-    std::string_view const suffix = name.substr(prefix.size());
-    if (suffix.front() == '0')
-        return std::nullopt;
-    std::size_t oneBasedIndex = 0U;
-    auto const result = std::from_chars(
-        suffix.data(), suffix.data() + suffix.size(), oneBasedIndex);
-    if (result.ec != std::errc{}
-        || result.ptr != suffix.data() + suffix.size()
-        || oneBasedIndex == 0U)
-        return std::nullopt;
-    return oneBasedIndex - 1U;
+/** @brief What the pseudo-LiDARs of the blues see now. */
+void UpdateBlueLidars(ppo::model::WorldEntities const& entities)
+{
+    constexpr ppo::examples::bluedefense::defenders::Parameters parameters{};
+    if (entt::registry* const registry = RegistryOf(entities))
+        ppo::model::UpdateRestrictedZonePseudoLidars(*registry, ppo::model::eEntitySide::Friend,
+            parameters.cautionDistance, parameters.hardBoundaryScale);
+}
+
+/**
+ * @brief The time step of the world, in seconds.
+ * @return 0 when there is no world or its time step is invalid: no trajectory can then be rebuilt.
+ */
+float TimeStepOf(ppo::model::WorldEntities const& entities) noexcept
+{
+    entt::registry const* const registry = RegistryOf(entities);
+    if (registry == nullptr || !registry->ctx().contains<ppo::model::sEnvironmentState>())
+        return 0.F;
+    float const timeStep = registry->ctx().get<ppo::model::sEnvironmentState>().m_dt;
+    return std::isfinite(timeStep) && timeStep > 0.F ? timeStep : 0.F;
 }
 
 } // namespace
 
 namespace ppo::examples::bluedefense {
-/**
- * @brief Réalise l'opération BeforeStep de BlueDefenseWorldRules; voir les préconditions et effets dans son corps C++.
- */
 void BlueDefenseWorldRules::BeforeStep(ppo::model::WorldEntities& entities)
 {
     ActivateScheduledThreats(entities);
     original_.BeforeStep(entities);
-    for (auto const& entity : entities)
-        if (entity && entity->registry() != nullptr)
-        {
-            ppo::model::UpdateRestrictedZonePseudoLidars(
-                *entity->registry(), ppo::model::eEntitySide::Friend,
-                defenders::Parameters{}.cautionDistance,
-                defenders::Parameters{}.hardBoundaryScale);
-            break;
-        }
+    UpdateBlueLidars(entities);
 }
 
-/**
- * @brief Traite les entrées et applique les effets associés à Resolve.
- * @details Consulte ou modifie des composants ECS.
- */
 void BlueDefenseWorldRules::Resolve(ppo::model::WorldEntities& entities)
 {
     // Resolve physical impacts before the legacy SNA rules record destruction
@@ -112,45 +98,18 @@ void BlueDefenseWorldRules::Resolve(ppo::model::WorldEntities& entities)
     ResolveFriendlyMobileCollisions(entities);
     ResolveRestrictedZonePenetrations(entities);
     original_.Resolve(entities);
-    for (auto const& entity : entities)
-        if (entity && entity->registry() != nullptr)
-        {
-            ppo::model::UpdateRestrictedZonePseudoLidars(
-                *entity->registry(), ppo::model::eEntitySide::Friend,
-                defenders::Parameters{}.cautionDistance,
-                defenders::Parameters{}.hardBoundaryScale);
-            break;
-        }
+    UpdateBlueLidars(entities);
 
-    if (!entities.empty() && entities.front()
-        && entities.front()->registry() != nullptr)
-    {
-        auto* registry = entities.front()->registry();
-        if (registry->ctx().contains<InitializerContext>())
-            ++registry->ctx().get<InitializerContext>().elapsedSteps;
-    }
+    entt::registry* const registry = RegistryOf(entities);
+    if (registry != nullptr && registry->ctx().contains<InitializerContext>())
+        ++registry->ctx().get<InitializerContext>().elapsedSteps;
 }
 
-/**
- * @brief Traite les entrées et applique les effets associés à ResolveRestrictedZonePenetrations.
- * @details Consulte ou modifie des composants ECS.
- */
 void BlueDefenseWorldRules::ResolveRestrictedZonePenetrations(
     ppo::model::WorldEntities& entities)
 {
-    entt::registry* registry = nullptr;
-    for (auto const& entity : entities)
-        if (entity && entity->registry() != nullptr)
-        {
-            registry = entity->registry();
-            break;
-        }
-    if (registry == nullptr
-        || !registry->ctx().contains<ppo::model::sEnvironmentState>())
-        return;
-    float const timeStep = registry->ctx().get<
-        ppo::model::sEnvironmentState>().m_dt;
-    if (!std::isfinite(timeStep) || timeStep <= 0.F)
+    float const timeStep = TimeStepOf(entities);
+    if (timeStep == 0.F)
         return;
 
     for (auto& mobile : entities)
@@ -192,20 +151,10 @@ void BlueDefenseWorldRules::ResolveRestrictedZonePenetrations(
     }
 }
 
-/**
- * @brief Réalise l'opération ActivateScheduledThreats de BlueDefenseWorldRules; voir les préconditions et effets dans son corps C++.
- * @details Consulte ou modifie des composants ECS.
- */
 void BlueDefenseWorldRules::ActivateScheduledThreats(
     ppo::model::WorldEntities& entities)
 {
-    entt::registry* registry = nullptr;
-    for (auto const& entity : entities)
-        if (entity && entity->registry() != nullptr)
-        {
-            registry = entity->registry();
-            break;
-        }
+    entt::registry* const registry = RegistryOf(entities);
     if (registry == nullptr || !registry->ctx().contains<InitializerContext>())
         return;
 
@@ -223,7 +172,7 @@ void BlueDefenseWorldRules::ActivateScheduledThreats(
         if (state.m_type != ppo::model::eEntityType::Mobile
             || state.m_side != ppo::model::eEntitySide::Hostile)
             continue;
-        auto const red = RedEntityIndex(metadata.m_name);
+        auto const red = TeamIndex(metadata.m_name, "red_");
         if (!red
             || *red >= context.episodeLayout->redActivationSteps.size()
             || context.episodeLayout->redActivationSteps[*red]
@@ -236,26 +185,11 @@ void BlueDefenseWorldRules::ActivateScheduledThreats(
     }
 }
 
-/**
- * @brief Traite les entrées et applique les effets associés à ResolveFriendlyMobileCollisions.
- * @details Consulte ou modifie des composants ECS.
- */
 void BlueDefenseWorldRules::ResolveFriendlyMobileCollisions(
     ppo::model::WorldEntities& entities)
 {
-    entt::registry* registry = nullptr;
-    for (auto const& entity : entities)
-        if (entity && entity->registry() != nullptr)
-        {
-            registry = entity->registry();
-            break;
-        }
-    if (registry == nullptr
-        || !registry->ctx().contains<ppo::model::sEnvironmentState>())
-        return;
-    float const timeStep = registry->ctx().get<
-        ppo::model::sEnvironmentState>().m_dt;
-    if (!std::isfinite(timeStep) || timeStep <= 0.F)
+    float const timeStep = TimeStepOf(entities);
+    if (timeStep == 0.F)
         return;
 
     float const collisionDistance =
@@ -294,10 +228,6 @@ void BlueDefenseWorldRules::ResolveFriendlyMobileCollisions(
     }
 }
 
-/**
- * @brief Réalise l'opération AfterStep de BlueDefenseWorldRules; voir les préconditions et effets dans son corps C++.
- * @details Consulte ou modifie des composants ECS.
- */
 void BlueDefenseWorldRules::AfterStep()
 {
     original_.AfterStep();

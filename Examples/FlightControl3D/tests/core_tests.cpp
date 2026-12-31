@@ -5,11 +5,11 @@
  * @brief Deterministic regressions of FlightControlCore: configuration, geometry, guidance, landing,
  *        observation, spawns, the start scale, evaluation plans and display references.
  *
- * Protects: the strict JSON schema and its validation rules, the checkpoint signature
- * compatibility rules, the frame conversions, the aim point and the flare reference, the
+ * Protects: the strict JSON schema, its validation rules and their messages, the environment
+ * contract, the learner's discount, the frame conversions, the aim point and the flare reference, the
  * touchdown limits and crash diagnostics, the observation bounds and resolutions, the start
- * samplers and the stratified evaluation plan. Uses the production scenario
- * (PPO_FLIGHT_CONFIG); no JSBSim and no network.
+ * samplers and the stratified evaluation plan. Uses the production scenarios; no JSBSim
+ * and no network.
  *
  * Read next: reward_tests.cpp, simulator_tests.cpp.
  *
@@ -21,18 +21,28 @@
 #include "flight_mission.hpp"
 #include "flight_observation.hpp"
 #include "flight_reward.hpp"
+#include "flight_spawn.hpp"
 #include "flight_aircraft_performance.hpp"
 #include "flight_display.hpp"
-#include <nlohmann/json.hpp>
-#include <fstream>
 #include <limits>
 #include <utility>
-using namespace ppo::examples::flight;
 
 namespace {
-Config T6Config()
+/** @brief Loads a copy of the T-6 scenario after `change` edited its document. */
+template<typename Change> Config LoadChanged(Change&& change)
 {
-    return LoadConfig(std::filesystem::path(PPO_FLIGHT_CONFIG));
+    ScratchFolder const folder("flight-scenario");
+    auto const file=folder.Path()/"scenario.json";
+    std::filesystem::copy_file(T6Scenario,file);
+    EditJson(file,change);
+    return LoadConfig(file);
+}
+
+/** @brief A T-6 scenario with this value at a JSON pointer is refused by a message ending with `error`. */
+void RefusesSetting(char const* pointer,Json const& value,std::string const& error)
+{
+    RejectsNaming([&] { LoadChanged([&](Json& scenario) { scenario[Json::json_pointer(pointer)]=value; }); },
+        "scenario.json: "+error,"the message names the file, the key and the value");
 }
 
 /** @brief Aircraft on the 3-degree plane through the threshold crossing height, flying down the runway axis. */
@@ -48,15 +58,6 @@ AircraftState Approach(Config const& c, double along=-1000, double cross=0)
     return a;
 }
 
-MissionState Flying(Phase phase=Phase::Approach)
-{
-    MissionState mission{};
-    mission.phase=phase;
-    return mission;
-}
-
-double Channel(StepResult const& step,Reward reward) { return step.rewards[static_cast<std::size_t>(reward)]; }
-
 /** @brief Former piecewise T-6 flap lift: 0.02 per degree to 10, 0.01 to 20, then 0.005 (reference copy). */
 double FormerT6FlapLift(double degrees)
 {
@@ -69,7 +70,7 @@ double FormerT6FlapLift(double degrees)
 void Configuration()
 {
     auto const c=T6Config();
-    std::ifstream source(PPO_FLIGHT_CONFIG);nlohmann::json json;source>>json;
+    Json const json=ReadJson(T6Scenario);
     Check(json.at("reward").at("weights").size()==RewardCount,"the scenario exposes exactly the reward channels");
     for(auto const* key : {"patrolEnabled","racetrackRadius","gearLockedDown","gearDamageSpeedMps","approachHeadingToleranceDegrees"})
         Check(!json.at("mission").contains(key),"removed mission settings are absent");
@@ -77,7 +78,7 @@ void Configuration()
         && !json.at("training").at("startScale").contains("pilot"),"removed pilot-lesson settings are absent");
     for(auto const* key : {"speedMps","heaveAmplitudeMeters","pitchAmplitudeDegrees","rollAmplitudeDegrees"})
         Check(!json.at("runwayRandomization").contains(key),"the runway no longer moves");
-    Check(Near(c.mission.flareSpeed,52.0),"T6 flare keeps a model-derived airborne speed reserve");
+    Check(Near(c.mission.flareSpeed,52.0,1e-6),"T6 flare keeps a model-derived airborne speed reserve");
     Check(StallCalibratedSpeed(T6Performance,0.33)>38 && StallCalibratedSpeed(T6Performance,0.33)<39,
         "the pinned mass, wing area and flap lift imply a 38-39 m/s stall CAS");
     // The T-6 flap table reproduces the former piecewise law: 0.02, 0.01 then 0.005 per degree.
@@ -88,36 +89,84 @@ void Configuration()
         && StallCalibratedSpeed(Pc7Performance,0.33)<34,"the PC-7 lift implies a 31-34 m/s stall CAS with approach flaps");
     Check(FindAircraftPerformance("c172p")==nullptr && FindAircraftPerformance("pc7")==&SupportedAircraft[1],
         "only the T-6 and the PC-7 are supported");
-    auto const pc7=LoadConfig(std::filesystem::path(PPO_FLIGHT_PC7_CONFIG));
-    Check(pc7.aircraft=="pc7" && pc7.performance.name=="pc7" && pc7.checkpointSignature!=c.checkpointSignature,
-        "the PC-7 scenario is valid and has its own checkpoint contract");
+    auto const pc7=Pc7Config();
+    Check(pc7.aircraft=="pc7" && pc7.performance.name=="pc7","the PC-7 scenario is valid");
 
-    TemporaryDirectory directory("flight-config-");
-    auto const path=directory.path/"scenario.json";
     // A personal copy of an older scenario: its settings without effect are ignored.
-    auto former=json;
-    former["training"].update({{"rolloutSteps",32768},{"minibatch",4096},{"epochs",4},{"hiddenWidth",128},{"actorRate",3e-4},
-        {"criticRate",3e-4},{"lambda",0.98},{"clip",0.2},{"entropy",0.002},{"targetKl",0.02},{"adamBeta1",0.9},
-        {"adamBeta2",0.999},{"adamEpsilon",1e-8},{"checkpointDirectory","model/t6"}});
-    former["evaluation"].update({{"everyUpdates",50},{"minimumSuccessRate",0.9}});
-    former["diagnostics"]["logEveryUpdates"]=1;
-    former["runtime"]["maxSpeed"]=true;
-    {std::ofstream output(path);output<<former;}
-    auto const loaded=LoadConfig(path);
-    Check(loaded.checkpointSignature==c.checkpointSignature && EnvironmentContract(loaded)==EnvironmentContract(c),
+    auto const loaded=LoadChanged([](Json& former)
+    {
+        former["training"].update({{"rolloutSteps",32768},{"minibatch",4096},{"epochs",4},{"hiddenWidth",128},
+            {"actorRate",3e-4},{"criticRate",3e-4},{"lambda",0.98},{"clip",0.2},{"entropy",0.002},{"targetKl",0.02},
+            {"adamBeta1",0.9},{"adamBeta2",0.999},{"adamEpsilon",1e-8},{"checkpointDirectory","model/t6"}});
+        former["evaluation"].update({{"everyUpdates",50},{"minimumSuccessRate",0.9}});
+        former["diagnostics"]["logEveryUpdates"]=1;
+        former["runtime"]["maxSpeed"]=true;
+    });
+    Check(EnvironmentContract(loaded)==EnvironmentContract(c),
         "a scenario which still holds the retired settings is the same task");
     // The archived guidance is recognised by its runtime section.
-    former["runtime"]={{"maxSpeed",true}};
-    {std::ofstream output(path);output<<former;}
-    Check(LoadConfig(path).runtime.legacyCentreline && !c.runtime.legacyCentreline,
+    auto const archived=LoadChanged([](Json& former) { former["runtime"]={{"maxSpeed",true}}; });
+    Check(archived.runtime.legacyCentreline && !c.runtime.legacyCentreline,
         "the archived runtime form keeps its own guidance");
+    // The names task.json gives to the environments of the checkpoints.
+    Check(EnvironmentContract(c)=="t6texan2@8-centreline1200" && EnvironmentContract(pc7)=="pc7@8-centreline1200"
+        && EnvironmentContract(archived)=="t6texan2@8","the contract names the aircraft, the version and the guidance");
+}
 
-    auto invalid=json;invalid["mission"]["patrolEnabled"]=false;
-    {std::ofstream output(path);output<<invalid;}
-    Rejects([&] { LoadConfig(path); },"unknown legacy settings are rejected");
-    invalid=json;invalid["formatVersion"]=1;
-    {std::ofstream output(path);output<<invalid;}
-    Rejects([&] { LoadConfig(path); },"the previous configuration format is rejected");
+/** @brief A wrong scenario is refused by a message which names the file, the key and the faulty value. */
+void ConfigurationErrors()
+{
+    RejectsNaming([] { LoadConfig("nowhere/scenario.json"); },"nowhere/scenario.json: cannot open the file",
+        "a missing file");
+    ScratchFolder const folder("flight-scenario");
+    auto const file=folder.Path()/"scenario.json";
+    std::ofstream(file)<<"{\"mission\": ";
+    RejectsNaming([&] { LoadConfig(file); },file.string()+": not valid JSON: ","a file which is not JSON");
+    RejectsNaming([] { LoadChanged([](Json& scenario) { scenario["mission"].erase("flareSpeed"); }); },
+        "scenario.json: mission.flareSpeed: missing field","a missing setting is named");
+    // Unknown keys, at each depth of the document.
+    RefusesSetting("/mision",Json::object(),"mision: unknown field");
+    RefusesSetting("/mission/patrolEnabled",false,"mission.patrolEnabled: unknown field");
+    RefusesSetting("/initial/rolloutStart/speed",1,"initial.rolloutStart.speed: unknown field");
+    RefusesSetting("/reward/weights/Fuel",1,"reward.weights.Fuel: unknown field");
+    RefusesSetting("/training/startScale/stages/2/fixAlongMeters",-9000,
+        "training.startScale.stages[2].fixAlongMeters: unknown field");
+    // Wrong types.
+    RefusesSetting("/formatVersion",1,"formatVersion: 1 is not the supported version 2");
+    RefusesSetting("/mission/glideDegrees","3","mission.glideDegrees: \"3\" is not a number");
+    RefusesSetting("/training/resume",1,"training.resume: 1 is not true or false");
+    RefusesSetting("/training/maxUpdates",-5,"training.maxUpdates: -5 is not an integer in [0, 100000000]");
+    RefusesSetting("/initial/distanceMeters",{14000,7000},
+        "initial.distanceMeters: [14000,7000] is not a range [minimum, maximum]");
+    RefusesSetting("/training/startScale/stages/0/kind","spiral",
+        "training.startScale.stages[0].kind: \"spiral\" is not approach, pattern or holding");
+    RefusesSetting("/aircraft","c172p","aircraft: 'c172p' is not t6texan2 or pc7");
+    RefusesSetting("/runtime/centrelineInterceptMeters",1500,
+        "runtime.centrelineInterceptMeters: 1500 is not 1200 or 2000");
+    // Values outside a constant bound, a bound from another setting, and a bound on a combination.
+    RefusesSetting("/mission/maxTouchdownSink",-1,"mission.maxTouchdownSink: -1 must be above 0");
+    RefusesSetting("/initial/throttle",1.2,"initial.throttle: 1.2 must be at most 1");
+    RefusesSetting("/reward/weights/Crash",5,"reward.weights.Crash: 5 must be at most 0");
+    RefusesSetting("/mission/approachSpeed",50,"mission.approachSpeed: 50 must be above 52 (mission.flareSpeed)");
+    RefusesSetting("/mission/actionSubsteps",60,"mission.physicsDt * mission.actionSubsteps: 0.6 must be at most 0.5");
+    RefusesSetting("/training/seed",4350,"training.seed: 4350 is the seed of an inference episode");
+}
+
+/** @brief A learner which discounts otherwise than the scenario is refused: the shaping would not telescope. */
+void LearnerDiscount()
+{
+    RequireLearnerDiscount(PPO_FLIGHT_T6_PROJECT,T6Scenario,T6Config());
+    RequireLearnerDiscount(PPO_FLIGHT_PC7_PROJECT,Pc7Scenario,Pc7Config());
+    ScratchFolder const project("flight-discount");
+    auto const training=project.Path()/"training.json";
+    auto const require=[&] { RequireLearnerDiscount(project.Path(),T6Scenario,T6Config()); };
+    RejectsNaming(require,training.string(),"a project without training.json is refused");
+    WriteJson(training,{{"ppo",{{"gamma",0.99}}}});
+    RejectsNaming(require,training.string()+": ppo.gamma is 0.99,","the message names the learner's file and value");
+    RejectsNaming(require,T6Scenario.string()+": training.gamma is 0.999;",
+        "the message names the scenario and its value");
+    WriteJson(training,{{"ppo",Json::object()}});
+    RejectsNaming(require,training.string()+": ppo.gamma is missing","the learner's discount is never assumed");
 }
 
 /** @brief The scenario weights keep the landing objective dominant and visible from a far start. */
@@ -137,41 +186,6 @@ void RewardBalance()
         "the time limit leaves room for the longest approach and the rollout");
 }
 
-/** @brief Warm starts accept reward and spawn changes, never physics or guidance changes. */
-void SignatureCompatibility()
-{
-    auto const c=T6Config();
-    auto signature=nlohmann::json::parse(c.checkpointSignature);
-    Check(!signature.contains("training") && !signature.contains("evaluation") && signature.contains("contractVersion"),
-        "the checkpoint contract excludes optimizer and evaluation settings");
-    auto changed=signature;changed["reward"]["weights"]["Path"]=1.0;changed["initial"]["distanceMeters"]={1000,2000};
-    Check(changed.dump()!=c.checkpointSignature && CompatibleTrainingSignature(changed.dump(),c.checkpointSignature),
-        "reward and spawn changes keep a compatible warm start");
-    for(auto const* field : {"throttle","elevatorTrim","approachFlap","rolloutFlap","propeller","mixture"})
-    {
-        changed=signature;changed["initial"][field]=changed["initial"][field].get<double>()-0.05;
-        Check(!CompatibleTrainingSignature(changed.dump(),c.checkpointSignature),
-            "fixed controls and aircraft configuration are part of the contract");
-    }
-    changed=signature;changed["initial"]["unknownControl"]=1.0;
-    Check(!CompatibleTrainingSignature(changed.dump(),c.checkpointSignature),
-        "an unlisted initial field is incompatible by default");
-    changed=signature;changed["initial"]["rolloutStart"]["speedMps"]={10,20};changed["initial"]["rollDegrees"]=3.0;
-    Check(CompatibleTrainingSignature(changed.dump(),c.checkpointSignature),
-        "rollout and attitude spawn ranges keep a compatible warm start");
-    for(auto const* field : {"glideDegrees","flareSpeed","maxTouchdownSink"})
-    {
-        changed=signature;changed["mission"][field]=changed["mission"][field].get<double>()+1.0;
-        Check(!CompatibleTrainingSignature(changed.dump(),c.checkpointSignature),"mission changes are incompatible");
-    }
-    changed=signature;changed["contractVersion"]=7;
-    Check(!CompatibleTrainingSignature(changed.dump(),c.checkpointSignature),
-        "the previous holding guidance contract is incompatible");
-    changed=signature;changed["contractVersion"]=0;
-    Check(!CompatibleTrainingSignature(changed.dump(),c.checkpointSignature),"another contract version is incompatible");
-    Check(!CompatibleTrainingSignature("broken",c.checkpointSignature),"malformed signatures are incompatible");
-}
-
 /** @brief Runway frames are exact inverses and the body axes are orthonormal. */
 void Geometry()
 {
@@ -181,17 +195,18 @@ void Geometry()
     {
         c.runway.headingDegrees=heading;
         auto const local=DeckCoordinates(c.runway,FromRunway(c.runway,-1234,57,99));
-        Check(Near(local.north,-1234) && Near(local.east,57) && Near(local.up,99),"runway rotation/inverse");
+        Check(Near(local.north,-1234,1e-6) && Near(local.east,57,1e-6) && Near(local.up,99,1e-6),
+            "runway rotation/inverse");
     }
     for(double roll : {-0.5,0.0,0.7}) for(double pitch : {-0.2,0.1}) for(double heading : {0.0,2.0})
     {
         auto const axes=AircraftAxes(roll,pitch,heading);
-        Check(Near(Length(axes.forward),1) && Near(Length(axes.right),1) && Near(Length(axes.up),1)
-            && Near(Dot(axes.forward,axes.right),0) && Near(Dot(axes.forward,axes.up),0)
-            && Near(Dot(axes.right,axes.up),0),"body axes are orthonormal");
+        Check(Near(Length(axes.forward),1,1e-6) && Near(Length(axes.right),1,1e-6) && Near(Length(axes.up),1,1e-6)
+            && Near(Dot(axes.forward,axes.right),0,1e-6) && Near(Dot(axes.forward,axes.up),0,1e-6)
+            && Near(Dot(axes.right,axes.up),0,1e-6),"body axes are orthonormal");
     }
     auto const level=AircraftAxes(0,0,0);
-    Check(Near(level.forward.north,1) && Near(level.right.east,1) && Near(level.up.up,1),
+    Check(Near(level.forward.north,1,1e-6) && Near(level.right.east,1,1e-6) && Near(level.up.up,1,1e-6),
         "a level aircraft heading north has north, east and up body axes");
 }
 
@@ -203,13 +218,14 @@ void TargetSpeed()
     for(auto const sample : {std::pair<double,double>{-2700,56},{-2350,54},{-2000,52},{0,52}})
     {
         auto aircraft=Approach(c,sample.first);aircraft.flapPosition=c.initial.approachFlap;
-        Check(Near(Guide(c,approach,aircraft).targetSpeed,sample.second),"T6 approach speed follows the distance ramp");
+        Check(Near(Guide(c,approach,aircraft).targetSpeed,sample.second,1e-6),
+            "T6 approach speed follows the distance ramp");
     }
     auto aircraft=Approach(c,c.runway.lengthMeters/2);aircraft.flapPosition=c.initial.approachFlap;
     auto rollout=Flying(Phase::Rollout);rollout.touchedDown=true;
     Check(Guide(c,rollout,aircraft).targetSpeed>0,"an airborne bounce cannot request zero speed");
     aircraft.weightOnWheels=true;
-    Check(Near(Guide(c,rollout,aircraft).targetSpeed,0),"the rollout target is zero only on the wheels");
+    Check(Near(Guide(c,rollout,aircraft).targetSpeed,0,1e-6),"the rollout target is zero only on the wheels");
     aircraft.weightOnWheels=false;
     for(double flap : {0.0,0.33,1.0}) for(double along : {-1000.0,-300.0,0.0,4000.0})
     {
@@ -219,6 +235,12 @@ void TargetSpeed()
     }
 }
 
+/** @brief World position of the touchdown aim point on the runway centreline. */
+Vec3 AimPoint(Config const& c)
+{
+    return FromRunway(c.runway,AimPointAlongMeters(c),0,0);
+}
+
 /** @brief The glide plane crosses the threshold at its crossing height and meets the runway at the aim point. */
 void AimPointOnRunway()
 {
@@ -226,12 +248,13 @@ void AimPointOnRunway()
     c.runway.origin={150,-200,25};c.runway.headingDegrees=123;
     double const aimAlong=AimPointAlongMeters(c);
     auto const aim=DeckCoordinates(c.runway,AimPoint(c));
-    Check(aimAlong>0 && aimAlong<c.runway.lengthMeters/2 && Near(aim.north,aimAlong) && Near(aim.east,0) && Near(aim.up,0)
+    Check(aimAlong>0 && aimAlong<c.runway.lengthMeters/2 && Near(aim.north,aimAlong,1e-6) && Near(aim.east,0,1e-6) && Near(aim.up,0,1e-6)
         && OnLandingSurface(c.runway,aim.north,aim.east) && LandingRewardFactor(c.runway,aim.north,aim.east)==1,
         "the aim point lies on the runway centreline, inside the real runway");
-    Check(Near(ApproachPathHeight(c,0),c.runway.thresholdHeightMeters) && Near(ApproachPathHeight(c,aimAlong),0)
-        && Near(ApproachPathHeight(c,aimAlong+500),0),"the glide plane crosses the threshold at its crossing height");
-    Check(Near(ApproachPathHeight(c,-5000),c.runway.thresholdHeightMeters+5000*std::tan(c.mission.glideDegrees*DegreesToRadians)),
+    Check(Near(ApproachPathHeight(c,0),c.runway.thresholdHeightMeters,1e-6)
+        && Near(ApproachPathHeight(c,aimAlong),0,1e-6) && Near(ApproachPathHeight(c,aimAlong+500),0,1e-6),
+        "the glide plane crosses the threshold at its crossing height");
+    Check(Near(ApproachPathHeight(c,-5000),c.runway.thresholdHeightMeters+5000*std::tan(c.mission.glideDegrees*DegreesToRadians),1e-6),
         "spawns and guidance share the same glide plane");
 }
 
@@ -277,7 +300,7 @@ void ApproachDirection()
     auto const rollout=Guide(c,Flying(Phase::Rollout),rolling);
     auto const rollDirection=RunwayAxes(c.runway,rollout.targetDirection);
     Check(rollout.targetValid && rollout.mode==GuidanceMode::Rollout && rollDirection.north>0 && rollDirection.east<0
-        && Near(rollDirection.up,0),"while rolling the direction is level, forward and back to the centreline");
+        && Near(rollDirection.up,0,1e-6),"while rolling the direction is level, forward and back to the centreline");
     for(auto const outcome : {Outcome::Crash,Outcome::Stopped})
     {
         auto terminal=Flying();terminal.outcome=outcome;
@@ -559,7 +582,7 @@ void RouteMission()
     CrashDiagnostic diagnostic{};
     auto const step=AdvanceMission(c,landing,wheels,wheels,&diagnostic);
     Check(step.terminated && landing.outcome==Outcome::Crash && !landing.touchedDown
-        && diagnostic.conditions[static_cast<std::size_t>(CrashReason::RouteIncomplete)].failed,
+        && diagnostic.Failed(CrashReason::RouteIncomplete),
         "landing with gates remaining is a shortcut and a crash");
 }
 
@@ -728,46 +751,37 @@ void DeckMotionStages()
     for(std::size_t stage=0;stage<stages.size();++stage)
         if(stage!=SwellStage && stage!=MovingDeckStage)
             Check(!stages[stage].deckMotion.Moving(),"the other stages keep a static deck");
-    std::ifstream source(PPO_FLIGHT_CONFIG);nlohmann::json json;source>>json;
-    // The deck motion lives in the training start scale, outside the checkpoint signature.
-    auto withoutMotion=json;
-    for(auto& stage : withoutMotion["training"]["startScale"]["stages"]) stage.erase("deckMotion");
-    TemporaryDirectory directory("flight-deck-");
-    auto const path=directory.path/"scenario.json";
-    {std::ofstream output(path);output<<withoutMotion;}
-    auto const staticDeck=LoadConfig(path);
-    Check(staticDeck.checkpointSignature==c.checkpointSignature && !staticDeck.training.startScale.stages[MovingDeckStage].deckMotion.Moving(),
-        "a stage without deckMotion is static and the motion does not change the checkpoint contract");
-    auto const reject=[&](char const* key,double value,char const* message)
+    // The deck motion lives in the training start scale, outside the environment contract.
+    auto const staticDeck=LoadChanged([](Json& scenario)
     {
-        auto invalid=json;
-        invalid["training"]["startScale"]["stages"][MovingDeckStage]["deckMotion"][key]=value;
-        {std::ofstream output(path);output<<invalid;}
-        Rejects([&] { LoadConfig(path); },message);
+        for(auto& stage : scenario["training"]["startScale"]["stages"]) stage.erase("deckMotion");
+    });
+    Check(EnvironmentContract(staticDeck)==EnvironmentContract(c) && !staticDeck.training.startScale.stages[MovingDeckStage].deckMotion.Moving(),
+        "a stage without deckMotion is static and the motion does not change the checkpoint contract");
+    auto const refuse=[](std::string const& key,double value,std::string const& error)
+    {
+        RefusesSetting(("/training/startScale/stages/5/deckMotion/"+key).c_str(),value,
+            "training.startScale.stages[5].deckMotion."+key+": "+error);
     };
-    reject("speedMps",-1.0,"a negative deck speed is rejected");
-    reject("speedMps",40.0,"an implausible deck speed is rejected");
-    reject("swellAmplitudeMeters",-0.1,"a negative swell is rejected");
-    reject("swellAmplitudeMeters",14.5,"a swell that sinks the deck below the sea is rejected");
-    reject("swellPeriodSeconds",0.5,"a swell period below the physical range is rejected");
-    auto unknown=json;
-    unknown["training"]["startScale"]["stages"][MovingDeckStage]["deckMotion"]["pitchDegrees"]=1.0;
-    {std::ofstream output(path);output<<unknown;}
-    Rejects([&] { LoadConfig(path); },"unknown deck motion fields are rejected");
+    refuse("speedMps",-1,"-1 must be at least 0");
+    refuse("speedMps",40,"40 must be at most 15");
+    refuse("swellAmplitudeMeters",-0.1,"-0.1 must be at least 0");
+    refuse("swellAmplitudeMeters",14.5,"14.5 must be at most 3");
+    refuse("swellPeriodSeconds",0.5,"0.5 must be at least 4");
+    refuse("pitchDegrees",1,"unknown field");
 }
 
 /** @brief The appended direct approach starts on the runway axis with a signed track offset. */
 void RunwayHeadingOffsetStage()
 {
-    for(auto const* path : {PPO_FLIGHT_CONFIG,PPO_FLIGHT_PC7_CONFIG})
+    for(auto c : {T6Config(),Pc7Config()})
     {
-        auto c=LoadConfig(std::filesystem::path(path));
         auto const& scale=c.training.startScale;
         Check(StartLevels(scale)==13 && scale.stages.back().name=="runway-heading-offset",
             "the heading-offset stage is gate 13, after all existing gates");
         auto const& stage=scale.stages.back();
-        Check(stage.kind==StageKind::Approach && Near(stage.headingOffsetDegrees.minimum,0)
-            && Near(stage.headingOffsetDegrees.maximum,10) && !stage.deckMotion.Moving(),
+        Check(stage.kind==StageKind::Approach && Near(stage.headingOffsetDegrees.minimum,0,1e-6)
+            && Near(stage.headingOffsetDegrees.maximum,10,1e-6) && !stage.deckMotion.Moving(),
             "the new stage is a static direct approach with a 0 to 10 degree offset");
         c.runway.origin={150,-200,15};
         for(double const runwayHeading : {0.0,123.0,355.0})
@@ -835,7 +849,7 @@ void LandingQuality()
             double const along=edge==2 ? -distance : edge==3 ? c.runway.lengthMeters+distance : c.runway.lengthMeters/2;
             double const cross=edge==0 ? -c.runway.widthMeters/2-distance : edge==1 ? c.runway.widthMeters/2+distance : 0;
             double const quality=LandingRewardFactor(c.runway,along,cross);
-            Check(Near(quality,1-distance/c.runway.landingMarginMeters) && quality<=previous,
+            Check(Near(quality,1-distance/c.runway.landingMarginMeters,1e-6) && quality<=previous,
                 "quality decreases monotonically from the real edge to zero at the margin");
             previous=quality;
             auto before=Approach(c);before.position=FromRunway(c.runway,along,cross,2.1);
@@ -843,17 +857,18 @@ void LandingQuality()
             auto after=before;after.weightOnWheels=true;after.velocity={};after.airspeed=0;
             auto mission=Flying();
             auto result=AdvanceMission(c,mission,before,after);
-            Check(mission.touchedDown && Near(mission.landingAreaFactor,quality)
-                && Near(mission.touchdownQuality,TouchdownQuality(c,mission))
-                && Near(Channel(result,Reward::Touchdown),Weight(c.reward,Reward::Touchdown)*mission.touchdownQuality),
+            Check(mission.touchedDown && Near(mission.landingAreaFactor,quality,1e-6)
+                && Near(mission.touchdownQuality,TouchdownQuality(c,mission),1e-6)
+                && Near(Channel(result,Reward::Touchdown),
+                    Weight(c.reward,Reward::Touchdown)*mission.touchdownQuality,1e-6),
                 "Touchdown pays its quality, which includes the real-runway distance factor");
             for(int step=0;step<300 && mission.outcome==Outcome::Flying;++step) result=AdvanceMission(c,mission,after,after);
-            Check(mission.outcome==Outcome::Stopped && Near(Channel(result,Reward::Stop),Weight(c.reward,Reward::Stop)*quality),
+            Check(mission.outcome==Outcome::Stopped && Near(Channel(result,Reward::Stop),Weight(c.reward,Reward::Stop)*quality,1e-6),
                 "Stop uses the landing-area factor");
         }
         double const along=edge==2 ? -60 : edge==3 ? c.runway.lengthMeters+60 : c.runway.lengthMeters/2;
         double const cross=edge==0 ? -c.runway.widthMeters/2-60 : edge==1 ? c.runway.widthMeters/2+60 : 0;
-        Check(!OnLandingSurface(c.runway,along,cross) && Near(LandingRewardFactor(c.runway,along,cross),0.0),
+        Check(!OnLandingSurface(c.runway,along,cross) && Near(LandingRewardFactor(c.runway,along,cross),0.0,1e-6),
             "outside the safety margin the ground is not landable");
     }
 }
@@ -877,16 +892,17 @@ void CrashDiagnostics()
     auto const& roll=diagnostic.conditions[static_cast<std::size_t>(CrashReason::Roll)];
     Check(result.terminated && mission.outcome==Outcome::Crash && speed.failed && sink.failed && roll.failed,
         "simultaneous impact speed, sink and roll failures are reported");
-    Check(Near(speed.value,c.mission.maxTouchdownSpeed+5) && Near(speed.limit,c.mission.maxTouchdownSpeed)
-        && Near(sink.value,c.mission.maxTouchdownSink+2) && Near(roll.value,c.mission.maxTouchdownRollDegrees+2),
+    Check(Near(speed.value,c.mission.maxTouchdownSpeed+5,1e-6) && Near(speed.limit,c.mission.maxTouchdownSpeed,1e-6)
+        && Near(sink.value,c.mission.maxTouchdownSink+2,1e-6)
+        && Near(roll.value,c.mission.maxTouchdownRollDegrees+2,1e-6),
         "impact diagnostics show the worst pre/post values and actual limits");
-    Check(!diagnostic.conditions[static_cast<std::size_t>(CrashReason::Gear)].failed,
+    Check(!diagnostic.Failed(CrashReason::Gear),
         "satisfied landing conditions are not reported");
 
     mission=Flying();diagnostic={};
     auto invalid=before;invalid.finite=false;
     AdvanceMission(c,mission,before,invalid,&diagnostic);
-    Check(mission.outcome==Outcome::Crash && diagnostic.conditions[static_cast<std::size_t>(CrashReason::InvalidState)].failed,
+    Check(mission.outcome==Outcome::Crash && diagnostic.Failed(CrashReason::InvalidState),
         "an invalid aircraft state has a crash reason");
 
     mission=Flying();diagnostic={};
@@ -903,13 +919,13 @@ void CrashDiagnostics()
     auto const& heading=diagnostic.conditions[static_cast<std::size_t>(CrashReason::Heading)];
     auto const& gear=diagnostic.conditions[static_cast<std::size_t>(CrashReason::Gear)];
     Check(mission.outcome==Outcome::Crash && pitch.failed && heading.failed && gear.failed
-        && Near(pitch.value,c.mission.minTouchdownPitchDegrees-2) && Near(heading.value,c.mission.maxTouchdownHeadingDegrees+3)
-        && Near(gear.limit,c.mission.gearDownMinimum),"pitch, heading and gear report their failed limit");
+        && Near(pitch.value,c.mission.minTouchdownPitchDegrees-2,1e-6) && Near(heading.value,c.mission.maxTouchdownHeadingDegrees+3,1e-6)
+        && Near(gear.limit,c.mission.gearDownMinimum,1e-6),"pitch, heading and gear report their failed limit");
 
     mission=Flying(Phase::Rollout);diagnostic={};
     auto outside=safe;outside.position=FromRunway(c.runway,c.runway.lengthMeters+1,0,2);outside.weightOnWheels=false;
     AdvanceMission(c,mission,safe,outside,&diagnostic);
-    Check(mission.outcome==Outcome::Crash && diagnostic.conditions[static_cast<std::size_t>(CrashReason::LandingArea)].failed,
+    Check(mission.outcome==Outcome::Crash && diagnostic.Failed(CrashReason::LandingArea),
         "leaving the landing area during rollout is reported even without contact");
 }
 
@@ -923,7 +939,7 @@ void Landing()
     auto mission=Flying();
     auto const landed=AdvanceMission(c,mission,before,after);
     Check(mission.touchedDown && mission.phase==Phase::Rollout && !landed.terminated,"a safe touchdown continues to the stop");
-    Check(Near(mission.touchdownFromThreshold,300) && Near(Channel(landed,Reward::Touchdown),Weight(c.reward,Reward::Touchdown)*mission.touchdownQuality),
+    Check(Near(mission.touchdownFromThreshold,300,1e-6) && Near(Channel(landed,Reward::Touchdown),Weight(c.reward,Reward::Touchdown)*mission.touchdownQuality,1e-6),
         "touchdown distance and bonus");
     auto rolling=after;rolling.position=FromRunway(c.runway,600,0,1.8);rolling.velocity={};
     auto roll=AdvanceMission(c,mission,after,rolling);
@@ -933,14 +949,14 @@ void Landing()
         if(mission.outcome!=Outcome::Flying) break;
         roll=AdvanceMission(c,mission,rolling,rolling);
     }
-    Check(roll.terminated && mission.outcome==Outcome::Stopped && Near(mission.stopFromThreshold,600),"confirmed stop location");
-    Check(Near(Channel(roll,Reward::Stop),Weight(c.reward,Reward::Stop)),"stop reward");
+    Check(roll.terminated && mission.outcome==Outcome::Stopped && Near(mission.stopFromThreshold,600,1e-6),"confirmed stop location");
+    Check(Near(Channel(roll,Reward::Stop),Weight(c.reward,Reward::Stop),1e-6),"stop reward");
 
     auto wheelTest=Flying();
     auto precise=after;precise.wheelDataValid=true;
     for(auto& wheel:precise.wheels) wheel={FromRunway(c.runway,302,0,0),true};
     AdvanceMission(c,wheelTest,before,precise);
-    Check(Near(wheelTest.touchdownFromThreshold,302),"touchdown is measured at the first physical wheel contact");
+    Check(Near(wheelTest.touchdownFromThreshold,302,1e-6),"touchdown is measured at the first physical wheel contact");
     wheelTest=Flying();
     precise.wheels[0].point=FromRunway(c.runway,302,c.runway.widthMeters,0);
     Check(AdvanceMission(c,wheelTest,before,precise).terminated && !wheelTest.touchedDown,"all wheels must remain inside the runway");
@@ -967,7 +983,7 @@ void Landing()
     auto const timed=AdvanceMission(c,timeout,before,before);
     Check(timed.truncated && !timed.terminated,"the time limit bootstraps");
     auto const noRepeat=AdvanceMission(c,timeout,before,before);
-    Check(noRepeat.reward==0 && noRepeat.truncated,"no reward after the episode boundary");
+    Check(noRepeat.rewards==StepResult{}.rewards && noRepeat.truncated,"no reward after the episode boundary");
     auto escaped=Flying();
     auto const outside=AdvanceMission(c,escaped,Approach(c,-c.mission.maxDistanceMeters+1),Approach(c,-c.mission.maxDistanceMeters-1));
     Check(outside.truncated && escaped.outcome==Outcome::Timeout,"leaving the recoverable distance truncates the episode");
@@ -999,7 +1015,7 @@ void BellyContact()
     CrashDiagnostic diagnostic{};
     auto const step=AdvanceMission(c,mission,aircraft,aircraft,&diagnostic);
     Check(step.terminated && mission.outcome==Outcome::Crash
-        && diagnostic.conditions[static_cast<std::size_t>(CrashReason::Gear)].failed,
+        && diagnostic.Failed(CrashReason::Gear),
         "a belly contact crashes and names the gear");
     aircraft.gearPosition=1;
     Check(!ContactDetected(c,aircraft),"with the gear locked down only the native wheel contacts count");
@@ -1030,7 +1046,7 @@ void FiniteSurfaceContacts()
                 mission=Flying();
                 auto const impact=AdvanceMission(c,mission,aircraft,aircraft);
                 Check(impact.terminated && mission.outcome==Outcome::Crash
-                    && Near(Channel(impact,Reward::Crash),Weight(c.reward,Reward::Crash)),
+                    && Near(Channel(impact,Reward::Crash),Weight(c.reward,Reward::Crash),1e-6),
                     "a real sea impact stays a penalized terminal failure");
             }
         }
@@ -1047,8 +1063,8 @@ void FiniteSurfaceContacts()
 /** @brief The signed logarithm is odd, monotonic, fine near zero and saturates at its maximum. */
 void SignedLogCompression()
 {
-    Check(SignedLog(0,5,2000)==0 && Near(SignedLog(2000,5,2000),1) && SignedLog(1e6,5,2000)==1
-        && Near(SignedLog(-37,5,2000),-SignedLog(37,5,2000)),"the compression is odd and saturates");
+    Check(SignedLog(0,5,2000)==0 && Near(SignedLog(2000,5,2000),1,1e-6) && SignedLog(1e6,5,2000)==1
+        && Near(SignedLog(-37,5,2000),-SignedLog(37,5,2000),1e-6),"the compression is odd and saturates");
     float previous=-2;
     for(double value : {-1000.0,-50.0,-1.0,0.0,1.0,2.0,10.0,100.0,1000.0})
     {
@@ -1461,14 +1477,12 @@ void StageCorners(Config const& c,char const* scenario,StageSettings const& stag
 void StartScaleFeasibility()
 {
     std::size_t failures=0;
-    for(auto const& [scenario,path] : {std::pair<char const*,char const*>{"t6",PPO_FLIGHT_CONFIG},
-        std::pair<char const*,char const*>{"pc7",PPO_FLIGHT_PC7_CONFIG}})
+    for(auto c : {T6Config(),Pc7Config()})
     {
-        auto c=LoadConfig(std::filesystem::path(path));
         c.runway.origin={0,0,15};c.runway.headingDegrees=0;
-        ApproachLevelCorners(c,scenario,failures);
+        ApproachLevelCorners(c,c.aircraft.c_str(),failures);
         for(auto const& stage : c.training.startScale.stages)
-            StageCorners(c,scenario,stage,failures);
+            StageCorners(c,c.aircraft.c_str(),stage,failures);
     }
     Check(failures==0,"every start corner of the scale crosses the threshold aligned enough to land");
 }
@@ -1489,15 +1503,16 @@ void EvaluationStratification()
         previous=start.difficulty;
     }
     Check(rolling==3 && EvaluationStart(0,Episodes,Share,Frontier).rolling
-        && Near(EvaluationStart(Episodes-1,Episodes,Share,Frontier).difficulty,Frontier),
+        && Near(EvaluationStart(Episodes-1,Episodes,Share,Frontier).difficulty,Frontier,1e-6),
         "the campaign starts with the rolling share and ends at the frontier of the start scale");
-    Check(Near(EvaluationStart(3,Episodes,Share,Frontier).difficulty,Frontier/17),
+    Check(Near(EvaluationStart(3,Episodes,Share,Frontier).difficulty,Frontier/17,1e-6),
         "the easiest airborne episode is a short final");
     // Level zero of the start scale: every approach is the short aligned final.
     for(std::size_t episode=3;episode<Episodes;++episode)
         Check(EvaluationStart(episode,Episodes,Share,0.0).difficulty==0,"level zero evaluates short finals only");
     // Edge cases: no rolling share, a single episode and an almost all-rolling share.
-    Check(!EvaluationStart(0,Episodes,0.0,1.0).rolling && Near(EvaluationStart(0,Episodes,0.0,1.0).difficulty,0.05),
+    Check(!EvaluationStart(0,Episodes,0.0,1.0).rolling
+        && Near(EvaluationStart(0,Episodes,0.0,1.0).difficulty,0.05,1e-6),
         "without a rolling share every episode is airborne");
     Check(!EvaluationStart(0,1,Share,1.0).rolling && EvaluationStart(0,1,Share,1.0).difficulty==1.0,
         "a single-episode campaign flies the frontier");
@@ -1512,28 +1527,30 @@ void DisplayReferences()
     auto c=T6Config();
     c.runway.origin={};c.runway.headingDegrees=0;
     auto const camera=DeckCoordinates(c.runway,RunwayCameraPosition(c.runway));
-    Check(Near(camera.north,300) && Near(camera.up,8),"the runway camera sits 300 m past the threshold, 8 m high");
+    Check(Near(camera.north,300,1e-6) && Near(camera.up,8,1e-6),
+        "the runway camera sits 300 m past the threshold, 8 m high");
     auto shortRunway=c.runway;shortRunway.lengthMeters=200;
-    Check(Near(DeckCoordinates(shortRunway,RunwayCameraPosition(shortRunway)).north,100),"a short runway uses its midpoint");
+    Check(Near(DeckCoordinates(shortRunway,RunwayCameraPosition(shortRunway)).north,100,1e-6),"a short runway uses its midpoint");
     auto const position=RunwayCameraPosition(c.runway);
     Check(RunwayCameraFieldOfView(position,FromRunway(c.runway,-200,0,100))
         >RunwayCameraFieldOfView(position,FromRunway(c.runway,-6000,0,400)),"distant aircraft get a narrower field of view");
-    Check(Near(RewardProgressFraction(-25,100,-100),0.25)
-        && Near(RewardProgressFraction(25,50,-100),0.5)
-        && Near(RewardProgressFraction(-200,100,-100),1)
-        && Near(RewardProgressFraction(-25,50,0),0.5)
-        && Near(RewardProgressFraction(0,0,0),0),
+    Check(Near(RewardProgressFraction(-25,100,-100),0.25,1e-6)
+        && Near(RewardProgressFraction(25,50,-100),0.5,1e-6)
+        && Near(RewardProgressFraction(-200,100,-100),1,1e-6)
+        && Near(RewardProgressFraction(-25,50,0),0.5,1e-6)
+        && Near(RewardProgressFraction(0,0,0),0,1e-6),
         "signed episode bars use active Stop/Crash references, saturate and handle zero weights");
 }
 } // namespace
 
 int main()
 {
-    try
+    return Run("Flight core regressions", []
     {
         Configuration();
+        ConfigurationErrors();
+        LearnerDiscount();
         RewardBalance();
-        SignatureCompatibility();
         Geometry();
         TargetSpeed();
         AimPointOnRunway();
@@ -1566,7 +1583,5 @@ int main()
         StartScaleFeasibility();
         EvaluationStratification();
         DisplayReferences();
-    }
-    catch(std::exception const& error) { std::cerr<<error.what()<<'\n'; return 1; }
-    std::cout<<"Flight core regressions passed\n";
+    });
 }

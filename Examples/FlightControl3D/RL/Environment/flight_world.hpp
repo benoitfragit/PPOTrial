@@ -11,7 +11,7 @@
  * observations and actions.
  *
  * Read next: RL/Environment/flight_environment_library.cpp (writer),
- * Visualiser/flight_visualiser.cpp (reader).
+ * RL/Visualiser/flight_visualiser.cpp (reader).
  */
 #pragma once
 
@@ -241,7 +241,7 @@ inline constexpr std::size_t DiagnosticsAt = EpisodeRewardsAt + EpisodeRewardsSi
 /** @brief Values of one world row. */
 inline constexpr std::size_t Size = DiagnosticsAt + DiagnosticsSize;
 
-// projects/T6/task.json "world" declares these sizes (checked by the repository test too).
+// projects/T6/task.json "world" declares the same sizes.
 static_assert(AircraftSize == 8 && AirfieldSize == 6 && DeckSize == 10 && GuidanceSize == 23, "task.json world");
 static_assert(MissionSize == 25 && LandingSize == 10 && CrashSize == 58 && EpisodeRewardsSize == 14,
     "task.json world");

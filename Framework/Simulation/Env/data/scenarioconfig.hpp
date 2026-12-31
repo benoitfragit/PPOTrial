@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
-* @file Env/data/scenarioconfig.hpp
-* @brief Declarations for scenarioconfig.
-* @author PPOTrial
-* @date 2026-03-29
+* @file Framework/Simulation/Env/data/scenarioconfig.hpp
+* @brief What a scenario file holds: entities, agents and evaluation.
 */
 #pragma once
 
@@ -109,6 +107,8 @@ struct ScenarioDefinition
 
 /**
 * @brief Initial state override for one entity inside one evaluation test.
+* @details The case files also hold accelerations (accpsi, acc), which are not read: the controls of the
+*          entity set them at the first step.
 */
 struct EvaluationEntityState
 {
@@ -128,14 +128,6 @@ struct EvaluationEntityState
     * @brief Optional scalar speed in meters per second.
     */
     std::optional<float> m_speed{};
-    /**
-    * @brief Optional turn acceleration.
-    */
-    std::optional<float> m_accpsi{};
-    /**
-    * @brief Optional longitudinal acceleration.
-    */
-    std::optional<float> m_acc{};
 };
 
 /**
@@ -169,23 +161,18 @@ struct EvaluationBufferDefinition
 };
 
 /**
-* @brief Resolves a relative path against the shared settings folder (Examples/Shared/settings).
-* @param path Relative or absolute path.
-* @return Resolved filesystem path.
-*/
-std::filesystem::path ResolveResourcePath(std::filesystem::path const& path);
-
-/**
-* @brief Loads and validates one scenario definition file.
+* @brief Reads a scenario file.
 * @param scenarioPath Scenario JSON path.
-* @return Parsed scenario definition.
+* @return The scenario: at least one entity, in the alphabetical order of their names.
+* @throws std::runtime_error naming the file, the key and the value it refuses.
 */
 ScenarioDefinition LoadScenarioDefinition(std::filesystem::path const& scenarioPath);
 
 /**
-* @brief Loads and validates one evaluation buffer definition file.
+* @brief Reads a file of evaluation cases.
 * @param bufferPath Evaluation buffer JSON path.
-* @return Parsed evaluation buffer definition.
+* @return The cases: at least one, in the order of the file.
+* @throws std::runtime_error naming the file, the key and the value it refuses.
 */
 EvaluationBufferDefinition LoadEvaluationBufferDefinition(std::filesystem::path const& bufferPath);
 

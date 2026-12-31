@@ -2,75 +2,83 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Airspace/tests/airspace_world_rules_tests.cpp
- * @brief Tests et assertions déterministes pour airspace world rules tests.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ * @brief The rules of Airspace remember the entities destroyed before the step, and the view draws the work area
+ *        that the agents play in.
  */
 #include "airspaceworldrules.hpp"
-
-#include "entity.hpp"
+#include "check.hpp"
 #include "components.hpp"
-#include "airspacecomponents.hpp"
+#include "entity.hpp"
+#include "restrictedzonelidar.hpp"
+#include "tactical_world.hpp"
 
-#include <entt/entt.hpp>
-#include <iostream>
+#include <array>
 #include <memory>
-#include <stdexcept>
 
 namespace {
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- * @details Consulte ou modifie des composants ECS. Peut signaler un état invalide par exception.
- */
-void Require(bool condition, char const* message)
-{
-    if (!condition)
-        throw std::runtime_error(message);
-}
+using ppo::shared::testing::Check;
 
-void TestAirspaceWorldRules()
+/** @brief A destruction is remembered at the next step, and lasts. */
+void TestDestructionHistory()
 {
     using namespace ppo::model;
 
     entt::registry world;
     world.ctx().emplace<sEnvironmentState>();
-    auto entity = std::make_shared<Entity>(&world, eEntitySide::Friend, eEntityType::Objective);
-    WorldEntities entities{entity};
+    auto const entity = std::make_shared<Entity>(&world, eEntitySide::Friend, eEntityType::Objective);
+    WorldEntities entities{ entity };
     ppo::examples::airspace::AirspaceWorldRules rules;
-
     auto [state] = entity->get<sEntityState>();
-    state.m_x = 12.0F;
-    state.m_y = -4.0F;
 
     rules.BeforeStep(entities);
-    Require(!state.m_prevDestroyed, "unexpected initial destroyed-history flag");
+    Check(!state.m_prevDestroyed, "unexpected initial destroyed-history flag");
     state.m_destroyed = true;
     rules.Resolve(entities);
     rules.AfterStep();
 
     // The next step remembers the destruction (no second destruction of the same entity).
     rules.BeforeStep(entities);
-    Require(state.m_prevDestroyed, "destroyed-state history was not retained");
+    Check(state.m_prevDestroyed, "destroyed-state history was not retained");
     rules.Resolve(entities);
-    Require(state.m_destroyed, "a destroyed entity came back during the next step");
+    Check(state.m_destroyed, "a destroyed entity came back during the next step");
+}
+
+/** @brief The half extents sent to the view are the distances that the lidar reads from the centre. */
+void TestDrawnWorkArea()
+{
+    using namespace ppo::model;
+    namespace tactical = ppo::examples::airspace::tactical;
+
+    entt::registry world;
+    auto& area = world.ctx().emplace<sEnvironmentState>();
+    area.m_maxNorth = 400.F;
+    area.m_maxEast = 600.F;
+    std::array<float, tactical::WorldSize> row{};
+    tactical::WriteWorld(world, entt::null, row.data());
+    float const* const scene = row.data() + tactical::EntityCapacity * tactical::EntityValues;
+    Check(scene[0] == 200.F && scene[1] == 300.F, "the drawn work area is not the one of the world");
+
+    sEntityState centre{};
+    for (float const drawn : { scene[0], scene[1] })
+    {
+        std::array<float, kRestrictedZoneLidarBins> ranges{};
+        std::array<float, kRestrictedZoneLidarBins> distances{};
+        ranges.fill(1.F);
+        BuildZoneBoundaryPseudoLidar(centre, area, ranges, distances);
+        Check(ppo::shared::testing::Near(distances[kRestrictedZoneLidarBins / 2U], drawn, 1.0e-3),
+            "the lidar stops at another boundary than the drawn one");
+        centre.m_rotation = 1.5707963267948966F;
+    }
 }
 
 } // namespace
 
-/**
- * @brief Analyse les arguments, charge l'exemple demandé et lance la simulation graphique ou headless avec supervision et checkpoints.
- */
 int main()
 {
-    try
-    {
-        TestAirspaceWorldRules();
-        return 0;
-    }
-    catch (std::exception const& error)
-    {
-        std::cerr << error.what() << '\n';
-        return 1;
-    }
+    return ppo::shared::testing::Run("airspace world", []
+        {
+            TestDestructionHistory();
+            TestDrawnWorkArea();
+        });
 }

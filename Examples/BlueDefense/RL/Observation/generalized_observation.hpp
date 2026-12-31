@@ -3,8 +3,6 @@
 /**
  * @file Examples/BlueDefense/RL/Observation/generalized_observation.hpp
  * @brief Contrat versionné des observations décentralisées v10, dimensions, offsets et masques.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
  */
 #pragma once
 
@@ -31,10 +29,8 @@ namespace ppo::examples::bluedefense::defenders {
  */
 struct GeneralizedObservationLayout final
 {
-    /** @brief New raw-observation contract version. */
-    static constexpr std::uint32_t Version = 10U;
-    /** @brief Historical own-platform features retained for v7 migration. */
-    static constexpr std::size_t Own = ObservationLayout::Own;
+    /** @brief Own-platform features. */
+    static constexpr std::size_t Own = 7U;
     /** @brief Exact pseudo-LiDAR ray count. */
     static constexpr std::size_t Lidar = 61U;
     /** @brief Explicit role and normalized formation-slot features. */
@@ -42,19 +38,18 @@ struct GeneralizedObservationLayout final
     /** @brief Fixed hostile-mobile track capacity. */
     static constexpr std::size_t RedTracks = TeamCapacity::MaximumRedMobiles;
     /** @brief Features per hostile track, including the final mask. */
-    static constexpr std::size_t RedFeatures = ObservationLayout::RedFeatures;
+    static constexpr std::size_t RedFeatures = 13U;
     /** @brief Other-blue-mobile capacity seen by one controlled mobile. */
     static constexpr std::size_t BlueTracks =
         TeamCapacity::MaximumBlueMobiles - 1U;
     /** @brief Features per friendly track, including the final mask. */
-    static constexpr std::size_t FriendlyFeatures =
-        ObservationLayout::FriendlyFeatures;
+    static constexpr std::size_t FriendlyFeatures = 9U;
     /** @brief Fixed objective capacity, deliberately separate from mobiles. */
     static constexpr std::size_t ObjectiveTracks = 1U;
     /** @brief Patrol features; the explicit role replaces legacy slot eight. */
-    static constexpr std::size_t Patrol = ObservationLayout::Patrol;
+    static constexpr std::size_t Patrol = 10U;
     /** @brief Historical global features. */
-    static constexpr std::size_t Global = ObservationLayout::Global;
+    static constexpr std::size_t Global = 2U;
     /** @brief Normalized active P and N counts. */
     static constexpr std::size_t TeamCounts = 2U;
 
@@ -71,8 +66,10 @@ struct GeneralizedObservationLayout final
     static constexpr std::size_t GlobalOffset = PatrolOffset + Patrol;
     static constexpr std::size_t TeamCountsOffset = GlobalOffset + Global;
     static constexpr std::size_t Size = TeamCountsOffset + TeamCounts;
-    static constexpr std::size_t ActionSize = ObservationLayout::ActionSize;
+    static constexpr std::size_t ActionSize = 2U;
 };
+
+using Action = std::array<float, GeneralizedObservationLayout::ActionSize>;
 
 static_assert(GeneralizedObservationLayout::Lidar == 61U);
 static_assert(GeneralizedObservationLayout::RedTracks == 10U);

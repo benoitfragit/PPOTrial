@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
-* @file Entities/src/flightmodelsystem.cpp
-* @brief Implementation for flightmodelsystem.
-* @author PPOTrial
-* @date 2026-03-29
+* @file Examples/Shared/World2D/src/flightmodelsystem.cpp
+* @brief The flight of a mobile: its turns, its speed and its fuel.
 */
 #include "flightmodelsystem.hpp"
 #include "sharedworldcomponents.hpp"
@@ -14,26 +12,21 @@
 namespace ppo::model {
 
 /**
-* @brief Creates the flight-model component from serialized platform data.
-* @param entity Entity that receives the flight-model state.
-* @param ar Serialized platform section.
+* @brief Gives the entity the flight model of its platform, if it has one.
 */
 void
-FlightModelSystem::Create(BaseEntity& entity, ppo::serialization::json& ar)
+FlightModelSystem::Create(BaseEntity& entity, ppo::serialization::SettingsObject const& platform)
 {
-    if (ar.contains("FlightModel"))
-    {
-        auto section = ar["FlightModel"];
+    if (!platform.Has("FlightModel"))
+        return;
 
-        // Attach one flight-model component configured from the platform file.
-        sFlightModelState& flightmodelstate{ entity.add<sFlightModelState>() };
-
-        flightmodelstate.m_maxfuel  = section["MaxFuel"];           
-        flightmodelstate.m_maxSpeed = section["MaxSpeed"];          
-        flightmodelstate.m_minSpeed = section["MinSpeed"];          
-        flightmodelstate.m_maxAccRot= section["MaxRotAcceleration"];
-        flightmodelstate.m_maxAcc   = section["MaxAcceleration"];   
-    }
+    auto const section = platform.Object("FlightModel");
+    sFlightModelState& state{ entity.add<sFlightModelState>() };
+    state.m_maxfuel   = section.Number("MaxFuel");
+    state.m_maxSpeed  = section.Number("MaxSpeed");
+    state.m_minSpeed  = section.Number("MinSpeed");
+    state.m_maxAccRot = section.Number("MaxRotAcceleration");
+    state.m_maxAcc    = section.Number("MaxAcceleration");
 }
 
 /**

@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
- * @file training_settings.cpp
+ * @file Framework/Support/Serialization/src/training_settings.cpp
  * @brief Single-format typed PPO parameter serialization, C++17.
  */
 #include "training_settings.hpp"
+
+#include "settings_object.hpp"
 
 #include <stdexcept>
 #include <unordered_set>
@@ -12,10 +14,7 @@
 namespace ppo::serialization {
 
 namespace {
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- * @details Peut signaler un état invalide par exception.
- */
+/** @brief Refuses reward channels without a name or with the same name. */
 void CheckRewardContract(std::vector<std::string> const& names)
 {
     if (names.empty())
@@ -26,32 +25,36 @@ void CheckRewardContract(std::vector<std::string> const& names)
         if (name.empty() || !unique.insert(name).second)
             throw std::invalid_argument("reward channel names must be unique and nonempty");
 }
+
+/** @brief A number of the file, where true and false also stand for 1 and 0. */
+template<typename Number>
+Number ReadNumber(SettingsObject const& object, std::string const& key)
+{
+    nlohmann::json const& value = object.Value(key);
+    if (!value.is_number() && !value.is_boolean())
+        object.Fail(key, "is not a number");
+    return value.get<Number>();
+}
 }
 
-TrainingSettings ReadTrainingSettings(
-    json const& document, std::vector<std::string> const& rewardNames)
+TrainingSettings LoadTrainingSettings(
+    std::filesystem::path const& file, std::vector<std::string> const& rewardNames)
 {
     CheckRewardContract(rewardNames);
-    if (!document.is_object() || !document.contains("formatVersion")
-        || !document.at("formatVersion").is_number_integer()
-        || document.at("formatVersion").get<int>() != 2)
-        throw std::invalid_argument("training settings require formatVersion = 2");
+    SettingsObject const document = SettingsObject::Open(file);
 
     TrainingSettings settings{};
-    settings.rolloutSteps = document.at("training").at("rolloutSteps").get<long long>();
-
-    auto const& rewards = document.at("rewards");
-    settings.rewardClamp = rewards.at("clamp").get<float>();
-    auto const& weights = rewards.at("weights");
-    if (!weights.is_object() || weights.size() != rewardNames.size())
-        throw std::invalid_argument("named reward weights do not match the model contract");
-
-    for (auto const& name : rewardNames)
-        settings.rewardWeights.push_back(weights.at(name).get<float>());
-
+    SettingsObject const training = document.Object("training");
+    settings.rolloutSteps = ReadNumber<long long>(training, "rolloutSteps");
     if (settings.rolloutSteps <= 0)
-        throw std::invalid_argument("the rollout size must be positive");
+        training.Fail("rolloutSteps", "is not above 0");
 
+    SettingsObject const rewards = document.Object("rewards");
+    settings.rewardClamp = ReadNumber<float>(rewards, "clamp");
+    SettingsObject const weights = rewards.Object("weights");
+    for (auto const& name : rewardNames)
+        settings.rewardWeights.push_back(ReadNumber<float>(weights, name));
+    weights.Finish();
     return settings;
 }
 } // namespace ppo::serialization

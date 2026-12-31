@@ -1,25 +1,21 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
-* @file Agents/mission/data/targetselector.hpp
-* @brief Declarations for targetselector.
-* @author PPOTrial
-* @date 2026-03-29
+* @file Examples/Airspace/RL/Agents/Mission/targetselector.hpp
+* @brief RLMission: an aircraft that chooses its targets among ranked tracks and avoids the restricted zones.
 */
 #pragma once
-#include "aircraft.hpp"
-#include "trainingagent.hpp"
-#include "prodagent.hpp"
-#include "ppo/core/agent_contract.hpp"
+#include "baseentity.hpp"
 #include "missionlayout.hpp"
-#include "evaluation_campaign.hpp"
+#include "prodagent.hpp"
+#include "trainingagent.hpp"
+
+#include <array>
+#include <memory>
+#include <string_view>
+#include <utility>
 
 namespace rl {
-
-/**
-* @brief Registers evaluation-time factories required by the mission agent.
-*/
-void EnsureMissionEvaluationFactoriesRegistered(void);
 
 /**
 * @brief State and action adapter used by the mission agents.
@@ -111,18 +107,13 @@ struct StatesAndActionsForMission
 
     /**
     * @brief Flattened mission state vector type.
+    * @details The trained policies of RLMission read these values in this order: another layout needs a new training.
     */
     using STATES = std::array<float, MissionObservationLayout::kStateDimension>;
     /**
-    * @brief Mission action vector type.
+    * @brief Mission action vector type, in the order the trained policies write it.
     */
     using ACTIONS = std::array<float, MissionObservationLayout::kActionCount>;
-
-    // The current 10-track + pseudo-LiDAR layout and action interpretation
-    // must not be changed when adding new policy families.
-    inline static constexpr ppo::core::AgentContract kAgentContract =
-        ppo::core::MakeAgentContract<STATES, ACTIONS>(
-            "RLMission", "rlmission.observation.v1", "rlmission.action.v1");
 
     /**
     * @brief Applies the chosen action to the controlled entity.
@@ -146,10 +137,10 @@ struct StatesAndActionsForMission
 };
 
 /**
- * @brief Production policy of a model version ("best" or "latest").
- * @details The PPOKit policy (policy.ppokit); null, and an idle agent, when it is absent.
+ * @brief The best model of the RLMission project (checkpoints/best/policy.ppokit).
+ * @return Its policy; null, and an idle agent, when the project has no best model.
  */
-std::unique_ptr<ppo::core::IPolicy> MakeMissionPolicy(std::string const& version);
+std::unique_ptr<ppo::core::IPolicy> MakeMissionPolicy();
 
 /**
 * @brief Training agent used for the mission task.
@@ -227,14 +218,12 @@ public:
     using Base = ppo::model::ProdAgent<StatesAndActionsForMission>;
 
     /**
-    * @brief Creates the mission production agent for one entity.
+    * @brief Creates the agent of an opponent, which plays the best model of RLMission.
     * @param entity Controlled entity wrapper.
-    * @param version Model subfolder to load, usually prod or eval.
     */
-    TargetSelectorProdAgent(ppo::model::BaseEntity& entity, std::string const& version = "best") :
-        Base(&(entity.add<StatesAndActionsForMission>(entity)), "RLMission", MakeMissionPolicy(version))
+    explicit TargetSelectorProdAgent(ppo::model::BaseEntity& entity) :
+        TargetSelectorProdAgent(entity, MakeMissionPolicy())
     {
-        m_entity = entity;
     }
 
     /**
@@ -243,7 +232,7 @@ public:
     * @param policy Policy to play.
     */
     TargetSelectorProdAgent(ppo::model::BaseEntity& entity, std::unique_ptr<ppo::core::IPolicy> policy) :
-        Base(&(entity.add<StatesAndActionsForMission>(entity)), "RLMission", std::move(policy))
+        Base(&(entity.add<StatesAndActionsForMission>(entity)), std::move(policy))
     {
         m_entity = entity;
     }
@@ -259,25 +248,5 @@ private:
     */
     ppo::model::BaseEntity m_entity{ nullptr };
 };
-
-/**
-* @brief Registers the production agent factory of the evaluation scenarios (their opponents).
-*/
-inline void
-EnsureMissionEvaluationFactoriesRegistered(void)
-{
-    static bool const registered = []()
-    {
-        ppo::evaluation::RegisterAgentFactory(
-            "TargetSelectorProdAgent",
-            [](ppo::model::BaseEntity& entity, std::string_view version)
-            {
-                return std::make_shared<TargetSelectorProdAgent>(entity, std::string(version));
-            });
-        return true;
-    }();
-
-    (void)registered;
-}
 
 } /* rl */

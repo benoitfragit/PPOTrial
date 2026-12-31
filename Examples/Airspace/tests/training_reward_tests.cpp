@@ -21,19 +21,17 @@
  * - reward weights set on a training environment (the Studio's live tuning) are kept when
  *   other environments are created in the process (an evaluation campaign).
  *
- * `training_reward_tests <environment DLL> <project> <training settings>`.
+ * Compiled once per project: PROJECT_FOLDER and ENVIRONMENT_LIBRARY.
  */
-#include "ppokit/environment/environment_library.hpp"
+#include "check.hpp"
+#include "end_to_end.hpp"
 
-#include <nlohmann/json.hpp>
+#include "ppokit/environment/environment_library.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
-#include <fstream>
-#include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -41,29 +39,12 @@
 
 namespace {
 
-using Json = nlohmann::ordered_json;
+using ppo::shared::testing::Check;
+using ppo::shared::testing::Json;
+using ppo::shared::testing::ReadJson;
 using ppokit::environment::Environment;
 using ppokit::environment::EnvironmentLibrary;
 using ppokit::runtime::StepEnd;
-
-int failures = 0;
-
-void Check(bool condition, std::string const& description)
-{
-    if (!condition)
-    {
-        std::cerr << "FAILED: " << description << '\n';
-        ++failures;
-    }
-}
-
-Json ReadJson(std::string const& path)
-{
-    std::ifstream stream(path);
-    if (!stream)
-        throw std::runtime_error("cannot read " + path);
-    return Json::parse(stream);
-}
 
 /**
  * @brief The fixed actions of an episode: turn and acceleration are `turn` and
@@ -117,10 +98,10 @@ struct Expectations final
 };
 
 /** @brief The "missionfailure" channel's index in task.json, the step limit and the clamp. */
-Expectations LoadExpectations(std::string const& project, std::string const& settings)
+Expectations LoadExpectations()
 {
     Expectations expectations;
-    Json const task = ReadJson(project + "/task.json");
+    Json const task = ReadJson(PROJECT_FOLDER "/task.json");
     std::size_t index = 0;
     bool found = false;
     for (auto const& reward : task.at("rewards").items())
@@ -134,7 +115,7 @@ Expectations LoadExpectations(std::string const& project, std::string const& set
     }
     if (!found)
         throw std::runtime_error("task.json has no missionfailure reward");
-    Json const training = ReadJson(settings);
+    Json const training = ReadJson(PROJECT_FOLDER "/config/rewards.json");
     expectations.rolloutSteps = training.at("training").at("rolloutSteps").get<std::size_t>();
     expectations.clamp = training.at("rewards").at("clamp").get<double>();
     return expectations;
@@ -210,10 +191,9 @@ StepEnd PlayEpisode(Environment& environment, Buffers& buffers, Expectations con
 }
 
 /** @brief Every reward and channel of the kSweeps episodes of a new environment seeded `seed`. */
-std::vector<double> RewardTrace(std::shared_ptr<EnvironmentLibrary const> const& library, char const* project,
-    std::uint64_t seed)
+std::vector<double> RewardTrace(std::shared_ptr<EnvironmentLibrary const> const& library, std::uint64_t seed)
 {
-    Environment environment(library, project, seed);
+    Environment environment(library, PROJECT_FOLDER, seed);
     environment.SetLearning(true);
     Buffers buffers(environment.Info());
     std::vector<double> trace;
@@ -236,21 +216,20 @@ std::vector<double> RewardTrace(std::shared_ptr<EnvironmentLibrary const> const&
 }
 
 /** @brief The same seed gives the same episodes, another seed other ones. */
-void CheckSeeding(std::shared_ptr<EnvironmentLibrary const> const& library, char const* project)
+void TestSeeding(std::shared_ptr<EnvironmentLibrary const> const& library)
 {
-    std::vector<double> const first = RewardTrace(library, project, 42);
-    Check(RewardTrace(library, project, 42) == first, "the same seed gives the same episodes");
-    Check(RewardTrace(library, project, 43) != first, "another seed gives other episodes");
+    std::vector<double> const first = RewardTrace(library, 42);
+    Check(RewardTrace(library, 42) == first, "the same seed gives the same episodes");
+    Check(RewardTrace(library, 43) != first, "another seed gives other episodes");
 }
 
 /**
  * @brief Reward weights set on a training environment survive the creation of other
  *        environments in the process, as an evaluation campaign creates them during training.
  */
-void CheckWeightsSurviveOtherEnvironments(std::shared_ptr<EnvironmentLibrary const> const& library,
-    char const* project)
+void TestWeightsSurviveOtherEnvironments(std::shared_ptr<EnvironmentLibrary const> const& library)
 {
-    Environment training(library, project, 7);
+    Environment training(library, PROJECT_FOLDER, 7);
     training.SetLearning(true);
     std::vector<double> fromSettings(training.Info().rewardChannels);
     training.Weights(fromSettings.data());
@@ -261,7 +240,7 @@ void CheckWeightsSurviveOtherEnvironments(std::shared_ptr<EnvironmentLibrary con
     training.SetWeights(tuned.data());
     std::vector<double> read(tuned.size());
     {
-        Environment campaign(library, project, 8);
+        Environment campaign(library, PROJECT_FOLDER, 8);
         campaign.Weights(read.data());
         Check(read == fromSettings, "a new environment starts with the weights of its settings");
         training.Weights(read.data());
@@ -271,49 +250,38 @@ void CheckWeightsSurviveOtherEnvironments(std::shared_ptr<EnvironmentLibrary con
     Check(read == tuned, "the weights set on the training environment outlive the other environment");
 }
 
+/** @brief The rewards of an episode cut by the step limit, then of the two sweeps. */
+void TestEpisodeRewards(std::shared_ptr<EnvironmentLibrary const> const& library)
+{
+    Expectations const expectations = LoadExpectations();
+    Environment environment(library, PROJECT_FOLDER, 0);
+    Check(environment.Info().agentCapacity == 1, "an Airspace agent is alone");
+    environment.SetLearning(true);
+    Buffers buffers(environment.Info());
+    std::size_t episode = 0;
+    bool reachedLimit = false;
+    for (std::size_t attempt = 0; attempt < kLimitAttempts && !reachedLimit; ++attempt)
+    {
+        ++episode;
+        reachedLimit = PlayEpisode(environment, buffers, expectations, kToTheLimit, episode) == StepEnd::Truncated;
+    }
+    Check(reachedLimit, "an episode reaches the step limit, where the mission failure would be paid");
+    for (ActionPlan const& plan : kSweeps)
+    {
+        ++episode;
+        PlayEpisode(environment, buffers, expectations, plan, episode);
+    }
+}
+
 } // namespace
 
-int main(int argc, char** argv)
+int main()
 {
-    if (argc != 4)
-    {
-        std::cerr << "usage: training_reward_tests <environment DLL> <project> <training settings>\n";
-        return 2;
-    }
-    try
-    {
-        Expectations const expectations = LoadExpectations(argv[2], argv[3]);
-        auto const library = EnvironmentLibrary::Open(argv[1]);
-        Environment environment(library, argv[2], 0);
-        Check(environment.Info().agentCapacity == 1, "an Airspace agent is alone");
-        environment.SetLearning(true);
-        Buffers buffers(environment.Info());
-        std::size_t episode = 0;
-        bool reachedLimit = false;
-        for (std::size_t attempt = 0; attempt < kLimitAttempts && !reachedLimit; ++attempt)
+    return ppo::shared::testing::Run("training rewards", []
         {
-            ++episode;
-            reachedLimit = PlayEpisode(environment, buffers, expectations, kToTheLimit, episode) == StepEnd::Truncated;
-        }
-        Check(reachedLimit, "an episode reaches the step limit, where the mission failure would be paid");
-        for (ActionPlan const& plan : kSweeps)
-        {
-            ++episode;
-            PlayEpisode(environment, buffers, expectations, plan, episode);
-        }
-        CheckSeeding(library, argv[2]);
-        CheckWeightsSurviveOtherEnvironments(library, argv[2]);
-    }
-    catch (std::exception const& error)
-    {
-        std::cerr << "FAILED: " << error.what() << '\n';
-        ++failures;
-    }
-    if (failures != 0)
-    {
-        std::cerr << failures << " training reward check(s) failed\n";
-        return EXIT_FAILURE;
-    }
-    std::cout << "training reward checks passed\n";
-    return EXIT_SUCCESS;
+            auto const library = EnvironmentLibrary::Open(ENVIRONMENT_LIBRARY);
+            TestEpisodeRewards(library);
+            TestSeeding(library);
+            TestWeightsSurviveOtherEnvironments(library);
+        });
 }

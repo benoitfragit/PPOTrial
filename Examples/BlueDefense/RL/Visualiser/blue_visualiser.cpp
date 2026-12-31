@@ -26,17 +26,19 @@
  * failure rectangle half extents), "patrol" (97 x track north, east; sample count; 26
  * waypoint headings; validated waypoints), "rewards" (the 15 weighted channels of the step).
  */
+#include "view2d.hpp"
+
 #include "ppokit/view/sdk.hpp"
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <string>
 
 namespace {
 
+using namespace ppo::shared::view2d;
 using ppokit::sdk::Call;
 using ppokit::sdk::Config;
 using ppokit::sdk::Manifest;
@@ -60,12 +62,8 @@ constexpr std::uint32_t ZonesSize = Zones * ZoneValues + 1;
 constexpr std::uint32_t BoundsValues = 2;
 constexpr std::uint32_t TrackSamples = 97;
 constexpr std::uint32_t PatrolValues = 2 * TrackSamples + 1 + Waypoints + 1;
-/** @brief Wall-clock life of an explosion, as in the former PPO.exe's renderer. */
-constexpr double ExplosionSeconds = 2.0;
 /** @brief Mobiles and the objective whose destruction the view animates. */
 constexpr std::size_t Destructibles = BlueSlots + Reds + 1;
-/** @brief Positions kept per mobile for its trail. */
-constexpr std::size_t TrailLength = 240;
 
 /** @brief Sends what it is wired to: blue, reds, objective, waypoints and rewards rows. */
 class BlueWatch final : public ppokit::sdk::Component
@@ -103,63 +101,6 @@ private:
     ppokit::view::FrameSender sender_;
 };
 
-/** @brief A point of the plane, north and east in metres. */
-struct GroundPoint final
-{
-    float north = 0.F;
-    float east = 0.F;
-};
-
-/** @brief The last positions of a mobile, oldest first once full. */
-class Trail final
-{
-public:
-    void Clear() noexcept { count_ = 0; }
-
-    /** @brief Adds a position, unless it is where the trail already ends. */
-    void Add(GroundPoint point) noexcept
-    {
-        if (count_ > 0)
-        {
-            GroundPoint const& last = At(count_ - 1);
-            if (last.north == point.north && last.east == point.east)
-            {
-                return;
-            }
-        }
-        points_[(start_ + count_) % TrailLength] = point;
-        if (count_ < TrailLength)
-        {
-            ++count_;
-        }
-        else
-        {
-            start_ = (start_ + 1) % TrailLength;
-        }
-    }
-
-    std::size_t Count() const noexcept { return count_; }
-    GroundPoint const& At(std::size_t index) const noexcept { return points_[(start_ + index) % TrailLength]; }
-
-private:
-    std::array<GroundPoint, TrailLength> points_{};
-    std::size_t start_ = 0;
-    std::size_t count_ = 0;
-};
-
-/** @brief From the plane to the screen: north up, a scale in pixels per metre, a centre. */
-struct ScreenFrame final
-{
-    float centreNorth;
-    float centreEast;
-    float scale;
-    float width;
-    float height;
-
-    float X(GroundPoint point) const noexcept { return width * 0.5F + (point.east - centreEast) * scale; }
-    float Y(GroundPoint point) const noexcept { return height * 0.5F - (point.north - centreNorth) * scale; }
-};
-
 class BlueView final
 {
 public:
@@ -169,15 +110,12 @@ public:
 
     void Receive(ppokit::view::Frame const& frame)
     {
-        // A sequence that goes back is a new run: its trails start over.
-        if (frame.sequence < frame_.sequence)
-        {
-            ClearTrails();
-        }
+        // A sequence that goes back is a new run: its trails start over, the view fits again.
         bool const newRun = frame.sequence < frame_.sequence;
         if (newRun)
         {
-            fitted_ = false;
+            ClearTrails();
+            camera_.Refit();
             selected_ = NoSelection;
         }
         frame_ = frame;
@@ -187,13 +125,7 @@ public:
 
     void Input(PpokitViewInput const& input)
     {
-        if (input.dragX != 0.F || input.dragY != 0.F || input.wheel != 0.F)
-        {
-            moved_ = true;
-        }
-        panEast_ -= input.dragX / scale_;
-        panNorth_ += input.dragY / scale_;
-        scale_ = std::fmax(0.001F, std::fmin(20.F, scale_ * (1.F + 0.1F * input.wheel)));
+        camera_.Input(input);
         bool const pressed = (input.buttons & 1U) != 0U;
         if (pressed && !pressed_ && input.dragX == 0.F && input.dragY == 0.F)
         {
@@ -207,11 +139,14 @@ public:
         canvas.Clear(0x0E151EFFU);
         if (frame_.Find("blue") == nullptr || frame_.agents == 0)
         {
-            canvas.Text("waiting for the BlueDefense Visualiseur", 20.F, 20.F, 22.F, 0xC8D2DCFFU);
+            DrawWaiting(canvas, "BlueDefense");
             return;
         }
-        Fit(canvas);
-        ScreenFrame const screen = Screen(canvas);
+        // The view fits the outer rectangle, else the defended area, whose centre is the world's.
+        float const halfNorth = Bound(0) > 0.F ? Bound(0) : Objective(5);
+        float const halfEast = Bound(1) > 0.F ? Bound(1) : Objective(6);
+        camera_.Fit(canvas, halfNorth, halfEast);
+        ScreenFrame const screen = camera_.Screen(canvas, {Objective(3), Objective(4)});
         last_ = screen;
         DrawDefendedArea(canvas, screen);
         DrawZones(canvas, screen);
@@ -219,9 +154,9 @@ public:
         DrawWaypoints(canvas, screen);
         DrawReds(canvas, screen);
         DrawBlues(canvas, screen);
-        DrawExplosions(canvas, screen);
+        explosions_.Draw(canvas, screen);
         DrawCompass(canvas);
-        DrawData(canvas);
+        DrawTeamData(canvas);
     }
 
 private:
@@ -250,31 +185,6 @@ private:
 
     /** @brief No blue clicked: the leader's lidar is shown. */
     static constexpr std::uint32_t NoSelection = BlueSlots;
-
-    /** @brief Centred on the defended area (the world's centre), panned by the user. */
-    ScreenFrame Screen(ppokit::view::Canvas const& canvas) const noexcept
-    {
-        return {Objective(3) + panNorth_, Objective(4) + panEast_, scale_, canvas.Width(), canvas.Height()};
-    }
-
-    /** @brief Until the user moves the view, it fits the outer rectangle (else the defended area). */
-    void Fit(ppokit::view::Canvas const& canvas) noexcept
-    {
-        if (moved_ || fitted_)
-        {
-            return;
-        }
-        float const halfNorth = Bound(0) > 0.F ? Bound(0) : Objective(5);
-        float const halfEast = Bound(1) > 0.F ? Bound(1) : Objective(6);
-        if (halfNorth <= 0.F || halfEast <= 0.F)
-        {
-            return;
-        }
-        scale_ = 0.95F * std::fmin(canvas.Width() / (2.F * halfEast), canvas.Height() / (2.F * halfNorth));
-        panNorth_ = 0.F;
-        panEast_ = 0.F;
-        fitted_ = true;
-    }
 
     /** @brief The living blue under the cursor (within 14 pixels) becomes the selected one. */
     void Select(float x, float y) noexcept
@@ -443,7 +353,7 @@ private:
                 continue;
             }
             GroundPoint const position{Red(red, 0), Red(red, 1)};
-            DrawTrail(canvas, screen, redTrails_[red], 0x783232FFU);
+            DrawTrail(canvas, screen, redTrails_[red], 1.F, 0x783232FFU);
             if (Red(red, 3) > 0.5F)
             {
                 DrawCone(canvas, screen, position, Red(red, 2), RedCone(red, 0), RedCone(red, 1));
@@ -451,7 +361,7 @@ private:
             }
             else
             {
-                DrawCross(canvas, screen, position, 0x8C8C8CFFU);
+                DrawCross(canvas, screen.X(position), screen.Y(position), 5.F, 2.F, 0x8C8C8CFFU);
             }
         }
     }
@@ -465,10 +375,10 @@ private:
                 continue;
             }
             GroundPoint const position{Blue(slot, 3), Blue(slot, 4)};
-            DrawTrail(canvas, screen, blueTrails_[slot], 0x284B7DFFU);
+            DrawTrail(canvas, screen, blueTrails_[slot], 1.F, 0x284B7DFFU);
             if (Blue(slot, 1) < 0.5F)
             {
-                DrawCross(canvas, screen, position, 0x8C8C8CFFU);
+                DrawCross(canvas, screen.X(position), screen.Y(position), 5.F, 2.F, 0x8C8C8CFFU);
                 continue;
             }
             if (slot == LidarSlot())
@@ -490,7 +400,7 @@ private:
             DrawRoleBadge(canvas, screen, slot, position);
             char label[16];
             std::snprintf(label, sizeof(label), "%u", static_cast<unsigned>(slot + 1));
-            canvas.Text(label, screen.X(position) + 9.F, screen.Y(position) + 2.F, 12.F, 0xC8D2DCFFU);
+            canvas.Text(label, screen.X(position) + 9.F, screen.Y(position) + 2.F, 12.F, TextColor);
         }
     }
 
@@ -549,40 +459,6 @@ private:
         canvas.Text(marker, px + 7.F, py - 8.F, 12.F, color);
     }
 
-    /** @brief An engagement cone: the no-escape arc over the firing angle, both edges, a faint fill. */
-    static void DrawCone(ppokit::view::Canvas const& canvas, ScreenFrame const& screen, GroundPoint position,
-        float heading, float radius, float halfAngle)
-    {
-        if (radius <= 0.F || halfAngle <= 0.F)
-        {
-            return;
-        }
-        constexpr int Segments = 28;
-        float const x = screen.X(position);
-        float const y = screen.Y(position);
-        float const pixels = radius * screen.scale;
-        float previousX = 0.F;
-        float previousY = 0.F;
-        for (int index = 0; index <= Segments; ++index)
-        {
-            float const t = static_cast<float>(index) / static_cast<float>(Segments);
-            float const angle = heading - halfAngle + t * 2.F * halfAngle;
-            float const ax = x + pixels * std::sin(angle);
-            float const ay = y - pixels * std::cos(angle);
-            canvas.Line(x, y, ax, ay, 1.F, 0xFF484814U);  // the fill: radial strokes
-            if (index > 0)
-            {
-                canvas.Line(previousX, previousY, ax, ay, 1.5F, 0xFFC4AAAAU);
-            }
-            if (index == 0 || index == Segments)
-            {
-                canvas.Line(x, y, ax, ay, 1.1F, 0xFFC4AA87U);
-            }
-            previousX = ax;
-            previousY = ay;
-        }
-    }
-
     /**
      * @brief A blue's pseudo-lidar: a beam per pair of bins that sees something, to the decoded
      *        distance, brighter for a nearer threat (the former PPO.exe's DrawPseudoLidar3D seen from above).
@@ -638,17 +514,6 @@ private:
         canvas.Line(x1, y1, bx + 0.45F * size * fy, by - 0.45F * size * fx, 2.F, color);
     }
 
-    /** @brief North and east arrows, bottom left. */
-    static void DrawCompass(ppokit::view::Canvas const& canvas)
-    {
-        float const x = 18.F;
-        float const y = canvas.Height() - 28.F;
-        canvas.Line(x, y, x, y - 20.F, 2.F, 0xFFFFFFFFU);
-        canvas.Text("N", x + 6.F, y - 26.F, 14.F, 0xFFFFFFFFU);
-        canvas.Line(x, y, x + 20.F, y, 2.F, 0xFFFFFFFFU);
-        canvas.Text("E", x + 24.F, y - 8.F, 14.F, 0xFFFFFFFFU);
-    }
-
     /** @brief Index of a destructible: blue slots, then reds, then the objective. */
     static constexpr std::size_t ObjectiveDestructible = Destructibles - 1;
 
@@ -685,51 +550,13 @@ private:
     /** @brief Starts an explosion where something alive in the previous frame is now destroyed. */
     void RecordExplosions(bool newRun) noexcept
     {
-        double const now = Seconds();
         for (std::size_t index = 0; index < Destructibles; ++index)
         {
             GroundPoint position{};
             bool alive = false;
             bool const present = Destructible(index, position, alive);
-            if (newRun || !present)
-            {
-                wasAlive_[index] = present && alive;
-                continue;
-            }
-            if (wasAlive_[index] && !alive)
-            {
-                explosions_[index] = {position, now, true};
-            }
-            wasAlive_[index] = alive;
+            explosions_.Follow(index, position, present, alive, newRun);
         }
-    }
-
-    /** @brief The explosions of the last two seconds: a growing, fading fireball and shock ring. */
-    void DrawExplosions(ppokit::view::Canvas const& canvas, ScreenFrame const& screen) const
-    {
-        double const now = Seconds();
-        for (Explosion const& explosion : explosions_)
-        {
-            double const age = now - explosion.start;
-            if (!explosion.active || age < 0.0 || age > ExplosionSeconds)
-            {
-                continue;
-            }
-            float const t = static_cast<float>(age / ExplosionSeconds);
-            float const fade = 1.F - t;
-            auto const alpha = static_cast<PpokitColor>(std::lround(230.F * fade));
-            float const x = screen.X(explosion.position);
-            float const y = screen.Y(explosion.position);
-            canvas.Circle(x, y, 6.F + 14.F * t, true, 0xFF8C2800U | alpha);
-            canvas.Circle(x, y, 3.F + 8.F * t, true, 0xFFE6A000U | alpha);
-            canvas.Circle(x, y, 10.F + 30.F * t, false, 0xFFDCB400U | (alpha / 2U));
-        }
-    }
-
-    static double Seconds() noexcept
-    {
-        using Clock = std::chrono::steady_clock;
-        return std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
     }
 
     /** @brief A mobile: a disc and its heading (clockwise from north). */
@@ -743,29 +570,8 @@ private:
         canvas.Line(x, y, x + Nose * std::sin(heading), y - Nose * std::cos(heading), 2.F, color);
     }
 
-    static void DrawCross(ppokit::view::Canvas const& canvas, ScreenFrame const& screen, GroundPoint position,
-        PpokitColor color)
-    {
-        float const x = screen.X(position);
-        float const y = screen.Y(position);
-        constexpr float Half = 5.F;
-        canvas.Line(x - Half, y - Half, x + Half, y + Half, 2.F, color);
-        canvas.Line(x - Half, y + Half, x + Half, y - Half, 2.F, color);
-    }
-
-    static void DrawTrail(ppokit::view::Canvas const& canvas, ScreenFrame const& screen, Trail const& trail,
-        PpokitColor color)
-    {
-        for (std::size_t index = 1; index < trail.Count(); ++index)
-        {
-            GroundPoint const& from = trail.At(index - 1);
-            GroundPoint const& to = trail.At(index);
-            canvas.Line(screen.X(from), screen.Y(from), screen.X(to), screen.Y(to), 1.F, color);
-        }
-    }
-
     /** @brief Blues and reds alive, and the step's weighted channels summed, per living blue. */
-    void DrawData(ppokit::view::Canvas const& canvas) const
+    void DrawTeamData(ppokit::view::Canvas const& canvas) const
     {
         std::uint32_t bluesPresent = 0;
         std::uint32_t bluesAlive = 0;
@@ -794,41 +600,26 @@ private:
             redsAlive += Red(red, 4) > 0.5F && Red(red, 3) > 0.5F ? 1U : 0U;
         }
         double const channelsPerBlue = bluesAlive == 0 ? 0.0 : rewardSum / bluesAlive;
-        char line[200];
         auto const zones = static_cast<unsigned>(Zone(Zones * ZoneValues));
-        std::snprintf(line, sizeof(line), "blues %u/%u   reds %u/%u   objective %s   zones %u%s", bluesAlive,
+        char teams[200];
+        std::snprintf(teams, sizeof(teams), "blues %u/%u   reds %u/%u   objective %s   zones %u%s", bluesAlive,
             bluesPresent, redsAlive, redsPresent, Objective(2) > 0.5F ? "safe" : "lost", zones,
             zones > Zones ? " (16 drawn)" : "");
-        canvas.Text(line, 16.F, 16.F, 20.F, 0xC8D2DCFFU);
-        std::snprintf(line, sizeof(line), "reward channels of the step, per living blue %+.4f   frame %llu",
-            channelsPerBlue,
-            static_cast<unsigned long long>(frame_.sequence));
-        canvas.Text(line, 16.F, 42.F, 18.F, 0xC8D2DCFFU);
+        char rewards[200];
+        std::snprintf(rewards, sizeof(rewards), "reward channels of the step, per living blue %+.4f   frame %llu",
+            channelsPerBlue, static_cast<unsigned long long>(frame_.sequence));
+        DrawData(canvas, teams, rewards);
     }
 
     ppokit::view::Frame frame_;
     std::array<Trail, BlueSlots> blueTrails_{};
     std::array<Trail, Reds> redTrails_{};
-    /** @brief An explosion: where and when (steady clock, seconds). */
-    struct Explosion final
-    {
-        GroundPoint position{};
-        double start = 0.0;
-        bool active = false;
-    };
-    std::array<Explosion, Destructibles> explosions_{};
-    std::array<bool, Destructibles> wasAlive_{};
-    float panNorth_ = 0.F;
-    float panEast_ = 0.F;
-    /** @brief The user moved or zoomed the view: it no longer fits itself. */
-    bool moved_ = false;
-    bool fitted_ = false;
+    Explosions<Destructibles> explosions_{};
+    Camera camera_{0.08F, 0.001F};
     bool pressed_ = false;
     std::uint32_t selected_ = NoSelection;
     /** @brief The frame of the last drawing, to find what a click is on. */
     ScreenFrame last_{0.F, 0.F, 1.F, 1.F, 1.F};
-    /** @brief Pixels per metre. */
-    float scale_ = 0.08F;
 };
 
 } // namespace

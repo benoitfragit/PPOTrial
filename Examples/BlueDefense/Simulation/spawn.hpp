@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Simulation/spawn.hpp
- * @brief Placement physique des Bleus, Rouges et zones selon le scénario.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ * @brief Where the reds, the objective and the restricted zones of an episode start.
  */
 #pragma once
 
@@ -36,9 +34,10 @@ struct SpawnRange final
     float maximum{};
 };
 
-/** @brief Optional per-episode objective position selection. */
+/** @brief Whether the objective always starts at the same place or is drawn at each episode. */
 enum class ObjectiveSpawnMode { Fixed, Randomized };
 
+/** @brief Where a random objective may be drawn. */
 struct ObjectiveSpawnSettings final
 {
     static constexpr std::size_t MaximumPlacementAttempts{4096U};
@@ -163,10 +162,10 @@ struct SpawnSettings final
     RedSpawnSettings red{};
     /** @brief Fixed by default; random mode uses explicit bounded geometry. */
     ObjectiveSpawnSettings objective{};
-    /** @brief Mandatory generalized red-team configuration, validated at load. */
-    std::optional<RedTeamSpawnSettings> redTeam{};
-    /** @brief Mandatory generalized blue-team configuration, validated at load. */
-    std::optional<BlueTeamSpawnSettings> blueTeam{};
+    /** @brief How many reds, and when they enter. */
+    RedTeamSpawnSettings redTeam{};
+    /** @brief How many blues. */
+    BlueTeamSpawnSettings blueTeam{};
     /** @brief Historical blue zone retained unchanged for red RLMission. */
     FriendlyRestrictedZoneSpawnSettings friendlyRestrictedZone{};
     /** @brief Independently configured hostile restricted zones. */
@@ -201,11 +200,7 @@ struct RestrictedZoneEpisodeSpawn final
 struct EpisodeSpawnLayout final
 {
     /** @brief Sentinel outside the permitted finite activation-step range. */
-    static constexpr std::size_t NeverActivate =
-/**
- * @brief Réalise l'opération max; voir les préconditions et effets dans son corps C++.
- */
-        std::numeric_limits<std::size_t>::max();
+    static constexpr std::size_t NeverActivate = std::numeric_limits<std::size_t>::max();
 
     int side{1};
     /** @brief Immutable defended objective pose, sampled once per episode. */
@@ -262,6 +257,7 @@ bool Valid(SpawnSettings const& settings) noexcept;
  * @param world Rectangular world half extents.
  * @param rng Episode random-number generator.
  * @param diagnostic Optional destination for validation or placement failure.
+ * @param initialBlues Start of each blue, that a random objective keeps away from; null when unknown.
  * @return Generated layout, or std::nullopt for invalid/impossible geometry.
  */
 std::optional<EpisodeSpawnLayout> GenerateEpisodeSpawnLayout(
@@ -270,16 +266,17 @@ std::optional<EpisodeSpawnLayout> GenerateEpisodeSpawnLayout(
     std::vector<Spawn> const* initialBlues = nullptr);
 
 /**
- * @brief Builds the initial pose of one BlueDefense entity.
- * @param name Stable scenario entity name.
- * @param layout Coordinated layout generated for the current episode.
- * @param world Rectangular world half extents.
- * @param rng Episode random-number generator used for blue spawn jitter.
- * @return Spawn pose, or std::nullopt for invalid input or an unknown name.
+ * @brief The start of an entity that is placed by the layout: a red, a zone or the objective.
+ * @param name Entity name.
+ * @param layout Layout of the current episode.
+ * @return No value for another name; the blues start on their patrol (initializer.cpp).
  */
-std::optional<Spawn> MakeSpawn(std::string_view name,
-                               EpisodeSpawnLayout const& layout,
-                               WorldBounds const& world,
-                               std::mt19937& rng);
+std::optional<Spawn> MakeSpawn(std::string_view name, EpisodeSpawnLayout const& layout);
+
+/**
+ * @brief The index of a mobile in its team, from its name: "red_3" with the prefix "red_" is 2.
+ * @return No value for a name that is not the prefix and a number from 1, without a leading zero.
+ */
+std::optional<std::size_t> TeamIndex(std::string_view name, std::string_view prefix) noexcept;
 
 } // namespace ppo::examples::bluedefense

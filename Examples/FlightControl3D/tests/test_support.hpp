@@ -2,32 +2,37 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/FlightControl3D/tests/test_support.hpp
- * @brief Minimal assertion helpers and temporary directories for the tests.
+ * @brief What the tests of this example share: the scenarios of its two projects and short builders.
  *
- * Why it matters: the tests need no framework, and each one writes in a directory of its own.
+ * The checks (Check, Near, Rejects, Run...) and the scratch folders are those of
+ * Examples/Shared/Testing.
  */
 #pragma once
-#include "flight_environment.hpp"
-#include <chrono>
-#include <fstream>
-#include <iostream>
-#include <iterator>
-#include <stdexcept>
+#include "check.hpp"
+#include "end_to_end.hpp"
+#include "flight_config.hpp"
 
-inline void Check(bool value, char const* message)
-{ if (!value) throw std::runtime_error(message); }
-inline bool Near(double a, double b, double epsilon=1e-6) noexcept { return std::abs(a-b)<=epsilon; }
-template<typename Function> void Rejects(Function&& operation, char const* message)
+using namespace ppo::examples::flight;
+using namespace ppo::shared::testing;
+
+/** @brief Scenario file of the T-6 project. */
+inline std::filesystem::path const T6Scenario = PPO_FLIGHT_T6_PROJECT "/config/scenario.json";
+/** @brief Scenario file of the PC-7 project. */
+inline std::filesystem::path const Pc7Scenario = PPO_FLIGHT_PC7_PROJECT "/config/scenario.json";
+
+inline Config T6Config() { return LoadConfig(T6Scenario); }
+inline Config Pc7Config() { return LoadConfig(Pc7Scenario); }
+
+/** @brief A mission in flight in the given phase. */
+inline MissionState Flying(Phase phase=Phase::Approach)
 {
-    bool rejected=false;
-    try { operation(); } catch (std::exception const&) { rejected=true; }
-    Check(rejected,message);
+    MissionState mission{};
+    mission.phase=phase;
+    return mission;
 }
-struct TemporaryDirectory final
+
+/** @brief Reward of one channel of a step. */
+inline double Channel(StepResult const& step,Reward reward)
 {
-    std::filesystem::path path;
-    explicit TemporaryDirectory(char const* name)
-        : path(std::filesystem::temp_directory_path()/(std::string{name}+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())))
-    { std::filesystem::create_directories(path); }
-    ~TemporaryDirectory() { std::error_code error; std::filesystem::remove_all(path,error); }
-};
+    return step.rewards[static_cast<std::size_t>(reward)];
+}

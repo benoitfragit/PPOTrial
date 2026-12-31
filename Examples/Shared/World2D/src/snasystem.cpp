@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
-* @file Entities/src/snasystem.cpp
-* @brief Implementation for snasystem.
-* @author PPOTrial
-* @date 2026-03-29
+* @file Examples/Shared/World2D/src/snasystem.cpp
+* @brief The engagement of an entity: geometry to its target and probability of kill.
 */
 #include "snasystem.hpp"
 #include "sharedworldcomponents.hpp"
@@ -25,24 +23,19 @@ sigmoid(float x)
 }
 
 /**
-* @brief Creates the weapon-system component from serialized platform data.
-* @param entity Entity that receives the SNA state.
-* @param ar Serialized platform section.
+* @brief Gives the entity the weapons of its platform, if it has some.
 */
-void    
-SNASystem::Create(BaseEntity& entity, ppo::serialization::json& ar)
+void
+SNASystem::Create(BaseEntity& entity, ppo::serialization::SettingsObject const& platform)
 {
-    if (ar.contains("SNA"))
-    {
-        auto section = ar["SNA"];
+    if (!platform.Has("SNA"))
+        return;
 
-        // Attach one weapon model to the entity.
-        sSNAState& snastate{ entity.add<sSNAState>() };
-                             
-         snastate.m_maxNoescapeZone = section["MaxNoEscapeZoneRange"];
-         snastate.m_maxnbmissiles   = section["MaxMissile"          ];
-         snastate.m_maxShootAngle   = section["MaxShootAngle"       ];
-    }
+    auto const section = platform.Object("SNA");
+    sSNAState& state{ entity.add<sSNAState>() };
+    state.m_maxNoescapeZone = section.Number("MaxNoEscapeZoneRange");
+    state.m_maxnbmissiles   = static_cast<unsigned short>(section.Integer("MaxMissile"));
+    state.m_maxShootAngle   = section.Number("MaxShootAngle");
 }
 
 /**
@@ -124,13 +117,8 @@ SNASystem::Run(BaseEntity& entity)
     }
     else
     {
-        //state.m_target = entt::null;
-        state.m_target_dx = 0.F;
-        state.m_target_dy = 0.F;
         state.m_target_los = 0.F;
         state.m_target_los_rate = 0.F;
-        state.m_target_x = 0.F;
-        state.m_target_y = 0.F;
         state.m_closingspeed = 0.F;
     }
 }

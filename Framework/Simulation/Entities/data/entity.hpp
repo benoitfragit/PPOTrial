@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
-* @file Entities/data/entity.hpp
-* @brief Declarations for entity.
-* @author PPOTrial
-* @date 2026-03-29
+* @file Framework/Simulation/Entities/data/entity.hpp
+* @brief An entity of the world: how it starts an episode and how it moves in a step.
 */
 #pragma once
 
@@ -14,8 +12,6 @@
 #include "entitytypes.hpp"
 
 namespace ppo::model {
-
-#include <memory>
 
 /**
  * @brief Base runtime wrapper for all world entities.
@@ -34,6 +30,9 @@ public:
      */
     Entity(entt::registry* registry, eEntitySide side, eEntityType type);
 
+    /** @brief The worlds hold their entities by this class. */
+    virtual ~Entity(void) = default;
+
     /** @brief Entity initialization callback signature. */
     using InitializerSystem = void(*)(Entity&);
     /**
@@ -46,6 +45,8 @@ public:
     virtual void Init(void) noexcept;
     /** @brief Executes one runtime step for the entity. */
     virtual void Run (void) noexcept;
+    /** @brief Runs one step, unless the entity is destroyed. */
+    void Advance(void) noexcept;
 protected:
     /** @brief Entity-specific initialization hook. */
     virtual void OnInit(void) noexcept;

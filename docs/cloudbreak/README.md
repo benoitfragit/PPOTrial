@@ -16,7 +16,7 @@ error) and MAPPO (the same for a team): no real hardware, no real data.
 | [copilot.md](copilot.md) | The copilot: MAPPO, a team, chooses the goals and when to fire |
 | [build-the-network.md](build-the-network.md) | Redraw the copilot's network in Studio, block by block |
 | [training.md](training.md) | Curriculum, recall and retention rules, the CI workflow, reference measurements |
-| [Decision journal](../../Examples/Cloudbreak/README.md) | The history of the choices, in French |
+| [Decision journal](journal.md) | The history of the choices, in French |
 
 ## The game
 
@@ -101,7 +101,9 @@ and a fault of one hid the other (decision 120). Apart, each is trained and test
 Why the pilot is frozen while the copilot learns: a copilot learns what its pilot does with a goal. A copilot trained
 with the hand-written reference pilot passed none of 26 episodes when the trained pilot flew instead (decision 144). No gradient goes
 from one network to the other, and a checkpoint records the SHA-256 of its pilot. Another pilot is refused unless
-[mission_control.json](../../Examples/Cloudbreak/projects/Cloudbreak/config/mission_control.json) says `replaces`.
+[mission_control.json](../../Examples/Cloudbreak/projects/Cloudbreak/config/mission_control.json) says `replaces`. One exception: the
+versioned LATEST does not say which pilot it had. `eval` and `train`, which start from it, accept any pilot without a word; `play` and
+`eval --best` check.
 
 ### Versioned models
 
@@ -208,7 +210,7 @@ The game is then the same for both camps, turned by half a turn: a Red observes 
 
 ## Shared 3D bricks
 
-[Examples/Shared](../../Examples/Shared/Bricks3D.cmake) holds small libraries with no reinforcement learning and no
+[Examples/Shared](../../Examples/Shared) holds small libraries with no reinforcement learning and no
 PPOKit. Each has its own tests.
 
 | Brick | What it does |
@@ -279,7 +281,8 @@ bricks, then the game, then observation, rewards and pilots, then the environmen
 
 ## Tools: what each one measures
 
-The programs are built in `build/release/Examples/Cloudbreak/`. All take `--project <project folder>`.
+`cmake --build build/release` compiles them in `build/release/Examples/Cloudbreak/`; the target `project_dlls` leaves them out. All
+take `--project <project folder>`.
 
 | Tool | What it measures | Why |
 |---|---|---|
@@ -293,6 +296,8 @@ The reward audit does not number its episodes as `ppokit-run` does, so beyond th
 those of an evaluation.
 
 ## Tests and what they prove
+
+They are compiled only with `-DPPO_BUILD_CORE_TESTS=ON`: see [Tests](../../README.md#tests) in the README of the repository.
 
 ```bash
 ctest --test-dir build/release -R "Shared|Cloudbreak" --output-on-failure
@@ -321,30 +326,29 @@ None of these tests shows that a policy learns. That takes evaluations on seeds 
 
 ## Run it
 
-From the root of the repository (Linux shown). The PPOStudio version is the one pinned in
-[cmake/PPOStudio.cmake](../../cmake/PPOStudio.cmake).
+First compile and install the projects, as the [README](../../README.md#compiler-et-lancer) of the repository says. Then, from the
+root of the repository (Linux shown):
 
 ```bash
-cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=OFF \
-      -DPPO_BUILD_CORE_TESTS=ON -DPPO_BUILD_CLOUDBREAK=ON
-cmake --build build/release
-cmake --install build/release --component projects
 RUN=build/release/ppostudio/bin/ppokit-run
 P=Examples/Cloudbreak/projects/Cloudbreak
 $RUN play --project $P --curriculum-stage 3v3
-$RUN eval --project $P --curriculum-stage 3v3
+$RUN eval --project $P --curriculum-stage 3v3 --suite validation
+$RUN eval --project ${P}Pilot --curriculum-stage cadence --suite validation
 ```
 
-The `install` step copies the libraries of each project in its `runtime/`. Without `--curriculum-stage`,
-`play` and `eval` use the stage where the training stands.
+Always name the stage when you evaluate. Without `--curriculum-stage`, `play` and `eval --best` of the copilot take the stage of its
+BEST. A plain `eval`, which is also what the **Evaluate** button of the Studio runs, plays something else: one Blue that flies alone for the
+copilot (`default_stage` of `arena.json`), the `speed` exercise for the pilot (the one of its last update). Its result does not say what the
+agent can do. Without `--suite`, `eval` plays every suite of `eval/`, one after the other.
 
 ### Watch and record a replay
 
-Watching needs the desktop programs (`PPO_BUILD_DESKTOP=ON`); the paths below are those of a Windows build.
+The same build has the view. On Linux, replace `.dll` with `.so`; the two programs are in `build/release/ppostudio/bin`.
 
 ```powershell
 ppokit-run play --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 3v3 --realtime
-ppokit-viewer --view build/release/Examples/Cloudbreak/Release/cloudbreak_visualiser.dll --port 47002
+ppokit-viewer --view Examples/Cloudbreak/projects/Cloudbreak/runtime/cloudbreak_visualiser.dll --port 47002
 ```
 
 The viewer listens on the port of the `watch` observer of
@@ -353,7 +357,7 @@ A replay is recorded during an evaluation and played with nothing else running:
 
 ```powershell
 ppokit-run eval --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 3v3 --replay
-ppokit-viewer --view build/release/Examples/Cloudbreak/Release/cloudbreak_visualiser.dll --replay Examples/Cloudbreak/projects/Cloudbreak/checkpoints/evaluation_validation.ppkr
+ppokit-viewer --view Examples/Cloudbreak/projects/Cloudbreak/runtime/cloudbreak_visualiser.dll --replay Examples/Cloudbreak/projects/Cloudbreak/checkpoints/evaluation_validation.ppkr
 ```
 
 | In the view | Effect |

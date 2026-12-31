@@ -1,15 +1,12 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
-* @file Initializer/src/randominitializersystem.cpp
-* @brief Implementation for randominitializersystem.
-* @author PPOTrial
-* @date 2026-03-29
+* @file Examples/Airspace/Simulation/Initialization/src/randominitializersystem.cpp
+* @brief Draws the start of an episode for an entity.
 */
 #include "randominitializersystem.hpp"
-#include "airspacecomponents.hpp"
-
-#include "interface.hpp"
+#include "components.hpp"
+#include "sharedworldcomponents.hpp"
 #include "utils.hpp"
 
 namespace ppo::model {
@@ -127,13 +124,6 @@ RandomInitiliazerSystem::Init(Entity& entity)
                     break;
                 }
             }
-        }
-
-        if (state.m_type == eEntityType::RestrictedZone
-            && entity.has<sSNAState>())
-        {
-            // Slightly vary the SAM no-escape zone to break symmetry.
-            generator.registerAttr(snaState.m_noescapezone, 1.1F * snaState.m_noescapezone, 1.2F * snaState.m_noescapezone);
         }
     }
 

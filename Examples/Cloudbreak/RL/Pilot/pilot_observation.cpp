@@ -90,7 +90,7 @@ void WritePilotObservation(Unit const& unit, FlightGoal const& goal, FlightDomai
     Set<Directions>(out, Directions::Feature::VelocityUp, moving.z);
     // What the arena leaves above and below, in altitude: crossing the floor or the ceiling
     // loses the aircraft. No horizontal position: a margin to the walls let the throttle follow
-    // the place over the ground instead of the airspeed (README, decision 171).
+    // the place over the ground instead of the airspeed (decision 171).
     double const height = flight.altitude;
     Set<Navigation>(out, Navigation::Feature::FloorMargin, SoftSaturate((height - arena.floor) / settings.heightMarginScale));
     Set<Navigation>(out, Navigation::Feature::CeilingMargin, SoftSaturate((arena.ceiling - height) / settings.heightMarginScale));

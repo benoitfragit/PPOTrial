@@ -7,9 +7,6 @@
 # BEST (checkpoints/best: policy and training checkpoint of update 870). Evaluation and play
 # write neither; a training that does not improve on the BEST leaves it byte for byte.
 # Arguments: RUN (ppokit-run), PROJECT (projects/T6), PC7 (projects/PC7), WORK (scratch folder).
-if(DEFINED ENV{PPOKIT_RUN_TEST_EXECUTABLE})
-    set(RUN "$ENV{PPOKIT_RUN_TEST_EXECUTABLE}")
-endif()
 file(REMOVE_RECURSE "${WORK}")
 file(COPY "${PROJECT}/" DESTINATION "${WORK}")
 execute_process(COMMAND "${RUN}" eval --model LATEST --project "${WORK}"
@@ -54,9 +51,9 @@ string(JSON scenario SET "${scenario}" training randomizeEnvironmentSeed false)
 file(WRITE "${WORK}/config/scenario.json" "${scenario}")
 execute_process(COMMAND "${RUN}" train --resume --project "${WORK}"
     RESULT_VARIABLE result OUTPUT_VARIABLE trained ERROR_VARIABLE errors)
-# "every 3." since PPOStudio 0.8.0, "every 3, budget absolute" before. The absolute budget is
-# checked by what the run did: up to update 870, no update 871, and the LATEST still at 870 below.
-if(NOT result EQUAL 0 OR NOT trained MATCHES "checkpoint every 3[.,]"
+# maxUpdates is the update the run stops at: up to update 870, no update 871, and the LATEST
+# still at 870 below.
+if(NOT result EQUAL 0 OR NOT trained MATCHES "checkpoint every 3[.]"
     OR NOT trained MATCHES "up to update 870" OR trained MATCHES "update 871/")
     message(FATAL_ERROR "training ignored its native run profile (${result}): ${errors}\n${trained}")
 endif()
@@ -88,7 +85,7 @@ execute_process(COMMAND "${RUN}" eval --model LATEST --project "${WORK}"
 if (result EQUAL 0 OR NOT errors MATCHES "trained in the environment 't6texan2@8-centreline1200', this project's is 'pc7@8-centreline1200'")
     message(FATAL_ERROR "the PC-7 project did not refuse the T-6 policy (${result}):\n${output}\n${errors}")
 endif()
-# The actual desktop defaults must work in a fresh checkout for both aircraft.
+# Without a selection, evaluation takes the versioned BEST of each aircraft, as in a fresh checkout.
 foreach(aircraft IN ITEMS T6 PC7)
     set(folder "${WORK}/catalog_${aircraft}")
     if(aircraft STREQUAL "T6")

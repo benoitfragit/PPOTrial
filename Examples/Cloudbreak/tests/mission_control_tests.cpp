@@ -156,7 +156,7 @@ void MacroStepDiscountsTheSteps()
 /** @brief config/mission_control.json is checked field by field. */
 void SettingsAreChecked()
 {
-    // The game flies the pilot versioned beside the copilot (README, decision 144), or the
+    // The game flies the pilot versioned beside the copilot (decision 144), or the
     // reference while the pilot project holds none: a new observation contract (decision 171).
     bool const versioned = std::filesystem::exists(
         std::filesystem::path(CLOUDBREAK_PILOT_PROJECT) / "checkpoints" / "latest" / "policy.ppokit");

@@ -17,18 +17,14 @@
  * a test on the real model shows it.
  */
 #include "test_support.hpp"
+#include "flight_environment.hpp"
 #include "flight_mission.hpp"
 #include "flight_reward.hpp"
 #include "flight_policy.hpp"
 #include "flight_trim.hpp"
 #include <utility>
-using namespace ppo::examples::flight;
 
 namespace {
-Config T6Config()
-{
-    return LoadConfig(std::filesystem::path(PPO_FLIGHT_CONFIG));
-}
 /** @brief Trimmed approach controls, gear down, with an optional brake command. */
 Controls Neutral(Config const& c,double brake=0)
 {
@@ -70,7 +66,7 @@ void FilteredControls()
     double const trim=env.Mission().filteredControls.elevator;
     double const throttle=env.Mission().filteredControls.throttle;
     Check(Near(trim,c.initial.elevatorTrim,0.05) && Near(throttle,c.initial.throttle,0.15)
-        && Near(observation[ControlObservation(0)],trim,1e-6) && Near(observation[ControlObservation(1)],0)
+        && Near(observation[ControlObservation(0)],trim,1e-6) && Near(observation[ControlObservation(1)],0,1e-6)
         && Near(observation[ControlObservation(3)],throttle,1e-6),"reset exposes the trimmed applied controls");
     Controls target{};target.elevator=0.3;target.aileron=-0.6;target.rudder=0.2;target.throttle=1.0;
     double const actionSeconds=c.StepSeconds();
@@ -82,9 +78,9 @@ void FilteredControls()
         double const alpha=-std::expm1(-step*actionSeconds/c.mission.controlFilterTimeConstantSeconds);
         auto const applied=env.Mission().filteredControls;
         observation=env.ObservationNow();
-        Check(Near(applied.elevator,trim+(0.3-trim)*alpha) && Near(applied.aileron,-0.6*alpha)
-            && Near(applied.rudder,0.2*rudderAuthority*alpha)
-            && Near(applied.throttle,throttle+(1.0-throttle)*alpha),
+        Check(Near(applied.elevator,trim+(0.3-trim)*alpha,1e-6) && Near(applied.aileron,-0.6*alpha,1e-6)
+            && Near(applied.rudder,0.2*rudderAuthority*alpha,1e-6)
+            && Near(applied.throttle,throttle+(1.0-throttle)*alpha,1e-6),
             "continuous commands follow the physics-step first-order response");
         Check(Near(observation[ControlObservation(0)],applied.elevator,1e-6)
             && Near(observation[ControlObservation(1)],applied.aileron,1e-6)
@@ -95,9 +91,10 @@ void FilteredControls()
     auto invalid=target;invalid.aileron=std::numeric_limits<double>::quiet_NaN();
     auto const before=env.Mission().filteredControls;
     Rejects([&] { env.Step(invalid); },"a non-finite command is rejected");
-    Check(Near(before.aileron,env.Mission().filteredControls.aileron),"a rejected command cannot advance the filter");
+    Check(Near(before.aileron,env.Mission().filteredControls.aileron,1e-6),
+        "a rejected command cannot advance the filter");
     observation=env.Reset(778U,EpisodeStart{false,0.5});
-    Check(Near(observation[ControlObservation(0)],trim,1e-6) && Near(observation[ControlObservation(1)],0)
+    Check(Near(observation[ControlObservation(0)],trim,1e-6) && Near(observation[ControlObservation(1)],0,1e-6)
         && Near(observation[ControlObservation(3)],throttle,1e-6),
         "a new episode does not inherit the prior filter state");
 }
@@ -125,7 +122,8 @@ void TrainingStartsAndRudderAuthority()
             if(!sawAirborne)
             {
                 environment.Step(rudder);
-                Check(Near(environment.Mission().filteredControls.rudder,0.8*c.mission.airborneRudderAuthority*alpha),
+                Check(Near(environment.Mission().filteredControls.rudder,
+                          0.8*c.mission.airborneRudderAuthority*alpha,1e-6),
                     "airborne rudder scaling precedes filtering");
             }
             sawAirborne=true;
@@ -141,13 +139,13 @@ void TrainingStartsAndRudderAuthority()
         if(!sawRolling)
         {
             environment.Step(rudder);
-            Check(Near(environment.Mission().filteredControls.rudder,0.8*alpha),"rudder authority remains full during rollout");
+            Check(Near(environment.Mission().filteredControls.rudder,0.8*alpha,1e-6),"rudder authority remains full during rollout");
         }
         sawRolling=true;
     }
     Check(sawRolling && sawAirborne,"training mixes rolling and airborne starts");
     // The seeded default selects the frontier of the start scale, not the initial approach envelope.
-    // Gate 13 starts closer to the runway than the previous moving-deck frontier.
+    // It starts closer to the runway than the moving-deck stage before it.
     auto const& frontier=c.training.startScale.stages.back();
     Check(frontier.name=="runway-heading-offset" && frontier.kind==StageKind::Approach,
         "the current frontier of the start scale is the heading-offset approach");
@@ -268,8 +266,8 @@ void PhaseControlMapping()
     auto const approach=ApplyPhaseControls(requested,Phase::Approach,c.initial);
     auto const rollout=ApplyPhaseControls(requested,Phase::Rollout,c.initial);
     Check(approach.brake==0 && rollout.brake==0.8,"brakes are disabled in flight and enabled during rollout");
-    Check(Near(approach.flap,c.initial.approachFlap) && Near(rollout.flap,c.initial.rolloutFlap),"flaps are phase-controlled");
-    Check(Near(approach.aileron,requested.aileron) && Near(approach.throttle,requested.throttle),
+    Check(Near(approach.flap,c.initial.approachFlap,1e-6) && Near(rollout.flap,c.initial.rolloutFlap,1e-6),"flaps are phase-controlled");
+    Check(Near(approach.aileron,requested.aileron,1e-6) && Near(approach.throttle,requested.throttle,1e-6),
         "continuous controls survive phase mapping");
 }
 
@@ -324,18 +322,18 @@ void NativeTouchdownAndStop()
         Check(IsFinite(after),"native touchdown and braking remain finite");
         before=after;
     }
-    Check(mission.firstWheelContact && mission.touchedDown && mission.touchdownSinkMps<config.mission.maxTouchdownSink,
+    Check(mission.touchedDown && mission.touchdownSinkMps<config.mission.maxTouchdownSink,
         "native JSBSim contact satisfies the touchdown limits");
     Check(mission.outcome==Outcome::Stopped && mission.touchdownQuality>0.9
-        && Near(touchdownReward,Weight(config.reward,Reward::Touchdown)*mission.touchdownQuality)
-        && Near(stopReward,Weight(config.reward,Reward::Stop)),"native braking reaches Stop and pays both landing events");
+        && Near(touchdownReward,Weight(config.reward,Reward::Touchdown)*mission.touchdownQuality,1e-6)
+        && Near(stopReward,Weight(config.reward,Reward::Stop),1e-6),"native braking reaches Stop and pays both landing events");
     CheckResetAfterContact(fdm,config);
 
     initial.position=FromRunway(config.runway,100,0,5);
     initial.velocity={initial.airspeed,0,-15};
     before=fdm.Reset(initial);
     mission={};
-    Controls idle{};idle.flap=config.initial.approachFlap;idle.gear=1;idle.gear=1;
+    Controls idle{};idle.flap=config.initial.approachFlap;idle.gear=1;
     for(int step=0;step<500 && mission.outcome==Outcome::Flying;++step)
     {
         auto const after=fdm.Advance(idle);
@@ -435,8 +433,6 @@ void ActionLevelPotential()
         Check(!step.terminated && !step.truncated,"the potential probe remains airborne");
         auto const after=ShapingPotentials(env.Settings(),env.Mission(),env.Aircraft());
         CheckActionPotentials(step,before,after,c.training.gamma,"a PPO action telescopes the discounted substep potentials");
-        double sum=0;for(double reward:step.rewards) sum+=reward;
-        Check(Near(sum,step.reward,1e-10),"an action preserves the reward channel sum");
     }
     // Timeout after 0.13 s: the second PPO action executes only 3 substeps.
     c.mission.maxSeconds=0.13;
@@ -492,7 +488,6 @@ void IndependentResetAttitude()
     invalid.velocity.up=1000;
     Rejects([&] {fdm.Reset(invalid);},"an impossible initial climb fails explicitly");
 }
-} // namespace
 
 /** @brief A retracted start extends the gear only on request, then keeps it latched down. */
 void GearExtensionLatch()
@@ -501,12 +496,12 @@ void GearExtensionLatch()
     FlightEnvironment env(c,DefaultDataRoot(),31U);
     EpisodeStart start{};start.difficulty=0;start.gearUp=true;
     auto observation=env.Reset(31U,start);
-    Check(Near(env.Aircraft().gearPosition,0) && !env.Mission().gearDownCommanded
+    Check(Near(env.Aircraft().gearPosition,0,1e-6) && !env.Mission().gearDownCommanded
         && observation[Slot(ObservationIndex::GearPosition)]==0 && observation[GearCommandObservation]==0,
         "a gear-up start begins retracted with no extension commanded");
     Controls hold=Neutral(c);hold.gear=0;
     for(int action=0;action<20;++action) env.Step(hold);
-    Check(Near(env.Aircraft().gearPosition,0) && !env.Mission().gearDownCommanded,
+    Check(Near(env.Aircraft().gearPosition,0,1e-6) && !env.Mission().gearDownCommanded,
         "without a request the gear stays retracted");
     Controls extend=hold;extend.gear=1;
     env.Step(extend);
@@ -527,7 +522,8 @@ void GearExtensionLatch()
     Check(locked && Near(env.ObservationNow()[Slot(ObservationIndex::GearPosition)],env.Aircraft().gearPosition,1e-6),
         "the native gear reaches the down-and-locked position and is observed");
     auto const gearDown=env.Reset(32U);
-    Check(Near(env.Aircraft().gearPosition,1) && env.Mission().gearDownCommanded && gearDown[GearCommandObservation]==1,
+    Check(Near(env.Aircraft().gearPosition,1,1e-6) && env.Mission().gearDownCommanded
+        && gearDown[GearCommandObservation]==1,
         "a default start keeps the gear down and latched");
 }
 
@@ -541,7 +537,7 @@ void GearUpTouchdownCrashes()
     initial.airspeed=config.mission.flareSpeed;initial.heading=0;initial.gearPosition=0;
     initial.velocity={initial.airspeed,0,-0.5};initial.pitch=1.5*DegreesToRadians;
     auto before=fdm.Reset(initial);
-    Check(Near(before.gearPosition,0),"the native gear starts retracted");
+    Check(Near(before.gearPosition,0,1e-6),"the native gear starts retracted");
     MissionState mission{};mission.gearDownCommanded=false;
     Controls controls=Neutral(config);controls.gear=0;controls.throttle=0;controls.flap=config.initial.approachFlap;
     CrashDiagnostic diagnostic{};
@@ -635,7 +631,7 @@ void MovingDeckGround()
     Check(std::abs(finalSpeeds[1]-RollSpeed)<0.5,"on a moving deck the braked aircraft is carried at the deck speed");
 }
 
-/** @brief A moving-deck episode advances and heaves the deck in the environment, the JSBSim ground and the snapshot. */
+/** @brief A moving-deck episode advances and heaves the deck in the environment, the JSBSim ground and DeckState. */
 void MovingDeckEpisode()
 {
     auto const c=T6Config();
@@ -658,7 +654,7 @@ void MovingDeckEpisode()
         && Near(displacement.up,deck.heaveMeters-startHeave,1e-9),"the deck advances at its speed and heaves");
     Check(std::abs(deck.heaveMeters)<=motion.swellAmplitudeMeters+1e-9
         && Near(deck.heaveMeters,motion.swellAmplitudeMeters*std::sin(deck.swellAngle),1e-9)
-        && Near(RunwayAxes(runway,runway.velocity).north,motion.speedMps,1e-9),"the snapshot heave follows the swell angle");
+        && Near(RunwayAxes(runway,runway.velocity).north,motion.speedMps,1e-9),"the reported heave follows the swell angle");
     // A static stage keeps its deck in place.
     env.Reset(809U,EpisodeStart{false,StageDifficulty(c,StageIndex(c,"holding"))});
     auto const still=env.Settings().runway;
@@ -684,7 +680,7 @@ double AirborneHeadingChange(Config const& c,double rudder)
 /** @brief The PC-7 loads, trims by simulated flight to its action reference, steers and extends its gear. */
 void Pc7Aircraft()
 {
-    auto const c=LoadConfig(std::filesystem::path(PPO_FLIGHT_PC7_CONFIG));
+    auto const c=Pc7Config();
     Check(c.aircraft=="pc7" && !c.performance.jsbsimTrim && c.performance.name=="pc7",
         "the PC-7 scenario resolves the PC-7 performance");
     JsbsimAircraft aircraft(c,DefaultDataRoot());
@@ -707,7 +703,7 @@ void Pc7Aircraft()
     FlightEnvironment env(c,DefaultDataRoot(),47U);
     EpisodeStart start{};start.difficulty=0;start.gearUp=true;
     env.Reset(47U,start);
-    Check(Near(env.Aircraft().gearPosition,0),"the PC-7 gear starts retracted");
+    Check(Near(env.Aircraft().gearPosition,0,1e-6),"the PC-7 gear starts retracted");
     auto extend=Neutral(c);
     bool locked=false;
     for(int action=0;action<300 && !locked;++action)
@@ -745,10 +741,11 @@ void ApproachTrimMatchesActionReference()
     Check(again.converged && again.elevator==trim.elevator && again.throttle==trim.throttle && again.pitch==trim.pitch,
         "a trim is reproduced bit for bit after any previous flight");
 }
+} // namespace
 
 int main()
 {
-    try
+    return Run("Native JSBSim regressions", []
     {
         FilteredControls();
         TrainingStartsAndRudderAuthority();
@@ -767,7 +764,5 @@ int main()
         MovingDeckGround();
         MovingDeckEpisode();
         Pc7Aircraft();
-    }
-    catch(std::exception const& e) { std::cerr<<e.what()<<'\n'; return 1; }
-    std::cout<<"Native JSBSim regressions passed\n";
+    });
 }

@@ -1,16 +1,14 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
-* @file Entities/data/snacontrolsystem.hpp
-* @brief Declarations for snacontrolsystem.
-* @author PPOTrial
-* @date 2026-03-29
+* @file Examples/Shared/World2D/data/snacontrolsystem.hpp
+* @brief The commands that an agent gives to its mobile (FlightModelSystem applies them).
 */
 #pragma once
 
 #include <array>
 
-#include "serializer.hpp"
+#include "settings_object.hpp"
 #include "baseentity.hpp"
 #include "components.hpp"
 #include "sharedworldcomponents.hpp"
@@ -18,7 +16,7 @@
 namespace ppo::model {
 
 /**
-* @brief Control system converting agent commands into platform actuation.
+* @brief Holds the commands of an agent, which the flight model applies (FlightModelSystem::Run).
 */
 class SNAControlSystem
 {
@@ -29,16 +27,11 @@ public:
     */
     static void Init(BaseEntity& entity);
     /**
-    * @brief Applies control commands during one simulation step.
-    * @param entity Entity receiving the update.
+    * @brief Adds the component that the "SNAControl" of a platform file describes; none without this key.
+    * @param entity Entity receiving the component.
+    * @param platform The "parameters" of the platform file.
     */
-    static void Run(BaseEntity& entity);
-    /**
-    * @brief Creates control-related components from JSON configuration.
-    * @param entity Entity receiving the components.
-    * @param ar JSON configuration archive.
-    */
-    static void Create(BaseEntity& entity, ppo::serialization::json& ar);
+    static void Create(BaseEntity& entity, ppo::serialization::SettingsObject const& platform);
 };
 
 } /* ppo::model */

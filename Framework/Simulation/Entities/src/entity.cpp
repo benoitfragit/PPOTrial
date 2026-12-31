@@ -1,20 +1,14 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
-* @file Entities/src/entity.cpp
-* @brief Implementation for entity.
-* @author PPOTrial
-* @date 2026-03-29
+* @file Framework/Simulation/Entities/src/entity.cpp
+* @brief An entity of the world: how it starts an episode and how it moves in a step.
 */
 #include "entity.hpp"
 #include "utils.hpp"
 
-#include <array>
-#include <chrono>
-#include <atomic>
-#include <thread>
-#include <type_traits>
-#include <functional>
+#include <cmath>
+#include <limits>
 
 namespace ppo::model {
 
@@ -74,6 +68,14 @@ Entity::Init(void) noexcept
 
     state.m_dx = state.m_speed * cos(state.m_rotation);
     state.m_dy = state.m_speed * sin(state.m_rotation);
+}
+
+void
+Entity::Advance(void) noexcept
+{
+    auto [state] = get<sEntityState>();
+    if (!state.m_destroyed)
+        Run();
 }
 
 void

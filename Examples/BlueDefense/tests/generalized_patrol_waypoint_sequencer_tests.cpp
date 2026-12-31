@@ -4,13 +4,16 @@
  * @file generalized_patrol_waypoint_sequencer_tests.cpp
  * @brief Deterministic RALLY/FOLLOW, waypoint, wedge and timeout regressions.
  */
+#include "check.hpp"
 #include "generalized_patrol_waypoint_sequencer.hpp"
 
 #include <array>
 #include <cmath>
-#include <iostream>
+#include <string>
 
 namespace blue = ppo::examples::bluedefense::defenders;
+using ppo::shared::testing::Check;
+using ppo::shared::testing::Near;
 namespace {
 
 blue::Parameters TestParameters(int const direction = 1)
@@ -49,11 +52,8 @@ blue::GeneralizedRuntimeState StateAt(
     return state;
 }
 
-bool Near(float const first, float const second,
-          float const tolerance = 0.05F)
-{
-    return std::abs(first - second) <= tolerance;
-}
+/** @brief Tolerance of the checks that do not name another one. */
+constexpr float kTolerance = 0.05F;
 
 /** @brief Arms and confirms RALLY acquisition on two consecutive samples. */
 bool EnterFollow(
@@ -71,7 +71,7 @@ bool EnterFollow(
         && sequencer.Following();
 }
 
-bool RallyAndGeneration()
+void TestRallyAndGeneration()
 {
     blue::Parameters parameters = TestParameters();
     auto const roles = *blue::BlueTeamRoles::Create(1U, 0U);
@@ -81,56 +81,39 @@ bool RallyAndGeneration()
     float const heading = far.blues[0].heading;
     far.blues[0].north += 4000.F * -std::sin(heading);
     far.blues[0].east += 4000.F * std::cos(heading);
-    if (sequencer.Observe(parameters, far, far, roles, settings)
-            != blue::GeneralizedWaypointUpdate::None
-        || sequencer.Mode() != blue::GeneralizedPatrolMode::Rally)
-    {
-        return false;
-    }
+    Check(sequencer.Observe(parameters, far, far, roles, settings) == blue::GeneralizedWaypointUpdate::None
+            && !sequencer.Following(),
+        "a leader 4000 m from its track stays in RALLY");
 
     auto deadband = StateAt(parameters, roles, 1700.F);
     deadband.blues[0].north += 2700.F * -std::sin(heading);
     deadband.blues[0].east += 2700.F * std::cos(heading);
-    if (sequencer.Observe(parameters, far, deadband, roles, settings)
-            != blue::GeneralizedWaypointUpdate::None
-        || sequencer.Mode() != blue::GeneralizedPatrolMode::Rally)
-    {
-        return false;
-    }
+    Check(sequencer.Observe(parameters, far, deadband, roles, settings) == blue::GeneralizedWaypointUpdate::None
+            && !sequencer.Following(),
+        "a leader 2700 m from its track stays in RALLY");
 
     auto acquired = StateAt(parameters, roles, 1700.F);
     acquired.blues[0].north += 2490.F * -std::sin(heading);
     acquired.blues[0].east += 2490.F * std::cos(heading);
-    if (sequencer.Observe(parameters, deadband, acquired, roles, settings)
-            != blue::GeneralizedWaypointUpdate::None
-        || sequencer.Following() || sequencer.ActiveWaypoint() != nullptr)
-    {
-        return false;
-    }
+    Check(sequencer.Observe(parameters, deadband, acquired, roles, settings) == blue::GeneralizedWaypointUpdate::None
+            && !sequencer.Following() && sequencer.ActiveWaypoint() == nullptr,
+        "the first sample in the corridor does not start FOLLOW yet");
 
     // Crossing the outer threshold cancels the first acquired sample. A
     // subsequent deadband sample alone must not confirm the cancelled latch.
-    if (sequencer.Observe(parameters, acquired, far, roles, settings)
-            != blue::GeneralizedWaypointUpdate::None
-        || sequencer.Observe(parameters, far, deadband, roles, settings)
-            != blue::GeneralizedWaypointUpdate::None
-        || sequencer.Following())
-    {
-        return false;
-    }
+    Check(sequencer.Observe(parameters, acquired, far, roles, settings) == blue::GeneralizedWaypointUpdate::None
+            && sequencer.Observe(parameters, far, deadband, roles, settings) == blue::GeneralizedWaypointUpdate::None
+            && !sequencer.Following(),
+        "a leader that leaves the corridor has to enter it again");
 
     // Reacquisition is retained in the deadband and confirmed on the next
     // resolved step, making both thresholds observable before FOLLOW.
-    if (sequencer.Observe(parameters, deadband, acquired, roles, settings)
-            != blue::GeneralizedWaypointUpdate::None
-        || sequencer.Following()
-        || sequencer.Observe(parameters, acquired, deadband, roles, settings)
-            != blue::GeneralizedWaypointUpdate::EnteredFollow
-        || !sequencer.Following()
-        || sequencer.ActiveWaypointIndex() != 0U)
-    {
-        return false;
-    }
+    Check(sequencer.Observe(parameters, deadband, acquired, roles, settings) == blue::GeneralizedWaypointUpdate::None
+            && !sequencer.Following()
+            && sequencer.Observe(parameters, acquired, deadband, roles, settings)
+                == blue::GeneralizedWaypointUpdate::EnteredFollow
+            && sequencer.Following() && sequencer.ActiveWaypointIndex() == 0U,
+        "the second sample in the corridor starts FOLLOW, at its first waypoint");
 
     float const circuit = blue::CircuitLength(parameters.geometry);
     float previousDistance = 0.F;
@@ -140,34 +123,27 @@ bool RallyAndGeneration()
         auto const& waypoint = sequencer.Waypoints()[index];
         auto const expected = blue::EvaluatePatrolCurve(
             parameters.geometry, 1700.F + waypoint.requiredDistanceMeters);
-        if (waypoint.requiredDistanceMeters <= previousDistance
-            || waypoint.requiredDistanceMeters > circuit + 0.05F
-            || !Near(waypoint.pose.north, expected.north)
-            || !Near(waypoint.pose.east, expected.east)
-            || !Near(std::remainder(
-                    waypoint.pose.heading - expected.heading,
-                    blue::kPatrolTwoPi), 0.F)
-            || !Near(waypoint.speed, parameters.cruiseSpeed))
-        {
-            return false;
-        }
+        Check(waypoint.requiredDistanceMeters > previousDistance && waypoint.requiredDistanceMeters <= circuit + 0.05F
+                && Near(waypoint.pose.north, expected.north, kTolerance)
+                && Near(waypoint.pose.east, expected.east, kTolerance)
+                && Near(std::remainder(waypoint.pose.heading - expected.heading, blue::kPatrolTwoPi), 0.F, kTolerance)
+                && Near(waypoint.speed, parameters.cruiseSpeed, kTolerance),
+            "WPT" + std::to_string(index + 1U) + " is on the track, after the waypoint before it");
         previousDistance = waypoint.requiredDistanceMeters;
     }
-    if (!Near(previousDistance, circuit))
-        return false;
+    Check(Near(previousDistance, circuit, kTolerance), "the last waypoint ends the lap");
     // Once confirmed, FOLLOW and its frozen waypoints cannot be reset by
     // leaving the outer corridor.
-    return sequencer.Observe(parameters, far, far, roles, settings)
-            == blue::GeneralizedWaypointUpdate::None
-        && sequencer.Following()
-        && sequencer.ActiveWaypointIndex() == 0U
-        && Near(sequencer.Waypoints()[0].pose.arclength,
-            1700.F + sequencer.Waypoints()[0].requiredDistanceMeters);
+    Check(sequencer.Observe(parameters, far, far, roles, settings) == blue::GeneralizedWaypointUpdate::None
+            && sequencer.Following() && sequencer.ActiveWaypointIndex() == 0U
+            && Near(sequencer.Waypoints()[0].pose.arclength,
+                1700.F + sequencer.Waypoints()[0].requiredDistanceMeters, kTolerance),
+        "FOLLOW keeps its waypoints when the leader leaves the corridor");
 }
 
 
 /** @brief Locks the 3/10/3/10 distribution for both driving directions. */
-bool WaypointDensity()
+void TestWaypointDensity()
 {
     for (int const direction : {-1, 1})
     {
@@ -183,10 +159,12 @@ bool WaypointDensity()
                  straight + bend + 1700.F,
                  2.F * straight + 1.37F * bend})
         {
+            std::string const where =
+                " (direction " + std::to_string(direction) + ", start at " + std::to_string(start) + " m)";
             blue::GeneralizedPatrolWaypointSequencer sequencer{};
             auto const initial = StateAt(parameters, roles, start);
-            if (!EnterFollow(sequencer, parameters, initial, roles, settings))
-                return false;
+            Check(EnterFollow(sequencer, parameters, initial, roles, settings),
+                "the leader on its track enters FOLLOW" + where);
             std::array<std::size_t, 4U> counts{};
             float previousDistance = 0.F;
             for (auto const& waypoint : sequencer.Waypoints())
@@ -194,10 +172,10 @@ bool WaypointDensity()
                 float const distance = waypoint.requiredDistanceMeters;
                 auto const expected = blue::EvaluatePatrolCurve(
                     parameters.geometry, start + distance);
-                if (distance <= previousDistance || distance > circuit + 0.05F
-                    || !Near(waypoint.pose.north, expected.north, 0.5F)
-                    || !Near(waypoint.pose.east, expected.east, 0.5F))
-                    return false;
+                Check(distance > previousDistance && distance <= circuit + 0.05F
+                        && Near(waypoint.pose.north, expected.north, 0.5F)
+                        && Near(waypoint.pose.east, expected.east, 0.5F),
+                    "each waypoint is on the track, after the waypoint before it" + where);
                 previousDistance = distance;
                 float canonical = waypoint.pose.arclength;
                 if (direction < 0)
@@ -207,17 +185,18 @@ bool WaypointDensity()
                     : canonical < 2.F * straight + bend ? 2U : 3U;
                 ++counts[sector];
             }
-            if (counts != std::array<std::size_t, 4U>{3U, 10U, 3U, 10U}
-                || !Near(previousDistance, circuit))
-                return false;
+            Check(counts == std::array<std::size_t, 4U>{3U, 10U, 3U, 10U}
+                    && Near(previousDistance, circuit, kTolerance),
+                "each straight has 3 waypoints and each bend 10, up to the end of the lap" + where);
         }
     }
-    return true;
 }
 
-bool CompleteSequence(int const direction, std::size_t const blueCount,
-                      bool const wingmanOffFormation = false)
+void TestCompleteSequence(int const direction, std::size_t const blueCount,
+    bool const wingmanOffFormation = false)
 {
+    std::string const where = " (direction " + std::to_string(direction) + ", " + std::to_string(blueCount) + " blues"
+        + (wingmanOffFormation ? ", a teammate out of formation)" : ")");
     blue::Parameters parameters = TestParameters(direction);
     auto const roles = *blue::BlueTeamRoles::Create(
         blueCount, blueCount - 1U);
@@ -225,10 +204,8 @@ bool CompleteSequence(int const direction, std::size_t const blueCount,
     settings.minimumQualifiedFraction = 0.95F;
     blue::GeneralizedPatrolWaypointSequencer sequencer{};
     auto initial = StateAt(parameters, roles, 0.F);
-    if (!EnterFollow(sequencer, parameters, initial, roles, settings))
-    {
-        return false;
-    }
+    Check(EnterFollow(sequencer, parameters, initial, roles, settings),
+        "the leader on its track enters FOLLOW" + where);
 
     constexpr std::size_t steps = 2000U;
     float const circuit = blue::CircuitLength(parameters.geometry);
@@ -247,60 +224,53 @@ bool CompleteSequence(int const direction, std::size_t const blueCount,
         }
         sequencer.Observe(parameters, before, after, roles, settings);
         std::size_t const count = sequencer.ValidatedWaypointCount();
-        if (count < previousCount || count > previousCount + 1U)
-            return false;
+        Check(count >= previousCount && count <= previousCount + 1U, "a step passes one waypoint at most" + where);
         previousCount = count;
     }
-    return sequencer.Completed() && sequencer.CircuitValid()
-        && sequencer.ValidatedWaypointCount()
-            == blue::GeneralizedPatrolWaypointSequencer::WaypointCount
-        && sequencer.ActiveWaypointIndex()
-            == blue::GeneralizedPatrolWaypointSequencer::WaypointCount;
+    Check(sequencer.Completed() && sequencer.CircuitValid()
+            && sequencer.ValidatedWaypointCount() == blue::GeneralizedPatrolWaypointSequencer::WaypointCount
+            && sequencer.ActiveWaypointIndex() == blue::GeneralizedPatrolWaypointSequencer::WaypointCount,
+        "the lap is complete, with all its waypoints" + where);
 }
 
-bool NoPrematureAdvanceOrShortcut()
+void TestNoPrematureAdvanceOrShortcut()
 {
     blue::Parameters parameters = TestParameters();
     auto const roles = *blue::BlueTeamRoles::Create(1U, 0U);
     blue::PatrolNoThreatSettings settings{};
     blue::GeneralizedPatrolWaypointSequencer sequencer{};
     auto const start = StateAt(parameters, roles, 0.F);
-    if (!EnterFollow(sequencer, parameters, start, roles, settings))
-        return false;
+    Check(EnterFollow(sequencer, parameters, start, roles, settings), "the leader on its track enters FOLLOW");
     float const circuit = blue::CircuitLength(parameters.geometry);
     auto const oneStep = StateAt(parameters, roles, 60.F);
     sequencer.Observe(parameters, start, oneStep, roles, settings);
-    if (sequencer.ValidatedWaypointCount() != 0U
-        || !sequencer.CircuitValid())
-    {
-        return false;
-    }
+    Check(sequencer.ValidatedWaypointCount() == 0U && sequencer.CircuitValid(),
+        "a first step of 60 m passes no waypoint");
 
     blue::GeneralizedPatrolWaypointSequencer shortcut{};
-    if (!EnterFollow(shortcut, parameters, start, roles, settings))
-        return false;
+    Check(EnterFollow(shortcut, parameters, start, roles, settings),
+        "the leader on its track enters FOLLOW before its shortcut");
     auto const halfway = StateAt(parameters, roles, 0.04F * circuit);
     shortcut.Observe(parameters, start, halfway, roles, settings);
     // A physically impossible branch-cut shortcut invalidates the lap and
     // cannot advance WPT1.
-    if (shortcut.ValidatedWaypointCount() != 0U
-        || shortcut.CircuitValid() || shortcut.Following()
-        || shortcut.ActiveWaypoint() != nullptr)
-        return false;
+    Check(shortcut.ValidatedWaypointCount() == 0U && !shortcut.CircuitValid() && !shortcut.Following()
+            && shortcut.ActiveWaypoint() == nullptr,
+        "a shortcut passes no waypoint and ends FOLLOW");
     // Recovery starts a new lap and never inherits the shortcut's progress.
-    return EnterFollow(shortcut, parameters, halfway, roles, settings)
-        && shortcut.CircuitValid() && shortcut.ValidatedWaypointCount() == 0U;
+    Check(EnterFollow(shortcut, parameters, halfway, roles, settings) && shortcut.CircuitValid()
+            && shortcut.ValidatedWaypointCount() == 0U,
+        "a new lap starts where the leader is, without the waypoints of the former one");
 }
 
-bool OrbitCannotAdvanceSequence()
+void TestOrbitCannotAdvanceSequence()
 {
     blue::Parameters parameters = TestParameters();
     auto const roles = *blue::BlueTeamRoles::Create(1U, 0U);
     blue::PatrolNoThreatSettings settings{};
     blue::GeneralizedPatrolWaypointSequencer sequencer{};
     auto previous = StateAt(parameters, roles, 0.F);
-    if (!EnterFollow(sequencer, parameters, previous, roles, settings))
-        return false;
+    Check(EnterFollow(sequencer, parameters, previous, roles, settings), "the leader on its track enters FOLLOW");
 
     float const firstWaypointDistance =
         sequencer.Waypoints()[0].requiredDistanceMeters;
@@ -313,8 +283,7 @@ bool OrbitCannotAdvanceSequence()
         sequencer.Observe(parameters, previous, current, roles, settings);
         previous = current;
     }
-    if (sequencer.ValidatedWaypointCount() != 1U)
-        return false;
+    Check(sequencer.ValidatedWaypointCount() == 1U, "the leader passes its first waypoint");
 
     blue::PatrolCurvePose const centre = sequencer.Waypoints()[0].pose;
     constexpr float orbitRadius = 100.F;
@@ -335,25 +304,25 @@ bool OrbitCannotAdvanceSequence()
         previous = current;
     }
     // Recovery may restart at WPT1; local orbiting must never complete a lap.
-    return !sequencer.Completed();
+    Check(!sequencer.Completed(), "flying around a waypoint never completes a lap");
 }
 
-bool WedgeAndCombatCompatibility()
+void TestWedgeAndCombatCompatibility()
 {
     blue::Parameters parameters = TestParameters(-1);
     blue::PatrolNoThreatSettings settings{};
     for (std::size_t count : {2U, 3U, 4U})
     {
         auto const roles = *blue::BlueTeamRoles::Create(count, count - 1U);
+        std::string const where = " (" + std::to_string(count) + " blues)";
         auto state = StateAt(parameters, roles, 2500.F);
         blue::GeneralizedPatrolWaypointSequencer sequencer{};
-        if (!EnterFollow(sequencer, parameters, state, roles, settings))
-            return false;
+        Check(EnterFollow(sequencer, parameters, state, roles, settings),
+            "the leader on its track enters FOLLOW" + where);
         auto const targets = sequencer.Targets(
             parameters, state, roles, settings);
         auto const* active = sequencer.ActiveWaypoint();
-        if (active == nullptr)
-            return false;
+        Check(active != nullptr, "FOLLOW has an active waypoint" + where);
         for (std::size_t index = 0U; index < count; ++index)
         {
             auto const assignment = *roles.Assignment(index);
@@ -363,14 +332,9 @@ bool WedgeAndCombatCompatibility()
                 : blue::EvaluateFormationReference(
                     parameters.geometry, active->pose,
                     assignment.formationSlot, parameters.cruiseSpeed);
-            if (!targets[index].valid
-                || !Near(targets[index].guidancePose.north,
-                    expected.pose.north)
-                || !Near(targets[index].guidancePose.east,
-                    expected.pose.east))
-            {
-                return false;
-            }
+            Check(targets[index].valid && Near(targets[index].guidancePose.north, expected.pose.north, kTolerance)
+                    && Near(targets[index].guidancePose.east, expected.pose.east, kTolerance),
+                "blue_" + std::to_string(index + 1U) + " has its slot of the wedge at the waypoint" + where);
         }
 
         for (std::size_t redCount : {1U, 2U})
@@ -385,51 +349,42 @@ bool WedgeAndCombatCompatibility()
                 parameters, state, roles, settings);
             auto const legacy = blue::ComputePatrolTargets(
                 parameters, state, roles, settings.lookaheadSeconds);
-            if (!Near(combat[roles.LeaderPhysicalIndex()].guidancePose.north,
-                    legacy[roles.LeaderPhysicalIndex()].guidancePose.north)
-                || !Near(combat[roles.LeaderPhysicalIndex()].guidancePose.east,
-                    legacy[roles.LeaderPhysicalIndex()].guidancePose.east))
-            {
-                return false;
-            }
+            Check(Near(combat[roles.LeaderPhysicalIndex()].guidancePose.north,
+                        legacy[roles.LeaderPhysicalIndex()].guidancePose.north, kTolerance)
+                    && Near(combat[roles.LeaderPhysicalIndex()].guidancePose.east,
+                        legacy[roles.LeaderPhysicalIndex()].guidancePose.east, kTolerance),
+                "with " + std::to_string(redCount) + " reds, the leader follows its track, not the waypoint" + where);
         }
     }
-    return true;
 }
 
-bool TimeoutConversion()
+void TestTimeoutConversion()
 {
     blue::PatrolNoThreatSettings settings{};
-    return blue::NoThreatEpisodeLimitSteps(settings, 0.2F, 4096U) == 2400U
-        && blue::NoThreatEpisodeLimitSteps(settings, 0.3F, 4096U) == 1600U
-        && blue::NoThreatEpisodeLimitSteps(settings, 0.2F, 1024U) == 1024U;
+    Check(blue::NoThreatEpisodeLimitSteps(settings, 0.2F, 4096U) == 2400U
+            && blue::NoThreatEpisodeLimitSteps(settings, 0.3F, 4096U) == 1600U
+            && blue::NoThreatEpisodeLimitSteps(settings, 0.2F, 1024U) == 1024U,
+        "the 480 s of a patrol are given in steps, up to the horizon of the training");
 }
 
 } // namespace
 
 int main()
 {
-    if (!RallyAndGeneration()) { std::cerr << "rally/generation\n"; return 1; }
-    if (!WaypointDensity()) { std::cerr << "waypoint density\n"; return 8; }
-    for (int direction : {-1, 1})
-        for (std::size_t count : {1U, 2U, 3U, 4U, 9U})
-            if (!CompleteSequence(direction, count))
-            {
-                std::cerr << "sequence direction=" << direction
-                          << " P=" << count << '\n';
-                return 2;
-            }
-    for (int direction : {-1, 1})
-        for (std::size_t count : {2U, 3U, 4U, 9U})
-            if (!CompleteSequence(direction, count, true))
-            {
-                std::cerr << "wingman-independent waypoint direction="
-                          << direction << " P=" << count << '\n';
-                return 7;
-            }
-    if (!NoPrematureAdvanceOrShortcut()) { std::cerr << "shortcut\n"; return 3; }
-    if (!OrbitCannotAdvanceSequence()) { std::cerr << "orbit\n"; return 4; }
-    if (!WedgeAndCombatCompatibility()) { std::cerr << "wedge/combat\n"; return 5; }
-    if (!TimeoutConversion()) { std::cerr << "timeout\n"; return 6; }
-    return 0;
+    return ppo::shared::testing::Run("BlueDefense patrol waypoints", [] {
+        TestRallyAndGeneration();
+        TestWaypointDensity();
+        for (int const direction : {-1, 1})
+        {
+            for (std::size_t const count : {1U, 2U, 3U, 4U, 9U})
+                TestCompleteSequence(direction, count);
+            // The waypoints are the leader's: a teammate out of formation does not stop them.
+            for (std::size_t const count : {2U, 3U, 4U, 9U})
+                TestCompleteSequence(direction, count, true);
+        }
+        TestNoPrematureAdvanceOrShortcut();
+        TestOrbitCannotAdvanceSequence();
+        TestWedgeAndCombatCompatibility();
+        TestTimeoutConversion();
+    });
 }

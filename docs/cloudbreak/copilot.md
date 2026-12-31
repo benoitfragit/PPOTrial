@@ -9,7 +9,7 @@ fast, and whether to launch a missile. The [pilot](pilot.md) does the flying.
 launch, then turn towards the next enemy. Click the picture for the video.*
 
 The [overview](README.md) shows how the parts fit together. "Decision N" on this page is entry N of the
-project's [decision journal](../../Examples/Cloudbreak/README.md) (in French).
+project's [decision journal](journal.md) (in French).
 
 ## Contents
 
@@ -673,9 +673,12 @@ tools make the checks:
 | [`cloudbreak_start_audit`](../../Examples/Cloudbreak/Tools/cloudbreak_start_audit.cpp) | Do the Reds really appear from every side, height and distance intended? |
 | [`cloudbreak_benchmark`](../../Examples/Cloudbreak/Tools/cloudbreak_benchmark.cpp) | How fast does the game run? |
 
-```text
-cloudbreak_reward_audit --project projects/Cloudbreak --stage 2v2
-cloudbreak_start_audit  --project projects/Cloudbreak --stage 1v1-free --flown 100
+From the root of the repository, after a complete build (Linux shown). Each tool runs for a few minutes:
+
+```sh
+P=Examples/Cloudbreak/projects/Cloudbreak
+build/release/Examples/Cloudbreak/cloudbreak_reward_audit --project $P --stage 2v2
+build/release/Examples/Cloudbreak/cloudbreak_start_audit --project $P --stage 1v1-free --flown 100
 ```
 
 The success of the reference, over the 26 validation seeds, is kept in
@@ -732,7 +735,7 @@ How to read it:
 
 The versioned copilot is update 1259, contract `cloudbreak@9`; BEST and LATEST are the same file, whose SHA-256
 starts with `a4efed5d9264`. It was saved during `3v3-consolidation`, after 89 of the 300 updates of that stage. It
-flies with the pilot `da1f760adec3`, and will not load with another one unless `mission_control.json` accepts the
+flies with the pilot `da1f760adec3`: `play` and `eval --best` refuse another one unless `mission_control.json` accepts the
 change (`replaces`).
 
 ### Earlier results, for comparison

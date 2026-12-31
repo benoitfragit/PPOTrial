@@ -5,7 +5,7 @@
  * @brief Construction of the approach reference: aim point, lookahead, gradient, flare and speed.
  *
  * The reference is a function of the mission and the aircraft state only (no memory), so the
- * rewards, the observation and the viewer recompute the same value. It depends on the current
+ * rewards, the observation and the world row all get the same value. It depends on the current
  * velocity only for the gate turn lead, the flare gradient and the reported velocity vectors.
  *
  * Summary of the guidance law (all quantities in runway axes):
@@ -358,11 +358,6 @@ Vec3 ThresholdPoint(Runway const& runway) noexcept
 double AimPointAlongMeters(Config const& config) noexcept
 {
     return config.runway.thresholdHeightMeters / std::tan(config.mission.glideDegrees * DegreesToRadians);
-}
-
-Vec3 AimPoint(Config const& config) noexcept
-{
-    return FromRunway(config.runway, AimPointAlongMeters(config), 0, 0);
 }
 
 double ApproachPathHeight(Config const& config, double along) noexcept

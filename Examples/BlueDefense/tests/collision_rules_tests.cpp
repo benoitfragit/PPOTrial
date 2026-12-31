@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/tests/collision_rules_tests.cpp
- * @brief Tests et assertions déterministes pour collision rules tests.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ * @brief The world rules of BlueDefense: collisions, zones and the arrival of the reds.
  */
 #include "bluedefenserules.hpp"
+#include "check.hpp"
 #include "initializer.hpp"
 
 #include "components.hpp"
@@ -16,22 +15,11 @@
 #include <entt/entt.hpp>
 #include <array>
 #include <cstddef>
-#include <initializer_list>
-#include <iostream>
 #include <memory>
-#include <stdexcept>
+
+using ppo::shared::testing::Check;
 
 namespace {
-
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- * @details Consulte ou modifie des composants ECS. Peut signaler un état invalide par exception.
- */
-void Require(bool condition, char const* message)
-{
-    if (!condition)
-        throw std::runtime_error(message);
-}
 
 void TestSweptBlueCollision()
 {
@@ -61,17 +49,11 @@ void TestSweptBlueCollision()
     secondState.m_x += secondState.m_dx * 0.2F;
     rules.Resolve(entities);
 
-    Require(firstState.m_destroyed && secondState.m_destroyed,
-            "swept blue collision did not destroy both mobiles");
-    Require(firstState.m_destroyedById == second->uniqid()
-                && secondState.m_destroyedById == first->uniqid(),
-            "blue collision attribution is incorrect");
+    Check(firstState.m_destroyed && secondState.m_destroyed, "swept blue collision did not destroy both mobiles");
+    Check(firstState.m_destroyedById == second->uniqid() && secondState.m_destroyedById == first->uniqid(),
+        "blue collision attribution is incorrect");
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- * @details Consulte ou modifie des composants ECS.
- */
 void TestBlueNearMiss()
 {
     using namespace ppo::model;
@@ -98,14 +80,9 @@ void TestBlueNearMiss()
     secondState.m_x += secondState.m_dx * 0.2F;
     rules.Resolve(entities);
 
-    Require(!firstState.m_destroyed && !secondState.m_destroyed,
-            "1.2 km blue near miss was treated as a collision");
+    Check(!firstState.m_destroyed && !secondState.m_destroyed, "1.2 km blue near miss was treated as a collision");
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- * @details Consulte ou modifie des composants ECS.
- */
 void TestGeneralizedBluePairCoverage()
 {
     using namespace ppo::model;
@@ -138,22 +115,16 @@ void TestGeneralizedBluePairCoverage()
     second.m_x += second.m_dx * 0.2F;
     rules.Resolve(entities);
 
-    Require(first.m_destroyed && second.m_destroyed,
-            "runtime collision scan omitted a non-leading generalized pair");
+    Check(first.m_destroyed && second.m_destroyed, "runtime collision scan omitted a non-leading generalized pair");
     for (std::size_t index = 0U; index < entities.size(); ++index)
     {
         if (index == 3U || index == 8U)
             continue;
         auto const [state] = entities[index]->get<sEntityState>();
-        Require(!state.m_destroyed,
-                "runtime generalized pair scan destroyed an unrelated blue");
+        Check(!state.m_destroyed, "runtime generalized pair scan destroyed an unrelated blue");
     }
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- * @details Consulte ou modifie des composants ECS.
- */
 void TestDeterministicRestrictedZonePenetration()
 {
     using namespace ppo::model;
@@ -182,12 +153,9 @@ void TestDeterministicRestrictedZonePenetration()
     blueState.m_x += blueState.m_dx * 0.2F;
     rules.Resolve(entities);
 
-    Require(blueState.m_destroyed,
-            "a swept blue trajectory crossed a zone without destruction");
-    Require(blueState.m_destroyedById == zone->uniqid(),
-            "restricted-zone destruction attribution is incorrect");
-    Require(!redState.m_destroyed,
-            "a hostile mobile was destroyed by its own restricted zone");
+    Check(blueState.m_destroyed, "a swept blue trajectory crossed a zone without destruction");
+    Check(blueState.m_destroyedById == zone->uniqid(), "restricted-zone destruction attribution is incorrect");
+    Check(!redState.m_destroyed, "a hostile mobile was destroyed by its own restricted zone");
 
     entt::registry disabledWorld;
     disabledWorld.ctx().emplace<sEnvironmentState>().m_dt = 0.2F;
@@ -205,14 +173,9 @@ void TestDeterministicRestrictedZonePenetration()
     ppo::examples::bluedefense::BlueDefenseWorldRules disabledRules;
     disabledRules.BeforeStep(disabledEntities);
     disabledRules.Resolve(disabledEntities);
-    Require(!survivorState.m_destroyed,
-            "a disabled restricted zone destroyed a blue mobile");
+    Check(!survivorState.m_destroyed, "a disabled restricted zone destroyed a blue mobile");
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- * @details Consulte ou modifie des composants ECS.
- */
 void TestFriendlyRestrictedZoneStillAffectsRed()
 {
     using namespace ppo::model;
@@ -238,16 +201,10 @@ void TestFriendlyRestrictedZoneStillAffectsRed()
     rules.BeforeStep(entities);
     rules.Resolve(entities);
 
-    Require(redState.m_destroyed,
-            "the historical friendly zone no longer affects hostile mobiles");
-    Require(redState.m_destroyedById == friendlyZone->uniqid(),
-            "historical friendly-zone attribution changed");
+    Check(redState.m_destroyed, "the historical friendly zone no longer affects hostile mobiles");
+    Check(redState.m_destroyedById == friendlyZone->uniqid(), "historical friendly-zone attribution changed");
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- * @details Consulte ou modifie des composants ECS.
- */
 void TestDelayedThreatActivation()
 {
     using namespace ppo::model;
@@ -277,32 +234,23 @@ void TestDelayedThreatActivation()
     WorldEntities entities{delayed, disabled};
     ppo::examples::bluedefense::BlueDefenseWorldRules rules;
     rules.BeforeStep(entities);
-    Require(delayedState.m_destroyed && disabledState.m_destroyed,
-            "a delayed threat activated before its scheduled step");
-    Require(ppo::examples::bluedefense::HasPendingThreats(
-                *context.episodeLayout, context.elapsedSteps),
-            "the delayed threat was not reported pending before its step");
+    Check(delayedState.m_destroyed && disabledState.m_destroyed,
+        "a delayed threat activated before its scheduled step");
+    Check(ppo::examples::bluedefense::HasPendingThreats(*context.episodeLayout, context.elapsedSteps),
+        "the delayed threat was not reported pending before its step");
     rules.Resolve(entities);
-    Require(context.elapsedSteps == 1U,
-            "the threat curriculum clock did not follow the ECS step");
-    Require(ppo::examples::bluedefense::HasPendingThreats(
-                *context.episodeLayout, context.elapsedSteps),
-            "the runtime would terminate before the delayed threat activates");
+    Check(context.elapsedSteps == 1U, "the threat curriculum clock did not follow the ECS step");
+    Check(ppo::examples::bluedefense::HasPendingThreats(*context.episodeLayout, context.elapsedSteps),
+        "the runtime would terminate before the delayed threat activates");
     rules.BeforeStep(entities);
-    Require(!delayedState.m_destroyed && !delayedState.m_prevDestroyed,
-            "the delayed threat was not activated on schedule");
-    Require(disabledState.m_destroyed,
-            "a never-scheduled threat was activated");
+    Check(!delayedState.m_destroyed && !delayedState.m_prevDestroyed,
+        "the delayed threat was not activated on schedule");
+    Check(disabledState.m_destroyed, "a never-scheduled threat was activated");
     rules.Resolve(entities);
-    Require(!ppo::examples::bluedefense::HasPendingThreats(
-                *context.episodeLayout, context.elapsedSteps),
-            "an activated threat remained pending after its ECS step");
+    Check(!ppo::examples::bluedefense::HasPendingThreats(*context.episodeLayout, context.elapsedSteps),
+        "an activated threat remained pending after its ECS step");
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- * @details Consulte ou modifie des composants ECS.
- */
 void TestGeneralizedThreatActivationByMetadataIndex()
 {
     using namespace ppo::model;
@@ -347,12 +295,10 @@ void TestGeneralizedThreatActivationByMetadataIndex()
     ppo::examples::bluedefense::BlueDefenseWorldRules rules;
     rules.BeforeStep(entities);
 
-    Require(!red3State.m_destroyed && !red10State.m_destroyed,
-            "generalized delayed threats did not activate by metadata index");
-    Require(malformedState.m_destroyed,
-            "a non-canonical red metadata name was activated");
-    Require(wrongSideState.m_destroyed,
-            "a friendly mobile consumed a red activation slot");
+    Check(!red3State.m_destroyed && !red10State.m_destroyed,
+        "generalized delayed threats did not activate by metadata index");
+    Check(malformedState.m_destroyed, "a non-canonical red metadata name was activated");
+    Check(wrongSideState.m_destroyed, "a friendly mobile consumed a red activation slot");
 }
 
 /** @brief The patrol-reference overlay accepts 1 to 9 references and shows only valid ones. */
@@ -362,20 +308,17 @@ void TestPatrolReferenceOverlayCapacity()
 
     sPatrolReferenceOverlay capacity{};
     capacity.m_activeReferenceCount = 1U;
-    Require(capacity.Valid(), "P=1 patrol-reference overlay was rejected");
+    Check(capacity.Valid(), "P=1 patrol-reference overlay was rejected");
     capacity.m_showInPatrol = true;
-    Require(!capacity.Visible(), "invalid leader target was advertised as visible");
+    Check(!capacity.Visible(), "invalid leader target was advertised as visible");
     capacity.m_activeReferenceCount = capacity.ReferenceCapacity;
-    Require(capacity.Valid(), "P=9 patrol-reference overlay was rejected");
+    Check(capacity.Valid(), "P=9 patrol-reference overlay was rejected");
     capacity.m_activeReferenceCount = 0U;
-    Require(!capacity.Valid(), "empty patrol-reference overlay was accepted");
+    Check(!capacity.Valid(), "empty patrol-reference overlay was accepted");
     capacity.m_activeReferenceCount = capacity.ReferenceCapacity + 1U;
-    Require(!capacity.Valid(), "oversized patrol-reference overlay was accepted");
+    Check(!capacity.Valid(), "oversized patrol-reference overlay was accepted");
 }
 
-/**
- * @brief Contrôle les invariants, masques, bornes ou autres conditions spécifiés par cette opération.
- */
 void TestBlueRolePermutationContract()
 {
     namespace defenders = ppo::examples::bluedefense::defenders;
@@ -384,10 +327,8 @@ void TestBlueRolePermutationContract()
         for (std::size_t leader = 0U; leader < count; ++leader)
         {
             auto const roles = defenders::BlueTeamRoles::Create(count, leader);
-            Require(roles.has_value() && roles->IsValid(),
-                    "invalid generalized P-blue role assignment");
-            Require(roles->LeaderPhysicalIndex() == leader,
-                    "leader physical index was not preserved");
+            Check(roles.has_value() && roles->IsValid(), "invalid generalized P-blue role assignment");
+            Check(roles->LeaderPhysicalIndex() == leader, "leader physical index was not preserved");
 
             std::array<bool,
                 defenders::TeamCapacity::MaximumBlueMobiles - 1U> slots{};
@@ -395,37 +336,28 @@ void TestBlueRolePermutationContract()
             for (std::size_t physical = 0U; physical < count; ++physical)
             {
                 auto const assignment = roles->Assignment(physical);
-                Require(assignment.has_value(),
-                        "missing active blue role");
+                Check(assignment.has_value(), "missing active blue role");
                 if (physical == leader)
                 {
-                    Require(assignment->role == defenders::BlueRole::Leader,
-                            "leader did not receive leader role");
+                    Check(assignment->role == defenders::BlueRole::Leader, "leader did not receive leader role");
                     continue;
                 }
-                Require(assignment->role == defenders::BlueRole::Teammate,
-                        "teammate did not receive teammate role");
+                Check(assignment->role == defenders::BlueRole::Teammate, "teammate did not receive teammate role");
                 auto const slot = assignment->formationSlot;
-                Require(slot < count - 1U && !slots[slot],
-                        "formation slots are not unique");
+                Check(slot < count - 1U && !slots[slot], "formation slots are not unique");
                 slots[slot] = true;
                 ++teammates;
             }
-            Require(teammates == count - 1U && !roles->Assignment(count),
-                    "P-blue role cardinality is incorrect");
+            Check(teammates == count - 1U && !roles->Assignment(count), "P-blue role cardinality is incorrect");
         }
     }
 }
 
 } // namespace
 
-/**
- * @brief Analyse les arguments, charge l'exemple demandé et lance la simulation graphique ou headless avec supervision et checkpoints.
- */
 int main()
 {
-    try
-    {
+    return ppo::shared::testing::Run("BlueDefense world rules", [] {
         TestSweptBlueCollision();
         TestBlueNearMiss();
         TestGeneralizedBluePairCoverage();
@@ -435,11 +367,5 @@ int main()
         TestGeneralizedThreatActivationByMetadataIndex();
         TestPatrolReferenceOverlayCapacity();
         TestBlueRolePermutationContract();
-        return 0;
-    }
-    catch (std::exception const& error)
-    {
-        std::cerr << error.what() << '\n';
-        return 1;
-    }
+    });
 }

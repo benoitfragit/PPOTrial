@@ -61,11 +61,12 @@ public:
     void Start(std::size_t index, float* observation)
     {
         Load();
-        if (index >= static_cast<std::size_t>(campaign_.CaseCount()) || !campaign_.ResetCase(index))
+        if (index >= static_cast<std::size_t>(campaign_.CaseCount()))
         {
             throw std::runtime_error(scenario_.string() + ": no evaluation case " + std::to_string(index) + " (cases 0 to "
                 + std::to_string(campaign_.CaseCount() - 1) + ")");
         }
+        campaign_.ResetCase(index);
         result_ = ppo::evaluation::CaseResult{};
         steps_ = 0;
         WriteObservation(observation);
@@ -110,20 +111,18 @@ public:
     }
 
 private:
-    /** @brief Loads the campaign once, with the external evaluated agent. */
+    /**
+     * @brief Loads the campaign once, with the external evaluated agent.
+     * @throws std::runtime_error naming the file, the key and the value it refuses.
+     */
     void Load()
     {
-        if (agent_ != nullptr)
+        if (loaded_)
         {
             return;
         }
-        bool const loaded = campaign_.Load(
-            scenario_, [this](ppo::model::BaseEntity& entity) { return CreateEvaluatedAgent(entity); });
-        if (!loaded || agent_ == nullptr)
-        {
-            agent_ = nullptr;
-            throw std::runtime_error(scenario_.string() + ": the evaluation scenario does not load (see the messages above)");
-        }
+        campaign_.Load(scenario_, [this](ppo::model::BaseEntity& entity) { return CreateEvaluatedAgent(entity); });
+        loaded_ = true;
     }
 
     /** @brief The family's production agent, playing the caller's actions. */
@@ -145,6 +144,8 @@ private:
     std::filesystem::path scenario_;
     std::size_t actions_;
     ppo::evaluation::EvaluationCampaign campaign_{};
+    /** @brief The campaign is loaded: agent_ and policy_ belong to it. */
+    bool loaded_ = false;
     Agent* agent_ = nullptr;
     ppo::model::ExternalPolicy* policy_ = nullptr;
     ppo::evaluation::CaseResult result_{};

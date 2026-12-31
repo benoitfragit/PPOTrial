@@ -51,7 +51,8 @@ struct GeneralizedPatrolWaypoint final
  *
  * Track measurement always comes from the instantaneous analytical projection;
  * only observation guidance is fixed to the active waypoint. The active index
- * is monotonic and advances at most once per physics step.
+ * advances at most once per physics step; an invalid lap goes back to RALLY and
+ * the next one starts again at the first waypoint.
  */
 class GeneralizedPatrolWaypointSequencer final
 {
@@ -62,10 +63,7 @@ public:
     /** @brief Clears all episode state and returns to RALLY. */
     void Reset() noexcept { *this = {}; }
 
-    /** @brief Returns the current irreversible guidance mode. */
-    GeneralizedPatrolMode Mode() const noexcept { return mode_; }
-
-    /** @brief Returns true after the rally corridor has been acquired. */
+    /** @brief Returns true after the rally corridor has been acquired, until the lap is invalidated. */
     bool Following() const noexcept
     {
         return mode_ == GeneralizedPatrolMode::Follow;
@@ -83,7 +81,7 @@ public:
         return activeWaypointIndex_;
     }
 
-    /** @brief Number of waypoints validated in strict WPT1..WPT10 order. */
+    /** @brief Number of waypoints validated, always in their order. */
     std::size_t ValidatedWaypointCount() const noexcept
     {
         return validatedWaypointCount_;
@@ -100,7 +98,7 @@ public:
     }
 
     /**
-     * @brief Returns the active waypoint, or null before FOLLOW/after WPT10.
+     * @brief Returns the active waypoint, or null before FOLLOW and after the last waypoint.
      * @return Pointer into fixed episode storage; never dynamically allocated.
      */
     GeneralizedPatrolWaypoint const* ActiveWaypoint() const noexcept

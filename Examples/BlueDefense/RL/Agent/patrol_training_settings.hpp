@@ -2,12 +2,11 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/RL/Agent/patrol_training_settings.hpp
- * @brief Implémentation des calculs et contrats d'entraînement patrol training settings.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ * @brief The settings of config/patrol.json about the episodes and the rewards.
  */
 #pragma once
 
+#include "generalized_cooperative_reward.hpp"
 #include "patrol_core.hpp"
 
 #include <algorithm>
@@ -17,13 +16,7 @@
 
 namespace ppo::examples::bluedefense::defenders {
 
-/**
- * @brief Optional Blue-only P-versus-zero patrol task.
- *
- * V3 uses observation v10 and starts fresh. These runtime settings are carried
- * by JSON, while checkpoint headers independently validate the observation
- * semantics. The curriculum fingerprint validates its own scheduling contract.
- */
+/** @brief "rewards.noThreatPatrol": how a team without a red must fly its patrol, and what each step is worth. */
 struct PatrolNoThreatSettings final
 {
     bool enabled{true};
@@ -34,9 +27,9 @@ struct PatrolNoThreatSettings final
     float minimumSeparationMeters{2500.F};
     /** @brief Anticipation in observations; measurement targets stay instantaneous. */
     float lookaheadSeconds{3.F};
-    /** @brief Strict by default; a small V3 transition budget is explicit in JSON. */
+    /** @brief Share of a lap that must be flown within the tolerances: 1 is the whole lap. */
     float minimumQualifiedFraction{1.F};
-    /** @brief Cross-track distance that arms the irreversible FOLLOW mode. */
+    /** @brief Cross-track distance that arms FOLLOW; an invalid lap goes back to RALLY. */
     float rallyEnterDistanceMeters{2500.F};
     /** @brief Wider release threshold used by the RALLY corridor latch. */
     float rallyExitDistanceMeters{3000.F};
@@ -44,34 +37,38 @@ struct PatrolNoThreatSettings final
     float maxEpisodeSeconds{480.F};
 };
 
-/** @brief Validate dimensioned patrol tolerances and bounded shaping. */
+/**
+ * @brief Checks the patrol tolerances and the bounded shaping.
+ * @return The first invalid field, a key of "rewards.noThreatPatrol" in config/patrol.json, or null.
+ */
+inline char const* InvalidField(PatrolNoThreatSettings const& settings) noexcept
+{
+    auto const positive = [](float const value) { return std::isfinite(value) && value > 0.F; };
+    // False for NaN too.
+    auto const within = [](float const value, float const minimum, float const maximum) {
+        return value >= minimum && value <= maximum;
+    };
+    if (!positive(settings.positionToleranceMeters)) return "positionToleranceMeters";
+    if (!positive(settings.speedToleranceFraction) || settings.speedToleranceFraction > 1.F)
+        return "speedToleranceFraction";
+    if (!positive(settings.headingToleranceRadians) || settings.headingToleranceRadians > kPi)
+        return "headingToleranceRadians";
+    if (!within(settings.stepRewardScale, 0.F, 0.02F)) return "stepRewardScale";
+    if (!positive(settings.minimumSeparationMeters)) return "minimumSeparationMeters";
+    if (!within(settings.lookaheadSeconds, 0.F, 30.F)) return "lookaheadSeconds";
+    if (!within(settings.minimumQualifiedFraction, 0.8F, 1.F)) return "minimumQualifiedFraction";
+    if (!positive(settings.rallyEnterDistanceMeters)) return "rallyEnterDistanceMeters";
+    if (!positive(settings.rallyExitDistanceMeters)
+        || settings.rallyExitDistanceMeters <= settings.rallyEnterDistanceMeters)
+        return "rallyExitDistanceMeters";
+    if (!positive(settings.maxEpisodeSeconds)) return "maxEpisodeSeconds";
+    return nullptr;
+}
+
+/** @brief Whether every value can be applied. */
 inline bool Valid(PatrolNoThreatSettings const& settings) noexcept
 {
-    return std::isfinite(settings.positionToleranceMeters)
-        && settings.positionToleranceMeters > 0.F
-        && std::isfinite(settings.speedToleranceFraction)
-        && settings.speedToleranceFraction > 0.F
-        && settings.speedToleranceFraction <= 1.F
-        && std::isfinite(settings.headingToleranceRadians)
-        && settings.headingToleranceRadians > 0.F
-        && settings.headingToleranceRadians <= 3.14159265358979323846F
-        && std::isfinite(settings.stepRewardScale)
-        && settings.stepRewardScale >= 0.F
-        && settings.stepRewardScale <= 0.02F
-        && std::isfinite(settings.minimumSeparationMeters)
-        && settings.minimumSeparationMeters > 0.F
-        && std::isfinite(settings.lookaheadSeconds)
-        && settings.lookaheadSeconds >= 0.F && settings.lookaheadSeconds <= 30.F
-        && std::isfinite(settings.minimumQualifiedFraction)
-        && settings.minimumQualifiedFraction >= 0.8F
-        && settings.minimumQualifiedFraction <= 1.F
-        && std::isfinite(settings.rallyEnterDistanceMeters)
-        && settings.rallyEnterDistanceMeters > 0.F
-        && std::isfinite(settings.rallyExitDistanceMeters)
-        && settings.rallyExitDistanceMeters
-            > settings.rallyEnterDistanceMeters
-        && std::isfinite(settings.maxEpisodeSeconds)
-        && settings.maxEpisodeSeconds > 0.F;
+    return InvalidField(settings) == nullptr;
 }
 
 /**
@@ -97,6 +94,9 @@ inline std::size_t NoThreatEpisodeLimitSteps(
     return static_cast<std::size_t>(std::max(1.0, bounded));
 }
 
+/** @brief Largest step limit of an evaluation episode ("evaluation.maxSteps"). */
+inline constexpr std::size_t MaximumEvaluationSteps = 1000000U;
+
 /**
  * @brief Episode and reward settings of the blue team (config/patrol.json); its learner is
  *        in training.json.
@@ -120,14 +120,12 @@ struct PatrolTrainingSettings final
  */
 inline bool Valid(PatrolTrainingSettings const& settings) noexcept
 {
-    if (settings.evaluationMaxSteps == 0U || settings.evaluationMaxSteps > 1000000U
+    if (settings.evaluationMaxSteps == 0U || settings.evaluationMaxSteps > MaximumEvaluationSteps
         || !std::isfinite(settings.rewardClamp) || settings.rewardClamp <= 0.F
-        || !std::isfinite(settings.ownLossWeight) || settings.ownLossWeight < 0.F
-        || !std::isfinite(settings.lowSpeedRiskWeight) || settings.lowSpeedRiskWeight < 0.F
+        || !ValidRewardWeight(settings.ownLossWeight) || !ValidRewardWeight(settings.lowSpeedRiskWeight)
         || !Valid(settings.noThreatPatrol))
         return false;
-    return std::all_of(settings.rewardWeights.begin(), settings.rewardWeights.end(),
-        [](float weight) { return std::isfinite(weight) && weight >= 0.F; });
+    return std::all_of(settings.rewardWeights.begin(), settings.rewardWeights.end(), &ValidRewardWeight);
 }
 
 } // namespace ppo::examples::bluedefense::defenders

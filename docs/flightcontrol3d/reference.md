@@ -27,7 +27,6 @@ flowchart LR
         landing --> mission[flight_mission]
         reward --> mission
         config --> policy[flight_policy]
-        config --> tuning[flight_reward_tuning]
         types --> world[flight_world]
     end
     subgraph Simulator["FlightControlSimulator"]
@@ -40,7 +39,6 @@ flowchart LR
     spawn --> environment
     environment --> library[flight_environment library]
     policy --> library
-    tuning --> library
     world --> library
     trim --> trimtool[flight_trim tool]
     library --> run[(ppokit-run)]
@@ -50,7 +48,7 @@ flowchart LR
 | Folder | Files | Does | Does not |
 |---|---|---|---|
 | [Simulation](../../Examples/FlightControl3D/Simulation) | `flight_types` | plain data types shared by all stages | hold behaviour |
-| | `flight_config` | reads and validates `config/scenario.json`, builds the contract | read `training.json` |
+| | `flight_config` | reads and validates `config/scenario.json`, builds the contract | hold the learner's settings (it only checks that `ppo.gamma` of `training.json` is the same) |
 | | `runway_geometry` | runway, deck and aircraft axes; landable surface; moving deck pose | |
 | | `flight_aircraft_performance` | mass, wing and lift data of each model, stall speed | |
 | | `flight_guidance` | commanded direction, slope and speed | command a control |
@@ -66,10 +64,9 @@ flowchart LR
 | [RL/Observation](../../Examples/FlightControl3D/RL/Observation) | `flight_observation` | the 35 normalized inputs | |
 | | `flight_policy` | raw action to physical controls | sample or learn |
 | [RL/Rewards](../../Examples/FlightControl3D/RL/Rewards) | `flight_reward` | potentials, direction cost, touchdown quality | decide when an event happens |
-| | `flight_reward_tuning` | validates a weight changed while running | |
 | [Tools](../../Examples/FlightControl3D/Tools) | `flight_trim_tool` | prints the trim of a scenario | train |
 | [RL/Visualiser](../../Examples/FlightControl3D/RL/Visualiser) | `flight_visualiser` | 3D view, approach profile and panels | change the simulation |
-| [tests](../../Examples/FlightControl3D/tests) | `core`, `reward`, `simulator`, `task_layout`, `visualiser`, `t6_evaluation_smoke` | deterministic checks | prove that a policy learned |
+| [tests](../../Examples/FlightControl3D/tests) | `core`, `reward`, `simulator`, `task_layout`, `visualiser`, `trim_tool`, `t6_evaluation_smoke` | deterministic checks | prove that a policy learned |
 
 ### Files of a project
 
@@ -365,31 +362,32 @@ shows whether the agent still flies.
 |---|---|---|---|
 | A reward weight | `reward.weights` in `config/scenario.json`, or live in the Studio | the contract string is the same, so checkpoints still load; train more and validate again | `reward`, `core` (`RewardBalance`) |
 | A reward formula | `RL/Rewards/flight_reward.cpp` | new meaning: raise `ContractVersion` and update `contract` in both `task.json` | `reward`, `simulator` (`ActionLevelPotential`) |
-| A reward channel | `Reward` and `RewardNames` in `Simulation/flight_types.hpp`, the three `task.json`, scenarios, world row, viewer | read the reward rules of [AGENTS.md](../../AGENTS.md) first | `task_layout`, `reward`, `visualiser` |
+| A reward channel | `Reward` and `RewardNames` in `Simulation/flight_types.hpp`, both `task.json`, scenarios, world row, viewer | read the reward rules of [AGENTS.md](../../AGENTS.md) first | `task_layout`, `reward`, `visualiser` |
 | An input | `RL/Observation/flight_observation.*`, `task.json` | the network has another shape: train from zero, raise `ContractVersion` | `core` (`ObservationConditioning`), `task_layout` |
 | Action to controls | `RL/Observation/flight_policy.hpp` | the same outputs mean something else: raise `ContractVersion` | `simulator`, `task_layout` |
 | The guidance | `Simulation/flight_guidance.cpp` | raise `ContractVersion` | `core` (`AimPointOnRunway`, `ApproachDirection`, `FlareTrajectory`, `RouteGuidance`, `HoldingGuidance`) |
 | Landing limits | `mission` in `config/scenario.json` | easier or harder game; validate again | `core` (`Landing`, `CrashDiagnostics`) |
-| Crash rules | `Simulation/flight_landing.cpp`, `Crashed` in `RL/Environment/flight_mission.cpp` | keep the rule and its diagnosis identical | `core`, `simulator` |
+| Crash rules | `DiagnoseCrash` in `Simulation/flight_landing.cpp` | the end of the episode and the crash panel both come from it | `core`, `simulator` |
 | A start area | `training.startScale` in `config/scenario.json` | every corner must be landable | `core` (`Spawns`, `StageStarts`, `StartScaleFeasibility`) |
 | A new last stage | the same, plus one stage in `curriculum.json` | one curriculum stage per level; move `auto_advance: false` to the new last one; resume with `--restart-curriculum` | `core`, `visualiser` |
 | When a level is passed | `promotion` in `curriculum.json` | resume with `--restart-curriculum` | `visualiser` |
-| PPO | `training.json` | keep `ppo.gamma` equal to `training.gamma` of `config/scenario.json` | none: only an evaluation tells |
+| PPO | `training.json` | `ppo.gamma` and `training.gamma` of `config/scenario.json` must be equal, or the project does not load | `core` (`LearnerDiscount`) for the two `gamma`; for the rest, only an evaluation tells |
 | The network | `network.json` | old checkpoints no longer fit; train from zero | published models |
 | JSBSim access | `Simulation/jsbsim_aircraft.cpp` | units, axes and signs | `simulator` |
-| The aircraft | add its data to `Simulation/flight_aircraft_performance.hpp`, copy its model in `CMakeLists.txt`, extend `KindOf` and the world row, make a project | run `flight_trim` for its neutral controls; check that its model may fly in parallel (see `ParallelInstances`) | `simulator` |
-| The display | `RL/Visualiser/flight_visualiser.cpp` | read only | `visualiser` (desktop build) |
+| The aircraft | add its data to `Simulation/flight_aircraft_performance.hpp`, copy its model in [cmake/JSBSim.cmake](../../cmake/JSBSim.cmake), extend `KindOf` and the world row, make a project | run `flight_trim` for its neutral controls; check that its model may fly in parallel (see `ParallelInstances`) | `simulator` |
+| The display | `RL/Visualiser/flight_visualiser.cpp` | read only | `visualiser` |
 
-The trim of a scenario is printed by:
+The trim of a scenario is printed by `flight_trim`, which `cmake --build build/release` compiles. From the root of the
+repository (Linux shown):
 
 ```sh
-flight_trim --config Examples/FlightControl3D/projects/PC7/config/scenario.json
+build/release/Examples/FlightControl3D/flight_trim --config Examples/FlightControl3D/projects/PC7/config/scenario.json
 ```
 
 Copy the converged `elevator` and `throttle` of the line at -3 degrees (the descent of the approach) into `initial.elevatorTrim` and `initial.throttle`. For an aircraft where the `jsbsim` line does not converge, use the `flight` line.
 
 **What the contract protects.** `ppokit-run` refuses a policy whose contract string differs. The string contains the aircraft, `ContractVersion` and the centreline profile. It does *not* contain the limits, the trim or the weights of the scenario: if you change those,
-nothing stops an old policy from flying in a game it does not know. A finer comparison exists in the code (`CompatibleTrainingSignature`), but at present only unit tests use it.
+nothing stops an old policy from flying in a game it does not know.
 
 ## CI
 

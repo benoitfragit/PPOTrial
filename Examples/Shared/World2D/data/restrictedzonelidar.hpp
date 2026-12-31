@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Shared/World2D/data/restrictedzonelidar.hpp
- * @brief Échantillonnage des rayons de pseudo-LiDAR à proximité des zones.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ * @brief The pseudo-lidar of the mobiles: restricted zones, world boundary and teammates.
  */
 #pragma once
 // Shared pseudo-LiDAR geometry for stationary zones, friendly safety envelopes and world bounds.
@@ -39,8 +37,12 @@ void UpdateRestrictedZonePseudoLidars(entt::registry& registry,
                                       float boundaryScale = 1.F) noexcept;
 
 /**
- * @brief Construit, transforme ou échantillonne les données produites par BuildRestrictedZonePseudoLidar.
- * @details Consulte ou modifie des composants ECS.
+ * @brief Reads the living hostile restricted zones, by their warning radius.
+ * @param registry ECS registry containing the zones.
+ * @param ownEntity The mobile that reads.
+ * @param ownState Its position, heading and side.
+ * @param nearestCollisionRanges Written: 1 where a beam hits nothing, 0 inside a zone.
+ * @param nearestCollisionDistances Written: metres to the hit, 0 without one.
  */
 void BuildRestrictedZonePseudoLidar(
     entt::registry& registry,
@@ -59,7 +61,12 @@ void BuildFriendlyMobilePseudoLidar(
     std::array<float, kRestrictedZoneLidarBins>& nearestCollisionDistances) noexcept;
 
 /**
- * @brief Construit, transforme ou échantillonne les données produites par BuildZoneBoundaryPseudoLidar.
+ * @brief Adds the boundary of the world to the beams.
+ * @param ownState Position and heading of the mobile that reads.
+ * @param envState Size of the world, centred on the origin.
+ * @param nearestCollisionRanges Updated where the boundary is nearer.
+ * @param nearestCollisionDistances Updated likewise, in metres.
+ * @param boundaryScale Scale of the boundary; nothing is read when it is not positive.
  */
 void BuildZoneBoundaryPseudoLidar(
     sEntityState const& ownState,

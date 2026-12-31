@@ -25,23 +25,11 @@
 #include <map>
 #include <memory>
 #include <string>
-#include <string_view>
-#include <unordered_map>
 #include <vector>
 
 #include "entt/entt.hpp"
 
 namespace ppo::evaluation {
-
-/** @brief Creates the agent of an evaluation scenario's entity (opponents), for a model version. */
-using AgentFactory = std::function<std::shared_ptr<ppo::model::IAgent>(ppo::model::BaseEntity&, std::string_view)>;
-
-/**
- * @brief Registers the factory of an agent name of the evaluation scenarios.
- * @param name Agent name in the scenario (e.g. TargetSelectorProdAgent).
- * @param factory Its factory.
- */
-void RegisterAgentFactory(std::string_view name, AgentFactory factory);
 
 /** @brief What one step of a case changed for the evaluated entity. */
 struct CaseStep final
@@ -91,21 +79,19 @@ constexpr float SecondaryBonus = 0.25F;
 class EvaluationCampaign final
 {
 public:
-    /** @brief Creates the agent of the evaluated entity (instead of the scenario's, with version "latest"). */
+    /** @brief Creates the agent of the evaluated entity, instead of the scenario's. */
     using EvaluatedAgentFactory = std::function<std::shared_ptr<ppo::model::IAgent>(ppo::model::BaseEntity&)>;
 
     /**
      * @brief Loads an evaluation scenario, its cases, its entities and agents.
      * @param scenario The scenario file (config/evaluation.json of a project).
-     * @param evaluatedAgent Agent of the evaluated entity; when empty, its scenario agent
-     *        with the "latest" policy (the other entities play "best").
-     * @return False, with a message, when the scenario or its cases are not usable.
+     * @param evaluatedAgent Creates the agent of the evaluated entity (the other entities play their
+     *        project's best model).
+     * @throws std::runtime_error naming the file, the key and the value it refuses.
      */
-    bool Load(std::filesystem::path const& scenario, EvaluatedAgentFactory const& evaluatedAgent = {});
+    void Load(std::filesystem::path const& scenario, EvaluatedAgentFactory const& evaluatedAgent);
 
     /** @brief The campaign's world (its context holds sEnvironmentState). */
-    entt::registry& World() noexcept { return m_world; }
-    /** @brief The campaign's world, read only. */
     entt::registry const& World() const noexcept { return m_world; }
     /** @brief Cases played by a campaign: the scenario's nbTests, at most the cases of the file. */
     int CaseCount() const noexcept { return m_caseCount; }
@@ -113,42 +99,33 @@ public:
     int StepLimit() const noexcept { return m_stepLimit; }
     /** @brief The evaluated entity, after Load. */
     std::shared_ptr<ppo::model::Entity> const& Evaluated() const noexcept { return p_evaluated; }
-    /** @brief The agents of the evaluated entity, in scenario order (after Load). */
-    std::vector<std::shared_ptr<ppo::model::IAgent>> const& EvaluatedAgents() const noexcept
-    {
-        return m_evaluatedAgents;
-    }
 
     /**
-     * @brief Starts case `index`: entities to their state in the cases file, agents re-initialized.
-     * @return False, with a message, for an unknown case or an entity without its state.
+     * @brief Starts a case: entities to their state in the cases file, agents re-initialized.
+     * @param index The case, less than CaseCount().
      */
-    bool ResetCase(std::size_t index);
+    void ResetCase(std::size_t index);
     /** @brief One step of every agent and entity; what it changed for the evaluated entity. */
     CaseStep Step();
 
 private:
-    bool ValidateScenario() const;
-    bool ValidateCases() const;
-    bool ResolveTargets();
-    bool CreateAgents(EvaluatedAgentFactory const& evaluatedAgent);
+    void ValidateScenario() const;
+    void ValidateCases() const;
+    void CreateEntities();
+    void ResolveTargets();
+    void CreateAgents(EvaluatedAgentFactory const& evaluatedAgent);
     void ResolveDestructions();
 
     entt::registry m_world{};
     std::map<std::string, std::shared_ptr<ppo::model::Entity>> m_entities{};
     std::vector<std::shared_ptr<ppo::model::IAgent>> m_agents{};
-    std::vector<std::shared_ptr<ppo::model::IAgent>> m_evaluatedAgents{};
     std::shared_ptr<ppo::model::Entity> p_evaluated{nullptr};
     ppo::config::ScenarioDefinition m_scenario{};
     ppo::config::EvaluationBufferDefinition m_cases{};
     std::string m_evaluatedName{};
     entt::entity m_primaryTargetId{entt::null};
-    std::unordered_map<entt::entity, std::string> m_entityNames{};
     int m_caseCount = 0;
     int m_stepLimit = 1;
 };
-
-/** @brief Writes one evaluator log line to stderr. */
-void LogEvaluatorEvent(std::string const& message);
 
 } // namespace ppo::evaluation

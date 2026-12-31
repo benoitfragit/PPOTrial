@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/Simulation/initializer.hpp
- * @brief Initialisation des épisodes, objectifs, rôles et générateur de dispositions.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ * @brief Places the entities at the start of an episode: patrol, roles, objective, reds and zones.
  */
 #pragma once
 #include "entity.hpp"
@@ -16,6 +14,7 @@
 #include <cstdint>
 #include <optional>
 #include <random>
+#include <string>
 
 namespace ppo::examples::bluedefense {
 /**
@@ -30,7 +29,6 @@ struct InitializerContext {
     int side{1};
     SpawnSettings spawnSettings{};
     std::optional<EpisodeSpawnLayout> episodeLayout{};
-    bool patrolOnly{false};
     /** @brief Configured initial/reference speed of P blue mobiles. */
     float patrolCruiseSpeed{300.F};
     /** @brief Maximum blue yaw rate used to reject infeasible turns. */
@@ -47,18 +45,16 @@ struct InitializerContext {
     ppo::model::sPatrolTrackOverlay patrolTrackOverlay{};
     /** @brief Exact role-ordered patrol references last supplied to MAPPO. */
     ppo::model::sPatrolReferenceOverlay patrolReferenceOverlay{};
-    /** @brief Frozen ten-waypoint patrol sequence exposed only to rendering. */
-    std::optional<ppo::model::sPatrolWaypointOverlay> patrolWaypointOverlay{};
     /** @brief True after a feasible geometry has been sampled for the reset. */
     bool patrolGeometryReady{false};
-    /** @brief Signals an exhausted bounded sampling attempt sequence. */
-    bool patrolGeometrySamplingFailed{false};
-    /** @brief Signals that bounded red-team placement failed for the episode. */
-    bool episodeLayoutGenerationFailed{false};
+    /**
+     * @brief Why the current episode could not be placed, empty when it was.
+     * @details Entity::Init is noexcept: InitializeEntity writes its error here, and leaves the world as it is
+     *          until the error is cleared. The scenario's loader and the blue controller throw it.
+     */
+    std::string initializationError{};
     /** @brief Monotonic episode number used by diagnostics. */
     std::uint64_t episodeIndex{};
-    /** @brief Physical blue-guard index assigned leader role for this episode. */
-    std::size_t leaderGuardIndex{};
     /** @brief Current roles; combat leader loss rebuilds the physical assignment. */
     std::optional<defenders::BlueTeamRoles> blueTeamRoles{};
     float arclength{0.F};
@@ -66,19 +62,13 @@ struct InitializerContext {
     int evaluationSide{1};
     /** @brief Preferred fractional phase of the newly generated racetrack. */
     float evaluationPhaseFraction{0.F};
-
-    /** @brief Lets a fresh ECS reset recover after a failed evaluation spawn. */
-    void ClearEpisodeInitializationFailures() noexcept
-    {
-        patrolGeometrySamplingFailed = false;
-        episodeLayoutGenerationFailed = false;
-    }
 };
 
 /**
  * @brief Initializes one scenario entity for a random training episode or a
  * deterministic evaluation case.
  * @param entity Entity whose ECS state is reset.
+ * @details An episode that cannot be placed is reported by InitializerContext::initializationError.
  */
 void InitializeEntity(ppo::model::Entity& entity);
 }

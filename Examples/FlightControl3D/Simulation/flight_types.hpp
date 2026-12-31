@@ -74,7 +74,7 @@ struct WheelContact final
  * @brief SI snapshot of the aircraft, in the local tangent frame at the runway reference point.
  *
  * Written by JsbsimAircraft (Reset, Advance) and by the spawn samplers (requested initial
- * state); read by the mission, rewards, guidance, observations and renderer.
+ * state); read by the mission, rewards, guidance, observations and world row.
  */
 struct AircraftState final
 {
@@ -197,20 +197,26 @@ struct CrashCondition final
     double limit{};
 };
 
-/** @brief Diagnostic captured at the terminal physics substep, independent of episode resets. */
+/** @brief Crash conditions of one physics substep, see DiagnoseCrash. */
 struct CrashDiagnostic final
 {
     /** @brief One entry per CrashReason, indexed by its value. */
     std::array<CrashCondition, CrashReasonCount> conditions{};
+
+    /** @brief Whether one condition failed. */
+    bool Failed(CrashReason reason) const noexcept
+    {
+        return conditions[static_cast<std::size_t>(reason)].failed;
+    }
 };
 
-/** @brief Kind of reference shown by the renderer; informative only, it is not observed. */
+/** @brief Kind of reference shown by the Visualiseur; informative only, it is not observed. */
 enum class GuidanceMode : std::uint8_t { Approach, Flare, Rollout };
 
 /**
  * @brief Value-only guidance computed by Guide() from the mission and the aircraft state.
  *
- * Read by the rewards, the observation and the renderer; never stored by the simulator.
+ * Read by the rewards, the observation and the world row; never stored by the simulator.
  */
 struct Guidance final
 {
@@ -226,7 +232,7 @@ struct Guidance final
     double targetSpeed{};
     /** @brief Commanded flight-path angle, in radians (negative when descending). */
     double targetSlope{};
-    /** @brief Absolute commanded track azimuth, in radians, for diagnostics and the renderer. */
+    /** @brief Absolute commanded track azimuth, in radians, for the Visualiseur only. */
     double targetHeading{};
     /** @brief Geometric target point in world metres: a route gate, else a point of the centreline. */
     Vec3 target{};
@@ -246,8 +252,8 @@ struct Guidance final
  * @brief Reward channels. Path, VerticalSpeed and Speed are potential-based
  * shaping terms; Direction is a running cost; the others are one-shot events.
  *
- * The order and names are part of the JSON schema, the checkpoint signature and the reward
- * channels of task.json: never reorder or rename them.
+ * The order and names are those of the scenario's weights and of the reward channels of
+ * task.json: never reorder or rename them.
  */
 enum class Reward : std::size_t
 {
@@ -314,7 +320,7 @@ struct Route final
 /**
  * @brief Mutable episode state, written only by AdvanceMission and the environment resets.
  *
- * Read by the rewards, the observation, the session statistics and the renderer.
+ * Read by the rewards, the observation, the episode metrics and the world row.
  */
 struct MissionState final
 {
@@ -338,16 +344,12 @@ struct MissionState final
     bool touchedDown{};
     /** @brief True once the first ground contact was recorded. */
     bool contactAttempted{};
-    /** @brief True when the first contact involved a wheel. */
-    bool firstWheelContact{};
     /** @brief Lateral offset of the first contact point, in metres. */
     double touchdownCrossMeters{};
     /** @brief Worst sink rate around the first contact, in metres per second (positive down). */
     double touchdownSinkMps{};
     /** @brief Deck-relative ground speed at the first contact (after the substep), in metres per second. */
     double touchdownSpeedMps{};
-    /** @brief Gear extension at the first contact, in [0, 1]. */
-    double touchdownGearPosition{};
     /** @brief Touchdown factor from location, sink rate and speed, applied to the Touchdown reward. */
     double touchdownQuality{1.0};
     /** @brief Landing-surface factor of the touchdown point, applied to the Stop reward. */
@@ -365,8 +367,6 @@ struct StepResult final
 {
     /** @brief Weighted reward of each channel, in Reward order. */
     std::array<double, RewardCount> rewards{};
-    /** @brief Sum of the channel rewards. */
-    double reward{};
     /** @brief True at an absorbing end (Stopped or Crash). */
     bool terminated{};
     /** @brief True at a time or envelope limit (Timeout); the critic bootstraps. */

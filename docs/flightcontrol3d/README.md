@@ -225,7 +225,7 @@ thousands would need much larger weights.
 
 PPO reads `training.json` only. The `training` section of `config/scenario.json` holds the seed, the budget, the checkpoint and
 resume settings, `gamma` and `startScale`. The two `gamma` values must stay equal, because the environment uses its own for
-the shaping of the next chapter. Nothing checks it automatically.
+the shaping of the next chapter. The environment refuses to load when they differ.
 
 ## 8. The reward
 
@@ -436,13 +436,15 @@ position factor, so the short landing is allowed, but it leaves little margin.
 - **Play** makes the BEST fly. It does not learn.
 - **Evaluate** plays the validation suite.
 - **Train** continues the training from the latest checkpoint and **overwrites it**. Copy the project first if you only want to try.
+  The PC-7 has no latest checkpoint: its training starts from zero and first moves the versioned BEST to `checkpoints/archive/`, so
+  **Play** then shows the new agent.
 
 ### With the command line
 
 Build once from the root of the repository (CMake 3.24 or newer):
 
 ```sh
-cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPPO_BUILD_DESKTOP=ON -DPPO_BUILD_FLIGHT_CONTROL=ON
+cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
 cmake --build build/release --config Release --parallel 2
 cmake --install build/release --config Release --component projects
 ```
@@ -500,8 +502,8 @@ The PC-7 also starts its flights on this one trim, while the T-6 is trimmed agai
 (`t6texan2@8-centreline1200`, `pc7@8-centreline1200`), and `ppokit-run` refuses a policy of the wrong one.
 
 **Why does it fail its holding laps?** This is not established. One fact is relevant: the versioned PC-7 actor was trained with an earlier guidance that joined the
-axis 2 km ahead, on a ladder without the last level. It was transferred to the present contract without new training
-([audit](../audits/ppokit-integration/README.md)). Training it with the present guidance would be the test.
+axis 2 km ahead, on a ladder without the last level. It was transferred to the present contract without new training.
+Training it with the present guidance would be the test.
 
 ## 14. Limits
 

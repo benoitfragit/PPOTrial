@@ -7,7 +7,7 @@
  *
  * Role in the chain: world row -> **display helpers** -> view. No graphics dependency here.
  *
- * Read next: Visualiser/flight_visualiser.cpp.
+ * Read next: RL/Visualiser/flight_visualiser.cpp.
  */
 #pragma once
 

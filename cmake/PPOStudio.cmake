@@ -50,9 +50,6 @@ endfunction()
 if (PPO_PPOSTUDIO_DIR)
     set(_ppostudio_root "${PPO_PPOSTUDIO_DIR}")
 else()
-    if (CMAKE_VERSION VERSION_LESS 3.24)
-        message(FATAL_ERROR "Downloading PPOStudio requires CMake 3.24 or newer")
-    endif()
     if (NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$"
         OR CMAKE_GENERATOR_PLATFORM MATCHES "ARM" OR NOT (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
         message(FATAL_ERROR "PPOTrial downloads PPOStudio for Windows and Linux x64 only: "
@@ -134,4 +131,55 @@ function(ppo_add_install_test)
     add_test(NAME PPOTrial_install_projects
         COMMAND "${CMAKE_COMMAND}" --install "${CMAKE_BINARY_DIR}" --config $<CONFIG> --component projects)
     set_tests_properties(PPOTrial_install_projects PROPERTIES FIXTURES_SETUP ppo_projects_installed)
+endfunction()
+
+# ppo_add_environment(<name> TASK <task.json> [HEADER <layout.hpp>] SOURCES <file>... LIBRARIES <target>...)
+#     The environment DLL of a project for ppokit-run, bound to the contract of its task.json.
+function(ppo_add_environment name)
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "TASK;HEADER" "SOURCES;LIBRARIES")
+    add_library(${name} SHARED ${ARG_SOURCES})
+    target_link_libraries(${name} PRIVATE ${ARG_LIBRARIES})
+    set_target_properties(${name} PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON PREFIX "")
+    if (ARG_HEADER)
+        set(ARG_HEADER HEADER ${ARG_HEADER})
+    endif()
+    ppokit_bind_task_contract(TARGET ${name} TASK ${ARG_TASK} ${ARG_HEADER})
+    ppokit_register_program(${name})
+endfunction()
+
+# ppo_add_visualiser(<name> SOURCES <file>... [LIBRARIES <target>...])
+#     The Visualiseur of an example: an observer block of network.json and a view for ppokit-viewer.
+function(ppo_add_visualiser name)
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "" "SOURCES;LIBRARIES")
+    add_library(${name} MODULE ${ARG_SOURCES})
+    target_link_libraries(${name} PRIVATE ${ARG_LIBRARIES} PPOKit::ComponentSdk PPOKit::Live)
+    set_target_properties(${name} PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON PREFIX "")
+    ppokit_register_program(${name})
+endfunction()
+
+# ppo_add_test(<name> <source> <library>...)
+#     A test program, with the helpers of Examples/Shared/Testing (check.hpp, end_to_end.hpp, recording_canvas.hpp).
+#     Nothing without PPO_BUILD_CORE_TESTS.
+function(ppo_add_test name source)
+    if (NOT PPO_BUILD_CORE_TESTS)
+        return()
+    endif()
+    add_executable(${name} ${source})
+    target_include_directories(${name} PRIVATE "${CMAKE_SOURCE_DIR}/Examples/Shared/Testing")
+    target_compile_definitions(${name} PRIVATE PPOKIT_RUN="$<TARGET_FILE:ppokit-run>")
+    target_link_libraries(${name} PRIVATE ${ARGN})
+    add_test(NAME ${name} COMMAND ${name})
+endfunction()
+
+# ppo_test_published_models(<project folder> resume|scratch <its DLLs>...)
+#     The versioned models of a project load and decide; `resume`: its LATEST also goes on training.
+function(ppo_test_published_models folder mode)
+    if (NOT TARGET PPOKitPublishedModelsTests)
+        return()
+    endif()
+    get_filename_component(project "${folder}" NAME)
+    add_dependencies(PPOKitPublishedModelsTests ${ARGN})
+    add_test(NAME PPOKitPublishedModels_${project} COMMAND PPOKitPublishedModelsTests
+        "${CMAKE_CURRENT_SOURCE_DIR}/${folder}" "${CMAKE_CURRENT_BINARY_DIR}/published_models_${project}" ${mode})
+    ppo_requires_installed_projects(PPOKitPublishedModels_${project})
 endfunction()

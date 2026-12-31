@@ -168,8 +168,7 @@ jobs:
             -DCMAKE_CONFIGURATION_TYPES=Release `
             -DPPO_BUILD_DESKTOP=OFF `
             -DPPO_BUILD_WORLD=ON `
-            -DPPO_BUILD_CORE_TESTS=OFF `
-            -DPPO_BUILD_CHECKPOINT_TESTS=OFF
+            -DPPO_BUILD_CORE_TESTS=OFF
           if ($LASTEXITCODE -ne 0) { throw "CMake configure failed" }
 
       - name: Compile the BlueDefense DLLs (Release)
@@ -260,7 +259,6 @@ jobs:
           $plan = Join-Path $env:RUNNER_TEMP "blue-common-curriculum.json"
           $planArgs = @(
             "tools/ci/adaptive_curriculum/common_plan.py",
-            "--gates", "tools/ci/adaptive_curriculum/gates.json",
             "--output", $plan,
             "--max-team-size", $teamSize,
             "--profile", $env:REHEARSAL_PROFILE
@@ -409,7 +407,7 @@ jobs:
           foreach ($path in @(
             "Examples/BlueDefense/projects/BluePatrol/config/patrol.json",
             "Examples/BlueDefense/projects/BluePatrol/eval/validation.json",
-            "Examples/BlueDefense/curricula/BluePatrolCurriculumV3.json",
+            "Examples/BlueDefense/projects/BluePatrol/curriculum.json",
             "Examples/BlueDefense/projects/BluePatrol/config/scenario.json"
           )) {
             if (Test-Path -LiteralPath $path -PathType Leaf) {

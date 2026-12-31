@@ -42,7 +42,7 @@ done
 
 paths=(
   "${PROGRAMS[@]}"
-  build/release/resources/Cloudbreak
+  build/release/resources/jsbsim
   Examples/Cloudbreak/projects/Cloudbreak
   Examples/Cloudbreak/projects/CloudbreakPilot
   tools/cloudbreak

@@ -16,17 +16,18 @@
  * shooting angle, role) and "scene" (work area half extents, entity count, controlled Pk,
  * missiles left).
  */
+#include "view2d.hpp"
+
 #include "ppokit/view/sdk.hpp"
 
-#include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <string>
 
 namespace {
 
+using namespace ppo::shared::view2d;
 using ppokit::sdk::Call;
 using ppokit::sdk::Config;
 using ppokit::sdk::Manifest;
@@ -57,17 +58,11 @@ constexpr int HostileSide = 1;
 constexpr int FriendSide = 2;
 /** @brief Types of eEntityType. */
 constexpr int ObjectiveType = 1;
-constexpr int MissileType = 2;
 constexpr int MobileType = 3;
 constexpr int ZoneType = 4;
 /** @brief Roles of the world row. */
 constexpr int ControlledRole = 1;
 constexpr int TargetRole = 2;
-
-/** @brief Wall-clock life of an explosion, as in the former PPO.exe's renderer. */
-constexpr double ExplosionSeconds = 2.0;
-/** @brief Positions kept per entity for its trail. */
-constexpr std::size_t TrailLength = 240;
 
 /** @brief Sends what it is wired to: the entities and scene rows. */
 class AirspaceWatch final : public ppokit::sdk::Component
@@ -89,63 +84,6 @@ public:
 
 private:
     ppokit::view::FrameSender sender_;
-};
-
-/** @brief A point of the plane, north and east in metres. */
-struct GroundPoint final
-{
-    float north = 0.F;
-    float east = 0.F;
-};
-
-/** @brief The last positions of an entity, oldest first once full. */
-class Trail final
-{
-public:
-    void Clear() noexcept { count_ = 0; }
-
-    /** @brief Adds a position, unless it is where the trail already ends. */
-    void Add(GroundPoint point) noexcept
-    {
-        if (count_ > 0)
-        {
-            GroundPoint const& last = At(count_ - 1);
-            if (last.north == point.north && last.east == point.east)
-            {
-                return;
-            }
-        }
-        points_[(start_ + count_) % TrailLength] = point;
-        if (count_ < TrailLength)
-        {
-            ++count_;
-        }
-        else
-        {
-            start_ = (start_ + 1) % TrailLength;
-        }
-    }
-
-    std::size_t Count() const noexcept { return count_; }
-    GroundPoint const& At(std::size_t index) const noexcept { return points_[(start_ + index) % TrailLength]; }
-
-private:
-    std::array<GroundPoint, TrailLength> points_{};
-    std::size_t start_ = 0;
-    std::size_t count_ = 0;
-};
-
-/** @brief From the plane to the screen: north up, a scale in pixels per metre, a centre. */
-struct ScreenFrame final
-{
-    float centreNorth;
-    float centreEast;
-    float scale;
-    float width;
-    float height;
-
-    float X(GroundPoint point) const noexcept { return width * 0.5F + (point.east - centreEast) * scale; }
-    float Y(GroundPoint point) const noexcept { return height * 0.5F - (point.north - centreNorth) * scale; }
 };
 
 /** @brief The colour of a side, as the former PPO.exe's ColorForSide (alpha in the low byte). */
@@ -175,14 +113,10 @@ public:
         bool const newRun = frame.sequence < frame_.sequence;
         if (newRun)
         {
-            for (Trail& trail : trails_)
-            {
-                trail.Clear();
-            }
-            fitted_ = false;
+            camera_.Refit();
         }
-        bool const newEpisode = !newRun && Restarted(frame);
-        if (newEpisode)
+        bool const restart = newRun || Restarted(frame);
+        if (restart)
         {
             for (Trail& trail : trails_)
             {
@@ -191,30 +125,24 @@ public:
         }
         frame_ = frame;
         RecordTrails();
-        RecordExplosions(newRun || newEpisode);
+        for (std::uint32_t entity = 0; entity < Entities; ++entity)
+        {
+            explosions_.Follow(entity, Position(entity), Value(entity, Present) > 0.5F, Alive(entity), restart);
+        }
     }
 
-    void Input(PpokitViewInput const& input)
-    {
-        if (input.dragX != 0.F || input.dragY != 0.F || input.wheel != 0.F)
-        {
-            moved_ = true;
-        }
-        panEast_ -= input.dragX / scale_;
-        panNorth_ += input.dragY / scale_;
-        scale_ = std::fmax(1.0e-5F, std::fmin(20.F, scale_ * (1.F + 0.1F * input.wheel)));
-    }
+    void Input(PpokitViewInput const& input) { camera_.Input(input); }
 
     void Render(ppokit::view::Canvas const& canvas)
     {
         canvas.Clear(0x0C1218FFU);
         if (frame_.Find("entities") == nullptr || frame_.agents == 0)
         {
-            canvas.Text("waiting for the Airspace Visualiseur", 20.F, 20.F, 22.F, 0xC8D2DCFFU);
+            DrawWaiting(canvas, "Airspace");
             return;
         }
-        Fit(canvas);
-        ScreenFrame const screen{panNorth_, panEast_, scale_, canvas.Width(), canvas.Height()};
+        camera_.Fit(canvas, Scene(0), Scene(1));
+        ScreenFrame const screen = camera_.Screen(canvas, {});
         DrawWorkArea(canvas, screen);
         DrawZones(canvas, screen);
         for (std::uint32_t entity = 0; entity < Entities; ++entity)
@@ -224,9 +152,9 @@ public:
                 DrawEntity(canvas, screen, entity);
             }
         }
-        DrawExplosions(canvas, screen);
+        explosions_.Draw(canvas, screen);
         DrawCompass(canvas);
-        DrawData(canvas);
+        DrawAircraftData(canvas);
     }
 
 private:
@@ -263,25 +191,6 @@ private:
         return false;
     }
 
-    /** @brief Until the user moves the view, it fits the work area. */
-    void Fit(ppokit::view::Canvas const& canvas) noexcept
-    {
-        if (moved_ || fitted_)
-        {
-            return;
-        }
-        float const halfNorth = Scene(0);
-        float const halfEast = Scene(1);
-        if (halfNorth <= 0.F || halfEast <= 0.F)
-        {
-            return;
-        }
-        scale_ = 0.95F * std::fmin(canvas.Width() / (2.F * halfEast), canvas.Height() / (2.F * halfNorth));
-        panNorth_ = 0.F;
-        panEast_ = 0.F;
-        fitted_ = true;
-    }
-
     /** @brief Adds the living entities' positions to their trails. */
     void RecordTrails() noexcept
     {
@@ -291,22 +200,6 @@ private:
             {
                 trails_[entity].Add(Position(entity));
             }
-        }
-    }
-
-    /** @brief Starts an explosion where something alive in the previous frame is now destroyed. */
-    void RecordExplosions(bool restart) noexcept
-    {
-        double const now = Seconds();
-        for (std::uint32_t entity = 0; entity < Entities; ++entity)
-        {
-            bool const present = Value(entity, Present) > 0.5F;
-            bool const alive = present && Alive(entity);
-            if (!restart && present && wasAlive_[entity] && !alive)
-            {
-                explosions_[entity] = {Position(entity), now, true};
-            }
-            wasAlive_[entity] = alive;
         }
     }
 
@@ -368,7 +261,7 @@ private:
         int const type = IntegerValue(entity, Type);
         float const x = screen.X(position);
         float const y = screen.Y(position);
-        DrawTrail(canvas, screen, trails_[entity], SideColor(side, 0x8CU));
+        DrawTrail(canvas, screen, trails_[entity], 1.6F, SideColor(side, 0x8CU));
         if (type == MobileType && Alive(entity))
         {
             DrawCone(canvas, screen, position, Value(entity, Heading), Value(entity, NoEscape),
@@ -387,11 +280,11 @@ private:
         }
         if (!Alive(entity))
         {
-            DrawCross(canvas, x, y);
+            DrawCross(canvas, x, y, 6.F, 1.5F, 0xFFFFFFFFU);
         }
     }
 
-    /** @brief The glyph of a type: aircraft triangle, objective disc and ring, zone or missile disc. */
+    /** @brief The glyph of a type: aircraft triangle, objective disc and ring, zone disc. */
     static void DrawGlyph(ppokit::view::Canvas const& canvas, float x, float y, int type, float heading,
         PpokitColor color)
     {
@@ -422,11 +315,6 @@ private:
         if (type == ZoneType)
         {
             canvas.Circle(x, y, 5.F, true, color);
-            return;
-        }
-        if (type == MissileType)
-        {
-            canvas.Circle(x, y, 2.5F, true, color);
         }
     }
 
@@ -441,92 +329,8 @@ private:
         canvas.Line(x, y - 8.F, x, y + 8.F, 1.4F, 0xFFE68CB4U);
     }
 
-    /** @brief An engagement cone: the no-escape arc over the shooting angle, both edges, a faint fill. */
-    static void DrawCone(ppokit::view::Canvas const& canvas, ScreenFrame const& screen, GroundPoint position,
-        float heading, float radius, float halfAngle)
-    {
-        if (radius <= 0.F || halfAngle <= 0.F)
-        {
-            return;
-        }
-        constexpr int Segments = 28;
-        float const x = screen.X(position);
-        float const y = screen.Y(position);
-        float const pixels = radius * screen.scale;
-        float previousX = 0.F;
-        float previousY = 0.F;
-        for (int index = 0; index <= Segments; ++index)
-        {
-            float const t = static_cast<float>(index) / static_cast<float>(Segments);
-            float const angle = heading - halfAngle + t * 2.F * halfAngle;
-            float const ax = x + pixels * std::sin(angle);
-            float const ay = y - pixels * std::cos(angle);
-            canvas.Line(x, y, ax, ay, 1.F, 0xFF484814U);  // the fill: radial strokes
-            if (index > 0)
-            {
-                canvas.Line(previousX, previousY, ax, ay, 1.5F, 0xFFC4AAAAU);
-            }
-            if (index == 0 || index == Segments)
-            {
-                canvas.Line(x, y, ax, ay, 1.1F, 0xFFC4AA87U);
-            }
-            previousX = ax;
-            previousY = ay;
-        }
-    }
-
-    static void DrawCross(ppokit::view::Canvas const& canvas, float x, float y)
-    {
-        constexpr float Half = 6.F;
-        canvas.Line(x - Half, y - Half, x + Half, y + Half, 1.5F, 0xFFFFFFFFU);
-        canvas.Line(x - Half, y + Half, x + Half, y - Half, 1.5F, 0xFFFFFFFFU);
-    }
-
-    static void DrawTrail(ppokit::view::Canvas const& canvas, ScreenFrame const& screen, Trail const& trail,
-        PpokitColor color)
-    {
-        for (std::size_t index = 1; index < trail.Count(); ++index)
-        {
-            GroundPoint const& from = trail.At(index - 1);
-            GroundPoint const& to = trail.At(index);
-            canvas.Line(screen.X(from), screen.Y(from), screen.X(to), screen.Y(to), 1.6F, color);
-        }
-    }
-
-    /** @brief The explosions of the last two seconds: a growing, fading fireball and shock ring. */
-    void DrawExplosions(ppokit::view::Canvas const& canvas, ScreenFrame const& screen) const
-    {
-        double const now = Seconds();
-        for (Explosion const& explosion : explosions_)
-        {
-            double const age = now - explosion.start;
-            if (!explosion.active || age < 0.0 || age > ExplosionSeconds)
-            {
-                continue;
-            }
-            float const t = static_cast<float>(age / ExplosionSeconds);
-            auto const alpha = static_cast<PpokitColor>(std::lround(230.F * (1.F - t)));
-            float const x = screen.X(explosion.position);
-            float const y = screen.Y(explosion.position);
-            canvas.Circle(x, y, 6.F + 14.F * t, true, 0xFF8C2800U | alpha);
-            canvas.Circle(x, y, 3.F + 8.F * t, true, 0xFFE6A000U | alpha);
-            canvas.Circle(x, y, 10.F + 30.F * t, false, 0xFFDCB400U | (alpha / 2U));
-        }
-    }
-
-    /** @brief North and east arrows, bottom left. */
-    static void DrawCompass(ppokit::view::Canvas const& canvas)
-    {
-        float const x = 18.F;
-        float const y = canvas.Height() - 28.F;
-        canvas.Line(x, y, x, y - 20.F, 2.F, 0xFFFFFFFFU);
-        canvas.Text("N", x + 6.F, y - 26.F, 14.F, 0xFFFFFFFFU);
-        canvas.Line(x, y, x + 20.F, y, 2.F, 0xFFFFFFFFU);
-        canvas.Text("E", x + 24.F, y - 8.F, 14.F, 0xFFFFFFFFU);
-    }
-
     /** @brief Aircraft alive by side, the controlled aircraft's Pk and missiles. */
-    void DrawData(ppokit::view::Canvas const& canvas) const
+    void DrawAircraftData(ppokit::view::Canvas const& canvas) const
     {
         unsigned friends = 0;
         unsigned hostiles = 0;
@@ -540,40 +344,19 @@ private:
             hostiles += IntegerValue(entity, Side) == HostileSide ? 1U : 0U;
         }
         auto const count = static_cast<unsigned>(std::lround(Scene(2)));
-        char line[200];
-        std::snprintf(line, sizeof(line), "aircraft alive: friend %u, hostile %u   entities %u%s", friends, hostiles,
-            count, count > Entities ? " (16 drawn)" : "");
-        canvas.Text(line, 16.F, 16.F, 20.F, 0xC8D2DCFFU);
-        std::snprintf(line, sizeof(line), "controlled: Pk %.2f   missiles %u   frame %llu", Scene(3),
+        char aircraft[200];
+        std::snprintf(aircraft, sizeof(aircraft), "aircraft alive: friend %u, hostile %u   entities %u%s", friends,
+            hostiles, count, count > Entities ? " (16 drawn)" : "");
+        char controlled[200];
+        std::snprintf(controlled, sizeof(controlled), "controlled: Pk %.2f   missiles %u   frame %llu", Scene(3),
             static_cast<unsigned>(std::lround(Scene(4))), static_cast<unsigned long long>(frame_.sequence));
-        canvas.Text(line, 16.F, 42.F, 18.F, 0xC8D2DCFFU);
+        DrawData(canvas, aircraft, controlled);
     }
-
-    static double Seconds() noexcept
-    {
-        using Clock = std::chrono::steady_clock;
-        return std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
-    }
-
-    /** @brief An explosion: where and when (steady clock, seconds). */
-    struct Explosion final
-    {
-        GroundPoint position{};
-        double start = 0.0;
-        bool active = false;
-    };
 
     ppokit::view::Frame frame_;
     std::array<Trail, Entities> trails_{};
-    std::array<Explosion, Entities> explosions_{};
-    std::array<bool, Entities> wasAlive_{};
-    float panNorth_ = 0.F;
-    float panEast_ = 0.F;
-    /** @brief The user moved or zoomed the view: it no longer fits itself. */
-    bool moved_ = false;
-    bool fitted_ = false;
-    /** @brief Pixels per metre. */
-    float scale_ = 0.004F;
+    Explosions<Entities> explosions_{};
+    Camera camera_{0.004F, 1.0e-5F};
 };
 
 } // namespace

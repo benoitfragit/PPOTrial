@@ -10,6 +10,7 @@
  */
 #pragma once
 
+#include "generalized_episode_outcome.hpp"
 #include "generalized_evaluation_case.hpp"
 #include "generalized_evaluation_metrics.hpp"
 #include "generalized_patrol_waypoint_sequencer.hpp"
@@ -28,11 +29,6 @@
 
 namespace ppo::examples::bluedefense::defenders {
 
-
-/**
- * @brief What a view shows of the team's world at one moment: the state
- *        the observations were built from, the patrol references, the racetrack waypoints.
- */
 /** @brief Engagement cone of an armed mobile (sSNAState): no-escape radius and half firing angle. */
 struct SceneCone final
 {
@@ -60,6 +56,10 @@ struct SceneZone final
     bool hostile{};
 };
 
+/**
+ * @brief What a view shows of the team's world at one moment: the state
+ *        the observations were built from, the patrol references, the racetrack waypoints.
+ */
 struct GeneralizedTeamScene final
 {
     /** @brief Restricted zones a scene carries; more are counted, not carried. */
@@ -74,7 +74,6 @@ struct GeneralizedTeamScene final
     std::size_t leader{};
     /** @brief The defended area: half the world's bounds. */
     ppo::model::sDefendedArea defendedArea{};
-    bool hasDefendedArea{};
     /** @brief The racetrack's waypoints while the team follows them (no red threat). */
     std::array<PatrolCurvePose, GeneralizedPatrolWaypointSequencer::WaypointCount> waypoints{};
     std::size_t activeWaypoint{};
@@ -161,20 +160,16 @@ public:
     GeneralizedPatrolMappoAgent& operator=(
         GeneralizedPatrolMappoAgent const&) = delete;
 
-/**
- * @brief Initialise ou rétablit l'état selon le contexte courant.
- * @details Consulte ou modifie des composants ECS.
- */
+    /** @brief Starts an episode: clears the step count, the waypoints and the lap. */
     void Init() override;
-/**
- * @brief Réalise l'opération ChooseAction; voir les préconditions et effets dans son corps C++.
- * @details Consulte ou modifie des composants ECS.
- */
+    /** @brief Applies the actions of the exchange to the blue mobiles; PrepareExternalStep ran before. */
     void ChooseAction() override;
-/**
- * @brief Met à jour ou enregistre les données sous la responsabilité.
- * @details Consulte ou modifie des composants ECS.
- */
+    /**
+     * @brief Publishes the feedback of the resolved step in the exchange.
+     * @return Whether the step ended the episode.
+     * @throws std::runtime_error when the world holds an invalid state: its message names the entity and
+     *         the field. The exchange keeps the previous step then, which the caller must not use.
+     */
     bool SetNewState() override;
 
     /**
@@ -197,8 +192,9 @@ public:
     /** @brief The next episode is a training episode again. */
     void EndExternalEvaluation() noexcept;
     /**
-     * @brief Apply a complete weight vector, preserving unchanged configured values above the slider range.
-     * @param weights Finite, non-negative weights; changed channels must be in [0, 10].
+     * @brief Replaces the weights of all the reward channels.
+     * @param weights Weights in channel order, each a ValidRewardWeight.
+     * @throws std::invalid_argument naming the first invalid channel; the weights then do not change.
      */
     void SetRewardWeights(GeneralizedRewardValues const& weights);
     GeneralizedRewardValues const& RewardWeights() const noexcept { return rewardWeights_; }
@@ -232,38 +228,56 @@ private:
         GeneralizedCooperativeRewards const& breakdown, bool terminated, bool truncated,
         GeneralizedEvaluationSample const& sample);
 
-/**
- * @brief Lit et vérifie des données depuis l'état ou les entrées.
- * @details Consulte ou modifie des composants ECS. Utilise des fichiers ou chemins.
- */
+    /** @brief The parameters of the step: bounds and time step of the world, drawn racetrack, limits of the vehicle. */
     Parameters ReadParameters() const;
-/**
- * @brief Lit et vérifie des données depuis l'état ou les entrées.
- * @details Consulte ou modifie des composants ECS. Utilise des fichiers ou chemins.
- */
+    /**
+     * @brief Reads the blues, the reds and the objective from the world.
+     * @throws std::runtime_error with the reason when the episode could not be drawn.
+     */
     GeneralizedRuntimeState ReadState(Parameters const& parameters) const;
-/**
- * @brief Réalise l'opération Roles; voir les préconditions et effets dans son corps C++.
- * @details Consulte ou modifie des composants ECS. Utilise des fichiers ou chemins.
- */
+    /** @brief The current roles of the team. @throws std::runtime_error when the world holds none for its size. */
     BlueTeamRoles const& Roles() const;
-/**
- * @brief Construit, transforme ou échantillonne les données produites par BuildObservations.
- * @details Consulte ou modifie des composants ECS. Utilise des fichiers ou chemins.
- */
+    /**
+     * @brief Encodes the observation of every blue.
+     * @throws std::runtime_error naming the value, the LIDAR or the observation that is invalid.
+     */
     void BuildObservations(
         Parameters const& parameters, GeneralizedRuntimeState const& state,
         std::array<GeneralizedObservation,
                    TeamCapacity::MaximumBlueMobiles>& observations,
         GeneralizedPatrolTargets const& targets) const;
-/**
- * @brief Construit, transforme ou échantillonne les données produites par BuildEvaluationSample.
- * @details Consulte ou modifie des composants ECS. Utilise des fichiers ou chemins.
- */
+    /** @brief How an episode ended, and how close each blue was to its target. */
     GeneralizedEvaluationSample BuildEvaluationSample(
-        Parameters const& parameters, GeneralizedRuntimeState const& state,
+        GeneralizedRuntimeState const& state,
         bool missionFailed, bool timeout, bool patrolCompleted,
         GeneralizedPatrolTargets const& targets) const;
+    /** @brief The targets of the resolved state for the guidance the team followed during the step. */
+    GeneralizedPatrolTargets FrozenTargets(Parameters const& parameters,
+        GeneralizedRuntimeState const& after, BlueTeamRoles const& roles) const;
+    /**
+     * @brief Everything the rewards of the step are computed from.
+     * @param after The resolved state.
+     * @param roles The roles before the step: they own its actions and its rewards.
+     * @param afterTargets The targets of `after` for these roles.
+     * @param outcome How the step ends the episode.
+     * @param pendingThreats Whether a red is still to come.
+     */
+    GeneralizedRewardTransition BuildRewardTransition(Parameters const& parameters,
+        GeneralizedRuntimeState const& after, BlueTeamRoles const& roles,
+        GeneralizedPatrolTargets const& afterTargets,
+        generalized_episode_detail::EpisodeOutcome const& outcome, bool pendingThreats) const;
+    /** @brief The signals of the fight: fall of the threat, risk of the reds just destroyed, pursuit. */
+    void SignalFight(Parameters const& parameters, GeneralizedRuntimeState const& after,
+        GeneralizedResponsibilitySignals& signals) const;
+    /** @brief The signals of the patrol: the leader on its track, each teammate on its slot. */
+    void SignalPatrol(Parameters const& parameters, GeneralizedRuntimeState const& after,
+        BlueTeamRoles const& roles, GeneralizedPatrolTargets const& afterTargets,
+        GeneralizedResponsibilitySignals& signals) const;
+    /** @brief The signals of each blue's commands and risks: separation, zones, boundary, low speed. */
+    void SignalSafety(Parameters const& parameters, GeneralizedRuntimeState const& after,
+        GeneralizedResponsibilitySignals& signals) const;
+    /** @brief Adds the weighted channels of the step to the sums per role of the [MAPPO_ROLE_REWARD] rows. */
+    void AccumulateRoleRewards(BlueTeamRoles const& roles, GeneralizedCooperativeRewards const& breakdown);
     /** @brief The scene's render data read from the world: roles, cones, lidars, zones, track, references. */
     void CaptureSceneOverlays(GeneralizedTeamScene& scene) const;
     /** @brief Where an evaluation episode stands: campaign, case, seed. */
@@ -297,6 +311,10 @@ private:
         GeneralizedRuntimeState const& state,
         GeneralizedPatrolTargets const& targets, char const* phase,
         char const* terminationCause) const;
+    /** @brief One [MAPPO_PATROL_AGENT] row per blue: its errors to its target, in tolerances. */
+    void WritePatrolErrors(GeneralizedRuntimeState const& state, GeneralizedPatrolTargets const& targets) const;
+    /** @brief One [MAPPO_ROLE_REWARD] row per role that played: its mean weighted channels. */
+    void WriteRoleRewards() const;
     /**
      * @brief Logs one RALLY/FOLLOW or waypoint event without per-step output.
      * @param parameters Current geometry and simulated step duration.

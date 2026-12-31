@@ -1,21 +1,22 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /** @file
- * @brief Deterministic v10 references, physical laps and V3 reward regressions.
+ * @brief Deterministic patrol references, physical laps and reward regressions.
  */
+#include "check.hpp"
 #include "generalized_reward_shaping.hpp"
 
 #include <cmath>
-#include <iostream>
 #include <limits>
 #include <random>
+#include <string>
 
 namespace blue = ppo::examples::bluedefense::defenders;
+using ppo::shared::testing::Check;
+using ppo::shared::testing::Near;
 namespace {
-bool Near(float a, float b, float epsilon = 0.02F)
-{
-    return std::abs(a - b) <= epsilon;
-}
+/** @brief Tolerance of the checks that do not name another one. */
+constexpr float kTolerance = 0.02F;
 
 blue::Parameters Parameters()
 {
@@ -49,7 +50,7 @@ blue::GeneralizedRuntimeState OnTargets(
     return state;
 }
 
-bool References()
+void TestReferences()
 {
     auto parameters = Parameters();
     for (int direction : {-1, 1})
@@ -60,26 +61,27 @@ bool References()
             auto const roles = *blue::BlueTeamRoles::Create(count, count - 1U);
             for (float phase : {0.05F, 0.27F, 0.51F, 0.79F})
             {
+                std::string const where = " (direction " + std::to_string(direction) + ", " + std::to_string(count)
+                    + " blues, phase " + std::to_string(phase) + ")";
                 float const arc = phase * blue::CircuitLength(parameters.geometry);
                 auto state = OnTargets(parameters, roles, arc);
                 auto const targets = blue::ComputePatrolTargets(parameters, state, roles);
                 std::array<blue::GeneralizedObservation, 9> observations{};
-                if (!blue::BuildGeneralizedObservations(
-                        parameters, state, roles, observations, &targets))
-                    return false;
+                Check(blue::BuildGeneralizedObservations(parameters, state, roles, observations, targets),
+                    "the team can be observed" + where);
                 for (std::size_t index = 0U; index < count; ++index)
                 {
                     auto const& target = targets[index];
-                    if (!target.valid || !std::isfinite(target.speed)
-                        || !blue::GeneralizedNoThreatError(
-                            state, target, index, {}).InTolerance())
-                        return false;
+                    Check(target.valid && std::isfinite(target.speed)
+                            && blue::GeneralizedNoThreatError(state, target, index, {}).InTolerance(),
+                        "blue_" + std::to_string(index + 1U) + " starts on its reference, within the tolerances"
+                            + where);
                     auto const offset = blue::GeneralizedObservationLayout::PatrolOffset;
-                    if (!Near(observations[index].values[offset + 7U], 1.F)
-                        || !Near(observations[index].values[offset],
-                            (target.guidancePose.north - state.blues[index].north)
-                                / (2.F * parameters.halfNorth)))
-                        return false;
+                    Check(Near(observations[index].values[offset + 7U], 1.F, kTolerance)
+                            && Near(observations[index].values[offset],
+                                (target.guidancePose.north - state.blues[index].north)
+                                    / (2.F * parameters.halfNorth), kTolerance),
+                        "blue_" + std::to_string(index + 1U) + " observes its reference" + where);
                     if (index != roles.LeaderPhysicalIndex())
                     {
                         auto const slot = roles.Assignment(index)->formationSlot;
@@ -91,52 +93,51 @@ bool References()
                             * parameters.cruiseSpeed / 4.F;
                         float const eastVelocity = (to.east - from.east)
                             * parameters.cruiseSpeed / 4.F;
-                        if (!Near(target.speed * std::cos(target.pose.heading), northVelocity, 0.7F)
-                            || !Near(target.speed * std::sin(target.pose.heading), eastVelocity, 0.7F))
-                            return false;
+                        Check(Near(target.speed * std::cos(target.pose.heading), northVelocity, 0.7F)
+                                && Near(target.speed * std::sin(target.pose.heading), eastVelocity, 0.7F),
+                            "the reference of blue_" + std::to_string(index + 1U) + " has the speed of its own path"
+                                + where);
                     }
                 }
                 for (std::size_t index = count; index < 9U; ++index)
-                    if (targets[index].valid)
-                        return false;
+                    Check(!targets[index].valid, "there is no reference beyond the team" + where);
                 // Availability and priority are independent: a distant active
                 // red leaves the reference intact; delayed reds remain masked.
                 state.counts.redMobiles = 1U;
                 state.reds[0] = {250000.F, 250000.F, 0.F, 300.F, 0.F, true};
-                if (!Near(blue::GeneralizedEngagementWeight(parameters, state), 0.F))
-                    return false;
+                Check(Near(blue::GeneralizedEngagementWeight(parameters, state), 0.F, kTolerance),
+                    "a distant red does not start the combat" + where);
                 auto const distant = blue::ComputePatrolTargets(parameters, state, roles);
-                if (!Near(distant[0].pose.north, targets[0].pose.north))
-                    return false;
+                Check(Near(distant[0].pose.north, targets[0].pose.north, kTolerance),
+                    "a distant red does not move the references" + where);
                 state.reds[0].north = state.blues[0].north;
                 state.reds[0].east = state.blues[0].east;
-                if (blue::GeneralizedEngagementWeight(parameters, state) < 0.99F)
-                    return false;
+                Check(blue::GeneralizedEngagementWeight(parameters, state) >= 0.99F,
+                    "a red among the blues starts the combat" + where);
                 state.reds[0].available = false;
                 state.blues[roles.LeaderPhysicalIndex()].available = false;
                 auto const lost = blue::ComputePatrolTargets(parameters, state, roles);
-                if (!blue::BuildGeneralizedObservations(
-                        parameters, state, roles, observations, &lost))
-                    return false;
+                Check(blue::BuildGeneralizedObservations(parameters, state, roles, observations, lost),
+                    "the team can be observed without its leader" + where);
                 for (std::size_t index = 0U; index < count; ++index)
                 {
-                    if (lost[index].valid)
-                        return false;
+                    Check(!lost[index].valid, "without its leader, the team has no reference" + where);
                     for (std::size_t feature = 0U; feature < 8U; ++feature)
-                        if (observations[index].values[
-                                blue::GeneralizedObservationLayout::PatrolOffset + feature] != 0.F)
-                            return false;
+                        Check(observations[index].values[
+                                blue::GeneralizedObservationLayout::PatrolOffset + feature] == 0.F,
+                            "without a reference, the patrol features of blue_" + std::to_string(index + 1U)
+                                + " are 0" + where);
                 }
             }
         }
     }
     auto state = OnTargets(parameters, *blue::BlueTeamRoles::Create(1U, 0U), 0.F);
     state.blues[0].north = std::numeric_limits<float>::quiet_NaN();
-    return !blue::ComputePatrolTargets(
-        parameters, state, *blue::BlueTeamRoles::Create(1U, 0U))[0].valid;
+    Check(!blue::ComputePatrolTargets(parameters, state, *blue::BlueTeamRoles::Create(1U, 0U))[0].valid,
+        "a blue whose position is not a number has no reference");
 }
 
-bool Feasibility()
+void TestFeasibility()
 {
     auto parameters = Parameters();
     blue::PatrolGeometrySettings settings{};
@@ -144,33 +145,41 @@ bool Feasibility()
         parameters.halfEast, 300.F, 0.8F, 1000.F, 2500.F, 750.F};
     for (std::size_t count : {1U, 2U, 3U, 9U})
     {
-        if (!blue::GeneralizedFormationCircuitFeasible(
-                parameters.geometry, settings, constraints, count))
-            return false;
+        Check(blue::GeneralizedFormationCircuitFeasible(parameters.geometry, settings, constraints, count),
+            "the circuit suits " + std::to_string(count) + " blues");
         for (std::size_t sample = 0U; sample < 1024U; ++sample)
-            if (!blue::GeneralizedFormationFitsBounds(parameters.geometry,
-                    settings, constraints, count,
-                    blue::CircuitLength(parameters.geometry) * sample / 1024.F))
-                return false;
+            Check(blue::GeneralizedFormationFitsBounds(parameters.geometry, settings, constraints, count,
+                        blue::CircuitLength(parameters.geometry) * sample / 1024.F),
+                "the wedge of " + std::to_string(count) + " blues stays in the world all along the circuit");
     }
     for (std::size_t count : {1U, 2U, 3U, 9U})
         for (unsigned seed = 0U; seed < 64U; ++seed)
         {
             std::mt19937 rng{seed};
-            if (!blue::SampleGeneralizedPatrolStart(settings, constraints, count, rng))
-                return false;
+            Check(blue::SampleGeneralizedPatrolStart(settings, constraints, count, rng).has_value(),
+                "the seed " + std::to_string(seed) + " gives a start to " + std::to_string(count) + " blues");
         }
     auto impossible = parameters.geometry;
     impossible.separationDistance = 6000.F;
     impossible.separationAngle = 11.F * blue::kPatrolPi / 180.F;
-    if (blue::GeneralizedFormationCircuitFeasible(impossible, settings, constraints, 3U))
-        return false;
+    Check(!blue::GeneralizedFormationCircuitFeasible(impossible, settings, constraints, 3U),
+        "a wedge whose two sides are too close is refused");
     constraints.maximumSpeed = 310.F;
-    return !blue::GeneralizedFormationCircuitFeasible(
-        parameters.geometry, settings, constraints, 9U);
+    Check(!blue::GeneralizedFormationCircuitFeasible(parameters.geometry, settings, constraints, 9U),
+        "a circuit whose outer slots fly faster than the blues is refused");
 }
 
-bool ShapingAndLaps()
+/** @brief Observes a step with the references of its two states, as the controller does. */
+bool ObserveStep(blue::GeneralizedPatrolLapProgress& lap, blue::Parameters const& parameters,
+    blue::GeneralizedRuntimeState const& before, blue::GeneralizedRuntimeState const& after,
+    blue::BlueTeamRoles const& roles, blue::PatrolNoThreatSettings const& settings)
+{
+    return lap.Observe(parameters, before, after, roles, settings,
+        blue::ComputePatrolTargets(parameters, before, roles, settings.lookaheadSeconds),
+        blue::ComputePatrolTargets(parameters, after, roles, settings.lookaheadSeconds));
+}
+
+void TestLaps()
 {
     auto parameters = Parameters();
     auto const roles = *blue::BlueTeamRoles::Create(3U, 1U);
@@ -180,28 +189,6 @@ bool ShapingAndLaps()
     settings.minimumQualifiedFraction = 0.95F;
     auto before = OnTargets(parameters, roles, 2000.F);
     auto after = OnTargets(parameters, roles, 2060.F);
-    auto const oldTargets = blue::ComputePatrolTargets(parameters, before, roles);
-    auto const newTargets = blue::ComputePatrolTargets(parameters, after, roles);
-    for (std::size_t index = 0U; index < 3U; ++index)
-    {
-        float const forward = blue::GeneralizedPatrolTransitionShaping(
-            parameters, before, after, oldTargets, newTargets, roles, index, settings);
-        float const parked = blue::GeneralizedPatrolTransitionShaping(
-            parameters, before, before, oldTargets, oldTargets, roles, index, settings);
-        if (forward < 0.0035F || parked != 0.F || forward > 0.0041F)
-            return false;
-    }
-    auto poor = after;
-    poor.blues[0].north += 4000.F;
-    auto improving = poor;
-    improving.blues[0].north -= 50.F;
-    auto const poorTargets = blue::ComputePatrolTargets(parameters, poor, roles);
-    auto const improvingTargets = blue::ComputePatrolTargets(parameters, improving, roles);
-    if (blue::GeneralizedPatrolTransitionShaping(parameters, poor, improving,
-            poorTargets, improvingTargets, roles, 0U, settings)
-        <= blue::GeneralizedPatrolTransitionShaping(parameters, improving, poor,
-            improvingTargets, poorTargets, roles, 0U, settings))
-        return false;
     blue::GeneralizedPatrolLapProgress lap{};
     constexpr std::size_t segments = 2000U;
     float const circuit = blue::CircuitLength(parameters.geometry);
@@ -212,6 +199,8 @@ bool ShapingAndLaps()
         parameters.geometry.direction = direction;
         for (bool transient : {false, true})
         {
+            std::string const where = " (direction " + std::to_string(direction)
+                + (transient ? ", a short stop at the start)" : ")");
             lap.Reset();
             bool completed = false;
             for (std::size_t step = 0U; step < segments; ++step)
@@ -220,12 +209,11 @@ bool ShapingAndLaps()
                 after = OnTargets(parameters, roles, circuit * (step + 1U) / segments);
                 if (transient && step < 20U)
                     after.blues[roles.LeaderPhysicalIndex()].speed = 0.F;
-                completed = lap.Observe(parameters, before, after, roles, settings);
-                if (completed && step + 1U != segments)
-                    return false;
+                completed = ObserveStep(lap, parameters, before, after, roles, settings);
+                Check(!completed || step + 1U == segments, "the lap is not complete before its last step" + where);
             }
-            if (!completed || lap.QualifiedDistanceMeters() < 0.95F * circuit)
-                return false;
+            Check(completed && lap.QualifiedDistanceMeters() >= 0.95F * circuit,
+                "a lap flown on the track is complete, with 95 % of its length qualified" + where);
         }
     }
     lap.Reset();
@@ -234,28 +222,28 @@ bool ShapingAndLaps()
         before = OnTargets(parameters, roles, circuit * step / segments);
         after = OnTargets(parameters, roles, circuit * (step + 1U) / segments);
         after.blues[roles.LeaderPhysicalIndex()].speed = 0.F;
-        if (lap.Observe(parameters, before, after, roles, settings))
-            return false;
+        Check(!ObserveStep(lap, parameters, before, after, roles, settings),
+            "a lap flown without speed is never complete");
     }
     lap.Reset();
     before = OnTargets(parameters, roles, 1000.F);
     after = before;
-    if (lap.Observe(parameters, before, after, roles, settings))
-        return false;
+    Check(!ObserveStep(lap, parameters, before, after, roles, settings),
+        "a leader that does not move completes no lap");
     after.blues[0] = after.blues[1]; // unsafe separation
-    if (lap.Observe(parameters, before, after, roles, settings)
-        || lap.DistanceMeters() != 0.F)
-        return false;
+    Check(!ObserveStep(lap, parameters, before, after, roles, settings) && lap.DistanceMeters() == 0.F,
+        "two blues at the same place give no progress");
     after.blues[1].available = false;
-    if (!blue::GeneralizedNoThreatTeamLost(after, roles.LeaderPhysicalIndex())
-        || lap.Observe(parameters, before, after, roles, settings))
-        return false;
+    Check(blue::GeneralizedNoThreatTeamLost(after, roles.LeaderPhysicalIndex())
+            && !ObserveStep(lap, parameters, before, after, roles, settings),
+        "the loss of the leader loses the patrol, and completes no lap");
     after.counts.redMobiles = 1U;
-    return !blue::GeneralizedNoThreatTeamLost(after, roles.LeaderPhysicalIndex());
+    Check(!blue::GeneralizedNoThreatTeamLost(after, roles.LeaderPhysicalIndex()),
+        "with a red, the loss of the leader does not lose the team");
 }
 
 /** @brief Convergence uses flight-step scales, not global-world distances. */
-bool TestConvergenceAndSingleRed()
+void TestConvergenceAndSingleRed()
 {
     auto parameters = Parameters();
     blue::PatrolNoThreatSettings settings{};
@@ -266,25 +254,39 @@ bool TestConvergenceAndSingleRed()
         for (std::size_t count : {1U, 3U})
         {
             auto const roles = *blue::BlueTeamRoles::Create(count, count - 1U);
+            std::string const where =
+                " (direction " + std::to_string(direction) + ", " + std::to_string(count) + " blues)";
             auto const before = OnTargets(parameters, roles, 2000.F);
             auto const after = OnTargets(parameters, roles, 2060.F);
             auto const beforeTargets = blue::ComputePatrolTargets(parameters, before, roles);
             auto const afterTargets = blue::ComputePatrolTargets(parameters, after, roles);
             std::size_t const leader = roles.LeaderPhysicalIndex();
-            float const perfect = blue::GeneralizedPatrolConvergenceShaping(
+            float const perfect = blue::GeneralizedUnifiedPatrolConvergenceShaping(
                 parameters, before, after, beforeTargets, afterTargets, roles, leader, settings);
             // 60 m at cruise speed must have the same effective scale as
             // 2 * the single-Red progress channel (60 / 150 = 0.4).
-            if (perfect < 0.75F || perfect > 0.85F)
-                return false;
+            Check(perfect >= 0.75F && perfect <= 0.85F, "a step along the track is worth about 0.8" + where);
+            // Station keeping earns nothing, a stop on the track costs, and
+            // the same movement with a wrong heading is worth less.
+            auto const shaping = [&](blue::GeneralizedRuntimeState const& state) {
+                return blue::GeneralizedUnifiedPatrolConvergenceShaping(
+                    parameters, before, state, beforeTargets,
+                    blue::ComputePatrolTargets(parameters, state, roles),
+                    roles, leader, settings);
+            };
+            auto stopped = before;
+            stopped.blues[leader].speed = 0.F;
+            auto misheaded = after;
+            misheaded.blues[leader].heading += 0.5F * blue::kPatrolPi;
+            Check(shaping(before) <= 0.F && shaping(stopped) < 0.F && shaping(misheaded) < perfect,
+                "standing still earns nothing, a stop costs and a wrong heading is worth less" + where);
             auto overspeed = OnTargets(parameters, roles, 2150.F);
             overspeed.blues[leader].speed = 750.F;
-            float const fastReward = blue::GeneralizedPatrolConvergenceShaping(
+            float const fastReward = blue::GeneralizedUnifiedPatrolConvergenceShaping(
                 parameters, before, overspeed, beforeTargets,
                 blue::ComputePatrolTargets(parameters, overspeed, roles),
                 roles, leader, settings);
-            if (!(fastReward < perfect && fastReward < 0.75F))
-                return false;
+            Check(fastReward < perfect && fastReward < 0.75F, "flying too fast is worth less" + where);
             auto offset = before;
             float const heading = offset.blues[leader].heading;
             float const nNorth = -std::sin(heading);
@@ -302,44 +304,17 @@ bool TestConvergenceAndSingleRed()
             farther.blues[leader].north += 50.F * nNorth;
             farther.blues[leader].east += 50.F * nEast;
             auto reward = [&](blue::GeneralizedRuntimeState const& state) {
-                return blue::GeneralizedPatrolConvergenceShaping(
+                return blue::GeneralizedUnifiedPatrolConvergenceShaping(
                     parameters, offset, state, offsetTargets,
                     blue::ComputePatrolTargets(parameters, state, roles),
                     roles, leader, settings);
             };
             // A 2.5-km lateral offset must NOT earn a positive reward for
             // travelling parallel to the curve while never converging.
-            if (!(reward(parallel) <= 0.F && reward(closer) > 0.1F
-                    && reward(farther) < -0.1F))
-                return false;
-
-            auto combat = before;
-            combat.counts.redMobiles = 1U;
-            combat.reds[0] = {combat.blues[leader].north + 10000.F,
-                combat.blues[leader].east, 0.F, 220.F, 0.F, true};
-            auto towards = combat;
-            towards.blues[leader].north += 60.F;
-            auto away = combat;
-            away.blues[leader].north -= 60.F;
-            auto redMotionOnly = combat;
-            redMotionOnly.reds[0].north -= 100.F;
-            if (blue::GeneralizedSingleRedLeaderProgress(
-                    parameters, combat, towards, roles) < 0.39F
-                || blue::GeneralizedSingleRedLeaderProgress(
-                    parameters, combat, away, roles) > -0.39F
-                || blue::GeneralizedSingleRedLeaderProgress(
-                    parameters, combat, redMotionOnly, roles) != 0.F)
-                return false;
-            combat.counts.redMobiles = 2U;
-            towards.counts.redMobiles = 2U;
-            combat.reds[1] = {12000.F, -10000.F, 0.F, 220.F, 0.F, true};
-            towards.reds[1] = combat.reds[1];
-            if (blue::GeneralizedSingleRedLeaderProgress(
-                    parameters, combat, towards, roles) != 0.F)
-                return false;
+            Check(reward(parallel) <= 0.F && reward(closer) > 0.1F && reward(farther) < -0.1F,
+                "closing on the track pays, leaving it costs and a parallel flight earns nothing" + where);
         }
     }
-    return true;
 }
 
 /** @brief Moves only the leader along its local track normal, in metres. */
@@ -385,15 +360,15 @@ bool SamePatrolMeasurements(
 
 /**
  * @brief Checks numerical rewards and isolates a waypoint change after physics.
- * @param startArc Arclength at which the ten-waypoint FOLLOW lap began.
+ * @param startArc Arclength at which the FOLLOW lap began.
  * @param expectedConvergence Independently calculated dense convergence reward.
- * @param expectedTransition Independently calculated tracking transition reward.
+ * @param where The case, for the message of a failure.
  */
-bool CheckFrozenWaypointRewards(
+void CheckFrozenWaypointRewards(
     blue::Parameters const& parameters, blue::BlueTeamRoles const& roles,
     blue::GeneralizedRuntimeState const& before,
     blue::GeneralizedRuntimeState const& after, float const startArc,
-    float const expectedConvergence, float const expectedTransition)
+    float const expectedConvergence, std::string const& where)
 {
     blue::PatrolNoThreatSettings settings{};
     settings.stepRewardScale = 0.004F;
@@ -408,50 +383,36 @@ bool CheckFrozenWaypointRewards(
         parameters, after, roles, waypoint);
     auto const advancedTargets = blue::ComputePatrolWaypointTargets(
         parameters, after, roles, nextWaypoint);
-    if (!SamePatrolMeasurements(before,
-            blue::ComputePatrolTargets(parameters, before, roles), beforeTargets, settings)
-        || !SamePatrolMeasurements(after,
-            blue::ComputePatrolTargets(parameters, after, roles), afterTargets, settings)
-        || !SamePatrolMeasurements(after, afterTargets, advancedTargets, settings))
-        return false;
+    Check(SamePatrolMeasurements(before,
+                blue::ComputePatrolTargets(parameters, before, roles), beforeTargets, settings)
+            && SamePatrolMeasurements(after,
+                blue::ComputePatrolTargets(parameters, after, roles), afterTargets, settings)
+            && SamePatrolMeasurements(after, afterTargets, advancedTargets, settings),
+        "a fixed waypoint does not change what the patrol measures" + where);
 
     std::size_t const leader = roles.LeaderPhysicalIndex();
-    float const convergence = blue::GeneralizedPatrolConvergenceShaping(
+    float const convergence = blue::GeneralizedUnifiedPatrolConvergenceShaping(
         parameters, before, after, beforeTargets, afterTargets, roles, leader, settings);
-    float const transition = blue::GeneralizedPatrolTransitionShaping(
-        parameters, before, after, beforeTargets, afterTargets, roles, leader, settings);
-    if (!Near(convergence, expectedConvergence, 0.00015F)
-        || !Near(transition, expectedTransition, 0.000002F))
-    {
-        std::cerr << "frozen rewards: " << convergence << "/" << transition
-            << " expected " << expectedConvergence << "/" << expectedTransition << '\n';
-        return false;
-    }
+    Check(Near(convergence, expectedConvergence, 0.00015F),
+        "the leader earns " + std::to_string(convergence) + " instead of " + std::to_string(expectedConvergence)
+            + where);
     // A newly selected after-step waypoint changes the next observation, not
     // the reward for movement made towards the beginning-of-step waypoint.
     for (std::size_t index = 0U; index < before.counts.blueMobiles; ++index)
     {
-        float const originalConvergence = blue::GeneralizedPatrolConvergenceShaping(
+        float const originalConvergence = blue::GeneralizedUnifiedPatrolConvergenceShaping(
             parameters, before, after, beforeTargets, afterTargets, roles, index, settings);
-        float const originalTransition = blue::GeneralizedPatrolTransitionShaping(
-            parameters, before, after, beforeTargets, afterTargets, roles, index, settings);
-        if (!Near(originalConvergence, blue::GeneralizedPatrolConvergenceShaping(
-                parameters, before, after, beforeTargets, advancedTargets,
-                roles, index, settings), 0.000001F)
-            || !Near(originalTransition, blue::GeneralizedPatrolTransitionShaping(
-                parameters, before, after, beforeTargets, advancedTargets,
-                roles, index, settings), 0.000001F)
-            || std::hypot(afterTargets[index].guidancePose.north
-                    - advancedTargets[index].guidancePose.north,
-                afterTargets[index].guidancePose.east
-                    - advancedTargets[index].guidancePose.east) < 1000.F)
-            return false;
+        Check(Near(originalConvergence, blue::GeneralizedUnifiedPatrolConvergenceShaping(
+                    parameters, before, after, beforeTargets, advancedTargets, roles, index, settings), 0.000001F)
+                && std::hypot(afterTargets[index].guidancePose.north - advancedTargets[index].guidancePose.north,
+                    afterTargets[index].guidancePose.east - advancedTargets[index].guidancePose.east) >= 1000.F,
+            "the next waypoint does not change what blue_" + std::to_string(index + 1U) + " earns in this step"
+                + where);
     }
-    return true;
 }
 
 /** @brief Locks fixed-waypoint reward values on and off a straight in both directions. */
-bool TestFrozenWaypointRewardRegression()
+void TestFrozenWaypointRewardRegression()
 {
     auto parameters = Parameters();
     parameters.dt = 0.2F;
@@ -466,48 +427,43 @@ bool TestFrozenWaypointRewardRegression()
         for (std::size_t count : {1U, 3U})
         {
             auto const roles = *blue::BlueTeamRoles::Create(count, count - 1U);
+            std::string const where =
+                ", direction " + std::to_string(direction) + ", " + std::to_string(count) + " blues)";
             auto const onTrack = OnTargets(parameters, roles, start);
             auto const forward = OnTargets(parameters, roles, start + 60.F);
-            if (!CheckFrozenWaypointRewards(parameters, roles, onTrack, forward,
-                    start, 0.804F, 0.004F))
-                return false;
+            CheckFrozenWaypointRewards(parameters, roles, onTrack, forward,
+                    start, 0.804F, " (on the track" + where);
 
             auto nearBefore = onTrack;
             auto nearAfter = forward;
             OffsetLeader(nearBefore, roles, 1250.F);
             OffsetLeader(nearAfter, roles, 1250.F);
-            if (!CheckFrozenWaypointRewards(parameters, roles, nearBefore, nearAfter,
-                    start, 0.3890886F, 0.002166667F))
-                return false;
+            CheckFrozenWaypointRewards(parameters, roles, nearBefore, nearAfter,
+                    start, 0.3890886F, " (1250 m from the track" + where);
 
             auto farBefore = onTrack;
             auto farParallel = forward;
             OffsetLeader(farBefore, roles, 3000.F);
             OffsetLeader(farParallel, roles, 3000.F);
-            if (!CheckFrozenWaypointRewards(parameters, roles, farBefore, farParallel,
-                    start, -0.008162837F, 0.0004545455F))
-                return false;
+            CheckFrozenWaypointRewards(parameters, roles, farBefore, farParallel,
+                    start, -0.008162837F, " (3000 m from the track" + where);
             auto recovering = onTrack;
             OffsetLeader(recovering, roles, 2940.F);
-            if (!CheckFrozenWaypointRewards(parameters, roles, farBefore, recovering,
-                    start, 0.7998379F, -0.00006133021F))
-                return false;
+            CheckFrozenWaypointRewards(parameters, roles, farBefore, recovering,
+                    start, 0.7998379F, " (closing on the track" + where);
         }
     }
-    return true;
 }
-}
+
+} // namespace
 
 int main()
 {
-    if (!References()) { std::cerr << "references\n"; return 1; }
-    if (!Feasibility()) { std::cerr << "feasibility\n"; return 2; }
-    if (!ShapingAndLaps()) { std::cerr << "shaping/laps\n"; return 3; }
-    if (!TestConvergenceAndSingleRed()) {
-        std::cerr << "convergence/single-red\n"; return 4;
-    }
-    if (!TestFrozenWaypointRewardRegression()) {
-        std::cerr << "frozen-waypoint rewards\n"; return 5;
-    }
-    return 0;
+    return ppo::shared::testing::Run("BlueDefense patrol references", [] {
+        TestReferences();
+        TestFeasibility();
+        TestLaps();
+        TestConvergenceAndSingleRed();
+        TestFrozenWaypointRewardRegression();
+    });
 }

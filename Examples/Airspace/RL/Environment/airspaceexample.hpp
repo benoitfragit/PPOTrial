@@ -35,8 +35,8 @@ struct ExternalScenario final
  * @param scenarioPath The scenario file.
  * @param environment The world that receives the scenario.
  * @return The training agent and its entity.
- * @throws std::runtime_error When the scenario does not load, or holds no training agent or
- *         more than one.
+ * @throws std::runtime_error naming the file, with the key and the value it refuses, or when the
+ *         scenario holds no training agent or more than one.
  */
 ExternalScenario LoadExternalScenario(
     std::filesystem::path const& scenarioPath, ppo::model::Environment& environment);

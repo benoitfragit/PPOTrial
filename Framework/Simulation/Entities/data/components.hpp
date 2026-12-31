@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
-* @file Entities/data/components.hpp
-* @brief Declarations for components.
-* @author PPOTrial
-* @date 2026-03-29
+* @file Framework/Simulation/Entities/data/components.hpp
+* @brief The components that every world has: its bounds and the state of an entity.
 */
 #pragma once
 

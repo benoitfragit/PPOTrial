@@ -36,7 +36,6 @@
 #include "flight_environment.hpp"
 #include "flight_guidance.hpp"
 #include "flight_policy.hpp"
-#include "flight_reward_tuning.hpp"
 #include "flight_world.hpp"
 
 #include "ppokit/artifacts/random_state.hpp"
@@ -60,7 +59,7 @@
 // The DLL protocol. ppokit-run loads this library and calls a C API: PPOKIT_ENVIRONMENT (end of file)
 // generates its environment/1 entry points from FlightEnvironmentLibrary, and four optional symbols are
 // written by hand below it (run profile, inference reset, scenario editor). The caller owns every buffer:
-// observation ObservationSize floats, action ActionSize floats, world world::Size floats (may be null),
+// observation ObservationSize floats, action PolicyOutputs floats, world world::Size floats (may be null),
 // reward channels RewardCount doubles, weights RewardCount doubles. One episode is Reset (or
 // ResetEvaluation / inference reset) then Step until it returns Terminated or Truncated. The SDK turns
 // every C++ exception into an error text, so none crosses the C boundary.
@@ -68,13 +67,10 @@ namespace {
 
 namespace flight = ppo::examples::flight;
 
-/** @brief Values of an action: the Gaussian controls, then the gear. */
-constexpr std::size_t ActionSize = flight::ContinuousActions + 1;
-constexpr std::size_t GearAction = flight::ContinuousActions; /**< Index of the gear draw in an action. */
 namespace world = flight::world;
 /** @brief Schema of the training state text. */
 constexpr char const* TrainingStateSchema = "flight.training_state/1";
-/** @brief A binary observation flag is set above this value. */
+/** @brief A binary value, an observation flag or the gear draw, is set above this one. */
 constexpr float FlagThreshold = 0.5F;
 
 /** @brief Degrees to radians. */
@@ -241,12 +237,17 @@ std::size_t StageLevel(std::string const& name, std::string const& payload, std:
 }
 
 /**
- * @brief The configuration, once task.json's "contract" is checked against it: the task
- *        names the aircraft and contract its checkpoints are trained in.
- * @throws std::runtime_error when task.json names another one.
+ * @brief Loads a scenario of a project and checks it against the project's other files.
+ * @details task.json names the aircraft and contract its checkpoints are trained in, and the
+ *          learner of training.json must discount as the rewards do.
+ * @param project Project folder.
+ * @param scenario Scenario file: the project's own one, or a candidate of the editor.
+ * @throws std::exception naming the file at fault.
  */
-flight::Config CheckedContract(std::filesystem::path const& project, flight::Config config)
+flight::Config LoadProjectConfig(std::filesystem::path const& project, std::filesystem::path const& scenario)
 {
+    flight::Config config = flight::LoadConfig(scenario);
+    flight::RequireLearnerDiscount(project, scenario, config);
     std::string const contract = flight::EnvironmentContract(config);
     ppokit::schema::TaskSchema const task = ppokit::schema::LoadTaskSchema(project / "task.json");
     if (task.contract != contract)
@@ -276,9 +277,10 @@ public:
     /** @brief Loads the scenario of the project and JSBSim; starts at the full task.
      * @param project Project folder (project.json, task.json).
      * @param seed Seed of the training stream.
-     * @throws std::runtime_error for a missing scenario or a task contract that does not match it. */
+     * @throws std::exception for a missing or invalid scenario, or one that disagrees with task.json or
+     *         training.json. */
     FlightEnvironmentLibrary(std::filesystem::path const& project, std::uint64_t seed)
-        : config_(CheckedContract(project, flight::LoadConfig(SettingsOf(project)))),
+        : config_(LoadProjectConfig(project, SettingsOf(project))),
           environment_(config_, flight::DefaultDataRoot(), static_cast<std::uint32_t>(seed)),
           level_(LastLevel())
     {
@@ -376,7 +378,7 @@ public:
     /** @brief One policy action. Order: map the action with the flags of the observation it was chosen on,
      * simulate, record, write the new observation and rewards, close the episode, then write the world
      * row, so that the row of a last step already holds that episode's results.
-     * @param action ActionSize values.
+     * @param action PolicyOutputs values.
      * @param observation Receives the new observation.
      * @param world Receives the world row, or null.
      * @param rewardChannels Receives the weighted value of each reward channel.
@@ -406,10 +408,8 @@ public:
     void SetWeights(double const* weights)
     {
         flight::Config next = config_;
-        for (std::size_t channel = 0; channel < flight::RewardCount; ++channel)
-        {
-            next = flight::WithRewardTuning(next, channel, weights[channel]);
-        }
+        std::copy(weights, weights + flight::RewardCount, next.reward.weights.begin());
+        flight::Validate(next);
         config_ = next;
         environment_.SetRewardSettings(config_.reward);
     }
@@ -444,7 +444,7 @@ private:
         }
         policy.brakeActive = current_[flight::RolloutObservation] > FlagThreshold;
         policy.gearActive = current_[flight::GearCommandObservation] <= FlagThreshold;
-        policy.gearDown = action[GearAction] > 0.5F;
+        policy.gearDown = action[flight::GearOutput] > FlagThreshold;
         return policy;
     }
 
@@ -837,8 +837,8 @@ private:
 
 } // namespace
 
-PPOKIT_ENVIRONMENT(FlightEnvironmentLibrary, "flight_control_3d", ppo::examples::flight::ObservationSize, ActionSize,
-    ppo::examples::flight::RewardCount, ppo::examples::flight::world::Size)
+PPOKIT_ENVIRONMENT(FlightEnvironmentLibrary, "flight_control_3d", ppo::examples::flight::ObservationSize,
+    ppo::examples::flight::PolicyOutputs, ppo::examples::flight::RewardCount, ppo::examples::flight::world::Size)
 
 /**
  * @brief Resolve runner defaults from the same validated scenario used by the simulator.
@@ -851,7 +851,7 @@ extern "C" PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_run_profile_v1(char 
 {
     try
     {
-        auto const config = CheckedContract(project, flight::LoadConfig(SettingsOf(project)));
+        auto const config = LoadProjectConfig(project, SettingsOf(project));
         auto const& training = config.training;
         *profile = {training.maxUpdates, training.checkpointEvery, flight::TrainingSeed(training.seed, update),
             training.randomizeEnvironmentSeed, training.resume, config.evaluation.seed,
@@ -884,13 +884,13 @@ extern "C" PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_scenario_editable_v1
     return key.substr(0, startScale.size()) == startScale && key != "/training/startScale/levels" ? 1 : 0;
 }
 
-/** @brief Validate using exactly the runtime configuration parser and checkpoint contract. */
+/** @brief Validate a candidate scenario with exactly the checks of the run that will load it. */
 extern "C" PPOKIT_ENVIRONMENT_EXPORT int ppokit_environment_validate_scenario_v1(
     char const* project, char const* candidate, char* error, std::size_t errorSize)
 {
     try
     {
-        (void)CheckedContract(project, flight::LoadConfig(candidate));
+        (void)LoadProjectConfig(project, candidate);
         return 0;
     }
     catch (std::exception const& failure)

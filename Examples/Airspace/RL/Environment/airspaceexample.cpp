@@ -2,21 +2,19 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/Airspace/RL/Environment/airspaceexample.cpp
- * @brief Construction, données et arbitrage du scénario airspaceexample.
- * @details Référence de l'unité, de ses types et de ses fonctions C++.
- * Les implémentations sont accessibles via le navigateur de sources Doxygen.
+ * @brief Loads the training scenario of RLMission or RLSNA into a world.
  */
 #include "airspaceexample.hpp"
+#include "airspacemeta.hpp"
 #include "airspaceworldrules.hpp"
 #include "randominitializersystem.hpp"
 
 #include "components.hpp"
-#include "airspacecomponents.hpp"
 #include "entity.hpp"
 #include "environment.hpp"
-#include "metaregistry.hpp"
 #include "scenarioconfig.hpp"
-#include "serializer.hpp"
+#include "settings_object.hpp"
+#include "sharedworldcomponents.hpp"
 
 #include <filesystem>
 #include <map>
@@ -50,112 +48,72 @@ struct ScenarioAgent final
 };
 
 /**
-* @brief Instantiates entities and agents from one scenario file.
+* @brief Creates the entities and the agents of a scenario.
 *
-* The loader creates each entity, stores its metadata, instantiates the agents
-* declared in the scenario, and resolves target names once all entities exist.
+* Each entity is created with the agents that the scenario gives it; the names of
+* the targets are resolved once all the entities exist.
 *
-* @param scenarioPath Path to the scenario JSON file.
-* @param environment Environment that receives the instantiated content.
-* @return True when all declared entities and agents were created.
+* @param scenario The scenario.
+* @param environment Environment that receives them.
+* @return The agents, in the order of the scenario.
+* @throws std::runtime_error naming the key and the value it refuses.
 */
-bool
-LoadScenarioAgents(std::filesystem::path const& scenarioPath, ppo::model::Environment& environment,
-                   std::vector<ScenarioAgent>& agents)
+std::vector<ScenarioAgent>
+CreateScenario(ppo::config::ScenarioDefinition const& scenario, ppo::model::Environment& environment)
 {
-    if (!environment.SetEntityInitializer(&ppo::model::RandomInitiliazerSystem::Init)
-        || !environment.SetWorldRules(std::make_unique<AirspaceWorldRules>()))
-        return false;
-
-    auto const scenario = ppo::config::LoadScenarioDefinition(scenarioPath);
-    bool complete = !scenario.m_entities.empty();
-    std::map<ppo::model::Entity*, std::string> targetMapping{};
-    std::map<std::string, ppo::model::Entity*> entityMapping{};
+    std::vector<ScenarioAgent> agents{};
+    std::map<std::string, std::shared_ptr<ppo::model::Entity>> entities{};
 
     for (auto const& entityDef : scenario.m_entities)
     {
+        std::string const key = "entities." + entityDef.m_name;
         if (RequiresPlatform(entityDef.m_type) && entityDef.m_platform.empty())
-        {
-            complete = false;
-            continue;
-        }
+            throw std::runtime_error(key + ".platform: the type \"" + entityDef.m_type + "\" needs a platform");
 
-        auto entity = ppo::reflection::CreateEntity(
+        auto entity = CreateEntity(
             entityDef.m_type,
             environment,
             entityDef.m_platform,
             entityDef.m_side);
 
         if (entity == nullptr)
-        {
-            complete = false;
-            continue;
-        }
-
-        entity->add<ppo::model::sEntityMetadata>(ppo::model::sEntityMetadata{
-            entityDef.m_name,
-            entityDef.m_platform.empty() ? entityDef.m_type : entityDef.m_platform
-        });
+            throw std::runtime_error(key + ".type: \"" + entityDef.m_type
+                + "\" is not \"Mobile\", \"RestrictedZone\" or \"Objective\"");
 
         for (auto const& agentName : entityDef.m_agents)
         {
-            std::shared_ptr<ppo::model::IAgent> agent =
-                ppo::reflection::CreateAgent(agentName, environment, *entity.get());
+            std::shared_ptr<ppo::model::IAgent> agent = CreateAgent(agentName, environment, *entity);
             if (agent == nullptr)
-                complete = false;
-            else
-                agents.push_back({ std::move(agent), entity->uniqid() });
+                throw std::runtime_error(key + ".agents: \"" + agentName
+                    + "\" is neither an agent of RLMission nor the training agent of RLSNA");
+            agents.push_back({ std::move(agent), entity->uniqid() });
         }
 
-        if (!entityDef.m_target.empty())
-            targetMapping[entity.get()] = entityDef.m_target;
-
-        entityMapping[entityDef.m_name] = entity.get();
+        entities[entityDef.m_name] = entity;
     }
 
-    for (auto const& [entity, target] : targetMapping)
+    for (auto const& entityDef : scenario.m_entities)
     {
-        if (entity == nullptr
-            || !entity->has<ppo::model::sSNAState>())
-        {
+        auto const& entity = entities.at(entityDef.m_name);
+        if (entityDef.m_target.empty() || !entity->has<ppo::model::sSNAState>())
             continue;
-        }
 
-        if (auto iter = entityMapping.find(target);
-            iter != entityMapping.end()
-            && iter->second != nullptr)
-        {
-            auto [snaState] = entity->get<ppo::model::sSNAState>();
-            snaState.m_target = iter->second->uniqid();
-        }
-        else
-        {
-            complete = false;
-        }
+        auto const target = entities.find(entityDef.m_target);
+        if (target == entities.end())
+            throw std::runtime_error("entities." + entityDef.m_name + ".target: \"" + entityDef.m_target
+                + "\" is not an entity of the scenario");
+
+        auto [snaState] = entity->get<ppo::model::sSNAState>();
+        snaState.m_target = target->second->uniqid();
     }
 
-    return complete;
+    return agents;
 }
 
-} // namespace
-
-ExternalScenario LoadExternalScenario(
-    std::filesystem::path const& scenarioPath, ppo::model::Environment& environment)
+/** @brief The agent in training mode, the only one of the scenario. */
+ExternalScenario
+FindTrainedAgent(std::vector<ScenarioAgent> const& agents)
 {
-    // The training agent registers its rewards.json when it is created: it lies beside the scenario.
-    std::filesystem::path const folder = scenarioPath.parent_path();
-    if (!std::filesystem::is_regular_file(folder / "rewards.json"))
-    {
-        throw std::runtime_error(scenarioPath.string() + ": rewards.json is missing beside this scenario");
-    }
-    auto& serializer = ppo::serialization::Serializer::GetInstance();
-    serializer.SetSearchPaths({folder});
-    auto const firstOwnRegistration = serializer.NextRegistration();
-    std::vector<ScenarioAgent> agents;
-    if (!LoadScenarioAgents(scenarioPath, environment, agents))
-    {
-        throw std::runtime_error(scenarioPath.string() + ": not a valid Airspace scenario (see the messages above)");
-    }
     ExternalScenario trained{};
     for (ScenarioAgent const& candidate : agents)
     {
@@ -163,16 +121,26 @@ ExternalScenario LoadExternalScenario(
         if (external == nullptr)
             continue;
         if (trained.agent != nullptr)
-            throw std::runtime_error(scenarioPath.string() + ": more than one agent in training mode");
+            throw std::runtime_error("entities: more than one agent in training mode");
         trained = { std::move(external), candidate.entity };
     }
     if (trained.agent == nullptr)
-        throw std::runtime_error(scenarioPath.string() + ": no agent in training mode");
-    // The settings of this scenario's training agent (rollout size, reward clamp and weights).
-    // Only its own: the agents of the worlds already running keep theirs, with the reward
-    // weights changed since they were loaded (an evaluation campaign builds its environments
-    // beside the training one).
-    serializer.LoadSince(firstOwnRegistration);
+        throw std::runtime_error("entities: no agent in training mode");
+    return trained;
+}
+
+} // namespace
+
+ExternalScenario LoadExternalScenario(
+    std::filesystem::path const& scenarioPath, ppo::model::Environment& environment)
+{
+    environment.SetEntityInitializer(&ppo::model::RandomInitiliazerSystem::Init);
+    environment.SetWorldRules(std::make_unique<AirspaceWorldRules>());
+
+    auto const scenario = ppo::config::LoadScenarioDefinition(scenarioPath);
+    ExternalScenario const trained = ppo::serialization::NamingFile(
+        scenarioPath, [&] { return FindTrainedAgent(CreateScenario(scenario, environment)); });
+    trained.agent->LoadSettings(scenarioPath.parent_path() / "rewards.json");
     environment.LoadSettings(std::filesystem::path{PPO_SHARED_SETTINGS} / "Environment.json");
     return trained;
 }
