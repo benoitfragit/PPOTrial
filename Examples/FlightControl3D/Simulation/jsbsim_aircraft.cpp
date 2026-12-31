@@ -23,6 +23,7 @@
  * Read next: jsbsim_aircraft.hpp, flight_environment.cpp (command filter and action loop).
  */
 #include "jsbsim_aircraft.hpp"
+#include "files.hpp"
 #include "flight_aircraft_performance.hpp"
 #include <FGFDMExec.h>
 #include <input_output/FGPropertyManager.h>
@@ -499,7 +500,7 @@ AircraftState JsbsimAircraft::Advance(Controls const& controls)
 
 std::filesystem::path DefaultDataRoot()
 {
-    return std::filesystem::path{PPO_JSBSIM_DATA_ROOT};
+    return ppo::shared::files::FindAbove(PPO_JSBSIM_DATA_ROOT);
 }
 
 void JsbsimAircraft::SetRunway(Runway const& runway)

@@ -374,18 +374,23 @@ Examples/BlueDefense/projects/*/checkpoints/*/*.ppokit.check
 /build/**
 # PPOKit projects version their weights: checkpoints/latest/ (what training resumes and
 # overwrites) and checkpoints/best/ (replaced by a better evaluation). What a run leaves
-# beside them is local: its journal, its lock, its archived former runs, its evaluation reports
-# and their replays (ppokit-run eval --replay). BluePatrol keeps its weights in checkpoints/shared/.
+# beside them is local: its journal, its lock, its archived former runs, its search of settings
+# (ppokit-run tune), its evaluation reports and their replays (ppokit-run eval --replay). BluePatrol
+# keeps its weights in checkpoints/shared/.
 Examples/*/projects/*/checkpoints/**/metrics.jsonl
 Examples/*/projects/*/checkpoints/**/.ppokit-writer.lock
 Examples/*/projects/*/checkpoints/**/archive/
+Examples/*/projects/*/checkpoints/**/tune/
 Examples/*/projects/*/checkpoints/**/evaluation_*.json
 Examples/*/projects/*/checkpoints/**/evaluation_*.ppkr
 Examples/*/projects/*/checkpoints/**/.evaluation/
 # Cloudbreak self-play: the frozen copy of the current opponent, made again whenever a stage is applied.
 Examples/*/projects/*/checkpoints/opponent/
 
-# DLLs of each project (cmake --install <build> --component projects); beside project.json before runtime/.
+# The installation (cmake --install <build>). A project of the repository only has DLLs when it is installed
+# in place (--prefix <repository>, in CI), and the list of the installed files when a copy is brought back.
+/install/
+.installed
 Examples/*/projects/*/runtime/
 Examples/*/projects/*/*.dll
 Examples/*/projects/*/*.so

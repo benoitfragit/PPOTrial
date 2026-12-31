@@ -21,12 +21,11 @@ NetworkPolicy::NetworkPolicy(std::filesystem::path const& project, std::filesyst
 {
     ppokit::schema::Project const files = ppokit::schema::LoadProject(project);
     ppokit::schema::TaskSchema const task = ppokit::schema::LoadTaskSchema(files.Task());
-    std::filesystem::path const library = ppokit::schema::FindLibrary(files, files.networkLibrary,
-        ppokit::schema::ReadProgramRegistry(PPO_PROGRAM_REGISTRY));
+    std::filesystem::path const library = ppokit::schema::FindLibrary(files, files.networkLibrary, {});
     if (library.empty())
     {
         throw std::runtime_error("NetworkPolicy: the network library '" + files.networkLibrary + "' of "
-            + files.root.string() + " is not there: build it, then cmake --install <build> --component projects");
+            + files.root.string() + " is not there: build it, then run cmake --install <build>");
     }
     auto const opened = ppokit::network::NetworkLibrary::Open(library.string(), {}, &task);
     if (opened->Info().observationSize != observationSize || opened->Info().actionSize != actionSize)

@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 # SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # RLMission and RLSNA under ppokit-run (evaluation, play, training), on a copy of the Airspace
-# projects: the repository's checkpoints are never written. Each project versions its LATEST
+# projects: the other tests read their installed checkpoints. Each project versions its LATEST
 # (checkpoints/latest: what training resumes and overwrites) and its BEST (checkpoints/best).
-# Arguments: RUN (ppokit-run), SOURCE (repository root), WORK (scratch folder).
+# Arguments: RUN (ppokit-run), SOURCE (folder of the installed Examples/), WORK (scratch folder).
 file(REMOVE_RECURSE "${WORK}")
 foreach(folder Examples/Airspace/projects Examples/Shared/settings)
     get_filename_component(parent "${WORK}/${folder}" DIRECTORY)
@@ -15,7 +15,7 @@ set(projects "${WORK}/Examples/Airspace/projects")
 # with its score. Its mean is pinned: the score of the latest policy given by the former
 # in-world Evaluator (RLMission 465.708, RLSNA 5485.94, checked equal to 1e-4 before it was
 # removed), to the digits of `expected`. The other entities of a case play the BEST of their
-# family, read where the agents are compiled to find it: the pinned score also shows they do.
+# family, looked for around the library of the copy: the pinned score also shows that they do.
 function(check_evaluation family expected)
     execute_process(COMMAND "${RUN}" eval --project "${projects}/${family}"
         RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
@@ -92,7 +92,7 @@ function(check_training family update)
     endif()
     file(SHA256 "${SOURCE}/Examples/Airspace/projects/${family}/checkpoints/latest/training.ppokit" after)
     if (NOT after STREQUAL versioned)
-        message(FATAL_ERROR "the run of the copy wrote the repository's ${family} LATEST")
+        message(FATAL_ERROR "the run of the copy wrote the installed ${family} LATEST")
     endif()
     execute_process(COMMAND "${RUN}" eval --best --project "${projects}/${family}"
         RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)

@@ -16,6 +16,7 @@
 #include "environment.hpp"
 #include "scenarioconfig.hpp"
 #include "settings_object.hpp"
+#include "shared_settings.hpp"
 #include "sharedworldcomponents.hpp"
 
 #include <algorithm>
@@ -41,7 +42,7 @@ namespace {
  */
 defenders::PatrolSettingsFiles SettingsFor(std::filesystem::path const& scenarioPath)
 {
-    return defenders::PatrolSettingsIn(std::filesystem::path{PPO_SHARED_SETTINGS}, PatrolFileOf(scenarioPath));
+    return defenders::PatrolSettingsIn(ppo::model::SharedSettings(), PatrolFileOf(scenarioPath));
 }
 
 using EntityDefinition = ppo::config::ScenarioEntityDefinition;
@@ -86,7 +87,7 @@ void AddMobile(EntityDefinition const& mobile, DeclaredEntities& declared)
         Require(mobile, "platform", mobile.m_platform, model->m_platform);
     // The blue controller drives every blue; each red has its own RLMission, in production.
     Require(mobile, "target", mobile.m_target, blue ? "" : "blue_objective");
-    Require(mobile, "agents", AgentsOf(mobile), blue ? "" : "TargetSelectorProdAgent");
+    Require(mobile, "agents", AgentsOf(mobile), blue ? "" : "RLMission/production");
     model = &mobile;
 }
 

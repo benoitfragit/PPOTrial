@@ -32,34 +32,27 @@ struct Libraries final
     char const* network;
 };
 
-/**
- * @brief A copy of the family's project (with its versioned models) and of the shared
- *        settings it reads (at the same relative place), whose Visualiseur sends to `port`.
- * @return The project folder.
- */
-fs::path CopyProject(fs::path const& root, std::string const& family, Libraries const& libraries, int port)
+/** @brief Copies the family's project (with its versioned models) in `folder`, with a Visualiseur that sends to `port`. */
+void CopyProject(fs::path const& folder, std::string const& family, Libraries const& libraries, int port)
 {
-    fs::path const airspace(PPO_AIRSPACE_FOLDER);
-    fs::path const folder = root / "Examples" / "Airspace" / "projects" / family;
     fs::create_directories(folder);
-    fs::create_directories(root / "Examples" / "Shared");
-    fs::copy(airspace / "projects" / family, folder, fs::copy_options::recursive);
-    fs::copy(PPO_SHARED_SETTINGS, root / "Examples" / "Shared" / "settings", fs::copy_options::recursive);
+    fs::copy(fs::path(PPO_AIRSPACE_PROJECTS) / family, folder, fs::copy_options::recursive);
     EditJson(folder / "network.json", [port](Json& network) {
         network["observers"]["nodes"]["watch"]["config"] = {{"port", port}, {"rate", 240}};
     });
     EditJson(folder / "project.json", [&libraries](Json& project) {
         project["libraries"] = {{"environment", libraries.environment}, {"network", libraries.network}};
     });
-    return folder;
 }
 
 /**
- * @brief Plays episodes of a family's project with a policy and checks the view of the last frame.
+ * @brief Plays episodes of a copy of a family's project and checks the view of the last frame.
+ * @param project Where the copy goes.
+ * @param policy The policy that plays, "best" or "latest".
  * @param episodes Episodes to play (the Playground's random episodes can be short).
  * @param aircraft Aircraft of the scene (the view draws a glyph and its shadow for each).
  */
-void CheckFamily(std::shared_ptr<ppokit::view::ViewLibrary const> const& library, fs::path const& root,
+void CheckFamily(std::shared_ptr<ppokit::view::ViewLibrary const> const& library, fs::path const& project,
     std::string const& family, Libraries const& libraries, std::string const& policy, int episodes,
     std::size_t aircraft)
 {
@@ -68,10 +61,12 @@ void CheckFamily(std::shared_ptr<ppokit::view::ViewLibrary const> const& library
     Recording const waiting = Rendered(session);
     Check(!waiting.texts.empty() && waiting.texts[0].find("waiting") == 0, "the view says it waits");
 
-    fs::path const project = CopyProject(root / family, family, libraries, session.Port());
+    CopyProject(project, family, libraries, session.Port());
+    fs::path const model = project / "checkpoints" / policy / "policy.ppokit";
     // Paced: the watch sends at most `rate` frames a second of wall time.
     int const code = RunWhileReceiving("play --episodes " + std::to_string(episodes)
-        + " --realtime --step-seconds 0.002 --policy \"" + policy + "\" --project \"" + project.string() + "\"", session);
+        + " --realtime --step-seconds 0.002 --policy \"" + model.string() + "\" --project \"" + project.string() + "\"",
+        session);
     Check(code == 0, "ppokit-run plays " + family + " with its Visualiseur");
     Check(session.Received() > 10, family + ": the frames of the episodes arrive in UDP");
 
@@ -89,13 +84,11 @@ int main()
 {
     return Run("Airspace Visualiseur", [] {
         ScratchFolder const scratch("airspace-visualiser");
-        fs::path const& root = scratch.Path();
         auto const library = ppokit::view::ViewLibrary::Open(AIRSPACE_VISUALISER_LIBRARY);
         // RLSNA plays the evaluator's first case: the interceptor and its target.
-        CheckFamily(library, root, "RLSNA", {RLSNA_ENVIRONMENT_LIBRARY, NETWORK_LIBRARY},
-            (root / "RLSNA/Examples/Airspace/projects/RLSNA/checkpoints/best/policy.ppokit").string(), 1, 2);
+        CheckFamily(library, scratch.Path() / "RLSNA", "RLSNA", {RLSNA_ENVIRONMENT_LIBRARY, NETWORK_LIBRARY}, "best", 1, 2);
         // RLMission plays Playground episodes with its latest policy: its aircraft and a red one.
-        CheckFamily(library, root, "RLMission", {RLMISSION_ENVIRONMENT_LIBRARY, NETWORK_LIBRARY},
-            (root / "RLMission/Examples/Airspace/projects/RLMission/checkpoints/latest/policy.ppokit").string(), 3, 2);
+        CheckFamily(library, scratch.Path() / "RLMission", "RLMission", {RLMISSION_ENVIRONMENT_LIBRARY, NETWORK_LIBRARY},
+            "latest", 3, 2);
     });
 }

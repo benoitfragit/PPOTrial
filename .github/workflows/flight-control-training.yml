@@ -72,7 +72,7 @@ jobs:
 
       # The project is the entry point: its DLLs go in its runtime/ (copied with it).
       - name: Install the project DLLs
-        run: cmake --install build/release --config Release --component projects
+        run: cmake --install build/release --config Release --prefix . --component projects
 
       # The run works on a copy of the project, from the repository's checkpoint.
       - name: Prepare the project

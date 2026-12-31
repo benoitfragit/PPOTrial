@@ -32,19 +32,20 @@ Allow about one hour. If you have never used Studio, read
 
 You need Git, CMake 3.24 or newer and a C++17 compiler; on Windows, Visual Studio 2022 with its C++ tools.
 
-Never work in the original project: its files are versioned. First build the repository once, then copy the project
-**beside** the original, without its network. If a `MyCopilot` is already there, delete it first. The copy must stay in that folder, because it reads its pilot in
+First build and install the repository once: `install/release` receives the programs and the projects. Then copy the project of the
+copilot **beside** the original, without its network. If a `MyCopilot` is already there, delete it first. The copy must stay in that folder, because it reads its pilot in
 `../CloudbreakPilot`, which itself reads `../Cloudbreak`.
 
 **Windows**, in PowerShell, from the root of the repository:
 
 ```powershell
 cmake -S . -B build/release -G "Visual Studio 17 2022" -A x64
-cmake --build build/release --config Release
-cmake --install build/release --config Release --component projects
+cmake --build build/release --config Release --target project_dlls
+cmake --install build/release --config Release
+cd install/release
 Copy-Item -Recurse Examples/Cloudbreak/projects/Cloudbreak Examples/Cloudbreak/projects/MyCopilot
 Remove-Item Examples/Cloudbreak/projects/MyCopilot/network.json
-.\Lancer_PPOKit_Studio.bat Examples\Cloudbreak\projects\MyCopilot
+bin\ppokit-studio.exe Examples\Cloudbreak\projects\MyCopilot
 ```
 
 **Linux**: the first command downloads PPOStudio, Studio included. Studio needs a desktop with OpenGL. From the root of the
@@ -52,17 +53,18 @@ repository:
 
 ```bash
 cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
-cmake --build build/release --target project_dlls -j 4 && cmake --install build/release --component projects
+cmake --build build/release --target project_dlls -j 4 && cmake --install build/release
+cd install/release
 cp -r Examples/Cloudbreak/projects/Cloudbreak Examples/Cloudbreak/projects/MyCopilot
 rm Examples/Cloudbreak/projects/MyCopilot/network.json
-export PATH="$PWD/build/release/ppostudio/bin:$PATH"
+export PATH="$PWD/bin:$PATH"
 ppokit-studio Examples/Cloudbreak/projects/MyCopilot
 ```
 
 Studio opens. Its title is still "Cloudbreak", the name written in `project.json`. Click **Network** on the left. The
 drawing is empty, and the line under it says what is missing in `network.json`. That is what we want.
 
-`MyCopilot` is yours: do not commit it, and delete the folder when you have finished.
+`MyCopilot` is yours: Git ignores it, and a new installation does not touch it. Delete the folder when you have finished.
 
 ## 2. The five gestures
 
@@ -331,10 +333,10 @@ six lines of step 8 were typed at the time. With 2.6.1, they were also made with
 | Evaluation of the trained copilot, 26 games at stage `2v2` | 24 wins, and the two reports differ only by the path of the project |
 | Training from zero, 2 updates, same seed | the same weights and optimiser state, byte for byte |
 
-To repeat the third check on your drawing, do it before step 11, or first restore `checkpoints` as said there. On Linux,
-a new terminal needs the `export PATH` line of step 1 again. Run both commands and compare the two reports
-`checkpoints/evaluation_validation.json`. On Windows, first tell PowerShell where the programs are:
-`$env:Path = "$PWD\build\release\ppostudio\bin;$env:Path"`.
+To repeat the third check on your drawing, do it before step 11, or first restore `checkpoints` as said there. Go back to
+`install/release`. On Linux, a new terminal needs the `export PATH` line of step 1 again; on Windows, tell PowerShell where the
+programs are: `$env:Path = "$PWD\bin;$env:Path"`. Run both commands and compare the two reports
+`checkpoints/evaluation_validation.json`.
 
 ```bash
 ppokit-run eval --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 2v2 --suite validation

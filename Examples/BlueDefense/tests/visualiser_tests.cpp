@@ -26,25 +26,17 @@ namespace fs = std::filesystem;
 using namespace ppo::shared::testing;
 using Library = std::shared_ptr<ppokit::view::ViewLibrary const>;
 
-/**
- * @brief A copy of BluePatrol and of the shared settings it reads (at the same relative place),
- *        whose Visualiseur sends to `port` at its highest rate.
- * @return The project folder.
- */
-fs::path CopyProject(fs::path const& root, int port)
+/** @brief Copies BluePatrol in `project`, with a Visualiseur that sends to `port` at its highest rate. */
+void CopyProject(fs::path const& project, int port)
 {
-    fs::path const project = root / "Examples" / "BlueDefense" / "projects" / "BluePatrol";
     fs::create_directories(project);
-    fs::create_directories(root / "Examples" / "Shared");
     fs::copy(PPO_BLUEDEFENSE_PROJECT, project, fs::copy_options::recursive);
-    fs::copy(PPO_SHARED_SETTINGS, root / "Examples" / "Shared" / "settings", fs::copy_options::recursive);
     EditJson(project / "network.json", [port](Json& network) {
         network["observers"]["nodes"]["watch"]["config"] = {{"port", port}, {"rate", 240}};
     });
     EditJson(project / "project.json", [](Json& document) {
         document["libraries"] = {{"environment", BLUE_ENVIRONMENT_LIBRARY}, {"network", BLUE_GRAPH_NETWORK_LIBRARY}};
     });
-    return project;
 }
 
 /** @brief Checks that the view draws the world of `scenario`: its teams, its zones and its limits. */
@@ -83,14 +75,14 @@ void CheckScene(Recording const& drawn, Json const& scenario)
 }
 
 /** @brief The production actor plays an episode and the view draws its last frame. */
-void TestPlay(Library const& library, fs::path const& root)
+void TestPlay(Library const& library, fs::path const& project)
 {
     ppokit::view::ViewerSession session(library, "", 0);
     Check(std::string(session.ViewName()) == "blue", "the BlueDefense view is the DLL's view");
     Recording const waiting = Rendered(session);
     Check(!waiting.texts.empty() && waiting.texts[0].find("waiting") == 0, "the view says it waits");
 
-    fs::path const project = CopyProject(root, session.Port());
+    CopyProject(project, session.Port());
     // Paced (5 ms a step): the watch sends at most `rate` frames a second of wall time,
     // and an episode played as fast as possible lasts a fraction of a second.
     int const code = RunWhileReceiving("play --episodes 1 --realtime --step-seconds 0.005"
@@ -102,10 +94,10 @@ void TestPlay(Library const& library, fs::path const& root)
 }
 
 /** @brief A fresh training of the graph network publishes the frames of its world. */
-void TestTraining(Library const& library, fs::path const& root)
+void TestTraining(Library const& library, fs::path const& project)
 {
     ppokit::view::ViewerSession session(library, "", 0);
-    fs::path const project = CopyProject(root, session.Port());
+    CopyProject(project, session.Port());
     EditJson(project / "training.json", [](Json& training) {
         training["ppo"]["rollout_steps"] = 256;
         training["ppo"]["minibatch"] = 256;

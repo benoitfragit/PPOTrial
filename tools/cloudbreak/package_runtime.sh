@@ -16,7 +16,7 @@
 # machine's).
 #
 # Usage: package_runtime.sh ARCHIVE.tar.gz   (from the root of the repository, after the
-# Release build and `cmake --install build/release --component projects`)
+# Release build and `cmake --install build/release --prefix . --component projects`)
 set -euo pipefail
 
 archive="${1:?usage: package_runtime.sh ARCHIVE.tar.gz}"

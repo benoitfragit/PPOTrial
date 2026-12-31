@@ -6,7 +6,8 @@ Cette page décrit les réglages de RLMission, RLSNA et BluePatrol. Les autres j
 ## Où est quoi
 
 Un projet est dans `Examples/Airspace/projects/RLMission`, `Examples/Airspace/projects/RLSNA` ou
-`Examples/BlueDefense/projects/BluePatrol`. Les réglages communs aux trois sont dans `Examples/Shared/settings`.
+`Examples/BlueDefense/projects/BluePatrol`. Les réglages communs aux trois sont dans `Examples/Shared/settings`. Les programmes lisent
+la copie de ces dossiers dans [`install/release`](../README.md#le-dossier-installrelease) : c'est elle qu'il faut changer.
 
 | Je veux changer… | J'ouvre |
 |---|---|
@@ -51,11 +52,11 @@ Un projet est dans `Examples/Airspace/projects/RLMission`, `Examples/Airspace/pr
 | `platform` | nom du fichier de `Platforms/`, sans `.json` |
 | `side` | `Friend` ou `Hostile` |
 | `target` | nom de l'entité visée |
-| `agents` | qui la pilote : un profil et un mode de `AgentProfiles.json` |
+| `agents` | qui la pilote : un profil et un mode |
 
 Le mode `training` désigne l'agent qui apprend. Un adversaire a le profil `RLMission` et le mode `production` : il joue le BEST de
 RLMission. Dans `evaluation.json`, l'avion évalué est lui aussi en mode `production`. Une entité sans agent n'est pas pilotée par un
-réseau. Un nouveau profil s'ajoute dans `AgentProfiles.json` et dans la fonction `CreateAgent` de
+réseau. Un nouveau profil s'ajoute dans la fonction `CreateAgent` de
 [`airspacemeta.cpp`](../Examples/Airspace/RL/Environment/airspacemeta.cpp).
 
 ## Les récompenses d'Airspace : `rewards.json`

@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 # SPDX-License-Identifier: LicenseRef-AllRightsReserved
-"""Prove that two built checkouts of PPOTrial behave alike, bit for bit.
+"""Prove that two installations of PPOTrial behave alike, bit for bit.
 
     compare_trees.py record TREE OUT --trace PROJECT_TRACE [--jobs N] [--only TEXT]
     compare_trees.py diff REFERENCE CANDIDATE
 
+TREE is a new installation (`cmake --install build/release` with a --prefix of its own), where nothing was
+trained nor changed. A version which had no installation is its checkout, with the DLLs in its projects and a
+link `bin` to build/release/ppostudio/bin. Its red aircraft play the RLMission of the checkout, never the one
+that a job trains: fresh_RLMission_* differ from those of an installation.
 PROJECT_TRACE is built by `cmake --build build/release --target project_trace` (one program for
 both trees; it loads each tree's own libraries).
 
-`record` plays, trains, resumes and evaluates the seven projects of TREE (built, then
-`cmake --install build/release --component projects`) and writes what each job produced in OUT.
-Every job that can write works on its own copy of the projects: TREE is never modified, and
-`record` checks it. `diff` compares two records: any difference makes it fail. Record the
-reference twice first: it must be identical to itself.
+`record` plays, trains, resumes and evaluates the seven projects of TREE and writes what each job
+produced in OUT. Every job that can write works on its own copy of the projects: TREE is never
+modified, and `record` checks it. `diff` compares two records: any difference makes it fail. Record
+the reference twice first: it must be identical to itself.
 
 Not covered: Windows, Debug, the drawing of the visualisers, the Studio, the CI scripts.
 Not compared, because they change from one run to the next of the same program: dates,
@@ -108,7 +111,7 @@ def checkpoints_of(project: Path) -> Path:
 class Recorder:
     def __init__(self, tree: Path, out: Path, trace: Path, workers: int):
         self.tree, self.out, self.trace, self.workers = tree, out, trace, workers
-        self.run_program = tree / "build/release/ppostudio/bin/ppokit-run"
+        self.run_program = tree / "bin/ppokit-run"
 
     # --- Traces, on a copy too: self-play keeps its frozen opponent in the project --------
 
@@ -223,17 +226,15 @@ class Recorder:
         with ThreadPoolExecutor(self.workers) as pool:
             list(pool.map(attempt, selected))
         if self.sources() != before:
-            failed.append("the versioned files of the tree changed")
+            failed.append("the projects of the tree changed")
         for line in failed:
             print("FAILED", line)
         print(f"{len(selected) - len(failed)} of {len(selected)} jobs recorded in {self.out}")
         return not failed
 
     def sources(self) -> dict:
-        """Digest of every versioned file: a record must leave the tree as it found it."""
-        names = subprocess.run(["git", "-C", self.tree, "ls-files", "-z"], capture_output=True, check=True).stdout
-        return {name: sha((self.tree / name.decode()).read_bytes())
-                for name in names.split(b"\0") if name and (self.tree / name.decode()).is_file()}
+        """Digest of every file of the projects: a record must leave the tree as it found it."""
+        return {path: sha(path.read_bytes()) for path in (self.tree / "Examples").rglob("*") if path.is_file()}
 
 
 def first_difference(left, right, place=""):

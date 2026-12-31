@@ -278,6 +278,9 @@ Les règles du LATEST, du BEST et de la reprise sont dans [Les modèles](models-
 
 ## Où changer quoi
 
+Les réglages se changent dans la copie de [`install/release`](../README.md#le-dossier-installrelease). Le C++ et `task.json`
+se changent dans le dépôt : recompiler, puis réinstaller.
+
 | Je veux changer… | Fichiers | Réentraîner ? |
 |---|---|---|
 | le nombre de Bleus et de Rouges, les départs, les zones | [`config/scenario.json`](../Examples/BlueDefense/projects/BluePatrol/config/scenario.json) ; lecture : [`spawn_config.cpp`](../Examples/BlueDefense/Simulation/spawn_config.cpp) | conseillé |

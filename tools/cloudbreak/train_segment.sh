@@ -11,8 +11,9 @@
 # Environment variables (all optional but RUN):
 #   RUN               ppokit-run (default: the one of the downloaded PPOStudio SDK,
 #                     build/release/ppostudio/bin/ppokit-run)
-#   PROJECT           project to copy (default: Examples/Cloudbreak/projects/Cloudbreak, the
-#                     copilot; Examples/Cloudbreak/projects/CloudbreakPilot is the pilot)
+#   PROJECT           project to copy, with its libraries (default: Examples/Cloudbreak/projects/
+#                     Cloudbreak, the copilot, installed in place by the CI; CloudbreakPilot is the
+#                     pilot; in a Linux shell, install/release/Examples/Cloudbreak/projects/...)
 #   WORK              working folder (default: build/cloudbreak-training); the copy is
 #                     WORK/<name of the project's folder>
 #   MODE              train (default) or smoke
@@ -136,6 +137,7 @@ check_request() {
   case "$MODE" in train|smoke) ;; *) fail "MODE is train or smoke, not '$MODE'" ;; esac
   [ -x "$RUN" ] || fail "ppokit-run is missing at $RUN (configure build/release first)"
   [ -f "$PROJECT/project.json" ] || fail "$PROJECT is not a PPOKit project"
+  [ -d "$PROJECT/runtime" ] || fail "$PROJECT has no libraries: give the PROJECT of install/release (cmake --install build/release)"
   if [ -d "$WORK/restored" ] && [ ! -d "$restored" ]; then
     fail "the restored checkpoints are not those of $name (found: $(ls "$WORK/restored" | tr '\n' ' ')): a run resumes a run of its own project"
   fi

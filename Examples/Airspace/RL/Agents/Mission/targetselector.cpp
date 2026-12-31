@@ -5,6 +5,7 @@
 * @brief RLMission: observation, action and reward of the mission agent.
 */
 #include "targetselector.hpp"
+#include "files.hpp"
 #include "network_policy.hpp"
 #include "missiontrackfilter.hpp"
 #include "sharedworldcomponents.hpp"
@@ -628,7 +629,7 @@ TargetSelectorProdAgent::Init()
 
 std::unique_ptr<ppo::core::IPolicy> MakeMissionPolicy()
 {
-    std::filesystem::path const project{RLMISSION_PROJECT};
+    std::filesystem::path const project = ppo::shared::files::FindAbove("Examples/Airspace/projects/RLMission");
     std::filesystem::path const checkpoint = project / "checkpoints" / "best" / "policy.ppokit";
     if (std::filesystem::exists(checkpoint))
     {

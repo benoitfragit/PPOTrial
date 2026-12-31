@@ -9,6 +9,7 @@ add_library(SharedWorld STATIC
     data/restrictedzone.hpp
     data/restrictedzonegeometry.hpp
     data/restrictedzonelidar.hpp
+    data/shared_settings.hpp
     data/sharedworldcomponents.hpp
     data/snacontrolsystem.hpp
     data/snasystem.hpp
@@ -21,6 +22,6 @@ add_library(SharedWorld STATIC
     src/snacontrolsystem.cpp
     src/snasystem.cpp)
 target_include_directories(SharedWorld PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/data")
-target_link_libraries(SharedWorld PUBLIC GenericEnv)
+target_link_libraries(SharedWorld PUBLIC GenericEnv SharedFiles)
 
 ppo_add_test(SharedWorldLidarTests tests/restrictedzone_lidar_tests.cpp SharedWorld)

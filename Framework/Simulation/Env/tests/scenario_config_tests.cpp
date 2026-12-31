@@ -32,7 +32,7 @@ struct ExpectedScenario final
 {
     fs::path file;
     std::size_t entities;
-    /** @brief The agent type of the entity "blue". */
+    /** @brief The agent of the entity "blue". */
     std::string agent;
     /** @brief Steps of an evaluation case, 0 for a training scenario. */
     int evaluationSteps;
@@ -74,13 +74,13 @@ void CheckScenario(ExpectedScenario const& expected)
 
 void TestVersionedScenarios()
 {
-    CheckScenario({ Projects / "RLMission" / "config" / "scenario.json", 7, "TargetSelectorTrainingAgent", 0 });
-    CheckScenario({ Projects / "RLMission" / "config" / "evaluation.json", 7, "TargetSelectorProdAgent", 1024 });
-    CheckScenario({ Projects / "RLSNA" / "config" / "scenario.json", 2, "SNATrainingAgent", 0 });
-    CheckScenario({ Projects / "RLSNA" / "config" / "evaluation.json", 2, "SNAProdAgent", 512 });
+    CheckScenario({ Projects / "RLMission" / "config" / "scenario.json", 7, "RLMission/training", 0 });
+    CheckScenario({ Projects / "RLMission" / "config" / "evaluation.json", 7, "RLMission/production", 1024 });
+    CheckScenario({ Projects / "RLSNA" / "config" / "scenario.json", 2, "RLSNA/training", 0 });
+    CheckScenario({ Projects / "RLSNA" / "config" / "evaluation.json", 2, "RLSNA/production", 512 });
 }
 
-void TestEnvironmentAndProfiles()
+void TestEnvironment()
 {
     auto const world = ReadJson(Settings / "Environment.json");
     Check(world.at("formatVersion") == 2, "world formatVersion changed");
@@ -89,15 +89,6 @@ void TestEnvironmentAndProfiles()
         && environment.at("maxEast").get<float>() == 71454.F
         && environment.at("timeStep").get<double>() == 0.20000000298023224,
         "environment state changed during migration");
-
-    auto const profiles = ReadJson(Settings / "AgentProfiles.json");
-    Check(profiles.at("formatVersion").get<int>() == 2, "wrong agent profile format");
-    auto const& mapping = profiles.at("profiles");
-    Check(mapping.at("RLMission").at("training") == "TargetSelectorTrainingAgent"
-        && mapping.at("RLMission").at("production") == "TargetSelectorProdAgent"
-        && mapping.at("RLSNA").at("training") == "SNATrainingAgent"
-        && mapping.at("RLSNA").at("production") == "SNAProdAgent",
-        "agent profile bindings changed");
 }
 
 /** @brief The numbers of the platforms, exactly: the published models were trained on them. */
@@ -159,8 +150,7 @@ void CheckRefused(Json const& source, std::vector<Mistake> const& mistakes, Load
 
 void TestScenarioMistakes()
 {
-    Json source = ReadJson(Projects / "RLMission" / "config" / "evaluation.json");
-    source["agentProfiles"] = (Settings / "AgentProfiles.json").generic_string();
+    Json const source = ReadJson(Projects / "RLMission" / "config" / "evaluation.json");
     std::vector<Mistake> const mistakes{
         { "another format", [](Json& file) { file["formatVersion"] = 1; }, "formatVersion: 1 is not supported" },
         { "a file without a format", [](Json& file) { file.erase("formatVersion"); },
@@ -179,10 +169,10 @@ void TestScenarioMistakes()
             "entities.blue.target: 2 is not a text" },
         { "agents that are not a list", [](Json& file) { file["entities"]["blue"]["agents"] = "RLMission"; },
             "entities.blue.agents: \"RLMission\" is not an array" },
-        { "an unknown profile", [](Json& file) { file["entities"]["blue"]["agents"][0]["profile"] = "nonexistent"; },
-            "entities.blue.agents[0].profile: \"nonexistent\" is not a profile of the scenario's agentProfiles file" },
-        { "an unknown mode", [](Json& file) { file["entities"]["blue"]["agents"][0]["mode"] = "live"; },
-            "entities.blue.agents[0].mode: \"live\" is not a mode of the profile \"RLMission\"" },
+        { "an agent without its profile", [](Json& file) { file["entities"]["blue"]["agents"][0].erase("profile"); },
+            "entities.blue.agents[0].profile: missing key" },
+        { "a mode that is not a name", [](Json& file) { file["entities"]["blue"]["agents"][0]["mode"] = 1; },
+            "entities.blue.agents[0].mode: 1 is not a text" },
         { "an evaluation that is not an object", [](Json& file) { file["evaluation"] = true; },
             "evaluation: true is not an object" },
         { "an evaluation without its cases", [](Json& file) { file["evaluation"].erase("casesFile"); },
@@ -191,13 +181,6 @@ void TestScenarioMistakes()
             "evaluation.nbSteps: \"many\" is not an integer" },
     };
     CheckRefused(source, mistakes, [](fs::path const& file) { (void)ppo::config::LoadScenarioDefinition(file); });
-
-    // The profiles are another file, which the refusal names.
-    ppo::shared::testing::ScratchFolder const folder("ppo_scenario_profiles");
-    source["agentProfiles"] = "profiles.json";
-    ppo::shared::testing::WriteJson(folder.Path() / "scenario.json", source);
-    RejectsNaming([&] { (void)ppo::config::LoadScenarioDefinition(folder.Path() / "scenario.json"); },
-        (folder.Path() / "profiles.json").string() + ": cannot open the file", "missing agent profiles are refused");
 }
 
 void TestCaseMistakes()
@@ -227,7 +210,7 @@ int main()
     return ppo::shared::testing::Run("scenario configuration", []
         {
             TestVersionedScenarios();
-            TestEnvironmentAndProfiles();
+            TestEnvironment();
             TestPlatforms();
             TestScenarioMistakes();
             TestCaseMistakes();

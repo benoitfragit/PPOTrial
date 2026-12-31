@@ -85,6 +85,7 @@ flowchart LR
 | `checkpoints/best/stages/<stage>/` | BEST of each curriculum stage already left |
 | `checkpoints/generation.json`, `checkpoints/environment_state/` | curriculum progress, reward weights and start generator of the same update |
 | `checkpoints/curriculum-status.json` | what the Studio displays |
+| `runtime/` | the compiled libraries and the data of JSBSim, in the copy of `install/release` only |
 
 In `config/scenario.json`, the loader refuses missing, unknown or non-finite fields. Two parts are optional: `runtime.centrelineInterceptMeters` (missing means the archived
 2 km guidance) and the `deckMotion` of a stage (missing means a fixed deck). Settings of older projects
@@ -421,7 +422,7 @@ A green test workflow says that the code follows its rules. It says nothing abou
 The PC-7 workflow is separate: it has its own artifact (`flight-control-pc7-training`), refuses a T-6 artifact, runs the simulator tests first and has no confirmation step. It starts from zero, because the repository has no
 PC-7 training checkpoint. With labels, the values are 10 and 1000.
 
-The run does not change the repository. To publish a new model, copy its checkpoints into the project in a separate pull request and check them with the confirmation suite.
+The run does not change the repository. To publish a new model, copy its checkpoints into the project of the repository in a separate pull request and check them with the confirmation suite.
 
 ## Glossary
 

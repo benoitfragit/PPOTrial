@@ -14,6 +14,7 @@
 #include "environment.hpp"
 #include "scenarioconfig.hpp"
 #include "settings_object.hpp"
+#include "shared_settings.hpp"
 #include "sharedworldcomponents.hpp"
 
 #include <filesystem>
@@ -141,7 +142,7 @@ ExternalScenario LoadExternalScenario(
     ExternalScenario const trained = ppo::serialization::NamingFile(
         scenarioPath, [&] { return FindTrainedAgent(CreateScenario(scenario, environment)); });
     trained.agent->LoadSettings(scenarioPath.parent_path() / "rewards.json");
-    environment.LoadSettings(std::filesystem::path{PPO_SHARED_SETTINGS} / "Environment.json");
+    environment.LoadSettings(ppo::model::SharedSettings() / "Environment.json");
     return trained;
 }
 

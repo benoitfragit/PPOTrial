@@ -282,7 +282,7 @@ bricks, then the game, then observation, rewards and pilots, then the environmen
 ## Tools: what each one measures
 
 `cmake --build build/release` compiles them in `build/release/Examples/Cloudbreak/`; the target `project_dlls` leaves them out. All
-take `--project <project folder>`.
+take `--project <project folder>`: a project of `install/release`, because the pilot flies with its libraries.
 
 | Tool | What it measures | Why |
 |---|---|---|
@@ -326,15 +326,15 @@ None of these tests shows that a policy learns. That takes evaluations on seeds 
 
 ## Run it
 
-First compile and install the projects, as the [README](../../README.md#compiler-et-lancer) of the repository says. Then, from the
-root of the repository (Linux shown):
+First compile and install the projects, as the [README](../../README.md#compiler-et-lancer) of the repository says. Then, from
+`install/release` (Linux shown):
 
 ```bash
-RUN=build/release/ppostudio/bin/ppokit-run
+export PATH="$PWD/bin:$PATH"
 P=Examples/Cloudbreak/projects/Cloudbreak
-$RUN play --project $P --curriculum-stage 3v3
-$RUN eval --project $P --curriculum-stage 3v3 --suite validation
-$RUN eval --project ${P}Pilot --curriculum-stage cadence --suite validation
+ppokit-run play --project $P --curriculum-stage 3v3
+ppokit-run eval --project $P --curriculum-stage 3v3 --suite validation
+ppokit-run eval --project ${P}Pilot --curriculum-stage cadence --suite validation
 ```
 
 Always name the stage when you evaluate. Without `--curriculum-stage`, `play` and `eval --best` of the copilot take the stage of its
@@ -344,7 +344,7 @@ agent can do. Without `--suite`, `eval` plays every suite of `eval/`, one after 
 
 ### Watch and record a replay
 
-The same build has the view. On Linux, replace `.dll` with `.so`; the two programs are in `build/release/ppostudio/bin`.
+The view is installed with the project. On Linux, replace `.dll` with `.so`; the two programs are in `bin`.
 
 ```powershell
 ppokit-run play --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 3v3 --realtime
@@ -369,19 +369,25 @@ ppokit-viewer --view Examples/Cloudbreak/projects/Cloudbreak/runtime/cloudbreak_
 
 ### Train and resume
 
-`train` writes into the project's `checkpoints/`, which hold the versioned models. Work on a copy, or use the script
-below, which makes the copy itself.
+`train` writes into the `checkpoints/` of the installed project, never into the repository. To get the versioned models back,
+delete that folder and install again.
 
 ```bash
-$RUN train --project <copy of the project> --resume  # continue the LATEST network, from the first stage
-$RUN train --project <copy of the project> --fresh   # start from nothing
-MAX_MINUTES=30 tools/cloudbreak/train_segment.sh     # one segment, on a copy, in build/cloudbreak-training/
+ppokit-run train --project $P --resume  # continue the LATEST network, from the first stage
+ppokit-run train --project $P --fresh   # start from nothing
 ```
 
 The versioned copilot has no `generation.json`, so `--resume` starts its curriculum again at `1v0`; add
 `--curriculum-stage 3v3-consolidation` to go on from its stage.
 
 A copied copilot project must still find its pilot: `pilot.project` in `mission_control.json` is a relative path.
+
+The script of the CI trains one segment on a copy, in `build/cloudbreak-training/`. From the root of the repository:
+
+```bash
+export RUN=install/release/bin/ppokit-run PROJECT=install/release/Examples/Cloudbreak/projects/Cloudbreak
+MAX_MINUTES=30 tools/cloudbreak/train_segment.sh
+```
 
 ### CI
 

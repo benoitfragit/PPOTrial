@@ -37,11 +37,11 @@ std::shared_ptr<ppo::model::Entity> CreateEntity(std::string_view type, ppo::mod
 
 std::shared_ptr<ppo::model::IAgent> CreateAgent(std::string_view type, ppo::model::BaseEntity& entity)
 {
-    if (type == "SNATrainingAgent")
+    if (type == "RLSNA/training")
         return std::make_shared<rl::SNATrainingAgent>(entity);
-    if (type == "TargetSelectorTrainingAgent")
+    if (type == "RLMission/training")
         return std::make_shared<rl::TargetSelectorTrainingAgent>(entity);
-    if (type == "TargetSelectorProdAgent")
+    if (type == "RLMission/production")
         return std::make_shared<rl::TargetSelectorProdAgent>(entity);
     return nullptr;
 }

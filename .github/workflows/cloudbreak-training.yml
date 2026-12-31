@@ -209,7 +209,7 @@ jobs:
       # Each project is the entry point: its DLLs go in its runtime/.
       - name: Install the project DLLs
         if: ${{ steps.runtime.outputs.cache-hit != 'true' }}
-        run: cmake --install build/release --config Release --component projects
+        run: cmake --install build/release --config Release --prefix . --component projects
 
       # The shared 3D bricks and Cloudbreak, their smokes under ppokit-run included.
       - name: Test Cloudbreak and its bricks

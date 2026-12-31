@@ -152,7 +152,8 @@ class Aircraft final
 public:
     /**
      * @param model Aircraft type and its variants.
-     * @param dataRoot Directory holding aircraft/, engine/ and systems/ of the pinned JSBSim data.
+     * @param dataRoot Directory holding aircraft/, engine/ and systems/ of the pinned JSBSim data. A
+     *        relative one is looked for beside the library that holds this code, then above it.
      * @param timeStep JSBSim integration step, in seconds.
      * @throws std::invalid_argument for an invalid model or time step.
      * @throws std::runtime_error when the model or a required property cannot be loaded.

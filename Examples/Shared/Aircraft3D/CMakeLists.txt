@@ -3,7 +3,7 @@
 # One aircraft flown by a native JSBSim model: the only code that talks to JSBSim.
 add_library(SharedAircraft3D STATIC src/aircraft3d.hpp src/aircraft3d.cpp)
 target_include_directories(SharedAircraft3D PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(SharedAircraft3D PUBLIC SharedMath3D PRIVATE libJSBSim)
+target_link_libraries(SharedAircraft3D PUBLIC SharedMath3D PRIVATE SharedFiles libJSBSim)
 
 ppo_add_test(SharedAircraft3DTests tests/aircraft3d_tests.cpp SharedAircraft3D)
 if (TARGET SharedAircraft3DTests)

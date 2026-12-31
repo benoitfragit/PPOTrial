@@ -39,8 +39,8 @@ std::shared_ptr<ppo::model::Entity> CreateEntity(std::string_view type, ppo::mod
 
 /**
  * @brief Creates an agent.
- * @param type Its type, as AgentProfiles.json names it: SNATrainingAgent, TargetSelectorTrainingAgent or
- *        TargetSelectorProdAgent, which plays the best model of RLMission.
+ * @param type Its profile and mode in the scenario: RLSNA/training, RLMission/training or
+ *        RLMission/production, which plays the best model of RLMission.
  * @param entity The entity it controls.
  * @return The agent, or null for an unknown type.
  */

@@ -673,10 +673,10 @@ tools make the checks:
 | [`cloudbreak_start_audit`](../../Examples/Cloudbreak/Tools/cloudbreak_start_audit.cpp) | Do the Reds really appear from every side, height and distance intended? |
 | [`cloudbreak_benchmark`](../../Examples/Cloudbreak/Tools/cloudbreak_benchmark.cpp) | How fast does the game run? |
 
-From the root of the repository, after a complete build (Linux shown). Each tool runs for a few minutes:
+From the root of the repository, after a complete build and an installation (Linux shown). Each tool runs for a few minutes:
 
 ```sh
-P=Examples/Cloudbreak/projects/Cloudbreak
+P=install/release/Examples/Cloudbreak/projects/Cloudbreak
 build/release/Examples/Cloudbreak/cloudbreak_reward_audit --project $P --stage 2v2
 build/release/Examples/Cloudbreak/cloudbreak_start_audit --project $P --stage 1v1-free --flown 100
 ```

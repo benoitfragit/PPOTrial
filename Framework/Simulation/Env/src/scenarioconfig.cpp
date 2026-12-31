@@ -48,41 +48,17 @@ ReadSide(SettingsObject const& entity)
 }
 
 /**
-* @brief Opens the agent profiles a scenario refers to, when it names their file.
-*/
-std::optional<SettingsObject>
-OpenAgentProfiles(std::filesystem::path const& scenarioPath, SettingsObject const& scenario)
-{
-    std::string const name = scenario.OptionalText("agentProfiles");
-    if (name.empty())
-        return std::nullopt;
-
-    return SettingsObject::Open(ResolveRelativePath(scenarioPath, name)).Object("profiles");
-}
-
-/**
-* @brief Reads the agents of an entity: the agent type each profile and mode stand for.
+* @brief Reads the agents of an entity: "<profile>/<mode>" for each one, e.g. "RLMission/training".
 */
 std::vector<std::string>
-ReadAgents(SettingsObject const& entity, std::optional<SettingsObject> const& profiles)
+ReadAgents(SettingsObject const& entity)
 {
     std::vector<std::string> agents;
     if (!entity.Has("agents"))
         return agents;
 
     for (SettingsObject const& agent : entity.Objects("agents"))
-    {
-        std::string const profile = agent.Text("profile");
-        std::string const mode = agent.Text("mode");
-        if (!profiles || !profiles->Has(profile))
-            agent.Fail("profile", "is not a profile of the scenario's agentProfiles file");
-
-        SettingsObject const modes = profiles->Object(profile);
-        if (!modes.Has(mode))
-            agent.Fail("mode", "is not a mode of the profile \"" + profile + "\"");
-
-        agents.push_back(modes.Text(mode));
-    }
+        agents.push_back(agent.Text("profile") + "/" + agent.Text("mode"));
     return agents;
 }
 
@@ -90,7 +66,7 @@ ReadAgents(SettingsObject const& entity, std::optional<SettingsObject> const& pr
 * @brief Reads one entity of a scenario.
 */
 ScenarioEntityDefinition
-ReadEntity(std::string const& name, SettingsObject const& section, std::optional<SettingsObject> const& profiles)
+ReadEntity(std::string const& name, SettingsObject const& section)
 {
     ScenarioEntityDefinition entity{};
     entity.m_name = name;
@@ -98,7 +74,7 @@ ReadEntity(std::string const& name, SettingsObject const& section, std::optional
     entity.m_platform = section.OptionalText("platform");
     entity.m_side = ReadSide(section);
     entity.m_target = section.OptionalText("target");
-    entity.m_agents = ReadAgents(section, profiles);
+    entity.m_agents = ReadAgents(section);
     return entity;
 }
 
@@ -154,11 +130,10 @@ LoadScenarioDefinition(std::filesystem::path const& scenarioPath)
     definition.m_sourcePath = scenarioPath;
 
     SettingsObject const scenario = SettingsObject::Open(definition.m_sourcePath);
-    std::optional<SettingsObject> const profiles = OpenAgentProfiles(definition.m_sourcePath, scenario);
 
     SettingsObject const entities = scenario.Object("entities");
     for (std::string const& name : entities.Keys())
-        definition.m_entities.push_back(ReadEntity(name, entities.Object(name), profiles));
+        definition.m_entities.push_back(ReadEntity(name, entities.Object(name)));
     if (definition.m_entities.empty())
         scenario.Fail("entities", "has no entity");
 

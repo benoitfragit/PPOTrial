@@ -25,7 +25,7 @@ Une seule fois, à la racine du dépôt :
 cmake -S . -B build/release -G "Visual Studio 17 2022" -A x64
 ```
 
-Ensuite, un double-clic suffit. Le lanceur compile ce qui a changé, copie les DLL dans le dossier `runtime/` de chaque projet, puis
+Ensuite, un double-clic suffit. Le lanceur compile ce qui a changé, met à jour [`install/release`](#le-dossier-installrelease), puis
 ouvre le Studio :
 
 | Lanceur | Ce qu'il ouvre |
@@ -39,16 +39,37 @@ ouvre le Studio :
 ```sh
 cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
 cmake --build build/release --target project_dlls -j 4
-cmake --install build/release --component projects
+cmake --install build/release
 ```
 
-La dernière commande copie les bibliothèques compilées dans le dossier `runtime/` de chaque projet. Relancer les deux dernières après
-chaque modification du C++. Pour ouvrir le Studio sur un jeu :
+La dernière commande remplit [`install/release`](#le-dossier-installrelease). Relancer les deux dernières après chaque modification du
+dépôt. Pour ouvrir le Studio sur un jeu :
 
 ```sh
-export PATH="$PWD/build/release/ppostudio/bin:$PATH"
+cd install/release
+export PATH="$PWD/bin:$PATH"
 ppokit-studio Examples/FlightControl3D/projects/T6
 ```
+
+### Le dossier `install/release`
+
+```text
+install/release/
+├── bin/                     le Studio, ppokit-run et la vue des jeux
+├── Examples/                une copie de chaque projet, avec ses DLL
+└── include/, lib/, share/   de quoi créer un jeu en C++ depuis le Studio
+```
+
+C'est là qu'on joue, qu'on entraîne et qu'on change les réglages : le dépôt, lui, ne bouge pas. Le dossier se suffit à lui-même : on peut
+le déplacer.
+
+- **Réinstaller ne fait rien perdre.** Les fichiers intacts suivent le dépôt ; ceux que vous avez changés, à la main, dans le Studio ou en
+  entraînant, restent, et la commande les nomme.
+- **Revenir à la version livrée** : supprimer le fichier, le dossier `checkpoints/` ou toute la copie du projet, puis réinstaller.
+- **Garder un réglage dans Git** : recopier le fichier dans le projet du dépôt. Pour un modèle, y remplacer tout le dossier
+  `checkpoints/` ([pourquoi](docs/models-and-projects.md#un-entraînement-écrit-dans-la-copie-installée)).
+
+### La version de PPOStudio
 
 La configuration télécharge PPOStudio dans `build/release/ppostudio` et vérifie son empreinte ; sa version est fixée dans
 [cmake/PPOStudio.cmake](cmake/PPOStudio.cmake). Pour utiliser un PPOStudio déjà installé, ajouter `-DPPO_PPOSTUDIO_DIR=<dossier>` ; pour
@@ -56,7 +77,8 @@ prendre ses archives dans un dossier, `-DPPO_PPOSTUDIO_PACKAGES=<dossier>`.
 
 ## Les projets
 
-Ce qui s'ouvre dans le Studio est un **projet** : un dossier avec les réglages, le réseau de neurones et les modèles d'un agent.
+Ce qui s'ouvre dans le Studio est un **projet** : un dossier avec les réglages, le réseau de neurones et les modèles d'un agent. Ses
+sources sont dans le dépôt, sa copie prête à jouer est au même endroit dans `install/release`.
 
 | Jeu | Projets |
 |---|---|
@@ -70,8 +92,8 @@ une récompense, le réseau ou une règle du jeu.
 
 ## Regarder, évaluer, entraîner
 
-Dans le Studio, tout se lance avec les boutons en haut à droite. En ligne de commande, les programmes sont dans
-`build/release/ppostudio/bin` :
+Dans le Studio, tout se lance avec les boutons en haut à droite. Les commandes de toute la documentation se tapent dans
+`install/release`, où les programmes sont dans `bin/` :
 
 | Action | Studio | Commande |
 |---|---|---|
@@ -91,10 +113,9 @@ ppokit-run play --project Examples/FlightControl3D/projects/T6 --realtime
 
 La vue et le port de chaque jeu sont [dans ce tableau](docs/projets.md#les-dll-de-runtime).
 
-**Attention : `train` écrit dans `checkpoints/`, donc dans des fichiers suivis par Git, et une seule évaluation suffit souvent à
-remplacer le meilleur modèle livré.** Pour essayer sans risque, entraîner une copie du projet placée à côté de l'original ; pour revenir
-en arrière, [voir ici](docs/models-and-projects.md#entraîner-modifie-des-fichiers-suivis-par-git). Les entraînements livrés ne se
-reprennent pas tous de la même façon : [le tableau des sept projets](docs/projets.md#les-sept-projets) dit comment.
+`train` écrit dans le dossier `checkpoints/` du projet installé, et une seule évaluation suffit souvent à y remplacer le meilleur modèle.
+Pour retrouver les modèles livrés, supprimer ce dossier et réinstaller. Les entraînements livrés ne se reprennent pas tous de la même
+façon : [le tableau des sept projets](docs/projets.md#les-sept-projets) dit comment.
 
 ## Tests
 

@@ -22,6 +22,7 @@
  * only and take no lock.
  */
 #include "aircraft3d.hpp"
+#include "files.hpp"
 
 #include <FGFDMExec.h>
 #include <initialization/FGInitialCondition.h>
@@ -413,7 +414,7 @@ struct Aircraft::Impl final
 Aircraft::Aircraft(AircraftModel const& model, std::filesystem::path const& dataRoot, double timeStep)
 {
     RequireValidModel(model, timeStep);
-    impl_ = std::make_unique<Impl>(model, dataRoot, timeStep);
+    impl_ = std::make_unique<Impl>(model, dataRoot.is_absolute() ? dataRoot : files::FindAbove(dataRoot), timeStep);
 }
 
 Aircraft::~Aircraft() = default;

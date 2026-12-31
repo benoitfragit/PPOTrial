@@ -46,7 +46,7 @@ curriculums:
 ctest --test-dir build/release -R "stage_smoke|Cloudbreak_train_smoke" --output-on-failure
 ```
 
-By hand: copy the project, lower `rollout_steps` and `epochs` in its `training.json`, then run
+By hand: copy the installed project, lower `rollout_steps` and `epochs` in its `training.json`, then run
 `ppokit-run train --project <copy> --fresh --curriculum-stage <stage> --one-curriculum-stage --updates 2` followed by
 `ppokit-run train --project <copy> --resume --updates 1`.
 
@@ -96,8 +96,8 @@ The artifact `cloudbreak-training-<project>` holds `<project>/checkpoints/` (LAT
 | From | To | How |
 |---|---|---|
 | CI | CI | run again with `resume_run_id` set to the previous run number |
-| CI | local | replace the project's `checkpoints/` with the artifact's, then `ppokit-run train --project <p> --resume --until-curriculum` |
-| local | CI | commit `checkpoints/latest/`, `generation.json`, `environment_state/`, `curriculum-status.json`; run without `from_scratch` or `resume_run_id` |
+| CI | local | replace the `checkpoints/` of the project of `install/release` with the artifact's, then `ppokit-run train --project <p> --resume --until-curriculum` |
+| local | CI | copy `checkpoints/latest/`, `generation.json`, `environment_state/`, `curriculum-status.json` into the repository and commit them; run without `from_scratch` or `resume_run_id` |
 
 Two examples of inputs:
 
@@ -111,6 +111,7 @@ The first trains a new copilot up to the three against three consolidation. Only
 The same segment runs in a Linux shell:
 
 ```bash
+export RUN=install/release/bin/ppokit-run PROJECT=install/release/Examples/Cloudbreak/projects/Cloudbreak
 MAX_MINUTES=30 tools/cloudbreak/train_segment.sh
 MODE=smoke STAGE=2v0 tools/cloudbreak/train_segment.sh
 ```
