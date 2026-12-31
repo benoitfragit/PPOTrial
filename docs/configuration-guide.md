@@ -55,8 +55,9 @@ la copie de ces dossiers dans [`install/release`](../README.md#le-dossier-instal
 | `agents` | qui la pilote : un profil et un mode |
 
 Le mode `training` désigne l'agent qui apprend. Un adversaire a le profil `RLMission` et le mode `production` : il joue le BEST de
-RLMission. Dans `evaluation.json`, l'avion évalué est lui aussi en mode `production`. Une entité sans agent n'est pas pilotée par un
-réseau. Un nouveau profil s'ajoute dans la fonction `CreateAgent` de
+RLMission. Sans BEST, ou quand ce BEST vient d'un autre réseau, il n'a pas de pilote et l'entraînement tourne quand même. Dans
+`evaluation.json`, l'avion évalué est lui aussi en mode `production`. Une entité sans agent n'est pas pilotée par un réseau. Un
+nouveau profil s'ajoute dans la fonction `CreateAgent` de
 [`airspacemeta.cpp`](../Examples/Airspace/RL/Environment/airspacemeta.cpp).
 
 ## Les récompenses d'Airspace : `rewards.json`
@@ -128,6 +129,24 @@ Le rôle de chaque poids est dans [Adapter l'agent Blue](adapter-agent-blue.md#l
 Ce fichier est au format de PPOStudio, le même pour tous les projets : `gamma`, `lambda`, `rollout_steps`, `minibatch`, `epochs`, pas
 d'apprentissage, `clip`, `entropy_coefficient`, `seed`. Un même `seed` redonne le même entraînement. Le nombre de threads
 (`ppokit-run train --threads auto`) change la vitesse, pas le résultat.
+
+### Exemple : ce que change chaque réglage de RLMission
+
+RLMission doit atteindre sa cible sans traverser les zones interdites. Un entraînement de zéro dure quelques minutes : c'est un bon
+projet pour essayer un réglage. Chaque ligne ci-dessous change une seule chose dans le projet livré, puis l'entraîne de zéro pendant
+deux millions de pas (120 mises à jour du projet livré). Les nombres sont des cas réussis sur 100, en moyenne sur les dix dernières
+évaluations.
+
+| Ce qui change | `seed` 1 | `seed` 2 | Pourquoi |
+|---|---:|---:|---|
+| rien | 87 | 85 | |
+| `network.json` : sans le bloc `trunk` de l'acteur | 27 | 44 | sans couche cachée, l'agent ne peut pas combiner ses rayons de distance pour choisir un côté |
+| `value_normalization` : retiré | 31 | 18 | les récompenses cumulées dépassent 200 : l'erreur du critique, bien plus grande que celle de l'acteur, mène alors seule les couches qu'ils partagent |
+| `gamma` : 0,99 au lieu de 0,997 | 66 | 60 | contourner coûte maintenant et rapporte plus tard : ce qui arrive dans 200 pas compte pour 13 % avec 0,99, pour 55 % avec 0,997 |
+| `rollout_steps` 2 021, `minibatch` 64, sans `environments` | 47 | 60 | chaque mise à jour ne voit que quelques parties : les résultats sautent d'une évaluation à l'autre |
+
+Ces notes montent et descendent d'une évaluation à l'autre : le BEST garde la meilleure. Il a atteint de 93 à 100 cas réussis dans les
+six entraînements de ce projet menés au moins jusqu'à 150 mises à jour.
 
 <!-- SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 SPDX-License-Identifier: LicenseRef-AllRightsReserved -->

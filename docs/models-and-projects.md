@@ -32,6 +32,9 @@ Cette page dit quels modèles chaque projet garde, qui les écrit et qui les lit
 - **RLMission est l'adversaire de BluePatrol.** Un entraînement de RLMission peut remplacer son BEST dès la première
   évaluation : les Rouges du BluePatrol installé changent alors aussi. Sans ce BEST, archivé par un départ de zéro, BluePatrol
   refuse de démarrer et nomme le fichier qui manque.
+- **RLMission, entraîné chez vous avant le 31 décembre 2026 :** son réseau a changé, et la réinstallation garde vos modèles, qui ne se
+  chargent plus. Supprimer le dossier `checkpoints/` de la copie, puis réinstaller. Pour les garder, voir
+  [L'ancien rangement](ancien-rangement.md#garder-une-copie-personnelle-faite-avant).
 
 ## Avec un curriculum
 
@@ -52,7 +55,7 @@ Cette page dit quels modèles chaque projet garde, qui les écrit et qui les lit
 |---|---|---|
 | `Examples/FlightControl3D/projects/T6` | mise à jour 870, dernière étape | le même (suite `validation`) |
 | `Examples/FlightControl3D/projects/PC7` | aucun : l'entraînement part de zéro | mise à jour 610, politique seule (suite `validation`) |
-| `Examples/Airspace/projects/RLMission` | mise à jour 127 | politique seule, mise à jour non connue (suite `campaign`) |
+| `Examples/Airspace/projects/RLMission` | mise à jour 120 | le même (suite `campaign`) |
 | `Examples/Airspace/projects/RLSNA` | mise à jour 888 | politique seule, mise à jour non connue (suite `campaign`) |
 | `Examples/BlueDefense/projects/BluePatrol` | mise à jour 5250, sans génération : reprendre avec `--no-curriculum` | mêmes poids (suite `validation`) |
 | `Examples/Cloudbreak/projects/CloudbreakPilot` | mise à jour 1080, curriculum terminé | le même (suite `validation`) |
@@ -66,7 +69,11 @@ première évaluation qui le remplace.
 
 ### Origine des poids
 
-Les modèles de FlightControl3D, d'Airspace et de BlueDefense viennent d'un format plus ancien. Ils ont été convertis sans
+RLMission a été entraîné de zéro le 31 décembre 2026, avec les réglages du projet. Pour le refaire, supprimer le dossier
+`checkpoints/` de la copie installée, puis lancer `ppokit-run train --fresh --updates 120` sur ce projet : environ 12 minutes sur un
+seul cœur. [Ce que change chaque réglage](configuration-guide.md#exemple--ce-que-change-chaque-réglage-de-rlmission).
+
+Les modèles de FlightControl3D, de RLSNA et de BlueDefense viennent d'un format plus ancien. Ils ont été convertis sans
 nouvel entraînement.
 
 | Fichier | SHA-256 (début) | Origine |
@@ -74,8 +81,6 @@ nouvel entraînement.
 | `T6/checkpoints/best/policy.ppokit`, `T6/checkpoints/latest/policy.ppokit` | `00d13803d680` | `flight_870_092d842f035af06e.txt`, commit `b5ea3196`, mise à jour 870 |
 | `T6/checkpoints/best/training.ppokit`, `T6/checkpoints/latest/training.ppokit` | `b37b2553604f` | archive du [run CI 53](https://github.com/benoitfragit/PPOTrial/actions/runs/45572775396) |
 | `PC7/checkpoints/best/policy.ppokit` | `74a7e2851672` | `flight_610_0b6a880567ae4791.txt`, commit `dfeb2b43`, [run CI 45460292649](https://github.com/benoitfragit/PPOTrial/actions/runs/45460292649), mise à jour 610 |
-| `RLMission/checkpoints/best/policy.ppokit` | `042716ef553f` | ancien `prod/model.pt`, commit `b5ea3196` |
-| `RLMission/checkpoints/latest/policy.ppokit` | `408db35fdc5e` | ancien `eval/model.pt`, commit `b5ea3196`, mise à jour 127 |
 | `RLSNA/checkpoints/best/policy.ppokit` | `53bda4a79326` | ancien `prod/model.pt`, commit `b5ea3196` |
 | `RLSNA/checkpoints/latest/policy.ppokit` | `1121354dc4c1` | ancien `eval/model.pt`, commit `b5ea3196`, mise à jour 888 |
 | `BluePatrol/checkpoints/shared/best/policy.ppokit` | `ba73abb4e6c8` | `blue_patrol_generalized_v10.txt`, commit `b5ea3196`, run CI 42639806607, mise à jour 5250 |

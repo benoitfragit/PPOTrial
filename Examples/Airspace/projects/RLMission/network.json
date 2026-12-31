@@ -57,6 +57,12 @@
       "features": {
         "type": "concat"
       },
+      "trunk": {
+        "type": "mlp",
+        "layers": 2,
+        "width": 128,
+        "activation": "relu"
+      },
       "motion": {
         "type": "gaussian_head",
         "log_std": "state",
@@ -134,10 +140,14 @@
       ],
       [
         "features",
+        "trunk"
+      ],
+      [
+        "trunk",
         "motion"
       ],
       [
-        "features",
+        "trunk",
         "fire"
       ]
     ]

@@ -17,7 +17,11 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <exception>
+#include <iostream>
 #include <limits>
+#include <mutex>
+#include <stdexcept>
 #include <vector>
 
 namespace rl {
@@ -610,6 +614,30 @@ TargetSelectorTrainingAgent::RewardFunction(void) noexcept
     return done;
 }
 
+namespace {
+
+/** @brief The pilot of an opponent of RLMission, or null: the reason is told once, not once per game. */
+std::unique_ptr<ppo::core::IPolicy> OpponentPolicy()
+{
+    try
+    {
+        return MakeMissionPolicy();
+    }
+    catch (std::exception const& error)
+    {
+        static std::once_flag told;
+        std::call_once(told, [&error] { std::cerr << "RLMission: its opponents have no pilot: " << error.what() << '\n'; });
+        return nullptr;
+    }
+}
+
+} // namespace
+
+TargetSelectorProdAgent::TargetSelectorProdAgent(ppo::model::BaseEntity& entity) :
+    TargetSelectorProdAgent(entity, OpponentPolicy())
+{
+}
+
 /**
  * @brief Starts an episode: the pseudo-lidar reads nothing yet.
  */
@@ -645,12 +673,17 @@ std::filesystem::path BestMissionModel()
 std::unique_ptr<ppo::core::IPolicy> MakeMissionPolicy()
 {
     std::filesystem::path const model = BestMissionModel();
-    if (std::filesystem::exists(model))
+    if (!std::filesystem::exists(model))
+        return nullptr;
+    try
     {
         return std::make_unique<ppo::model::NetworkPolicy>(MissionProject(), model,
             MissionObservationLayout::kStateDimension, MissionObservationLayout::kActionCount);
     }
-    return nullptr;
+    catch (std::exception const& error)
+    {
+        throw std::runtime_error(model.string() + ": " + error.what());
+    }
 }
 
 } // namespace rl

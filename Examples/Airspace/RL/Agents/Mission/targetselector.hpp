@@ -142,7 +142,8 @@ std::filesystem::path BestMissionModel();
 
 /**
  * @brief The policy of the best model of the RLMission project.
- * @return Null, and an idle agent, when the project has no best model.
+ * @return Null when the project has no best model.
+ * @throws std::runtime_error naming this model when the network of the project cannot read it.
  */
 std::unique_ptr<ppo::core::IPolicy> MakeMissionPolicy();
 
@@ -223,12 +224,11 @@ public:
 
     /**
     * @brief Creates the agent of an opponent, which plays the best model of RLMission.
+    * @details It stays idle without one, or, with a message, when this model is of another network: the
+    *          training of a new network starts so.
     * @param entity Controlled entity wrapper.
     */
-    explicit TargetSelectorProdAgent(ppo::model::BaseEntity& entity) :
-        TargetSelectorProdAgent(entity, MakeMissionPolicy())
-    {
-    }
+    explicit TargetSelectorProdAgent(ppo::model::BaseEntity& entity);
 
     /**
     * @brief The same agent playing a given policy (ppokit-run's evaluation through the environment DLL).

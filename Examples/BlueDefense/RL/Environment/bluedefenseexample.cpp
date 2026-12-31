@@ -52,10 +52,9 @@ defenders::PatrolSettingsFiles SettingsFor(std::filesystem::path const& scenario
  */
 void RequireRedModel()
 {
-    std::filesystem::path const model = rl::BestMissionModel();
-    if (!std::filesystem::exists(model))
-        throw std::runtime_error(model.string() + " is missing: the reds play this model of RLMission. Train RLMission "
-            "until it has a BEST, or copy back the one of its checkpoints/archive/");
+    if (rl::MakeMissionPolicy() == nullptr)
+        throw std::runtime_error(rl::BestMissionModel().string() + " is missing: the reds play this model of RLMission. "
+            "Train RLMission until it has a BEST, or copy back the one of its checkpoints/archive/");
 }
 
 using EntityDefinition = ppo::config::ScenarioEntityDefinition;
