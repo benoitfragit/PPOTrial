@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/BlueDefense/tests/environment_tests.cpp
- * @brief The environment DLL of BluePatrol as ppokit-run drives it: curriculum stages and edited scenarios.
+ * @brief The environment DLL of BluePatrol as ppokit-run drives it: curriculum stages, edited scenarios, and the
+ *        model of the reds.
  */
 #include "check.hpp"
 #include "end_to_end.hpp"
@@ -96,6 +97,25 @@ void TestEditedScenario(std::shared_ptr<EnvironmentLibrary const> const& library
         "only \"blueDefense\"", "a candidate with other entities is refused");
 }
 
+/** @brief An installation without the BEST of RLMission, which the reds play, is refused by the name of that file. */
+void TestMissingRedModel(fs::path const& root)
+{
+    fs::path const examples = fs::path{PPO_BLUEDEFENSE_PROJECT}.parent_path().parent_path().parent_path();
+    for (char const* const folder : {"Airspace/projects/RLMission", "BlueDefense/projects/BluePatrol", "Shared/settings"})
+    {
+        fs::create_directories(root / "Examples" / folder);
+        fs::copy(examples / folder, root / "Examples" / folder, fs::copy_options::recursive);
+    }
+    fs::path const project = root / "Examples/BlueDefense/projects/BluePatrol";
+    auto const library
+        = EnvironmentLibrary::Open((project / "runtime" / fs::path{BLUE_ENVIRONMENT_LIBRARY}.filename()).string());
+    auto const load = [&] { Environment const environment(library, project, 1U); };
+    load();
+    fs::remove_all(root / "Examples/Airspace/projects/RLMission/checkpoints/best");
+    RejectsNaming(load, "policy.ppokit is missing: the reds play this model of RLMission",
+        "the reds have no pilot without the BEST of RLMission");
+}
+
 } // namespace
 
 int main()
@@ -105,5 +125,6 @@ int main()
         TestCurriculumStage(library);
         ScratchFolder const scratch("blue_environment");
         TestEditedScenario(library, scratch.Path());
+        TestMissingRedModel(scratch.Path());
     });
 }

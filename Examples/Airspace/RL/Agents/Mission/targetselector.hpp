@@ -11,6 +11,7 @@
 #include "trainingagent.hpp"
 
 #include <array>
+#include <filesystem>
 #include <memory>
 #include <string_view>
 #include <utility>
@@ -136,9 +137,12 @@ struct StatesAndActionsForMission
     ppo::model::BaseEntity m_entity{ nullptr };
 };
 
+/** @brief Where the best model of the RLMission project is; a training from zero starts without one. */
+std::filesystem::path BestMissionModel();
+
 /**
- * @brief The best model of the RLMission project (checkpoints/best/policy.ppokit).
- * @return Its policy; null, and an idle agent, when the project has no best model.
+ * @brief The policy of the best model of the RLMission project.
+ * @return Null, and an idle agent, when the project has no best model.
  */
 std::unique_ptr<ppo::core::IPolicy> MakeMissionPolicy();
 

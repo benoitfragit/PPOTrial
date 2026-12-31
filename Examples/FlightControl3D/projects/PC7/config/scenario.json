@@ -120,7 +120,6 @@
   },
   "training": {
     "checkpointEvery": 1,
-    "gamma": 0.999,
     "maxUpdates": 10000,
     "randomizeEnvironmentSeed": true,
     "resume": true,

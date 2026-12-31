@@ -48,7 +48,7 @@ if (PPO_BUILD_CORE_TESTS)
         FLIGHT_VISUALISER_LIBRARY="$<TARGET_FILE:flight_visualiser>")
     # The trim tool flies the PC-7 to its action reference (JSBSim's FGTrim cannot trim a turboprop).
     add_test(NAME FlightControl_trim_tool
-        COMMAND flight_trim --config "${CMAKE_CURRENT_SOURCE_DIR}/projects/PC7/config/scenario.json")
+        COMMAND flight_trim --project "${CMAKE_CURRENT_SOURCE_DIR}/projects/PC7")
     set_tests_properties(FlightControl_trim_tool PROPERTIES PASS_REGULAR_EXPRESSION
         "aircraft=pc7 method=flight path_deg=-3 [^\n]*converged=true")
     # ppokit-run evaluates projects/T6 as the BEST record of the same checkpoint; the PC-7

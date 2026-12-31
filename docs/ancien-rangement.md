@@ -52,12 +52,12 @@ Les dossiers du code ont changé de place :
 
 ## Les réglages retirés
 
-Des réglages sans aucun effet ont été retirés : ils faisaient croire à tort qu'on pouvait régler quelque chose là. L'apprentissage se
-règle dans `training.json`, et les évaluations dans `eval/`.
+Des réglages sans effet, ou écrits en double, ont été retirés : ils faisaient croire à tort qu'on pouvait régler quelque chose là.
+L'apprentissage se règle dans `training.json`, et les évaluations dans `eval/`.
 
 | Fichier | Réglages retirés |
 |---|---|
-| T6, PC7 : `scenario.json`, `training` | `rolloutSteps`, `minibatch`, `epochs`, `hiddenWidth`, `actorRate`, `criticRate`, `lambda`, `clip`, `entropy`, `targetKl`, `adamBeta1`, `adamBeta2`, `adamEpsilon`, `checkpointDirectory` |
+| T6, PC7 : `scenario.json`, `training` | `gamma` (l'environnement prend celui de `training.json`), `rolloutSteps`, `minibatch`, `epochs`, `hiddenWidth`, `actorRate`, `criticRate`, `lambda`, `clip`, `entropy`, `targetKl`, `adamBeta1`, `adamBeta2`, `adamEpsilon`, `checkpointDirectory` |
 | T6, PC7 : `scenario.json`, le reste | `evaluation.everyUpdates`, `evaluation.minimumSuccessRate`, `diagnostics.logEveryUpdates`, `runtime.maxSpeed` |
 | BluePatrol : `patrol.json` | `training.rolloutSteps`, `maxUpdates`, `checkpointEvery`, `saveEveryUpdates` ; `evaluation.episodes`, `seed`, `minimumTrackingFraction` ; `teammateVulnerabilityWeight`, `patrolProgressWeight`, `patrolCrossTrackWeight`, `patrolCrossTrackScaleMeters` |
 | `Examples/Shared/settings/Platforms/Mobile/*.json` | `SNAControl.Available` |
@@ -77,8 +77,6 @@ La placer dans `install/release`, à côté du projet d'origine, puis :
 - **RLMission, RLSNA, si la copie est refusée au chargement :** le message nomme le fichier et la clé. Une entité sans `type`, un `side`
   inconnu ou une `platform` qui n'existe pas arrêtent maintenant le programme. Un adversaire ne peut plus jouer le modèle de RLSNA
   (profil `RLSNA`, mode `production`), seulement celui de RLMission.
-- **T6, PC7 :** le `gamma` de `training.json` et celui de `scenario.json` doivent être égaux, sinon le projet ne se charge pas, comme
-  dans Cloudbreak. `ppokit-run tune` marque donc ses deux essais de `gamma` comme échoués et continue avec les autres.
 - **BluePatrol**, pour l'entraîner avec son curriculum : y copier aussi le `curriculum.json` du projet d'origine, et écrire
   `"externalCurriculum": "curriculum.json"` dans son `project.json`.
 - **RLMission, RLSNA :** leurs réglages étaient hors de la copie. Y copier les dossiers `config/` et `runtime/` du projet

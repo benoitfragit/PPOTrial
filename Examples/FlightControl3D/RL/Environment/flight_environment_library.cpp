@@ -237,17 +237,15 @@ std::size_t StageLevel(std::string const& name, std::string const& payload, std:
 }
 
 /**
- * @brief Loads a scenario of a project and checks it against the project's other files.
- * @details task.json names the aircraft and contract its checkpoints are trained in, and the
- *          learner of training.json must discount as the rewards do.
+ * @brief Loads a scenario of a project and checks it against its task.json, which names the
+ *        aircraft and contract its checkpoints are trained in.
  * @param project Project folder.
  * @param scenario Scenario file: the project's own one, or a candidate of the editor.
  * @throws std::exception naming the file at fault.
  */
 flight::Config LoadProjectConfig(std::filesystem::path const& project, std::filesystem::path const& scenario)
 {
-    flight::Config config = flight::LoadConfig(scenario);
-    flight::RequireLearnerDiscount(project, scenario, config);
+    flight::Config config = flight::LoadConfig(project, scenario);
     std::string const contract = flight::EnvironmentContract(config);
     ppokit::schema::TaskSchema const task = ppokit::schema::LoadTaskSchema(project / "task.json");
     if (task.contract != contract)

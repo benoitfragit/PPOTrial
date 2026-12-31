@@ -20,8 +20,8 @@ inline std::filesystem::path const T6Scenario = PPO_FLIGHT_T6_PROJECT "/config/s
 /** @brief Scenario file of the PC-7 project. */
 inline std::filesystem::path const Pc7Scenario = PPO_FLIGHT_PC7_PROJECT "/config/scenario.json";
 
-inline Config T6Config() { return LoadConfig(T6Scenario); }
-inline Config Pc7Config() { return LoadConfig(Pc7Scenario); }
+inline Config T6Config() { return LoadConfig(PPO_FLIGHT_T6_PROJECT, T6Scenario); }
+inline Config Pc7Config() { return LoadConfig(PPO_FLIGHT_PC7_PROJECT, Pc7Scenario); }
 
 /** @brief A mission in flight in the given phase. */
 inline MissionState Flying(Phase phase=Phase::Approach)

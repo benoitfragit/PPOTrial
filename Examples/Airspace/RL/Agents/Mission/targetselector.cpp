@@ -627,13 +627,27 @@ TargetSelectorProdAgent::Init()
     stateActions.Init();
 }
 
+namespace {
+
+/** @brief The RLMission project of the installation. */
+std::filesystem::path MissionProject()
+{
+    return ppo::shared::files::FindAbove("Examples/Airspace/projects/RLMission");
+}
+
+} // namespace
+
+std::filesystem::path BestMissionModel()
+{
+    return MissionProject() / "checkpoints" / "best" / "policy.ppokit";
+}
+
 std::unique_ptr<ppo::core::IPolicy> MakeMissionPolicy()
 {
-    std::filesystem::path const project = ppo::shared::files::FindAbove("Examples/Airspace/projects/RLMission");
-    std::filesystem::path const checkpoint = project / "checkpoints" / "best" / "policy.ppokit";
-    if (std::filesystem::exists(checkpoint))
+    std::filesystem::path const model = BestMissionModel();
+    if (std::filesystem::exists(model))
     {
-        return std::make_unique<ppo::model::NetworkPolicy>(project, checkpoint,
+        return std::make_unique<ppo::model::NetworkPolicy>(MissionProject(), model,
             MissionObservationLayout::kStateDimension, MissionObservationLayout::kActionCount);
     }
     return nullptr;

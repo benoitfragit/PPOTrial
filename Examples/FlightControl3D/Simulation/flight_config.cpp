@@ -10,9 +10,9 @@
  *
  * Why it is strict: a missing, unknown, mistyped or out-of-bounds field is an error, so a
  * misspelt setting cannot be silently ignored. Every message names the file, the key and the
- * faulty value: "<file>: mission.glideDegrees: 12 must be below 10". The settings that never had
- * an effect here (the learner's are in training.json) are no longer written; an older file which
- * still holds them loads, and they are ignored. Two parts are optional:
+ * faulty value: "<file>: mission.glideDegrees: 12 must be below 10". The learner's settings are in
+ * training.json, which also gives the discount of the shaping; an older scenario which still holds
+ * them, or settings that never had an effect, loads, and they are ignored. Two parts are optional:
  * "runtime.centrelineInterceptMeters" (absent means the archived 2 km guidance) and the
  * "deckMotion" object of a stage (absent means a static deck).
  *
@@ -109,7 +109,7 @@ constexpr double MinimumSaturationThreshold = 0.5;
 /** @brief Upper bound of the diagnostics saturation threshold. */
 constexpr double MaximumSaturationThreshold = 1.0;
 
-/** @brief Throws "<where>: <reason>": the key of a setting, or the file (LoadConfig puts it before the key). */
+/** @brief Throws "<where>: <reason>": the key of a setting, or the file (ReadSettings puts it before the key). */
 [[noreturn]] void Fail(std::string const& where, std::string const& reason)
 {
     throw std::invalid_argument(where + ": " + reason);
@@ -148,10 +148,10 @@ std::string Text(double value)
     return stream.str();
 }
 
-/** @brief One JSON object of the scenario, with its dotted path for the messages. */
+/** @brief One JSON object of a file, with its dotted path for the messages. */
 struct Section final
 {
-    Json const& object; /**< Owned by the document LoadConfig reads. */
+    Json const& object; /**< Owned by the document ReadSettings reads. */
     std::string path;   /**< Empty for the root. */
 };
 
@@ -473,21 +473,20 @@ StartScaleSettings ReadStartScale(Section const& section)
 }
 
 /**
- * @brief Reads "training": run budget, seeds, discount and the start scale. The learner's
- *        settings are in training.json; those once repeated here are ignored.
+ * @brief Reads "training": run budget, seeds and the start scale. The learner's settings are in
+ *        training.json; those once repeated here are ignored.
  */
 TrainingSettings ReadTraining(Section const& section)
 {
-    // From "rolloutSteps" on, retired settings: older files hold them, no program reads them.
-    Keys(section, {"seed", "randomizeEnvironmentSeed", "maxUpdates", "checkpointEvery", "gamma", "resume", "startScale",
-        "rolloutSteps", "minibatch", "epochs", "hiddenWidth", "actorRate", "criticRate", "lambda", "clip", "entropy",
-        "targetKl", "adamBeta1", "adamBeta2", "adamEpsilon", "checkpointDirectory"});
+    // From "gamma" on, retired settings: older files hold them, no program reads them.
+    Keys(section, {"seed", "randomizeEnvironmentSeed", "maxUpdates", "checkpointEvery", "resume", "startScale",
+        "gamma", "rolloutSteps", "minibatch", "epochs", "hiddenWidth", "actorRate", "criticRate", "lambda", "clip",
+        "entropy", "targetKl", "adamBeta1", "adamBeta2", "adamEpsilon", "checkpointDirectory"});
     TrainingSettings training{};
     training.seed = static_cast<std::uint32_t>(Integer(section, "seed", UINT32_MAX));
     training.randomizeEnvironmentSeed = Boolean(section, "randomizeEnvironmentSeed");
     training.maxUpdates = Integer(section, "maxUpdates", MaximumUpdateCount);
     training.checkpointEvery = Integer(section, "checkpointEvery", MaximumUpdateCount);
-    training.gamma = Number(section, "gamma");
     training.resume = Boolean(section, "resume");
     training.startScale = ReadStartScale(Object(section, "startScale"));
     return training;
@@ -772,12 +771,11 @@ void ValidateReward(RewardSettings const& reward)
     }
 }
 
-/** @brief Run budget and discount. */
+/** @brief Run budget. */
 void ValidateTraining(TrainingSettings const& training)
 {
     Require("training.maxUpdates", static_cast<double>(training.maxUpdates), {AtLeast(1)});
     Require("training.checkpointEvery", static_cast<double>(training.checkpointEvery), {AtLeast(1)});
-    Require("training.gamma", training.gamma, {Above(0), AtMost(1)});
 }
 
 /**
@@ -924,25 +922,46 @@ void ValidateEvaluation(Config const& config)
             + Text(first) + " to " + Text(last) + ")");
     }
 }
-} // namespace
 
-Config LoadConfig(std::filesystem::path const& path)
+/**
+ * @brief Reads a JSON object with `read`.
+ * @throws std::invalid_argument naming the file, then what `read` refuses.
+ */
+template <typename Read> auto ReadSettings(std::filesystem::path const& file, Read const& read)
 {
-    Json const document = ReadDocument(path);
+    Json const document = ReadDocument(file);
     try
     {
         if (!document.is_object())
         {
             throw std::invalid_argument("expected a JSON object");
         }
-        Config config = ReadConfig({document, ""});
-        Validate(config);
-        return config;
+        return read(Section{document, ""});
     }
     catch (std::invalid_argument const& failure)
     {
-        Fail(path.string(), failure.what());
+        Fail(file.string(), failure.what());
     }
+}
+
+/** @brief The discount of the learner, in training.json; ppokit-run reads the other settings. */
+double ReadDiscount(Section const& training)
+{
+    double const gamma = Number(Object(training, "ppo"), "gamma");
+    Require("ppo.gamma", gamma, {Above(0), AtMost(1)});
+    return gamma;
+}
+} // namespace
+
+Config LoadConfig(std::filesystem::path const& project, std::filesystem::path const& scenario)
+{
+    double const discount = ReadSettings(project / "training.json", &ReadDiscount);
+    return ReadSettings(scenario, [discount](Section const& document) {
+        Config config = ReadConfig(document);
+        config.training.gamma = discount;
+        Validate(config);
+        return config;
+    });
 }
 
 void Validate(Config const& config)
@@ -961,27 +980,6 @@ void Validate(Config const& config)
     ValidateEvaluation(config);
     Require("diagnostics.saturationThreshold", config.diagnostics.saturationThreshold,
         {AtLeast(MinimumSaturationThreshold), AtMost(MaximumSaturationThreshold)});
-}
-
-void RequireLearnerDiscount(std::filesystem::path const& project, std::filesystem::path const& scenario,
-    Config const& config)
-{
-    // Discounts are written with a few digits: an honest copy agrees far below this.
-    constexpr double Tolerance = 1e-9;
-    std::filesystem::path const file = project / "training.json";
-    Json const document = ReadDocument(file);
-    Json::json_pointer const key("/ppo/gamma");
-    if (!document.contains(key) || !document.at(key).is_number())
-    {
-        Fail(file.string(), "ppo.gamma is missing");
-    }
-    double const learner = document.at(key).get<double>();
-    double const shaping = config.training.gamma;
-    if (std::abs(learner - shaping) > Tolerance)
-    {
-        Fail(file.string(), "ppo.gamma is " + Text(learner) + ", but " + scenario.string() + ": training.gamma is "
-            + Text(shaping) + "; the reward potentials telescope only when both are the same");
-    }
 }
 
 std::string EnvironmentContract(Config const& config)

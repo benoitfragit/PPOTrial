@@ -12,7 +12,7 @@
  * Not here: the loaded Config is changed only in two ways. The environment DLL replaces reward
  * weights on a request of the studio, and FlightEnvironment works on a per-episode copy whose
  * runway pose is redrawn (and moved with a moving deck). The learner's own settings are in the
- * project's training.json and network.json.
+ * project's training.json and network.json; only its discount is read here too.
  *
  * A change of meaning of a network input or output needs a new contract version
  * (flight_config.cpp, ContractVersion). Some structs are filled by aggregate initialization, so
@@ -321,11 +321,11 @@ inline std::size_t StartLevels(StartScaleSettings const& settings) noexcept
 }
 
 /**
- * @brief Run-budget and start-scale settings ("training" JSON section).
+ * @brief Run-budget and start-scale settings ("training" JSON section), and the learner's discount.
  *
  * seed, randomizeEnvironmentSeed, maxUpdates, checkpointEvery and resume are the run profile
- * given to ppokit-run, gamma discounts the shaping, startScale spreads the starts. ppokit-run
- * takes its PPO settings from training.json.
+ * given to ppokit-run, startScale spreads the starts. ppokit-run takes its PPO settings from
+ * training.json, and gamma is read there too.
  */
 struct TrainingSettings final
 {
@@ -338,10 +338,10 @@ struct TrainingSettings final
     /** @brief Updates between two saves of the latest checkpoint. */
     std::size_t checkpointEvery{};
     /**
-     * @brief Discount factor per action (0.1 s in the T6 project), in (0, 1].
+     * @brief Discount factor per action (0.1 s in the T6 project), in (0, 1]: "ppo.gamma" of training.json.
      *
-     * The environment discounts the potential shaping with it, so it has to equal "ppo.gamma"
-     * of training.json for the shaping to telescope: see RequireLearnerDiscount.
+     * The environment discounts the potential shaping with it: gamma * next - current leaves the
+     * best policy unchanged only with the learner's own discount.
      */
     double gamma{};
     /** @brief Resume from the latest checkpoint when it exists. */
@@ -419,28 +419,15 @@ struct Config final
 };
 
 /**
- * @brief Loads and validates a scenario.
+ * @brief Loads and validates a scenario of a project.
  *
  * Strict versioned JSON: missing, unknown, mistyped and out-of-bounds fields are errors.
- * @param path Scenario JSON file.
+ * @param project Project folder: its training.json gives the learner's discount.
+ * @param scenario Scenario JSON file: the project's own one, or a candidate of the editor.
  * @return Validated configuration.
  * @throws std::invalid_argument naming the file, and the key and its value when one is at fault.
  */
-Config LoadConfig(std::filesystem::path const& path);
-
-/**
- * @brief Refuses a project whose learner and scenario have different discounts.
- *
- * The shaping gamma * next - current leaves the best policy unchanged only with the learner's
- * own gamma, and the two values are in two files.
- * @param project Project folder: its training.json holds the learner's "ppo.gamma".
- * @param scenario Scenario file of `config`, for the message.
- * @param config Loaded scenario: its "training.gamma" discounts the shaping.
- * @throws std::invalid_argument naming both files and both values when they differ, or when
- *         training.json does not give "ppo.gamma".
- */
-void RequireLearnerDiscount(std::filesystem::path const& project, std::filesystem::path const& scenario,
-    Config const& config);
+Config LoadConfig(std::filesystem::path const& project, std::filesystem::path const& scenario);
 
 /**
  * @brief The environment a policy of this configuration is trained in, as task.json
