@@ -34,17 +34,13 @@ void Load(fs::path const& scenario, ppo::model::Environment& world)
         "a scenario that is loaded has a blue controller");
 }
 
-/** @brief The settings of the BluePatrol project in `folder`, with its agent profiles' absolute path. */
+/** @brief The settings of the BluePatrol project, copied in `folder`. */
 fs::path CopyScenario(fs::path const& folder)
 {
     fs::path const original = fs::path(PPO_BLUEDEFENSE_PROJECT) / "config";
     fs::create_directories(folder);
     for (char const* const file : {"scenario.json", "patrol.json"})
         fs::copy_file(original / file, folder / file, fs::copy_options::overwrite_existing);
-    // The scenario names its agent profiles relative to its folder.
-    EditJson(folder / "scenario.json", [](Json& scenario) {
-        scenario["agentProfiles"] = (fs::path(PPO_SHARED_SETTINGS) / "AgentProfiles.json").generic_string();
-    });
     return folder / "scenario.json";
 }
 
@@ -65,6 +61,7 @@ void TestVersionedProject(fs::path const& folder)
 void TestFormerProject(fs::path const& folder)
 {
     fs::path const scenario = CopyScenario(folder);
+    EditJson(scenario, [](Json& former) { former["agentProfiles"] = "../../Shared/settings/AgentProfiles.json"; });
     EditJson(folder / "patrol.json", [](Json& patrol) {
         patrol["training"].update(
             {{"rolloutSteps", 512}, {"maxUpdates", 500}, {"checkpointEvery", 10}, {"saveEveryUpdates", 10}});
@@ -108,7 +105,7 @@ void TestRefusals(fs::path const& folder)
     Refuses(folder, scenario, "/entities/red_template/target", "blue_1",
         "entities.red_template.target: \"blue_1\" is not supported, only \"blue_objective\" is");
     Refuses(folder, scenario, "/entities/red_template/agents", Json::array(),
-        "entities.red_template.agents: \"\" is not supported, only \"TargetSelectorProdAgent\" is");
+        "entities.red_template.agents: \"\" is not supported, only \"RLMission/production\" is");
     Refuses(folder, scenario, "/entities/red_template/side", "Unknown",
         "entities.red_template.side: neither \"Friend\" nor \"Hostile\"");
     Refuses(folder, scenario, "/entities/red_template/type", "Objective",

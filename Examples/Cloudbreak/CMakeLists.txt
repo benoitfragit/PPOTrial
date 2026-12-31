@@ -103,10 +103,9 @@ target_compile_definitions(cloudbreak_pilot_environment PRIVATE CLOUDBREAK_JSBSI
 # It shares the world ports' layout with the environment, and nothing else.
 ppo_add_visualiser(cloudbreak_visualiser SOURCES RL/Visualiser/cloudbreak_visualiser.cpp RL/Environment/world_ports.hpp)
 target_include_directories(cloudbreak_visualiser PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/RL/Environment")
-# Each project is the entry point of ppokit-run: cmake --install <build> --component projects
-# puts its DLLs in its runtime/ (with the ppokit_graph_network of PPOStudio).
-ppo_install_project(PROJECT projects/Cloudbreak TARGETS cloudbreak_environment cloudbreak_visualiser)
-ppo_install_project(PROJECT projects/CloudbreakPilot TARGETS cloudbreak_pilot_environment)
+ppo_install_project(PROJECT projects/Cloudbreak TARGETS cloudbreak_environment cloudbreak_visualiser
+    DATA "${PPO_JSBSIM_DATA_ROOT}")
+ppo_install_project(PROJECT projects/CloudbreakPilot TARGETS cloudbreak_pilot_environment DATA "${PPO_JSBSIM_DATA_ROOT}")
 
 # The versioned copilot and pilot: their BEST and LATEST load, decide and resume whole. The
 # copilot's environment flies the pilot named by config/mission_control.json. A project whose
@@ -145,12 +144,16 @@ add_executable(cloudbreak_trim Tools/cloudbreak_trim.cpp)
 target_link_libraries(cloudbreak_trim PRIVATE CloudbreakGame)
 target_compile_definitions(cloudbreak_trim PRIVATE CLOUDBREAK_JSBSIM_DATA_ROOT="${PPO_JSBSIM_DATA_ROOT}")
 
+# The tests use the installed projects.
+set(INSTALLED_PROJECT "${PPO_TEST_TREE}/Examples/Cloudbreak/projects/Cloudbreak")
+set(INSTALLED_PILOT_PROJECT "${PPO_TEST_TREE}/Examples/Cloudbreak/projects/CloudbreakPilot")
+
 # Adds the test program <name> from tests/<source>, linked to <libraries>; it knows the
-# repository's project and the JSBSim data.
+# project and the JSBSim data.
 function(cloudbreak_add_test name source)
     add_executable(${name} tests/${source})
     target_include_directories(${name} PRIVATE "${CMAKE_SOURCE_DIR}/Examples/Shared/Testing")
-    target_compile_definitions(${name} PRIVATE CLOUDBREAK_PROJECT="${CLOUDBREAK_PROJECT}"
+    target_compile_definitions(${name} PRIVATE CLOUDBREAK_PROJECT="${INSTALLED_PROJECT}"
         CLOUDBREAK_JSBSIM_DATA_ROOT="${PPO_JSBSIM_DATA_ROOT}"
         CLOUDBREAK_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
     target_link_libraries(${name} PRIVATE ${ARGN})
@@ -158,7 +161,9 @@ function(cloudbreak_add_test name source)
     # outgrows the 1 MB stack that Windows gives a program (stack overflow, reported as a
     # segmentation fault). The tests get the 8 MB that Linux gives them.
     target_link_options(${name} PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/STACK:8388608>)
+    set_target_properties(${name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PPO_TEST_TREE}/bin")
     add_test(NAME ${name} COMMAND ${name})
+    ppo_requires_installed_projects(${name})
 endfunction()
 
 if (PPO_BUILD_CORE_TESTS)
@@ -175,19 +180,17 @@ if (PPO_BUILD_CORE_TESTS)
     cloudbreak_add_test(CloudbreakMissionControlTests mission_control_tests.cpp CloudbreakMissionControl CloudbreakPilots)
     target_compile_definitions(CloudbreakMissionControlTests PRIVATE
         CLOUDBREAK_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt"
-        CLOUDBREAK_PILOT_PROJECT="${CLOUDBREAK_PILOT_PROJECT}")
+        CLOUDBREAK_PILOT_PROJECT="${INSTALLED_PILOT_PROJECT}")
     cloudbreak_add_test(CloudbreakPilotCourseTests pilot_course_tests.cpp CloudbreakPilotCourse PPOKit::Training)
-    target_compile_definitions(CloudbreakPilotCourseTests PRIVATE CLOUDBREAK_PILOT_PROJECT="${CLOUDBREAK_PILOT_PROJECT}")
+    target_compile_definitions(CloudbreakPilotCourseTests PRIVATE CLOUDBREAK_PILOT_PROJECT="${INSTALLED_PILOT_PROJECT}")
     cloudbreak_add_test(CloudbreakQualificationTests qualification_tests.cpp CloudbreakMissionControl CloudbreakPilotCourse)
-    target_compile_definitions(CloudbreakQualificationTests PRIVATE CLOUDBREAK_PILOT_PROJECT="${CLOUDBREAK_PILOT_PROJECT}")
+    target_compile_definitions(CloudbreakQualificationTests PRIVATE CLOUDBREAK_PILOT_PROJECT="${INSTALLED_PILOT_PROJECT}")
     # The environment library as ppokit-run drives it: how an episode ends for the learner.
     cloudbreak_add_test(CloudbreakEnvironmentTests environment_tests.cpp CloudbreakTaskLayout PPOKit::Network
         nlohmann_json::nlohmann_json)
     add_dependencies(CloudbreakEnvironmentTests cloudbreak_environment)
     target_compile_definitions(CloudbreakEnvironmentTests PRIVATE
         CLOUDBREAK_ENVIRONMENT_LIBRARY="$<TARGET_FILE:cloudbreak_environment>")
-    # The neural pilot's network is in its project's runtime/.
-    ppo_requires_installed_projects(CloudbreakMissionControlTests CloudbreakEnvironmentTests)
     # The Visualiseur end to end: training sends frames to the view, and a replay plays back.
     cloudbreak_add_test(CloudbreakVisualiserTests visualiser_tests.cpp PPOKit::View nlohmann_json::nlohmann_json)
     add_dependencies(CloudbreakVisualiserTests ppokit-run cloudbreak_environment cloudbreak_visualiser
@@ -198,7 +201,6 @@ if (PPO_BUILD_CORE_TESTS)
         CLOUDBREAK_NETWORK_LIBRARY="$<TARGET_FILE:ppokit_graph_network>"
         CLOUDBREAK_VISUALISER_LIBRARY="$<TARGET_FILE:cloudbreak_visualiser>")
     set_tests_properties(CloudbreakVisualiserTests PROPERTIES TIMEOUT 600)
-    ppo_requires_installed_projects(CloudbreakVisualiserTests)
     # Self-play end to end: ppokit-run trains at a self-play stage, and the policy it saved
     # flies the Reds as the frozen opponent.
     cloudbreak_add_test(CloudbreakSelfplayTests selfplay_tests.cpp CloudbreakFrozenPilot PPOKit::Artifacts
@@ -210,12 +212,11 @@ if (PPO_BUILD_CORE_TESTS)
         CLOUDBREAK_NETWORK_LIBRARY="$<TARGET_FILE:ppokit_graph_network>"
         CLOUDBREAK_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
     set_tests_properties(CloudbreakSelfplayTests PROPERTIES TIMEOUT 600)
-    ppo_requires_installed_projects(CloudbreakSelfplayTests)
     # ppokit-run trains, resumes, evaluates and plays the project; one or two collection
     # threads give the same checkpoints.
     add_test(NAME Cloudbreak_train_smoke
-        COMMAND ${CMAKE_COMMAND} -DRUN=$<TARGET_FILE:ppokit-run> -DPROJECT=${CLOUDBREAK_PROJECT}
-            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/train_smoke -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/train_smoke.cmake)
+        COMMAND ${CMAKE_COMMAND} -DRUN=$<TARGET_FILE:ppokit-run> -DPROJECT=${INSTALLED_PROJECT}
+            -DWORK=${PPO_TEST_TREE}/work/cloudbreak_train_smoke -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/train_smoke.cmake)
     set_tests_properties(Cloudbreak_train_smoke PROPERTIES TIMEOUT 600)
     ppo_requires_installed_projects(Cloudbreak_train_smoke)
     # Every stage of curriculum.json trains for a few updates and resumes.
@@ -234,8 +235,8 @@ if (PPO_BUILD_CORE_TESTS)
             set(cloudbreak_episodes 2)
         endif()
         add_test(NAME Cloudbreak_stage_smoke_${cloudbreak_stage}
-            COMMAND ${CMAKE_COMMAND} -DRUN=$<TARGET_FILE:ppokit-run> -DPROJECT=${CLOUDBREAK_PROJECT}
-                -DWORK=${CMAKE_CURRENT_BINARY_DIR}/stage_smoke/${cloudbreak_stage} -DSTAGE=${cloudbreak_stage}
+            COMMAND ${CMAKE_COMMAND} -DRUN=$<TARGET_FILE:ppokit-run> -DPROJECT=${INSTALLED_PROJECT}
+                -DWORK=${PPO_TEST_TREE}/work/cloudbreak_${cloudbreak_stage} -DSTAGE=${cloudbreak_stage}
                 -DEPISODES=${cloudbreak_episodes}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/stage_smoke.cmake)
         set_tests_properties(Cloudbreak_stage_smoke_${cloudbreak_stage} PROPERTIES TIMEOUT 600)
@@ -249,9 +250,9 @@ if (PPO_BUILD_CORE_TESTS)
     foreach(index RANGE ${cloudbreak_pilot_last_stage})
         string(JSON cloudbreak_pilot_stage GET "${cloudbreak_pilot_curriculum}" stages ${index} name)
         add_test(NAME CloudbreakPilot_stage_smoke_${cloudbreak_pilot_stage}
-            COMMAND ${CMAKE_COMMAND} -DRUN=$<TARGET_FILE:ppokit-run> -DPROJECT=${CLOUDBREAK_PILOT_PROJECT}
-                -DWORK=${CMAKE_CURRENT_BINARY_DIR}/pilot_stage_smoke/${cloudbreak_pilot_stage}
-                -DSTAGE=${cloudbreak_pilot_stage} -DEPISODES=1 -DGAME=${CLOUDBREAK_PROJECT}
+            COMMAND ${CMAKE_COMMAND} -DRUN=$<TARGET_FILE:ppokit-run> -DPROJECT=${INSTALLED_PILOT_PROJECT}
+                -DWORK=${PPO_TEST_TREE}/work/cloudbreak_pilot_${cloudbreak_pilot_stage}
+                -DSTAGE=${cloudbreak_pilot_stage} -DEPISODES=1 -DGAME=${INSTALLED_PROJECT}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/stage_smoke.cmake)
         set_tests_properties(CloudbreakPilot_stage_smoke_${cloudbreak_pilot_stage} PROPERTIES TIMEOUT 600)
         ppo_requires_installed_projects(CloudbreakPilot_stage_smoke_${cloudbreak_pilot_stage})

@@ -430,13 +430,14 @@ position factor, so the short landing is allowed, but it leaves little margin.
 
 ### With the Studio (Windows)
 
-`Lancer_FlightControl3D_Curriculum_Release.bat` builds the libraries and opens the T-6 project in PPOKit Studio. Use
+`Lancer_FlightControl3D_Curriculum_Release.bat` builds the libraries, updates [`install/release`](../../README.md#le-dossier-installrelease) and opens its T-6 project in PPOKit Studio. Use
 `Lancer_FlightControl3D_PC7_Curriculum_Release.bat` for the PC-7. `build/release` must have been configured before. Then:
 
 - **Play** makes the BEST fly. It does not learn.
 - **Evaluate** plays the validation suite.
-- **Train** continues the training from the latest checkpoint and **overwrites it**. Copy the project first if you only want to try.
-  The PC-7 has no latest checkpoint: its training starts from zero and first moves the versioned BEST to `checkpoints/archive/`, so
+- **Train** continues the training from the latest checkpoint and overwrites it, in `install/release` only. To get the versioned agent
+  back, delete the folder `checkpoints/` of the project there, then start the launcher again.
+  The PC-7 has no latest checkpoint: its training starts from zero and first moves the BEST to `checkpoints/archive/`, so
   **Play** then shows the new agent.
 
 ### With the command line
@@ -445,12 +446,12 @@ Build once from the root of the repository (CMake 3.24 or newer):
 
 ```sh
 cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
-cmake --build build/release --config Release --parallel 2
-cmake --install build/release --config Release --component projects
+cmake --build build/release --config Release --target project_dlls --parallel 2
+cmake --install build/release --config Release
 ```
 
-The first command downloads PPOStudio, the third one puts the libraries in the `runtime/` folder of each project, where `ppokit-run` looks for them. The programs are in
-`build/release/ppostudio/bin`.
+The first command downloads PPOStudio, the third one fills `install/release`: the programs in `bin/`, and a copy of each project with its libraries. Type the next
+commands there, after `export PATH="$PWD/bin:$PATH"` on Linux.
 
 ```sh
 # Watch the BEST. 0.1 is about real time, 0.002 is accelerated.

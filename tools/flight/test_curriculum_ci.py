@@ -67,14 +67,17 @@ class RepositoryWiringTests(unittest.TestCase):
         self.assertNotIn("FlightControlHeadless", workflow)
         self.assertNotIn("curriculum_ci.py", workflow)
 
-    def test_launchers_open_their_project_in_the_studio(self):
-        for launcher_name, project in (("Lancer_FlightControl3D_Curriculum_Release.bat", "projects\\t6"),
-                                       ("Lancer_FlightControl3D_PC7_Curriculum_Release.bat", "projects\\pc7")):
-            launcher = (ROOT / launcher_name).read_text().lower()
-            self.assertIn("ppokit-studio", launcher)
-            self.assertIn("--target project_dlls", launcher)
-            self.assertIn(project, launcher)
-            self.assertNotIn("flightcontrol3d.exe", launcher)
+    def test_launchers_open_their_installed_project_in_the_studio(self):
+        studio = (ROOT / "Lancer_PPOKit_Studio.bat").read_text()
+        self.assertLess(studio.index("--target project_dlls"), studio.index("cmake --install build/release"))
+        self.assertIn('--prefix "%~dp0install\\release"', studio)
+        self.assertIn('cd /d "%~dp0install\\release"\nstart "" "%~dp0install\\release\\bin\\ppokit-studio.exe" %*', studio)
+        for launcher_name, project in (("Lancer_FlightControl3D_Curriculum_Release.bat", "T6"),
+                                       ("Lancer_FlightControl3D_PC7_Curriculum_Release.bat", "PC7")):
+            folder = f"Examples/FlightControl3D/projects/{project}"
+            self.assertTrue((ROOT / folder).is_dir())
+            self.assertIn('call "%~dp0Lancer_PPOKit_Studio.bat" ' + folder.replace("/", "\\"),
+                          (ROOT / launcher_name).read_text())
 
 if __name__ == "__main__":
     unittest.main()

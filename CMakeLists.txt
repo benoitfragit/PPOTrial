@@ -33,22 +33,22 @@ if (PPO_BUILD_CORE_TESTS)
     enable_testing()
 endif()
 
-# Repository layout. Each project (Examples/<Name>/projects/<Project>) holds its settings and
-# its models; the 2D world layers they share live in Examples/Shared.
-add_library(PPOLayout INTERFACE)
-target_compile_definitions(PPOLayout INTERFACE
-    PPO_SHARED_SETTINGS="${CMAKE_SOURCE_DIR}/Examples/Shared/settings"
-    PPO_AIRSPACE_PROJECTS="${CMAKE_SOURCE_DIR}/Examples/Airspace/projects"
-    PPO_BLUEDEFENSE_PROJECT="${CMAKE_SOURCE_DIR}/Examples/BlueDefense/projects/BluePatrol"
-    PPO_FLIGHT_T6_PROJECT="${CMAKE_SOURCE_DIR}/Examples/FlightControl3D/projects/T6"
-    PPO_FLIGHT_PC7_PROJECT="${CMAKE_SOURCE_DIR}/Examples/FlightControl3D/projects/PC7")
-
+# What cmake --install puts in install/release, and the installation that the tests use.
+include(cmake/Install.cmake)
 # PPOStudio (PPOKit programs and SDK, nlohmann_json), from its release, is shared by
 # every build flavour.
 include(cmake/PPOStudio.cmake)
 
 if (PPO_BUILD_CORE_TESTS)
-    # The repository's checkpoints through the network and environment ABIs; each example
+    # Where the tests find the settings and the installed projects.
+    add_library(PPOLayout INTERFACE)
+    target_compile_definitions(PPOLayout INTERFACE
+        PPO_SHARED_SETTINGS="${PPO_TEST_TREE}/Examples/Shared/settings"
+        PPO_AIRSPACE_PROJECTS="${PPO_TEST_TREE}/Examples/Airspace/projects"
+        PPO_BLUEDEFENSE_PROJECT="${PPO_TEST_TREE}/Examples/BlueDefense/projects/BluePatrol"
+        PPO_FLIGHT_T6_PROJECT="${PPO_TEST_TREE}/Examples/FlightControl3D/projects/T6"
+        PPO_FLIGHT_PC7_PROJECT="${PPO_TEST_TREE}/Examples/FlightControl3D/projects/PC7")
+    # The versioned checkpoints through the network and environment ABIs; each example
     # adds its projects (Examples/*/CMakeLists.txt) and the DLLs they need.
     add_executable(PPOKitPublishedModelsTests tests/published_models_tests.cpp)
     target_link_libraries(PPOKitPublishedModelsTests PRIVATE PPOKit::Network PPOKit::Evaluation PPOKit::Schema PPOKit::Artifacts)
@@ -62,6 +62,7 @@ endif()
 if (PPO_BUILD_WORLD)
     include(cmake/EnTT.cmake)
 endif()
+add_subdirectory(Examples/Shared/Files)
 # Without the world: only the reader of the settings files, then the headers of BlueDefense and their tests.
 add_subdirectory(Framework)
 if (PPO_BUILD_WORLD)
@@ -84,6 +85,6 @@ if (PPO_BUILD_CLOUDBREAK)
     add_subdirectory(Examples/Cloudbreak)
 endif()
 if (PPO_BUILD_CORE_TESTS)
-    ppo_add_install_test()
+    ppo_add_install_tests()
 endif()
 ppokit_write_program_registry()

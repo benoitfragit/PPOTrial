@@ -42,7 +42,7 @@ struct ScenarioEntityDefinition
     */
     std::string m_target{};
     /**
-    * @brief Agent type names attached to the entity.
+    * @brief The agents of the entity, each as "<profile>/<mode>": "RLMission/training", "RLMission/production"...
     */
     std::vector<std::string> m_agents{};
 };

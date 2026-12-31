@@ -45,7 +45,8 @@ the run goes on from the LATEST of the repository, or of `resume_run_id`, on the
 | `blue-mappo-inference-report` | the reports of an inference validation |
 
 To bring a model home, replace the content of `Examples/BlueDefense/projects/BluePatrol/checkpoints/shared/` with
-`blue-mappo-checkpoints`, then:
+`blue-mappo-checkpoints`: in `install/release` to try it, in the repository to publish it. From
+[`install/release`](../README.md#le-dossier-installrelease):
 
 ```sh
 ppokit-run eval  --project Examples/BlueDefense/projects/BluePatrol --best

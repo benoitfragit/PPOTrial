@@ -11,7 +11,7 @@ target_link_libraries(FlightControlCore PUBLIC nlohmann_json::nlohmann_json)
 add_library(FlightControlSimulator STATIC Simulation/jsbsim_aircraft.cpp RL/Environment/flight_environment.cpp
     Simulation/flight_trim.cpp)
 target_compile_definitions(FlightControlSimulator PRIVATE PPO_JSBSIM_DATA_ROOT="${PPO_JSBSIM_DATA_ROOT}")
-target_link_libraries(FlightControlSimulator PUBLIC FlightControlCore PRIVATE libJSBSim)
+target_link_libraries(FlightControlSimulator PUBLIC FlightControlCore PRIVATE SharedFiles libJSBSim)
 
 # JSBSim trim of the nominal approach: the action reference of a new aircraft's scenario.
 add_executable(flight_trim Tools/flight_trim_tool.cpp)
@@ -23,24 +23,24 @@ ppo_add_environment(flight_environment TASK projects/T6/task.json
 # The FlightControl3D Visualiseur: an observer block of network.json and a 3D view for ppokit-viewer.
 # It decodes the world row with the example's own types and geometry (FlightControlCore).
 ppo_add_visualiser(flight_visualiser SOURCES RL/Visualiser/flight_visualiser.cpp
-    LIBRARIES FlightControlCore PPOKit::Core PPOLayout)
-ppo_install_project(PROJECT projects/T6 TARGETS flight_environment flight_visualiser)
-ppo_install_project(PROJECT projects/PC7 TARGETS flight_environment flight_visualiser)
+    LIBRARIES FlightControlCore PPOKit::Core)
+ppo_install_project(PROJECT projects/T6 TARGETS flight_environment flight_visualiser DATA "${PPO_JSBSIM_DATA_ROOT}")
+ppo_install_project(PROJECT projects/PC7 TARGETS flight_environment flight_visualiser DATA "${PPO_JSBSIM_DATA_ROOT}")
 ppo_test_published_models(projects/T6 resume flight_environment flight_visualiser)
 # PC7 has a published historical actor but no committed resumable LATEST.
 ppo_test_published_models(projects/PC7 scratch flight_environment flight_visualiser)
 
 if (PPO_BUILD_CORE_TESTS)
-    ppo_add_test(FlightControl_core_tests tests/core_tests.cpp FlightControlCore PPOLayout)
-    ppo_add_test(FlightControl_reward_tests tests/reward_tests.cpp FlightControlCore PPOLayout)
-    ppo_add_test(FlightControl_simulator_tests tests/simulator_tests.cpp FlightControlSimulator PPOLayout)
+    ppo_add_test(FlightControl_core_tests tests/core_tests.cpp FlightControlCore)
+    ppo_add_test(FlightControl_reward_tests tests/reward_tests.cpp FlightControlCore)
+    ppo_add_test(FlightControl_simulator_tests tests/simulator_tests.cpp FlightControlSimulator)
     # task.json (PPOKit) must describe the same observation, actions and rewards as the code.
     ppo_add_test(FlightControl_task_layout_tests tests/task_layout_tests.cpp FlightControlCore PPOKit::Core)
     ppokit_generate_task_layout(TARGET FlightControl_task_layout_tests TASK projects/T6/task.json HEADER flight_task_layout.hpp)
     # The Visualiseur end to end: ppokit-run plays T6, FlightView draws its frames; and the
     # environment DLL starts its episodes up to the level a curriculum stage sets.
     ppo_add_test(FlightControl_visualiser_tests tests/visualiser_tests.cpp
-        FlightControlCore PPOKit::View PPOKit::Network PPOLayout)
+        FlightControlCore PPOKit::View PPOKit::Network)
     add_dependencies(FlightControl_visualiser_tests ppokit-run flight_environment ppokit_graph_network flight_visualiser)
     target_compile_definitions(FlightControl_visualiser_tests PRIVATE
         FLIGHT_ENVIRONMENT_LIBRARY="$<TARGET_FILE:flight_environment>"
@@ -54,8 +54,9 @@ if (PPO_BUILD_CORE_TESTS)
     # ppokit-run evaluates projects/T6 as the BEST record of the same checkpoint; the PC-7
     # project refuses the T-6 policy.
     add_test(NAME FlightControl_t6_evaluation_smoke
-        COMMAND ${CMAKE_COMMAND} -DRUN=$<TARGET_FILE:ppokit-run> -DPROJECT=${CMAKE_CURRENT_SOURCE_DIR}/projects/T6
-            -DPC7=${CMAKE_CURRENT_SOURCE_DIR}/projects/PC7 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/t6_evaluation_smoke
+        COMMAND ${CMAKE_COMMAND} -DRUN=$<TARGET_FILE:ppokit-run>
+            -DPROJECT=${PPO_TEST_TREE}/Examples/FlightControl3D/projects/T6
+            -DPC7=${PPO_TEST_TREE}/Examples/FlightControl3D/projects/PC7 -DWORK=${PPO_TEST_TREE}/work/t6_evaluation_smoke
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/t6_evaluation_smoke.cmake)
     set_tests_properties(FlightControl_t6_evaluation_smoke PROPERTIES TIMEOUT 600)
     ppo_requires_installed_projects(FlightControl_t6_evaluation_smoke)

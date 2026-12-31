@@ -10,7 +10,7 @@ if (NOT PPO_BUILD_WORLD)
 endif()
 
 # The world of the 2D examples: its JSON settings, its entities, its agents and the environment that
-# steps them. PPOLayout carries the folders of the shared settings and of each example.
+# steps them.
 add_library(GenericEnv STATIC
     RL/include/ppo/core/policy.hpp
     RL/include/ppo/runtime/iagent.hpp
@@ -33,7 +33,7 @@ target_include_directories(GenericEnv PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/RL/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/Simulation/Entities/data"
     "${CMAKE_CURRENT_SOURCE_DIR}/Simulation/Env/data")
-target_link_libraries(GenericEnv PUBLIC PPOLayout PPOSettings EnTT::EnTT)
+target_link_libraries(GenericEnv PUBLIC PPOSettings EnTT::EnTT)
 
 ppo_add_test(TrainingSettingsTests Support/Serialization/tests/training_settings_tests.cpp GenericEnv)
 ppo_add_test(ScenarioConfigurationTests Simulation/Env/tests/scenario_config_tests.cpp GenericEnv)

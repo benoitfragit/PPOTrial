@@ -257,7 +257,7 @@ jobs:
             --target blue_environment blue_visualiser
           if ($LASTEXITCODE -ne 0) { throw "Release build failed" }
           # The project is the entry point: its DLLs go in its runtime/.
-          cmake --install build/release --config Release --component projects
+          cmake --install build/release --config Release --prefix . --component projects
           if ($LASTEXITCODE -ne 0) { throw "Installing the project DLLs failed" }
 
       - name: Cache validated Release binaries

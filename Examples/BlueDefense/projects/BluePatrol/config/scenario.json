@@ -1,6 +1,5 @@
 {
   "formatVersion": 2,
-  "agentProfiles": "../../../../Shared/settings/AgentProfiles.json",
   "entities": {
     "blue_objective": {
       "type": "Objective",

@@ -33,13 +33,9 @@ target_include_directories(PPOAirspaceExample PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/RL/Environment"
     "${CMAKE_CURRENT_SOURCE_DIR}/RL/Evaluation")
 target_link_libraries(PPOAirspaceExample PUBLIC SharedWorld PRIVATE PPOKit::Network PPOKit::Schema)
-# A production agent plays the best model of RLMission with the network library of that project.
-target_compile_definitions(PPOAirspaceExample PRIVATE
-    RLMISSION_PROJECT="${CMAKE_CURRENT_SOURCE_DIR}/projects/RLMission"
-    PPO_PROGRAM_REGISTRY="${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
-# It opens the project's network.json, which names the Visualiseur: a build of one example only must
-# have both libraries.
-add_dependencies(PPOAirspaceExample ppokit_graph_network airspace_visualiser)
+# A production agent plays the best model of RLMission: it opens the network.json of that project,
+# which names the Visualiseur, and a build of BlueDefense only must have that library too.
+add_dependencies(PPOAirspaceExample airspace_visualiser)
 
 # The two environment DLLs of ppokit-run: the same class (airspace_environment.hpp) on two agents.
 # RLMission trains and plays on its scenario; RLSNA plays the evaluator's cases.
@@ -51,6 +47,7 @@ ppo_add_environment(rlsna_environment TASK projects/RLSNA/task.json
 ppo_add_visualiser(airspace_visualiser SOURCES RL/Visualiser/airspace_visualiser.cpp LIBRARIES SharedView2D)
 ppo_install_project(PROJECT projects/RLMission TARGETS rlmission_environment airspace_visualiser)
 ppo_install_project(PROJECT projects/RLSNA TARGETS rlsna_environment airspace_visualiser)
+ppo_install_folder(../Shared/settings)
 
 ppo_test_published_models(projects/RLMission resume rlmission_environment airspace_visualiser)
 ppo_test_published_models(projects/RLSNA resume rlsna_environment airspace_visualiser)
@@ -72,11 +69,10 @@ if (PPO_BUILD_CORE_TESTS)
     ppo_add_test(AirspaceVisualiserTests tests/visualiser_tests.cpp PPOKit::View nlohmann_json::nlohmann_json)
     add_dependencies(AirspaceVisualiserTests ppokit-run rlmission_environment rlsna_environment
         ppokit_graph_network airspace_visualiser)
+    set(PROJECTS "${PPO_TEST_TREE}/Examples/Airspace/projects")
     target_compile_definitions(AirspaceVisualiserTests PRIVATE
-        PPO_AIRSPACE_FOLDER="${CMAKE_CURRENT_SOURCE_DIR}"
-        PPO_SHARED_SETTINGS="${CMAKE_SOURCE_DIR}/Examples/Shared/settings"
-        RLMISSION_ENVIRONMENT_LIBRARY="$<TARGET_FILE:rlmission_environment>"
-        RLSNA_ENVIRONMENT_LIBRARY="$<TARGET_FILE:rlsna_environment>"
+        RLMISSION_ENVIRONMENT_LIBRARY="${PROJECTS}/RLMission/runtime/$<TARGET_FILE_NAME:rlmission_environment>"
+        RLSNA_ENVIRONMENT_LIBRARY="${PROJECTS}/RLSNA/runtime/$<TARGET_FILE_NAME:rlsna_environment>"
         NETWORK_LIBRARY="$<TARGET_FILE:ppokit_graph_network>"
         AIRSPACE_VISUALISER_LIBRARY="$<TARGET_FILE:airspace_visualiser>")
 
@@ -84,23 +80,21 @@ if (PPO_BUILD_CORE_TESTS)
     ppo_add_test(AirspaceTrainingRewardTests tests/training_reward_tests.cpp
         PPOKit::Network nlohmann_json::nlohmann_json)
     target_compile_definitions(AirspaceTrainingRewardTests PRIVATE
-        PROJECT_FOLDER="${CMAKE_CURRENT_SOURCE_DIR}/projects/RLMission"
-        ENVIRONMENT_LIBRARY="$<TARGET_FILE:rlmission_environment>")
+        PROJECT_FOLDER="${PROJECTS}/RLMission"
+        ENVIRONMENT_LIBRARY="${PROJECTS}/RLMission/runtime/$<TARGET_FILE_NAME:rlmission_environment>")
     ppo_add_test(AirspaceTrainingRewardTests_RLSNA tests/training_reward_tests.cpp
         PPOKit::Network nlohmann_json::nlohmann_json)
     target_compile_definitions(AirspaceTrainingRewardTests_RLSNA PRIVATE
-        PROJECT_FOLDER="${CMAKE_CURRENT_SOURCE_DIR}/projects/RLSNA"
-        ENVIRONMENT_LIBRARY="$<TARGET_FILE:rlsna_environment>")
+        PROJECT_FOLDER="${PROJECTS}/RLSNA"
+        ENVIRONMENT_LIBRARY="${PROJECTS}/RLSNA/runtime/$<TARGET_FILE_NAME:rlsna_environment>")
     add_dependencies(AirspaceTrainingRewardTests rlmission_environment)
     add_dependencies(AirspaceTrainingRewardTests_RLSNA rlsna_environment)
 
     # ppokit-run evaluates RLMission and RLSNA, then plays and trains RLMission.
     add_test(NAME Airspace_ppokit_run_smoke
-        COMMAND ${CMAKE_COMMAND} -DRUN=$<TARGET_FILE:ppokit-run> -DSOURCE=${CMAKE_SOURCE_DIR}
-            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ppokit_run_smoke
+        COMMAND ${CMAKE_COMMAND} -DRUN=$<TARGET_FILE:ppokit-run> -DSOURCE=${PPO_TEST_TREE}
+            -DWORK=${PPO_TEST_TREE}/work/airspace_ppokit_run_smoke
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ppokit_run_smoke.cmake)
     set_tests_properties(Airspace_ppokit_run_smoke PROPERTIES TIMEOUT 900)
-
-    ppo_requires_installed_projects(AirspaceMetaTests AirspaceScenarioRefusalTests PolicyCheckpointTests
-        AirspaceVisualiserTests AirspaceTrainingRewardTests AirspaceTrainingRewardTests_RLSNA Airspace_ppokit_run_smoke)
+    ppo_requires_installed_projects(Airspace_ppokit_run_smoke)
 endif()

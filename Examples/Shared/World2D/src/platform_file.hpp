@@ -7,8 +7,8 @@
 #pragma once
 
 #include "settings_object.hpp"
+#include "shared_settings.hpp"
 
-#include <filesystem>
 #include <string>
 
 namespace ppo::model {
@@ -21,8 +21,8 @@ namespace ppo::model {
  */
 inline ppo::serialization::SettingsObject ReadPlatform(std::string const& kind, std::string const& name)
 {
-    auto const file = std::filesystem::path{ PPO_SHARED_SETTINGS } / "Platforms" / kind / (name + ".json");
-    return ppo::serialization::SettingsObject::Open(file).Object("parameters");
+    return ppo::serialization::SettingsObject::Open(SharedSettings() / "Platforms" / kind / (name + ".json"))
+        .Object("parameters");
 }
 
 } // namespace ppo::model

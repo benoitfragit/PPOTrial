@@ -7,7 +7,7 @@ actuel est décrit dans [Les projets : où trouver quoi](projets.md).
 
 | Avant | Maintenant |
 |---|---|
-| `<projet>/*.dll`, `<projet>/*.so` | `<projet>/runtime/` |
+| `<projet>/*.dll`, `<projet>/*.so`, `<projet>/runtime/` | `runtime/` de la copie du projet, dans `install/release` |
 | `Airspace/settings/Scenarios/Playground.json` | `RLMission/config/scenario.json` |
 | `Airspace/settings/Scenarios/RLSNATraining.json` | `RLSNA/config/scenario.json` |
 | `Airspace/settings/Training/<agent>.json` | `<agent>/config/rewards.json` |
@@ -20,6 +20,17 @@ actuel est décrit dans [Les projets : où trouver quoi](projets.md).
 | `Cloudbreak/aircraft/`, `weapons/`, `red_types/` | `Cloudbreak/config/aircraft/`, `weapons/`, `red_types/` |
 | `Cloudbreak/qualification.json`, `CloudbreakPilot/qualification.json` | `reports/qualification.json` de chaque projet |
 | `Examples/Cloudbreak/qualification/*.json` | `Cloudbreak/reports/` |
+
+## Le dossier `install/release`
+
+Avant, on jouait et on entraînait dans les projets du dépôt, qui recevaient des DLL. Maintenant, `cmake --install build/release` remplit
+[`install/release`](../README.md#le-dossier-installrelease), et tout se passe là.
+
+- Les modèles que vous aviez entraînés dans le dépôt y sont copiés avec le reste, à la première installation. Ils y restent, même si
+  vous remettez ensuite le dépôt à sa version livrée.
+- Supprimer les anciennes DLL du dépôt : les dossiers `Examples/*/projects/*/runtime`, et celles restées à côté d'un `project.json`.
+  Sinon, un projet du dépôt ouvert par erreur tournerait encore avec elles.
+- La liste des projets récents du Studio montre encore les anciens dossiers : ouvrir ceux de `install/release/Examples`.
 
 ## Le code C++
 
@@ -39,8 +50,6 @@ Les dossiers du code ont changé de place :
 | `Cloudbreak/Pilots/FrozenPolicyPilot/` | `Cloudbreak/RL/FrozenPilot/` |
 | `Cloudbreak/Observation/`, `Rewards/`, `MissionControl/`, `Environment/`, `Visualiser/`, `World/` | sous `Cloudbreak/RL/` (`World/` est dans `RL/Environment/`) |
 
-Les anciennes DLL restées à côté du `project.json` des sept projets ne servent plus : les supprimer.
-
 ## Les réglages retirés
 
 Des réglages sans aucun effet ont été retirés : ils faisaient croire à tort qu'on pouvait régler quelque chose là. L'apprentissage se
@@ -53,16 +62,21 @@ règle dans `training.json`, et les évaluations dans `eval/`.
 | BluePatrol : `patrol.json` | `training.rolloutSteps`, `maxUpdates`, `checkpointEvery`, `saveEveryUpdates` ; `evaluation.episodes`, `seed`, `minimumTrackingFraction` ; `teammateVulnerabilityWeight`, `patrolProgressWeight`, `patrolCrossTrackWeight`, `patrolCrossTrackScaleMeters` |
 | `Examples/Shared/settings/Platforms/Mobile/*.json` | `SNAControl.Available` |
 
-Deux fichiers sont supprimés : aucun programme ne lisait `Airspace/settings/Evaluation/InitialStates.json`, et aucun scénario
-n'utilisait `Platforms/Mobile/mobile.json`.
+Trois fichiers sont supprimés : aucun programme ne lisait `Airspace/settings/Evaluation/InitialStates.json`, aucun scénario n'utilisait
+`Platforms/Mobile/mobile.json`, et `AgentProfiles.json` ne faisait que traduire le profil et le mode d'un agent.
 
 ## Garder une copie personnelle faite avant
 
-- **T6, PC7, BluePatrol, CloudbreakPilot, Cloudbreak :** la copie reste comme elle est. Remplacer seulement ses DLL, à côté de son
-  `project.json`, par celles du `runtime/` du projet d'origine. Les réglages retirés du tableau ci-dessus sont encore acceptés, sans
-  effet.
+La placer dans `install/release`, à côté du projet d'origine, puis :
+
+- **T6, PC7, BluePatrol, CloudbreakPilot, Cloudbreak :** la copie reste comme elle est. Remplacer seulement ses DLL, dans `runtime/` ou
+  à côté de son `project.json`, par le dossier `runtime/` du projet d'origine. Les réglages retirés du tableau ci-dessus sont encore
+  acceptés, sans effet.
 - **BluePatrol, si la copie est refusée au chargement :** le message nomme la clé. `patrol.json` et `blueDefense` de `scenario.json`
   n'acceptent plus une clé oubliée ou inconnue : la reprendre du projet d'origine, ou la retirer.
+- **RLMission, RLSNA, si la copie est refusée au chargement :** le message nomme le fichier et la clé. Une entité sans `type`, un `side`
+  inconnu ou une `platform` qui n'existe pas arrêtent maintenant le programme. Un adversaire ne peut plus jouer le modèle de RLSNA
+  (profil `RLSNA`, mode `production`), seulement celui de RLMission.
 - **T6, PC7 :** le `gamma` de `training.json` et celui de `scenario.json` doivent être égaux, sinon le projet ne se charge pas, comme
   dans Cloudbreak. `ppokit-run tune` marque donc ses deux essais de `gamma` comme échoués et continue avec les autres.
 - **BluePatrol**, pour l'entraîner avec son curriculum : y copier aussi le `curriculum.json` du projet d'origine, et écrire

@@ -86,6 +86,8 @@ unset(PPOStudio_DIR CACHE)
 unset(nlohmann_json_DIR CACHE)
 find_package(PPOStudio CONFIG REQUIRED PATHS "${_ppostudio_root}" NO_DEFAULT_PATH)
 message(STATUS "PPOStudio ${PPOStudio_VERSION}: ${_ppostudio_root}")
+# The whole package goes in the installation: the Studio also creates new C++ games, which need the SDK.
+install(DIRECTORY "${_ppostudio_root}/" DESTINATION . COMPONENT programs USE_SOURCE_PERMISSIONS MESSAGE_NEVER)
 
 if (NOT TARGET PPOKit::Core OR NOT TARGET ppokit-run OR NOT TARGET ppokit_graph_network
     OR NOT COMMAND ppokit_bind_task_contract)
@@ -99,39 +101,6 @@ ppokit_register_program(ppokit-run)
 if (TARGET ppokit-viewer)
     ppokit_register_program(ppokit-viewer)
 endif()
-
-# ppo_install_project(PROJECT <project folder> TARGETS <environment and component DLLs>...)
-#     The project is the entry point: project.json names its environment and network libraries
-#     (runtime/<name>) and network.json its components, and ppokit-run looks for them there.
-#     cmake --install <build> --component projects copies the project's DLLs in its runtime/,
-#     with the ppokit_graph_network of PPOStudio (git ignores them). The target project_dlls
-#     compiles the DLLs of every project. OPTIONAL: a build that compiled only some of the DLLs
-#     (e.g. --target blue_environment blue_visualiser) installs those.
-function(ppo_install_project)
-    cmake_parse_arguments(PARSE_ARGV 0 ARG "" "PROJECT" "TARGETS")
-    get_filename_component(folder "${ARG_PROJECT}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
-    if (NOT TARGET project_dlls)
-        add_custom_target(project_dlls)
-    endif()
-    add_dependencies(project_dlls ${ARG_TARGETS})
-    install(TARGETS ${ARG_TARGETS} COMPONENT projects OPTIONAL
-        RUNTIME DESTINATION "${folder}/runtime" LIBRARY DESTINATION "${folder}/runtime")
-    install(FILES "$<TARGET_FILE:ppokit_graph_network>" DESTINATION "${folder}/runtime" COMPONENT projects)
-endfunction()
-
-# ppo_requires_installed_projects(<test>...)
-#     Tests that open the repository's projects (ppokit-run, the network and environment ABIs)
-#     run after the test PPOTrial_install_projects, which installs their DLLs in their runtime/.
-function(ppo_requires_installed_projects)
-    set_tests_properties(${ARGN} PROPERTIES FIXTURES_REQUIRED ppo_projects_installed)
-endfunction()
-
-# ppo_add_install_test(): the test PPOTrial_install_projects, once, in the root folder.
-function(ppo_add_install_test)
-    add_test(NAME PPOTrial_install_projects
-        COMMAND "${CMAKE_COMMAND}" --install "${CMAKE_BINARY_DIR}" --config $<CONFIG> --component projects)
-    set_tests_properties(PPOTrial_install_projects PROPERTIES FIXTURES_SETUP ppo_projects_installed)
-endfunction()
 
 # ppo_add_environment(<name> TASK <task.json> [HEADER <layout.hpp>] SOURCES <file>... LIBRARIES <target>...)
 #     The environment DLL of a project for ppokit-run, bound to the contract of its task.json.
@@ -158,8 +127,8 @@ function(ppo_add_visualiser name)
 endfunction()
 
 # ppo_add_test(<name> <source> <library>...)
-#     A test program, with the helpers of Examples/Shared/Testing (check.hpp, end_to_end.hpp, recording_canvas.hpp).
-#     Nothing without PPO_BUILD_CORE_TESTS.
+#     A test program on the installed projects (PPOLayout), with the helpers of Examples/Shared/Testing
+#     (check.hpp, end_to_end.hpp, recording_canvas.hpp). Nothing without PPO_BUILD_CORE_TESTS.
 function(ppo_add_test name source)
     if (NOT PPO_BUILD_CORE_TESTS)
         return()
@@ -167,8 +136,10 @@ function(ppo_add_test name source)
     add_executable(${name} ${source})
     target_include_directories(${name} PRIVATE "${CMAKE_SOURCE_DIR}/Examples/Shared/Testing")
     target_compile_definitions(${name} PRIVATE PPOKIT_RUN="$<TARGET_FILE:ppokit-run>")
-    target_link_libraries(${name} PRIVATE ${ARGN})
+    target_link_libraries(${name} PRIVATE ${ARGN} PPOLayout)
+    set_target_properties(${name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PPO_TEST_TREE}/bin")
     add_test(NAME ${name} COMMAND ${name})
+    ppo_requires_installed_projects(${name})
 endfunction()
 
 # ppo_test_published_models(<project folder> resume|scratch <its DLLs>...)
@@ -178,8 +149,9 @@ function(ppo_test_published_models folder mode)
         return()
     endif()
     get_filename_component(project "${folder}" NAME)
+    file(RELATIVE_PATH place "${CMAKE_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/${folder}")
     add_dependencies(PPOKitPublishedModelsTests ${ARGN})
     add_test(NAME PPOKitPublishedModels_${project} COMMAND PPOKitPublishedModelsTests
-        "${CMAKE_CURRENT_SOURCE_DIR}/${folder}" "${CMAKE_CURRENT_BINARY_DIR}/published_models_${project}" ${mode})
+        "${PPO_TEST_TREE}/${place}" "${PPO_TEST_TREE}/work/published_models_${project}" ${mode})
     ppo_requires_installed_projects(PPOKitPublishedModels_${project})
 endfunction()

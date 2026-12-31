@@ -1,7 +1,7 @@
 build/release/ppostudio/bin/ppokit-run
 build/release/ppostudio/bin/ppokit_graph_network.so
-Examples/Cloudbreak/projects/Cloudbreak/runtime/*.so
-Examples/Cloudbreak/projects/CloudbreakPilot/runtime/*.so
+Examples/Cloudbreak/projects/Cloudbreak/runtime
+Examples/Cloudbreak/projects/CloudbreakPilot/runtime
 build/release/resources/jsbsim
 build/release/ppokit_programs_Release.txt
 build/release/Examples/Cloudbreak/cloudbreak_*_audit

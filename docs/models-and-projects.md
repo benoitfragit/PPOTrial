@@ -15,21 +15,22 @@ Cette page dit quels modèles chaque projet garde, qui les écrit et qui les lit
 - `task.json` et `network.json` font partie du modèle : s'ils changent de forme, les anciens poids sont refusés.
 - Pour revenir au BEST, recopier `best/training.ppokit` et `best/policy.ppokit` dans `latest/`.
 
-## Entraîner modifie des fichiers suivis par Git
+## Un entraînement écrit dans la copie installée
 
-Une seule évaluation suffit souvent à remplacer le BEST livré. Après un entraînement local, soit on commite les modèles, soit on
-revient aux modèles livrés.
+`train` change les modèles du projet de [`install/release`](../README.md#le-dossier-installrelease), pas ceux du dépôt. Une seule
+évaluation suffit souvent à y remplacer le BEST livré.
 
 - À côté du LATEST, l'entraînement écrit `generation.json` et `environment_state/` : ils disent où en est l'environnement
-  et le curriculum. `curriculum-status.json` est ce que le Studio affiche. Les commiter avec `latest/`.
-- **Revenir aux modèles livrés** : `git checkout -- <projet>/checkpoints`, puis supprimer `generation.json`, `environment_state/`,
-  `curriculum-status.json` et `latest/` si Git les montre encore comme nouveaux. Sinon `train` peut s'arrêter sur
-  « generation digest mismatch ».
+  et le curriculum. `curriculum-status.json` est ce que le Studio affiche.
+- **Revenir aux modèles livrés** : supprimer le dossier `checkpoints/` de la copie, puis relancer `cmake --install build/release`.
+- Git ne suit pas `install/` : `git clean -x` l'efface, vos entraînements avec.
+- **Livrer un modèle entraîné** : remplacer tout le dossier `checkpoints/` du dépôt par celui de la copie, puis commiter. Les fichiers
+  vont ensemble : un `latest/` mêlé à un autre `generation.json` arrête `train` sur « generation digest mismatch ».
 - Un départ de zéro (`--fresh`) n'efface rien : il déplace d'abord l'ancien LATEST, le BEST et le journal dans
   `checkpoints/archive/run-<date>/`. **Le premier `train` du PC-7 fait de même**, car ce projet n'a pas de LATEST : `play` joue
   ensuite le nouvel agent, qui débute.
 - **RLMission est l'adversaire de BluePatrol.** Un entraînement de RLMission peut remplacer son BEST dès la première
-  évaluation : les Rouges de BluePatrol changent alors aussi.
+  évaluation : les Rouges du BluePatrol installé changent alors aussi.
 
 ## Avec un curriculum
 

@@ -10,6 +10,7 @@ on:
       - 'Examples/FlightControl3D/**'
       - 'cmake/**'
       - 'Framework/**'
+      - 'Examples/Shared/Files/**'
       - 'Examples/Shared/Testing/**'
       - 'CMakeLists.txt'
       - 'tools/flight/**'

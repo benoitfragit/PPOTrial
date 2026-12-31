@@ -6,9 +6,10 @@ and MAPPO: no real hardware, no real data.
 
 ## Play
 
-From the root of the repository, once PPOTrial is [built](../../README.md#compiler-et-lancer):
+Once PPOTrial is [built and installed](../../README.md#compiler-et-lancer), from `install/release` (Linux shown):
 
 ```bash
+export PATH="$PWD/bin:$PATH"
 ppokit-viewer --view Examples/Cloudbreak/projects/Cloudbreak/runtime/cloudbreak_visualiser.so --port 47002 &
 ppokit-run play --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-stage 3v3 --realtime
 ```
@@ -16,7 +17,8 @@ ppokit-run play --project Examples/Cloudbreak/projects/Cloudbreak --curriculum-s
 On Windows the view is `cloudbreak_visualiser.dll`, and `Lancer_PPOKit_Studio.bat Examples\Cloudbreak\projects\Cloudbreak` opens the
 project in the Studio.
 
-`ppokit-run train` changes the models that the repository holds: read [Run it](../../docs/cloudbreak/README.md#run-it) first.
+`ppokit-run train` changes the models of `install/release`, never those of the repository:
+[Run it](../../docs/cloudbreak/README.md#run-it) says how to train and how to go back.
 
 ## Folders
 

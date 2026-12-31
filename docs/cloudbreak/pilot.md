@@ -412,11 +412,11 @@ controls to the end, and one that shakes. Two things are checked:
 1. the reference passes the stage, so the stage is possible;
 2. the reference earns more than the bad pilots, so the reward points the right way.
 
-From the root of the repository, after a complete build (Linux shown). The tool runs for a few minutes:
+From the root of the repository, after a complete build and an installation (Linux shown). The tool runs for a few minutes:
 
 ```sh
 build/release/Examples/Cloudbreak/cloudbreak_pilot_audit \
-  --project Examples/Cloudbreak/projects/CloudbreakPilot --stage heading --suite confirmation
+  --project install/release/Examples/Cloudbreak/projects/CloudbreakPilot --stage heading --suite confirmation
 ```
 
 It plays exactly the flights the training exam plays. The reference never loses an aircraft. It earns

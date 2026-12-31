@@ -138,7 +138,10 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-/** @brief JSBSim data directory CMake fills in the build tree (PPO_JSBSIM_DATA_ROOT). */
+/**
+ * @brief The data of JSBSim: cmake --install puts them beside the libraries of each project, and the
+ *        programs of a build folder find those of the build (PPO_JSBSIM_DATA_ROOT, cmake/JSBSim.cmake).
+ */
 std::filesystem::path DefaultDataRoot();
 
 } // namespace ppo::examples::flight

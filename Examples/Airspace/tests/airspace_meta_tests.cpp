@@ -56,13 +56,13 @@ void TestEntities()
 void TestAgents()
 {
     Environment world;
-    for (std::string const type : { "SNATrainingAgent", "TargetSelectorTrainingAgent", "TargetSelectorProdAgent" })
+    for (std::string const type : { "RLSNA/training", "RLMission/training", "RLMission/production" })
     {
         auto const aircraft = CreateEntity("Aircraft", world, "aircraft", eEntitySide::Friend);
         Check(aircraft != nullptr && CreateAgent(type, world, *aircraft) != nullptr, type + " is not created");
     }
     auto const aircraft = CreateEntity("Aircraft", world, "aircraft", eEntitySide::Friend);
-    Check(CreateAgent("NoSuchAgent", world, *aircraft) == nullptr, "an unknown agent is created");
+    Check(CreateAgent("RLMission/live", world, *aircraft) == nullptr, "an unknown agent is created");
 }
 
 /** @brief A mistake in a platform file is refused with the file, the key and the value. */

@@ -28,12 +28,6 @@ namespace {
 namespace fs = std::filesystem;
 using ppo::shared::testing::Json;
 
-/** @brief A copied scenario finds the agent profiles where they are. */
-void UseSharedProfiles(Json& scenario)
-{
-    scenario["agentProfiles"] = (fs::path(PPO_SHARED_SETTINGS) / "AgentProfiles.json").generic_string();
-}
-
 /** @brief A copy of the RLMission project's config folder. */
 class ConfigCopy final
 {
@@ -41,8 +35,6 @@ public:
     ConfigCopy() : folder_("ppo_airspace_refusals")
     {
         fs::copy(fs::path(PPO_AIRSPACE_PROJECTS) / "RLMission" / "config", folder_.Path());
-        for (char const* scenario : { "scenario.json", "evaluation.json" })
-            ppo::shared::testing::EditJson(folder_.Path() / scenario, &UseSharedProfiles);
     }
 
     fs::path File(std::string const& name) const { return folder_.Path() / name; }
@@ -97,7 +89,7 @@ void TestTrainingScenario()
         "entities: no agent in training mode");
     CheckRefused(LoadTraining, "scenario.json",
         [](Json& file) { file["entities"]["red1"]["agents"][0]["profile"] = "RLSNA"; },
-        "entities.red1.agents: \"SNAProdAgent\" is neither an agent of RLMission nor the training agent of RLSNA");
+        "entities.red1.agents: \"RLSNA/production\" is neither an agent of RLMission nor the training agent of RLSNA");
 }
 
 void TestEvaluationScenario()
@@ -116,10 +108,10 @@ void TestEvaluationScenario()
         "entities.sam1.type: \"Submarine\" is not \"Mobile\", \"RestrictedZone\" or \"Objective\"");
     CheckRefused(LoadEvaluation, "evaluation.json",
         [](Json& file) { file["entities"]["red1"]["agents"][0]["mode"] = "training"; },
-        "entities.red1.agents: \"TargetSelectorTrainingAgent\" is not the production agent of RLMission");
+        "entities.red1.agents: \"RLMission/training\" is not the production agent of RLMission");
     CheckRefused(LoadEvaluation, "evaluation.json",
         [](Json& file) { file["entities"]["red1"]["agents"][0]["profile"] = "RLSNA"; },
-        "entities.red1.agents: \"SNAProdAgent\" is not the production agent of RLMission");
+        "entities.red1.agents: \"RLSNA/production\" is not the production agent of RLMission");
     CheckRefused(LoadEvaluation, "evaluation_cases.json",
         [](Json& file) { file["tests"][7]["entities"].erase("sam2"); },
         "tests[7].entities.sam2: this entity needs its north and east");
@@ -136,7 +128,6 @@ void RemoveTrainingScenario(fs::path const& project, fs::path const& copy)
     for (char const* file : { "project.json", "task.json", "network.json", "training.json" })
         fs::copy_file(project / file, copy / file);
     ppo::shared::testing::EditJson(copy / "project.json", [](Json& document) { document.erase("settings"); });
-    ppo::shared::testing::EditJson(copy / "config" / "evaluation.json", &UseSharedProfiles);
 }
 
 void TestProjectWithoutScenario()
