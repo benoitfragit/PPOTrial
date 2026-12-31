@@ -9,7 +9,7 @@
  * aircraft. It never runs during training or inference.
  *
  * @code
- * flight_trim --config Examples/FlightControl3D/projects/PC7/config/scenario.json
+ * flight_trim --project Examples/FlightControl3D/projects/PC7
  * @endcode
  * prints one [FLIGHT_TRIM] line per method (JSBSim's FGTrim, then the simulated flight) for
  * the glide path of the scenario and for level flight.
@@ -63,27 +63,28 @@ void PrintTrim(Config const& config)
 }
 
 /**
- * @brief Reads the scenario path of the command line.
- * @throws std::invalid_argument for anything but `--config FILE`.
+ * @brief Loads the project of the command line.
+ * @throws std::invalid_argument for anything but `--project DIR`.
  */
-std::filesystem::path ScenarioPath(int argc, char** argv)
+Config ProjectConfig(int argc, char** argv)
 {
-    if (argc != 3 || std::string_view(argv[1]) != "--config")
+    if (argc != 3 || std::string_view(argv[1]) != "--project")
     {
-        throw std::invalid_argument("usage: flight_trim --config SCENARIO.json");
+        throw std::invalid_argument("usage: flight_trim --project DIR");
     }
-    return argv[2];
+    std::filesystem::path const project = argv[2];
+    return LoadConfig(project, project / "config" / "scenario.json");
 }
 
 } // namespace
 
-/** @brief Loads the scenario given by --config and prints its trims; returns 1 with a [FLIGHT_ERROR] line
+/** @brief Loads the project given by --project and prints its trims; returns 1 with a [FLIGHT_ERROR] line
  * on failure. */
 int main(int argc, char** argv)
 {
     try
     {
-        PrintTrim(LoadConfig(ScenarioPath(argc, argv)));
+        PrintTrim(ProjectConfig(argc, argv));
         return 0;
     }
     catch (std::exception const& error)

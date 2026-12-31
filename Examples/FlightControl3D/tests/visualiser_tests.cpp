@@ -439,14 +439,14 @@ void CheckCurriculumStage(fs::path const& root)
     Check(Json::parse(environment.TrainingState()).at("level") == StageLevel, "a refused stage leaves the level");
 }
 
-/** @brief The environment does not start for a learner which discounts otherwise than the rewards. */
+/** @brief The environment takes the discount of its rewards in the training.json of its project. */
 void CheckLearnerDiscount(fs::path const& root)
 {
     fs::path const project = CopyProject(root / "T6_discount", 47997);
-    EditJson(project / "training.json", [](Json& training) { training["ppo"]["gamma"] = 0.99; });
+    EditJson(project / "training.json", [](Json& training) { training["ppo"]["gamma"] = 2; });
     auto const library = ppokit::environment::EnvironmentLibrary::Open(FLIGHT_ENVIRONMENT_LIBRARY);
     RejectsNaming([&] { ppokit::environment::Environment const environment(library, project, 11); },
-        "ppo.gamma is 0.99", "two discounts in training.json and scenario.json are refused");
+        (project / "training.json").string() + ": ppo.gamma: 2 must be at most 1", "the discount of the learner is read");
 }
 
 /** @brief The active reward weights, in the order of flight::Reward: Path first, Crash last. */

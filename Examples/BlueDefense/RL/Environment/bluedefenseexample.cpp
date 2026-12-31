@@ -18,6 +18,7 @@
 #include "settings_object.hpp"
 #include "shared_settings.hpp"
 #include "sharedworldcomponents.hpp"
+#include "targetselector.hpp"
 
 #include <algorithm>
 #include <array>
@@ -43,6 +44,18 @@ namespace {
 defenders::PatrolSettingsFiles SettingsFor(std::filesystem::path const& scenarioPath)
 {
     return defenders::PatrolSettingsIn(ppo::model::SharedSettings(), PatrolFileOf(scenarioPath));
+}
+
+/**
+ * @brief Refuses to start without the model of the reds, which would then have no pilot.
+ * @details Even for a stage without a red: the training would stop at the first one that has some.
+ */
+void RequireRedModel()
+{
+    std::filesystem::path const model = rl::BestMissionModel();
+    if (!std::filesystem::exists(model))
+        throw std::runtime_error(model.string() + " is missing: the reds play this model of RLMission. Train RLMission "
+            "until it has a BEST, or copy back the one of its checkpoints/archive/");
 }
 
 using EntityDefinition = ppo::config::ScenarioEntityDefinition;
@@ -272,6 +285,7 @@ nlohmann::json ReadBlueDefense(std::filesystem::path const& scenario)
 std::shared_ptr<defenders::GeneralizedPatrolMappoAgent> LoadExternalScenario(
     std::filesystem::path const& path, nlohmann::json const& blueDefense, ppo::model::Environment& environment)
 {
+    RequireRedModel();
     environment.SetEntityInitializer(&InitializeEntity);
     environment.SetWorldRules(std::make_unique<BlueDefenseWorldRules>());
 

@@ -224,8 +224,8 @@ normalization of the critic targets. The last point is one reason to keep reward
 thousands would need much larger weights.
 
 PPO reads `training.json` only. The `training` section of `config/scenario.json` holds the seed, the budget, the checkpoint and
-resume settings, `gamma` and `startScale`. The two `gamma` values must stay equal, because the environment uses its own for
-the shaping of the next chapter. The environment refuses to load when they differ.
+resume settings and `startScale`. The environment takes one setting from `training.json` too, `gamma`, for the shaping of the next
+chapter: the rewards always discount as the learner does.
 
 ## 8. The reward
 

@@ -35,7 +35,7 @@ template<typename Change> Config LoadChanged(Change&& change)
     auto const file=folder.Path()/"scenario.json";
     std::filesystem::copy_file(T6Scenario,file);
     EditJson(file,change);
-    return LoadConfig(file);
+    return LoadConfig(PPO_FLIGHT_T6_PROJECT,file);
 }
 
 /** @brief A T-6 scenario with this value at a JSON pointer is refused by a message ending with `error`. */
@@ -95,14 +95,14 @@ void Configuration()
     // A personal copy of an older scenario: its settings without effect are ignored.
     auto const loaded=LoadChanged([](Json& former)
     {
-        former["training"].update({{"rolloutSteps",32768},{"minibatch",4096},{"epochs",4},{"hiddenWidth",128},
+        former["training"].update({{"gamma",0.5},{"rolloutSteps",32768},{"minibatch",4096},{"epochs",4},{"hiddenWidth",128},
             {"actorRate",3e-4},{"criticRate",3e-4},{"lambda",0.98},{"clip",0.2},{"entropy",0.002},{"targetKl",0.02},
             {"adamBeta1",0.9},{"adamBeta2",0.999},{"adamEpsilon",1e-8},{"checkpointDirectory","model/t6"}});
         former["evaluation"].update({{"everyUpdates",50},{"minimumSuccessRate",0.9}});
         former["diagnostics"]["logEveryUpdates"]=1;
         former["runtime"]["maxSpeed"]=true;
     });
-    Check(EnvironmentContract(loaded)==EnvironmentContract(c),
+    Check(EnvironmentContract(loaded)==EnvironmentContract(c) && loaded.training.gamma==c.training.gamma,
         "a scenario which still holds the retired settings is the same task");
     // The archived guidance is recognised by its runtime section.
     auto const archived=LoadChanged([](Json& former) { former["runtime"]={{"maxSpeed",true}}; });
@@ -116,12 +116,14 @@ void Configuration()
 /** @brief A wrong scenario is refused by a message which names the file, the key and the faulty value. */
 void ConfigurationErrors()
 {
-    RejectsNaming([] { LoadConfig("nowhere/scenario.json"); },"nowhere/scenario.json: cannot open the file",
+    RejectsNaming([] { LoadConfig(PPO_FLIGHT_T6_PROJECT,"nowhere/scenario.json"); },
+        "nowhere/scenario.json: cannot open the file",
         "a missing file");
     ScratchFolder const folder("flight-scenario");
     auto const file=folder.Path()/"scenario.json";
     std::ofstream(file)<<"{\"mission\": ";
-    RejectsNaming([&] { LoadConfig(file); },file.string()+": not valid JSON: ","a file which is not JSON");
+    RejectsNaming([&] { LoadConfig(PPO_FLIGHT_T6_PROJECT,file); },file.string()+": not valid JSON: ",
+        "a file which is not JSON");
     RejectsNaming([] { LoadChanged([](Json& scenario) { scenario["mission"].erase("flareSpeed"); }); },
         "scenario.json: mission.flareSpeed: missing field","a missing setting is named");
     // Unknown keys, at each depth of the document.
@@ -152,21 +154,19 @@ void ConfigurationErrors()
     RefusesSetting("/training/seed",4350,"training.seed: 4350 is the seed of an inference episode");
 }
 
-/** @brief A learner which discounts otherwise than the scenario is refused: the shaping would not telescope. */
+/** @brief The shaping discounts as the learner does: it would not telescope otherwise. */
 void LearnerDiscount()
 {
-    RequireLearnerDiscount(PPO_FLIGHT_T6_PROJECT,T6Scenario,T6Config());
-    RequireLearnerDiscount(PPO_FLIGHT_PC7_PROJECT,Pc7Scenario,Pc7Config());
     ScratchFolder const project("flight-discount");
     auto const training=project.Path()/"training.json";
-    auto const require=[&] { RequireLearnerDiscount(project.Path(),T6Scenario,T6Config()); };
-    RejectsNaming(require,training.string(),"a project without training.json is refused");
+    auto const load=[&] { return LoadConfig(project.Path(),T6Scenario); };
+    RejectsNaming(load,training.string()+": cannot open the file","a project without training.json is refused");
     WriteJson(training,{{"ppo",{{"gamma",0.99}}}});
-    RejectsNaming(require,training.string()+": ppo.gamma is 0.99,","the message names the learner's file and value");
-    RejectsNaming(require,T6Scenario.string()+": training.gamma is 0.999;",
-        "the message names the scenario and its value");
+    Check(load().training.gamma==0.99,"the shaping has the learner's discount");
+    WriteJson(training,{{"ppo",{{"gamma",1.5}}}});
+    RejectsNaming(load,training.string()+": ppo.gamma: 1.5 must be at most 1","an impossible discount is refused");
     WriteJson(training,{{"ppo",Json::object()}});
-    RejectsNaming(require,training.string()+": ppo.gamma is missing","the learner's discount is never assumed");
+    RejectsNaming(load,training.string()+": ppo.gamma: missing field","the learner's discount is never assumed");
 }
 
 /** @brief The scenario weights keep the landing objective dominant and visible from a far start. */

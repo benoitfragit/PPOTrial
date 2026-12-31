@@ -48,7 +48,7 @@ flowchart LR
 | Folder | Files | Does | Does not |
 |---|---|---|---|
 | [Simulation](../../Examples/FlightControl3D/Simulation) | `flight_types` | plain data types shared by all stages | hold behaviour |
-| | `flight_config` | reads and validates `config/scenario.json`, builds the contract | hold the learner's settings (it only checks that `ppo.gamma` of `training.json` is the same) |
+| | `flight_config` | reads and validates `config/scenario.json`, builds the contract | hold the learner's settings (it only reads `ppo.gamma` of `training.json`, for the shaping) |
 | | `runway_geometry` | runway, deck and aircraft axes; landable surface; moving deck pose | |
 | | `flight_aircraft_performance` | mass, wing and lift data of each model, stall speed | |
 | | `flight_guidance` | commanded direction, slope and speed | command a control |
@@ -372,7 +372,7 @@ shows whether the agent still flies.
 | A start area | `training.startScale` in `config/scenario.json` | every corner must be landable | `core` (`Spawns`, `StageStarts`, `StartScaleFeasibility`) |
 | A new last stage | the same, plus one stage in `curriculum.json` | one curriculum stage per level; move `auto_advance: false` to the new last one; resume with `--restart-curriculum` | `core`, `visualiser` |
 | When a level is passed | `promotion` in `curriculum.json` | resume with `--restart-curriculum` | `visualiser` |
-| PPO | `training.json` | `ppo.gamma` and `training.gamma` of `config/scenario.json` must be equal, or the project does not load | `core` (`LearnerDiscount`) for the two `gamma`; for the rest, only an evaluation tells |
+| PPO | `training.json` | the shaping follows `ppo.gamma` | `core` (`LearnerDiscount`) for `gamma`; for the rest, only an evaluation tells |
 | The network | `network.json` | old checkpoints no longer fit; train from zero | published models |
 | JSBSim access | `Simulation/jsbsim_aircraft.cpp` | units, axes and signs | `simulator` |
 | The aircraft | add its data to `Simulation/flight_aircraft_performance.hpp`, copy its model in [cmake/JSBSim.cmake](../../cmake/JSBSim.cmake), extend `KindOf` and the world row, make a project | run `flight_trim` for its neutral controls; check that its model may fly in parallel (see `ParallelInstances`) | `simulator` |
@@ -382,7 +382,7 @@ The trim of a scenario is printed by `flight_trim`, which `cmake --build build/r
 repository (Linux shown):
 
 ```sh
-build/release/Examples/FlightControl3D/flight_trim --config Examples/FlightControl3D/projects/PC7/config/scenario.json
+build/release/Examples/FlightControl3D/flight_trim --project Examples/FlightControl3D/projects/PC7
 ```
 
 Copy the converged `elevator` and `throttle` of the line at -3 degrees (the descent of the approach) into `initial.elevatorTrim` and `initial.throttle`. For an aircraft where the `jsbsim` line does not converge, use the `flight` line.

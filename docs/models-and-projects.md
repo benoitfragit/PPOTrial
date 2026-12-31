@@ -30,7 +30,8 @@ Cette page dit quels modèles chaque projet garde, qui les écrit et qui les lit
   `checkpoints/archive/run-<date>/`. **Le premier `train` du PC-7 fait de même**, car ce projet n'a pas de LATEST : `play` joue
   ensuite le nouvel agent, qui débute.
 - **RLMission est l'adversaire de BluePatrol.** Un entraînement de RLMission peut remplacer son BEST dès la première
-  évaluation : les Rouges du BluePatrol installé changent alors aussi.
+  évaluation : les Rouges du BluePatrol installé changent alors aussi. Sans ce BEST, archivé par un départ de zéro, BluePatrol
+  refuse de démarrer et nomme le fichier qui manque.
 
 ## Avec un curriculum
 
