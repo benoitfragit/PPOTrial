@@ -154,7 +154,7 @@ jobs:
           exit "$status"
 
       # The validation suite decides on 20 flights per aircraft: one more or one less success changes
-      # its verdict. The confirmation suite (eval/confirmation.json) replays the same criteria on 100
+      # its verdict. The confirmation suite (eval/confirmation.json) requires 90 % of stops on 100
       # other flights per aircraft. After a training it only reports; with confirm_only it is the verdict.
       - name: Confirm the policy on 100 other flights per aircraft
         shell: bash

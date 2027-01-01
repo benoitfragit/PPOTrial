@@ -306,7 +306,7 @@ MissionRow MissionOf(std::vector<float> const& row)
 /** @brief Index of the metrics of task.json "metrics" this test reads. */
 constexpr std::size_t StoppedMetric = 0;
 constexpr std::size_t AirborneStoppedMetric = 7;
-constexpr std::size_t MetricCount = 18;
+constexpr std::size_t MetricCount = 16;
 
 /** @brief One finished training episode: the mission values of its last step and its metrics. */
 struct PlayedEpisode final
@@ -387,14 +387,14 @@ constexpr int StageLevel = 8;
 /** @brief The state that a training state holds for the first aircraft of the fleet, parsed. */
 Json FirstAircraftOf(std::string const& state)
 {
-    return Json::parse(Json::parse(state).at("trainers").at(0).get<std::string>());
+    return Json::parse(Json::parse(state).at("aircraft").at(0).get<std::string>());
 }
 
 /** @brief A training state whose first aircraft has this state instead. */
 std::string WithFirstAircraft(std::string const& state, std::string const& aircraft)
 {
     Json changed = Json::parse(state);
-    changed["trainers"][0] = aircraft;
+    changed["aircraft"][0] = aircraft;
     return changed.dump();
 }
 
@@ -412,10 +412,14 @@ void CheckCurriculumStage(fs::path const& root)
 {
     fs::path const project = CopyProject(root / "stage", 47999);
     // Half of the starts roll, so that both kinds of episode come soon in the training stream.
+    // No preview: an airborne start always belongs to the level.
     for (ppo::examples::flight::AircraftPerformance const& aircraft : ppo::examples::flight::SupportedAircraft)
     {
         EditJson(project / "config" / (std::string(aircraft.name) + ".json"),
-            [](Json& scenario) { scenario["training"]["startScale"]["rolloutStartShare"] = 0.5; });
+            [](Json& scenario) {
+                scenario["training"]["startScale"]["rolloutStartShare"] = 0.5;
+                scenario["training"]["startScale"]["previewStartShare"] = 0.0;
+            });
     }
     // With its run profile, as ppokit-run opens it for a project that declares one (reset_inference).
     auto const library = ppokit::environment::EnvironmentLibrary::Open(FLIGHT_ENVIRONMENT_LIBRARY, {}, true);

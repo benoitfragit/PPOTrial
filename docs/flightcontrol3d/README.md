@@ -405,7 +405,7 @@ A training score says little: the actor is still drawing at random, and the leve
 The **BEST** is the best campaign that passed, with its network. A later curriculum stage always wins, since a score at an easy level does not compare with one at a hard level. At the same stage: higher
 difficulty, then more stops, then a shorter stop distance. The latest network can be worse than the BEST, because learning is not a straight line. This is why both are kept.
 
-Twenty flights are few: one more or less changes the verdict. A second suite, `confirmation`, plays 100 flights of each aircraft, with seeds that play no part in training or in the choice of the BEST.
+Twenty flights are few: one more or less changes the verdict. A second suite, `confirmation`, plays 100 flights of each aircraft and asks for 90 stops, with seeds that play no part in training or in the choice of the BEST.
 
 ## 11. Results
 

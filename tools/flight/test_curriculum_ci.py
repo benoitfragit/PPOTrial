@@ -40,8 +40,11 @@ class RepositoryWiringTests(unittest.TestCase):
         self.assertIn("it needs resume_run_id and excludes from_scratch", workflow)
         validation = json.loads((FLEET / "eval" / "validation.json").read_text())
         confirmation = json.loads((FLEET / "eval" / "confirmation.json").read_text())
-        # The gates of the validation, one per aircraft, on other and more seeds.
-        self.assertEqual(confirmation["gates"], validation["gates"])
+        # One gate per aircraft in both, on other and more seeds. The short suite asks for more, because it
+        # is played many times and one of its passes may be luck.
+        aircraft = ("c172", "t6", "pc7", "a4", "t37", "ov10")
+        self.assertEqual(validation["gates"], {f"{name}_stopped.rate": ">= 0.95" for name in aircraft})
+        self.assertEqual(confirmation["gates"], {f"{name}_stopped.rate": ">= 0.9" for name in aircraft})
         self.assertEqual(confirmation["policy"], validation["policy"])
         first, count = validation["seeds"]["first"], validation["seeds"]["count"]
         seeds = range(confirmation["seeds"]["first"], confirmation["seeds"]["first"] + confirmation["seeds"]["count"])
