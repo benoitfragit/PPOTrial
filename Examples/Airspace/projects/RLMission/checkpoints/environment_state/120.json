@@ -1,0 +1,5 @@
+{
+  "schema": "ppokit.environment_state/1",
+  "state": "{\"environment\":\"\",\"other_environments\":[\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"],\"schema\":\"ppokit.run-training-state/1\"}",
+  "update": 120
+}

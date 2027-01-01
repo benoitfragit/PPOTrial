@@ -12,11 +12,8 @@ endforeach()
 set(projects "${WORK}/Examples/Airspace/projects")
 
 # The evaluation suite of a project plays the evaluator's cases: one episode per case, each
-# with its score. Its mean is pinned: the score of the latest policy given by the former
-# in-world Evaluator (RLMission 465.708, RLSNA 5485.94, checked equal to 1e-4 before it was
-# removed), to the digits of `expected`. The other entities of a case play the BEST of their
-# family, looked for around the library of the copy: the pinned score also shows that they do.
-function(check_evaluation family expected)
+# with its score. The latest policy keeps the aggregate `name` of the suite between `low` and `high`.
+function(check_evaluation family name low high)
     execute_process(COMMAND "${RUN}" eval --project "${projects}/${family}"
         RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
     if (NOT result EQUAL 0 OR NOT output MATCHES "100 episodes"
@@ -24,12 +21,11 @@ function(check_evaluation family expected)
         message(FATAL_ERROR "${family} ppokit-run eval failed (${result}):\n${output}\n${errors}")
     endif()
     file(READ "${projects}/${family}/checkpoints/evaluation_campaign.json" report)
-    string(JSON mean GET "${report}" aggregates score.mean)
-    string(FIND "${mean}" "${expected}" at)
-    if (NOT at EQUAL 0)
-        message(FATAL_ERROR "${family}: score.mean ${mean}, the former Evaluator's notation was ${expected}...")
+    string(JSON value GET "${report}" aggregates ${name})
+    if (value LESS low OR value GREATER high)
+        message(FATAL_ERROR "${family}: ${name} ${value}, expected between ${low} and ${high}")
     endif()
-    message(STATUS "${family}: score.mean ${mean}")
+    message(STATUS "${family}: ${name} ${value}")
 endfunction()
 
 # The project may be given relative to the current folder, as in the README.
@@ -46,8 +42,10 @@ if (NOT result EQUAL 0)
     message(FATAL_ERROR "a relative project folder cannot be evaluated (${result}):\n${output}\n${errors}")
 endif()
 
-check_evaluation(RLMission "465.70")
-check_evaluation(RLSNA "5485.93")
+# RLMission reaches its target around the forbidden zones: a flight straight through them wins 12 cases of 100.
+check_evaluation(RLMission target_destroyed.rate 0.9 1)
+# The score of RLSNA given by the former in-world Evaluator (5485.94, checked equal to 1e-4 before it was removed).
+check_evaluation(RLSNA score.mean 5485.93 5485.95)
 
 set(project "${projects}/RLMission")
 
@@ -101,8 +99,20 @@ function(check_training family update)
     endif()
 endfunction()
 
-# Training resumes the converted checkpoint (model version 127) and runs one update.
-check_training(RLMission 127)
-# RLSNA trains on its scenario: it resumes the converted checkpoint (model version 888).
+# Training resumes the versioned checkpoint of each project and runs one update.
+check_training(RLMission 120)
 check_training(RLSNA 888)
+
+# A training from zero of another network starts, although the BEST of the project, which its opponents play, is
+# of the former network: they have no pilot until the new one has a BEST.
+file(READ "${project}/network.json" network)
+string(JSON width GET "${network}" critic nodes hidden width)
+math(EXPR width "${width} / 2")
+string(JSON network SET "${network}" critic nodes hidden width ${width})
+file(WRITE "${project}/network.json" "${network}")
+execute_process(COMMAND "${RUN}" train --project "${project}" --fresh --updates 1
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+if (NOT result EQUAL 0 OR NOT errors MATCHES "its opponents have no pilot")
+    message(FATAL_ERROR "RLMission does not train another network from zero (${result}):\n${output}\n${errors}")
+endif()
 file(REMOVE_RECURSE "${WORK}")

@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -97,8 +98,8 @@ void TestEditedScenario(std::shared_ptr<EnvironmentLibrary const> const& library
         "only \"blueDefense\"", "a candidate with other entities is refused");
 }
 
-/** @brief An installation without the BEST of RLMission, which the reds play, is refused by the name of that file. */
-void TestMissingRedModel(fs::path const& root)
+/** @brief The reds play the BEST of RLMission: when it is damaged or missing, the refusal names it. */
+void TestRefusedRedModel(fs::path const& root)
 {
     fs::path const examples = fs::path{PPO_BLUEDEFENSE_PROJECT}.parent_path().parent_path().parent_path();
     for (char const* const folder : {"Airspace/projects/RLMission", "BlueDefense/projects/BluePatrol", "Shared/settings"})
@@ -111,8 +112,11 @@ void TestMissingRedModel(fs::path const& root)
         = EnvironmentLibrary::Open((project / "runtime" / fs::path{BLUE_ENVIRONMENT_LIBRARY}.filename()).string());
     auto const load = [&] { Environment const environment(library, project, 1U); };
     load();
-    fs::remove_all(root / "Examples/Airspace/projects/RLMission/checkpoints/best");
-    RejectsNaming(load, "policy.ppokit is missing: the reds play this model of RLMission",
+    fs::path const model = fs::path{"checkpoints"} / "best" / "policy.ppokit";
+    std::ofstream(root / "Examples/Airspace/projects/RLMission" / model) << "not a model";
+    RejectsNaming(load, model.string() + ": ", "the reds play a model that cannot be read");
+    fs::remove(root / "Examples/Airspace/projects/RLMission" / model);
+    RejectsNaming(load, model.string() + " is missing: the reds play this model of RLMission",
         "the reds have no pilot without the BEST of RLMission");
 }
 
@@ -125,6 +129,6 @@ int main()
         TestCurriculumStage(library);
         ScratchFolder const scratch("blue_environment");
         TestEditedScenario(library, scratch.Path());
-        TestMissingRedModel(scratch.Path());
+        TestRefusedRedModel(scratch.Path());
     });
 }

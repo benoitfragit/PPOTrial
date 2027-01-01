@@ -81,8 +81,10 @@ La placer dans `install/release`, à côté du projet d'origine, puis :
   `"externalCurriculum": "curriculum.json"` dans son `project.json`.
 - **RLMission, RLSNA :** leurs réglages étaient hors de la copie. Y copier les dossiers `config/` et `runtime/` du projet
   d'origine, ainsi que son `project.json` et son `network.json`, puis reporter ses propres changements.
+- **RLMission, pour garder un modèle entraîné avant le 31 décembre 2026 :** le réseau du projet a changé depuis et ne charge plus ce
+  modèle. Donner à la copie le réseau d'avant : `git show 3d772f4:Examples/Airspace/projects/RLMission/network.json`.
 
-Les modèles n'ont pas changé : ils ne contiennent aucun de ces chemins. Les rapports d'évaluation notent l'empreinte du
+Ce rangement n'a pas changé les modèles : ils ne contiennent aucun de ces chemins. Les rapports d'évaluation notent l'empreinte du
 fichier de réglages : le Studio refuse donc de comparer par paires un rapport d'avant et un d'après, il faut évaluer de nouveau.
 
 Pour retrouver l'ancien rangement : `git checkout d63cd6c`, le dernier commit d'avant, puis recompiler et réinstaller.

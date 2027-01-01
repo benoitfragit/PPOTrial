@@ -93,9 +93,9 @@ dossier `runtime/` de l'original.
 | `Examples/Cloudbreak/projects/CloudbreakPilot` | pilote de Cloudbreak (PPO) | `../Cloudbreak/config` : le monde du jeu | rien à reprendre : son curriculum est terminé, `train` s'arrête aussitôt |
 | `Examples/Cloudbreak/projects/Cloudbreak` | copilote de Cloudbreak (MAPPO) | `../CloudbreakPilot` : le pilote qu'il commande | nommer l'étape : `--curriculum-stage 3v3-consolidation` ; sinon il repart de la première |
 
-RLMission reçoit 152 valeurs : 10 pistes de 9 valeurs, ses munitions et 61 rayons de distance. Il décide du virage, de
-l'accélération et du tir, mais le tir n'est pas encore appliqué dans le jeu. RLSNA reçoit 6 valeurs et décide du virage
-et de l'accélération.
+RLMission reçoit 152 valeurs : 10 pistes de 9 valeurs, ses munitions et 61 rayons de distance, avec lesquels il contourne les zones
+interdites. Il décide du virage, de l'accélération et du tir, mais le tir n'est pas encore appliqué dans le jeu. RLSNA reçoit
+6 valeurs et décide du virage et de l'accélération.
 
 Les Rouges de BluePatrol jouent la politique BEST de RLMission, avec les DLL du `runtime/` de RLMission : ce projet doit
 donc être installé lui aussi.

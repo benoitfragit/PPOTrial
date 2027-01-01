@@ -9,7 +9,7 @@ Le dépôt est la vitrine de [PPOStudio](https://benoitfragit.github.io/ppostudi
 | ![Un T-6 s'approche, se pose et s'arrête sur la piste](docs/images/flightcontrol3d/t6-landing.gif) | ![Trois Bleus contre trois Rouges dans Cloudbreak](docs/images/cloudbreak/copilot-3v3.gif) |
 |---|---|
 | **FlightControl3D** (3D) : un avion se pose et s'arrête sur une piste qui change de place à chaque partie. [Guide en anglais](docs/flightcontrol3d/README.md) | **Cloudbreak** (3D) : un réseau tient le manche, un autre donne ses consignes à l'équipe, face à des adversaires scriptés. [Guide en anglais](docs/cloudbreak/README.md) |
-| ![Quatre Bleus défendent leur zone contre quatre Rouges](docs/images/bluedefense/blue-patrol.gif) | ![Un avion bleu contourne une zone interdite et rejoint sa cible](docs/images/airspace/rlmission.gif) |
+| ![Quatre Bleus défendent leur zone contre quatre Rouges](docs/images/bluedefense/blue-patrol.gif) | ![Un avion bleu contourne deux zones interdites et rejoint sa cible](docs/images/airspace/rlmission.gif) |
 | **BlueDefense** (2D) : une équipe de 1 à 9 Bleus patrouille et protège un objectif. [Guide](docs/adapter-agent-blue.md) | **Airspace** (2D) : un avion doit rejoindre sa cible malgré un adversaire et des zones interdites. [Réglages](docs/configuration-guide.md) |
 
 ## Compiler et lancer
