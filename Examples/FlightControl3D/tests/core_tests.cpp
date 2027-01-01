@@ -473,7 +473,7 @@ void RouteGuidanceUsesRunwayAxes()
             Check(Near(turn.north, std::cos(lead), 1e-9)
                 && Near(turn.east, side * std::sin(lead), 1e-9)
                 && Near(turn.up, 0.0, 1e-9),
-                "a route turn leads the runway-relative track by 10 degrees on the gate side");
+                "a route turn leads the runway-relative track by the maximum lead on the gate side");
 
             mission.route.gates[0] = {-12000.0, 0.0, 600.0};
             aircraft.velocity = Scale(RunwayForward(c.runway), -c.mission.approachSpeed);

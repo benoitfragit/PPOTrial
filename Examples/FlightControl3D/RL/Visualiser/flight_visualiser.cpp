@@ -1215,7 +1215,7 @@ char const* LateralSideName(double cross) noexcept
 constexpr std::array<char const*, flight::CrashReasonCount> CrashLabels{"Invalid aircraft state", "Distance",
     "Altitude", "Outside landing area", "Wheel outside landing area", "Gear extension", "Structural contact",
     "Sink rate (deck-relative)", "Speed (deck-relative)", "Roll", "Pitch", "Pitch", "Heading", "No wheel contact",
-    "Route not completed", "Lost: too long the wrong way"};
+    "Route not completed", "Lost: too far the wrong way"};
 
 /** @brief The measured value and limit of a failed crash condition, in its unit, or empty. */
 void CrashConditionText(
@@ -1233,7 +1233,7 @@ void CrashConditionText(
         std::snprintf(text, size, "%.1f / max %.1f m/s", condition.value, condition.limit);
         break;
     case flight::CrashReason::Lost:
-        std::snprintf(text, size, "%.1f / max %.1f s", condition.value, condition.limit);
+        std::snprintf(text, size, "%.0f%% of the limit", 100 * condition.value);
         break;
     case flight::CrashReason::Gear:
         std::snprintf(text, size, "%.1f%% / min %.1f%%", 100 * condition.value, 100 * condition.limit);

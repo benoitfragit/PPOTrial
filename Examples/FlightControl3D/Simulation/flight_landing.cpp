@@ -207,8 +207,10 @@ CrashDiagnostic DiagnoseCrash(Config const& config, MissionState const& mission,
         limits.maxDistanceMeters);
     SetCrashCondition(report, CrashReason::Altitude, guidance.height > limits.maxAltitudeMeters, guidance.height,
         limits.maxAltitudeMeters);
-    SetCrashCondition(report, CrashReason::Lost, mission.wrongWaySeconds > MaximumWrongWaySeconds,
-        mission.wrongWaySeconds, MaximumWrongWaySeconds);
+    // Two ways to be lost, as shares of their limits.
+    double const lost = std::max(mission.wrongWaySeconds / MaximumWrongWaySeconds,
+        mission.setbackMeters / MaximumSetbackMeters);
+    SetCrashCondition(report, CrashReason::Lost, lost > 1.0, lost, 1.0);
     // Surface limits, once on the ground.
     if (contact || mission.phase == Phase::Rollout)
     {

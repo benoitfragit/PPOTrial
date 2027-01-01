@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace ppo::examples::flight {
 
@@ -346,6 +347,10 @@ struct MissionState final
     std::size_t nextGate{};
     /** @brief Time flown against the command so far, in seconds: the sum of the unweighted Direction costs. */
     double wrongWaySeconds{};
+    /** @brief Shortest remaining path reached so far, in metres. */
+    double shortestPathMeters{std::numeric_limits<double>::infinity()};
+    /** @brief Remaining path minus the shortest one reached: the ground lost again, in metres. */
+    double setbackMeters{};
     /** @brief True after the first safe touchdown (or for a rolling start). */
     bool touchedDown{};
     /** @brief True once the first ground contact was recorded. */

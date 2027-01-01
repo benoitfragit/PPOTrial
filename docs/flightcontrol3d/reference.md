@@ -186,7 +186,7 @@ A crash report keeps *every* limit that was broken, not only the first one. The 
 | `PitchLow`, `PitchHigh` | below -5 or above 15 degrees |
 | `Heading` | more than 20 degrees from the runway |
 | `RouteIncomplete` | contact while gates remain |
-| `Lost` | 10 s flown the wrong way in total: the sum of `(1 - cos(angle)) / 2` per second, `angle` being the distance to the commanded direction |
+| `Lost` | 10 s flown the wrong way in total: the sum of `(1 - cos(angle)) / 2` per second, `angle` being the distance to the commanded direction; or 2 km of the way to the runway lost again, for example beyond a gate or the runway end. The value shown is the larger share of the two limits |
 | `Distance`, `Altitude` | beyond 18 km or 5 km; alone they give a timeout, here they only accompany a crash |
 
 The JSBSim models have contact points only at the wheels and apply no ground force through a gear that is not locked. An aircraft without gear would sink through the deck unnoticed. The code therefore reports a
@@ -200,7 +200,7 @@ belly contact when the place where a wheel would be reaches the surface.
 | Short final | toward the aim point | same |
 | Within 300 m of the aim point, and after it | a point of the axis 300 m ahead | line to a point 300 m ahead |
 | Below 9 m | unchanged | smooth blend toward a 0.5 m/s contact |
-| Circuit gates | toward the gate, at most 10 degrees ahead of the present track | toward the gate height, at most 6 degrees |
+| Circuit gates | toward the gate, at most 20 degrees ahead of the present track | toward the gate height, at most 6 degrees |
 | Holding lap | tangent of the straight leg or half circle, plus position error / 500 m | toward the leg height, at most 6 degrees |
 | Rolling | axis, 300 m ahead | level |
 
@@ -244,8 +244,8 @@ All values are in [-1, 1]. `SL(r, M)` is `sign(x) * log(1 + |x| / r) / log(1 + M
 | 29 | `gear_commanded` | gear already requested; disables the gear output | 0 or 1 |
 | 30 to 34 | `filtered_elevator`, `_aileron`, `_rudder`, `_throttle`, `_brake` | controls applied after the filter | physical range |
 
-The environment adds a group `airspeed` of three values in m/s: `calibrated_airspeed`, `minimum_airspeed` and `maximum_airspeed`. The network reads the 37 values other than
-`airspeed_error`: the block `speed_range` (`dynamic_range`, mode `centered`) turns the three airspeed values into one.
+The environment adds a group `airspeed` of three values in m/s: `calibrated_airspeed`, `minimum_airspeed` and `maximum_airspeed`. The critic reads the 37 values other than
+`airspeed_error`. The actor also leaves out `cross`, `glide_path_error`, `velocity_right`, `heading_sin` and `heading_cos`, and reads 32. In both, the block `speed_range` (`dynamic_range`, mode `centered`) turns the three airspeed values into one.
 
 The scale of the vertical speed error (5 m/s) is wider than the one of the reward (2 m/s): the network can still see how large an error is after the reward has stopped changing.
 
@@ -347,7 +347,7 @@ Values in the code. The rest is in `config/`.
 | `CentrelineLookaheadMeters` | 300 m | `Simulation/flight_guidance.hpp` | gentle correction near the runway |
 | `InterceptLookaheadMeters` | 1200 m | `Simulation/flight_guidance.hpp` | aligned well before the threshold; 2000 m in the archived profile |
 | `MaximumInterceptAngleDegrees` | 30 | `Simulation/flight_guidance.hpp` | bounded angle toward the axis |
-| `MaximumGateLeadDegrees` | 10 | `Simulation/flight_guidance.hpp` | keeps a turn cheaper than a crash |
+| `MaximumGateLeadDegrees` | 20 | `Simulation/flight_guidance.hpp` | keeps a turn cheaper than a crash, yet tight enough to reach the next gate |
 | `GateRadiusMeters`, `GateCorridorMeters` | 300 m, 600 m | `Simulation/flight_guidance.hpp` | when a gate is passed |
 | `HoldingCaptureMeters` | 500 m | `Simulation/flight_guidance.cpp` | an error of this size gives a 45-degree correction |
 | `MaximumPathAngleDegrees` | 6 | `Simulation/flight_guidance.cpp` | twice the glide slope |
@@ -359,6 +359,7 @@ Values in the code. The rest is in `config/`.
 | `ApproachSpeedStallFactor` | 1.3 | `Simulation/flight_aircraft_performance.hpp` | reserve above the stall speed |
 | `SupportedAircraft` | 6 aircraft | `Simulation/flight_aircraft_performance.hpp` | mass, wing, lift and speed limits, with their sources |
 | `MaximumWrongWaySeconds` | 10 s | `Simulation/flight_landing.hpp` | ends a flight that left its route; a good flight stays near 1 s |
+| `MaximumSetbackMeters` | 2000 m | `Simulation/flight_landing.hpp` | ends a flight that leaves its route without turning its back on the command |
 | `VerticalSpeedErrorScaleMps` | 2 m/s | `RL/Rewards/flight_reward.hpp` | the potential saturates there |
 | `AirspeedErrorScaleMps` | 10 m/s | `RL/Rewards/flight_reward.hpp` | the potential saturates there |
 | `TouchdownZoneLengthMeters` | 900 m | `RL/Rewards/flight_reward.hpp` | length of the standard (ICAO) touchdown zone |

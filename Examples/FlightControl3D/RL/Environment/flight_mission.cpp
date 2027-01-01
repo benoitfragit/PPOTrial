@@ -118,6 +118,19 @@ void AdvanceRoute(MissionState& mission, Guidance const& guidance) noexcept
     }
 }
 
+/** @brief Measures how much of the way to the runway was lost again; beyond the runway end, all of it is. */
+void MeasureSetback(Config const& config, MissionState& mission, AircraftState const& aircraft,
+    Guidance const& guidance) noexcept
+{
+    double path = PathDistance(config, mission, aircraft);
+    if (mission.nextGate >= mission.route.count)
+    {
+        path += std::max(0.0, guidance.along - config.runway.lengthMeters);
+    }
+    mission.shortestPathMeters = std::min(mission.shortestPathMeters, path);
+    mission.setbackMeters = path - mission.shortestPathMeters;
+}
+
 /**
  * @brief Running cost, route progress, touchdown, rollout and time limit of a substep that
  *        neither crashed nor left the envelope.
@@ -134,6 +147,7 @@ void AdvanceNominal(Config const& config, MissionState& mission, AircraftState c
         mission.wrongWaySeconds -= cost;
         SetReward(result, config, Reward::Direction, cost);
         AdvanceRoute(mission, guidance);
+        MeasureSetback(config, mission, after, guidance);
     }
     if (contact && !mission.touchedDown)
     {

@@ -39,7 +39,7 @@ Nothing tells the network which one it flies. Chapter 13 explains what makes thi
 | What is the runway? | 3600 m by 120 m, plus a flat margin of 50 m on every side, on a deck 14 to 16 m above the sea |
 | What changes in each episode? | Runway position (up to 2 km north and east), runway heading (any), deck height, start of the aircraft |
 | What is a success? | A safe first contact, then all wheels down at 1 m/s or less for 2 s. The code calls it `Stopped` |
-| What is a failure? | `Crash`: a hard, fast, tilted or badly aligned contact, a contact outside the surface, gear not down, leaving the surface while rolling, or a flight that is lost: 10 s the wrong way in total |
+| What is a failure? | `Crash`: a hard, fast, tilted or badly aligned contact, a contact outside the surface, gear not down, leaving the surface while rolling, or a flight that is lost: 10 s the wrong way in total, or 2 km farther from the runway than it has been, along its route |
 | What if nothing happens? | `Timeout`: 900 s, more than 18 km from the threshold, or more than 5000 m high |
 
 Passing over the runway is not a success, and touching it is not enough. This matters: if the threshold were the goal,
@@ -109,12 +109,12 @@ The reference is built from these pieces:
    oval (`holding`). The path is a list of up to 11 points called *gates*. Landing before the last gate is a crash, otherwise a
    shortcut would be the best strategy.
 
-During a circuit turn the command stays at most 10 degrees ahead of the present track. An earlier version pointed directly at the next gate,
+During a circuit turn the command stays at most 20 degrees ahead of the present track. An earlier version pointed directly at the next gate,
 which could be 90 to 180 degrees away. The cost of a wrong direction was then so high during the turn that diving into the sea
 was cheaper, and the agent did exactly that. The holding lap uses another rule: the exact tangent of the oval, plus a correction toward
 it.
 
-## 4. What the network sees: 38 numbers
+## 4. What the networks see: up to 37 numbers
 
 | Group | Values | Why |
 |---|---|---|
@@ -125,6 +125,8 @@ it.
 | Directions | the commanded direction and the real one, seen from the cockpit | which way should I turn? |
 | Phase | wheels loaded, rolling, stop progress, elapsed time, gear position, gear commanded | what part of the job is this? |
 | Controls | the five controls really applied | what are my hands doing already? |
+
+The actor does not read all of them. Chapter 6 tells what is hidden from it, and why.
 
 Four details make these numbers usable by a network.
 
@@ -148,8 +150,8 @@ have two different futures, and it could not learn which.
 **The airspeed enters as a place between two limits.** The `dynamic_range` block of the network turns the three airspeed values into one: -1 at the stall speed,
 +1 at the maximum speed. 50 m/s is fast for a Cessna and below the stall speed of an A-4; the place in the range means the same for both.
 
-The network does not see the error to the target speed (the observation of the environment has it, `network.json` leaves it out): with it the code would do
-the work of the block. Nor does it see the number of the next gate, the deck speed or the swell. It feels them through the commanded direction
+No network sees the error to the target speed (the observation of the environment has it, `network.json` leaves it out): with it the code would do
+the work of the block. Nor do they see the number of the next gate, the deck speed or the swell. They feel them through the commanded direction
 and through speeds measured relative to the deck. The complete list is in the [reference](reference.md#observations).
 
 ## 5. What the network does: 6 outputs
@@ -184,12 +186,15 @@ counted in the learning formula. Otherwise the learner would credit or blame a b
 
 ## 6. The networks
 
-Two networks of the same shape read the observation ([network.json](../../Examples/FlightControl3D/projects/Fleet/network.json)). Each has two hidden
+Two networks read the observation ([network.json](../../Examples/FlightControl3D/projects/Fleet/network.json)). Each has two hidden
 layers of 128 `tanh` units. They share no weights.
 
 - The **actor** decides. It outputs five means and one number for the gear. The width of each draw (its standard deviation) is a learned value too, the
   same in all situations.
-- The **critic** only judges. It predicts the total reward still to come from a situation. It is used during training and
+- The **actor sees less than the critic**. It does not read its side offset, its error from the glide plane, its speed to the right and its heading relative to the runway. Its commanded
+  direction already says where to go. When it read them, it learned on the first levels that the runway is always straight ahead, and on the first circuit it turned back to the runway
+  instead of obeying the command.
+- The **critic** only judges. It needs the whole situation, and reads the 37 values. It predicts the total reward still to come from a situation. It is used during training and
   not needed to fly.
 
 Evaluation and inference use the actor *without* random draws: the means, and gear down when its number is zero or more.
@@ -337,7 +342,7 @@ Together the three potentials stay between -4 and +6, a span of 10, below the 15
 "do not wander". It must remain small, or crashing early becomes a way to stop paying. With the 10-degree limit of the circuit command,
 the horizontal part stays near 0.015 per second or below, so about 1.5 even over an endless route, against 5 for the crash.
 
-It is also bounded. A flight that has flown the wrong way for 10 s in total is *lost*, and ends as a crash. Before this rule, an aircraft that ignored the turn of a holding lap flew
+It is also bounded. A flight that has flown the wrong way for 10 s in total, or has lost 2 km of its way to the runway again, is *lost*, and ends as a crash. Before this rule, an aircraft that ignored the turn of a holding lap flew
 on for up to 15 minutes. One such flight took a quarter of the actions of an update and cost several hundred points, which hid the other flights from the critic.
 
 ## 9. The start ladder and the curriculum

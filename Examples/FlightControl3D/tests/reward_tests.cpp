@@ -117,6 +117,18 @@ void LostFlight()
     Check(mission.outcome==Outcome::Crash && Near(mission.wrongWaySeconds,MaximumWrongWaySeconds,0.02),
         "a flight that turns its back on the runway is lost");
     Check(Near(cost,Weight(c.reward,Reward::Direction)*mission.wrongWaySeconds,1e-6),"its cost is bounded");
+
+    // Level beyond the runway end, on the commanded heading: no wrong-way time, yet the runway is missed.
+    auto missed=Flying();
+    double const end=c.runway.lengthMeters;
+    for(double along=end;missed.outcome==Outcome::Flying && along<end+2*MaximumSetbackMeters;along+=50)
+    {
+        auto beyond=At(c,along,0,300);beyond.velocity={c.mission.approachSpeed,0,0};
+        AdvanceMission(c,missed,beyond,beyond);
+    }
+    Check(missed.outcome==Outcome::Crash && missed.wrongWaySeconds<MaximumWrongWaySeconds
+        && missed.setbackMeters>MaximumSetbackMeters && missed.setbackMeters<MaximumSetbackMeters+100,
+        "a flight that leaves the runway behind is lost");
 }
 
 /** @brief A closed trajectory cannot farm any shaping potential. */

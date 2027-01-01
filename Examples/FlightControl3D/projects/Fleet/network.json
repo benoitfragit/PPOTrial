@@ -71,19 +71,45 @@
         "type": "select",
         "indices": [
           0,
-          1,
           2,
           4
+        ]
+      },
+      "place": {
+        "type": "select",
+        "indices": [
+          0,
+          2,
+          4
+        ]
+      },
+      "posture": {
+        "type": "select",
+        "indices": [
+          0,
+          1,
+          2,
+          5,
+          6,
+          7
         ]
       }
     },
     "edges": [
       [
+        "runway",
+        "place"
+      ],
+      [
+        "attitude",
+        "posture"
+      ],
+      [
         "velocity",
         "motion"
       ],
       [
-        "runway",
+        "place",
         "features.in1"
       ],
       [
@@ -91,7 +117,7 @@
         "features.in2"
       ],
       [
-        "attitude",
+        "posture",
         "features.in3"
       ],
       [
