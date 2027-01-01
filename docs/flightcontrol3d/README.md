@@ -239,11 +239,10 @@ The file is [training.json](../../Examples/FlightControl3D/projects/Fleet/traini
 | `initial_log_std` | -2.0 | First width of the draws: exp(-2) = 0.14 on a range of -1 to 1. Small tries around a flight that already descends |
 | `minimum_log_std` | -3.5 | The width never goes under 0.03: there is always some exploration |
 | `maximum_log_std` | -1.0 | The width never goes over 0.37: the entropy bonus cannot turn the controls into noise |
+| `value_normalization` | `"running"` | The critic learns returns scaled by their running mean and spread. They range from about -30 to +20 here: without it, the rare bad flights dominate its learning |
 | `seed` | 42 | Start of the random numbers of the learner (weights, draws, shuffling) |
 
-Settings that are not in the file keep the defaults of PPOStudio: one environment at a time, constant learning rates, no gradient clipping and no
-normalization of the critic targets. The last point is one reason to keep rewards around 10: a critic asked to predict
-thousands would need much larger weights.
+Settings that are not in the file keep the defaults of PPOStudio: one environment at a time, constant learning rates and no gradient clipping.
 
 PPO reads `training.json` only. `config/scenario.json` lists the scenarios, one file per aircraft. The `training` section of each holds the seed, the budget, the checkpoint and
 resume settings and `startScale`. The environment takes one setting from `training.json` too, `gamma`, for the shaping of the next
@@ -337,6 +336,9 @@ Together the three potentials stay between -4 and +6, a span of 10, below the 15
 `Direction` is a real cost: every second of flight in the wrong direction costs `2.012 * (1 - cos(angle)) / 2`. It does change what is best, on purpose. It says
 "do not wander". It must remain small, or crashing early becomes a way to stop paying. With the 10-degree limit of the circuit command,
 the horizontal part stays near 0.015 per second or below, so about 1.5 even over an endless route, against 5 for the crash.
+
+It is also bounded. A flight that has flown the wrong way for 10 s in total is *lost*, and ends as a crash. Before this rule, an aircraft that ignored the turn of a holding lap flew
+on for up to 15 minutes. One such flight took a quarter of the actions of an update and cost several hundred points, which hid the other flights from the critic.
 
 ## 9. The start ladder and the curriculum
 
