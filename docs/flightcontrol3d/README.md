@@ -372,7 +372,9 @@ There are 13 levels:
 The scenario of each aircraft (for the T-6 [config/t6texan2.json](../../Examples/FlightControl3D/projects/Fleet/config/t6texan2.json), `training.startScale`) says what a level *is*. The curriculum
 ([curriculum.json](../../Examples/FlightControl3D/projects/Fleet/curriculum.json)) says *when* to go to the next one.
 
-**The next level is earned.** The agent is promoted when at least 56 of 60 training flights that started in the air, ten of each aircraft, end with a stop (92 %). The count then starts again from zero, passed or not.
+**The next level is earned.** The agent is promoted when at least 51 of 60 training flights that started in the air end with a stop (85 %). The count then starts again from zero, passed or not.
+Training flights draw their controls at random around the decision, so they fail more often than the same agent in an evaluation: with 92 % required, an agent that stopped 94 % of its
+evaluation flights stayed 380 updates at the same level.
 Starts on the ground do not count, because they test only the brakes.
 
 **Old levels are kept.** At level `L`, a start is drawn as `L * sqrt(u)` with `u` uniform between 0 and 1. The present level is practised the most, but the
@@ -397,7 +399,7 @@ A training score says little: the actor is still drawing at random, and the leve
 
 - For each aircraft, the first 15 % of the flights start on the ground. The others are spread evenly from the easiest start to the present level. The same seeds are used every time, so two
   campaigns can be compared.
-- The campaign **passes** when at least 90 % of the flights of each aircraft stop: 18 of 20.
+- The campaign **passes** when at least 95 % of the flights of each aircraft stop: 19 of 20. With 18 of 20, an agent passed although its Cessna missed the moving deck half of the time.
 - It reaches its **goal** when it was also played on the full task. Passing an easy level is not enough to finish the training.
 
 The **BEST** is the best campaign that passed, with its network. A later curriculum stage always wins, since a score at an easy level does not compare with one at a hard level. At the same stage: higher

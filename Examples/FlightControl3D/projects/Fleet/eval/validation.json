@@ -9,12 +9,12 @@
   "environment_scope": "campaign",
   "policy": "deterministic",
   "gates": {
-    "c172_stopped.rate": ">= 0.9",
-    "t6_stopped.rate": ">= 0.9",
-    "pc7_stopped.rate": ">= 0.9",
-    "a4_stopped.rate": ">= 0.9",
-    "t37_stopped.rate": ">= 0.9",
-    "ov10_stopped.rate": ">= 0.9"
+    "c172_stopped.rate": ">= 0.95",
+    "t6_stopped.rate": ">= 0.95",
+    "pc7_stopped.rate": ">= 0.95",
+    "a4_stopped.rate": ">= 0.95",
+    "t37_stopped.rate": ">= 0.95",
+    "ov10_stopped.rate": ">= 0.95"
   },
   "during_training": {
     "every_updates": 10
