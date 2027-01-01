@@ -150,7 +150,7 @@ stateDiagram-v2
     [*] --> Rollout: rolling start
     Approach --> Rollout: first safe contact (Touchdown)
     Rollout --> Stopped: all wheels down, 1 m/s or less, for 2 s (Stop)
-    Approach --> Crash: unsafe contact or invalid state
+    Approach --> Crash: unsafe contact, lost or invalid state
     Rollout --> Crash: leaves the surface or breaks a touchdown limit
     Approach --> Timeout: time, distance or altitude limit
     Rollout --> Timeout: time, distance or altitude limit
@@ -186,6 +186,7 @@ A crash report keeps *every* limit that was broken, not only the first one. The 
 | `PitchLow`, `PitchHigh` | below -5 or above 15 degrees |
 | `Heading` | more than 20 degrees from the runway |
 | `RouteIncomplete` | contact while gates remain |
+| `Lost` | 10 s flown the wrong way in total: the sum of `(1 - cos(angle)) / 2` per second, `angle` being the distance to the commanded direction |
 | `Distance`, `Altitude` | beyond 18 km or 5 km; alone they give a timeout, here they only accompany a crash |
 
 The JSBSim models have contact points only at the wheels and apply no ground force through a gear that is not locked. An aircraft without gear would sink through the deck unnoticed. The code therefore reports a
@@ -357,6 +358,7 @@ Values in the code. The rest is in `config/`.
 | `PatternDownwindEndAlongMeters`, `PatternBaseAlongMeters`, `PatternFinalAlongMeters` | -3, -6, -7 km | `Simulation/flight_config.hpp` | circuit gates; the last is far enough to remove the side offset |
 | `ApproachSpeedStallFactor` | 1.3 | `Simulation/flight_aircraft_performance.hpp` | reserve above the stall speed |
 | `SupportedAircraft` | 6 aircraft | `Simulation/flight_aircraft_performance.hpp` | mass, wing, lift and speed limits, with their sources |
+| `MaximumWrongWaySeconds` | 10 s | `Simulation/flight_landing.hpp` | ends a flight that left its route; a good flight stays near 1 s |
 | `VerticalSpeedErrorScaleMps` | 2 m/s | `RL/Rewards/flight_reward.hpp` | the potential saturates there |
 | `AirspeedErrorScaleMps` | 10 m/s | `RL/Rewards/flight_reward.hpp` | the potential saturates there |
 | `TouchdownZoneLengthMeters` | 900 m | `RL/Rewards/flight_reward.hpp` | length of the standard (ICAO) touchdown zone |

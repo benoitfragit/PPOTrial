@@ -14,6 +14,7 @@
  * telescopes with the right discount, is zero once stopped, and a crash keeps only Path.
  */
 #include "test_support.hpp"
+#include "flight_landing.hpp"
 #include "flight_mission.hpp"
 #include "flight_reward.hpp"
 
@@ -98,6 +99,24 @@ void PotentialShaping()
         && PathPotential(c,crashed,closer)>PathPotential(c,crashed,before),"a crash costs less near the runway");
     for(auto const channel : {Reward::VerticalSpeed,Reward::Speed})
         Check(Potential(c,crashed,closer,channel)==0,"a crash keeps no other potential");
+}
+
+/** @brief Flying the wrong way is charged, then ends the flight: the cost of an episode stays bounded. */
+void LostFlight()
+{
+    auto const c=NorthRunwayConfig();
+    auto mission=Flying();
+    auto away=At(c,-5000,0,300);away.velocity={-c.mission.approachSpeed,0,0};
+    double cost=0;
+    StepResult step{};
+    while(!step.terminated && mission.steps<2000)
+    {
+        step=AdvanceMission(c,mission,away,away);
+        cost-=Channel(step,Reward::Direction);
+    }
+    Check(mission.outcome==Outcome::Crash && Near(mission.wrongWaySeconds,MaximumWrongWaySeconds,0.02),
+        "a flight that turns its back on the runway is lost");
+    Check(Near(cost,Weight(c.reward,Reward::Direction)*mission.wrongWaySeconds,1e-6),"its cost is bounded");
 }
 
 /** @brief A closed trajectory cannot farm any shaping potential. */
@@ -312,6 +331,7 @@ int main()
     return Run("Flight reward regressions", []
     {
         PotentialShaping();
+        LostFlight();
         ShapingTelescopes();
         PathAfterThreshold();
         VerticalSpeedShaping();

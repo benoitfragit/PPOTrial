@@ -130,7 +130,9 @@ void AdvanceNominal(Config const& config, MissionState& mission, AircraftState c
     {
         // The cost follows the command of the state reached, then the route advances,
         // so the potentials Phi(s') below already see the next gate.
-        SetReward(result, config, Reward::Direction, DirectionCost(guidance, dt));
+        double const cost = DirectionCost(guidance, dt);
+        mission.wrongWaySeconds -= cost;
+        SetReward(result, config, Reward::Direction, cost);
         AdvanceRoute(mission, guidance);
     }
     if (contact && !mission.touchedDown)

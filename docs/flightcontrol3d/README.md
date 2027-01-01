@@ -39,7 +39,7 @@ Nothing tells the network which one it flies. Chapter 13 explains what makes thi
 | What is the runway? | 3600 m by 120 m, plus a flat margin of 50 m on every side, on a deck 14 to 16 m above the sea |
 | What changes in each episode? | Runway position (up to 2 km north and east), runway heading (any), deck height, start of the aircraft |
 | What is a success? | A safe first contact, then all wheels down at 1 m/s or less for 2 s. The code calls it `Stopped` |
-| What is a failure? | `Crash`: a hard, fast, tilted or badly aligned contact, a contact outside the surface, gear not down, or leaving the surface while rolling |
+| What is a failure? | `Crash`: a hard, fast, tilted or badly aligned contact, a contact outside the surface, gear not down, leaving the surface while rolling, or a flight that is lost: 10 s the wrong way in total |
 | What if nothing happens? | `Timeout`: 900 s, more than 18 km from the threshold, or more than 5000 m high |
 
 Passing over the runway is not a success, and touching it is not enough. This matters: if the threshold were the goal,

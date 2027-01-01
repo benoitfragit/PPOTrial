@@ -180,6 +180,8 @@ enum class CrashReason : std::size_t
     NoWheelContact,
     /** @brief Contact while route gates remain: a shortcut. */
     RouteIncomplete,
+    /** @brief Flew the wrong way for too long: a flight that leaves its route does not come back. */
+    Lost,
     /** @brief Number of reasons, not a reason. */
     Count
 };
@@ -342,6 +344,8 @@ struct MissionState final
     Route route{};
     /** @brief Index of the next gate; equal to route.count once the route is complete. */
     std::size_t nextGate{};
+    /** @brief Time flown against the command so far, in seconds: the sum of the unweighted Direction costs. */
+    double wrongWaySeconds{};
     /** @brief True after the first safe touchdown (or for a rolling start). */
     bool touchedDown{};
     /** @brief True once the first ground contact was recorded. */

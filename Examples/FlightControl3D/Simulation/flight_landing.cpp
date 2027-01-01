@@ -207,6 +207,8 @@ CrashDiagnostic DiagnoseCrash(Config const& config, MissionState const& mission,
         limits.maxDistanceMeters);
     SetCrashCondition(report, CrashReason::Altitude, guidance.height > limits.maxAltitudeMeters, guidance.height,
         limits.maxAltitudeMeters);
+    SetCrashCondition(report, CrashReason::Lost, mission.wrongWaySeconds > MaximumWrongWaySeconds,
+        mission.wrongWaySeconds, MaximumWrongWaySeconds);
     // Surface limits, once on the ground.
     if (contact || mission.phase == Phase::Rollout)
     {

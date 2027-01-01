@@ -236,8 +236,8 @@ inline constexpr std::size_t Size = DiagnosticsAt + DiagnosticsSize;
 
 // projects/Fleet/task.json "world" declares the same sizes.
 static_assert(AircraftSize == 8 && AirfieldSize == 6 && DeckSize == 10 && GuidanceSize == 23, "task.json world");
-static_assert(MissionSize == 25 && LandingSize == 10 && CrashSize == 58 && EpisodeRewardsSize == 14,
+static_assert(MissionSize == 25 && LandingSize == 10 && CrashSize == 61 && EpisodeRewardsSize == 14,
     "task.json world");
-static_assert(DiagnosticsSize == 175 && Size == 329, "task.json world");
+static_assert(DiagnosticsSize == 175 && Size == 332, "task.json world");
 
 } // namespace ppo::examples::flight::world
