@@ -112,8 +112,8 @@ void Configuration()
     Check(archived.runtime.legacyCentreline && !c.runtime.legacyCentreline,
         "the archived runtime form keeps its own guidance");
     // The names task.json gives to the environments of the checkpoints.
-    Check(EnvironmentContract(c)=="t6texan2@8-centreline1200" && EnvironmentContract(pc7)=="pc7@8-centreline1200"
-        && EnvironmentContract(archived)=="t6texan2@8","the contract names the aircraft, the version and the guidance");
+    Check(EnvironmentContract(c)=="t6texan2@9-centreline1200" && EnvironmentContract(pc7)=="pc7@9-centreline1200"
+        && EnvironmentContract(archived)=="t6texan2@9","the contract names the aircraft, the version and the guidance");
 }
 
 /** @brief A wrong scenario is refused by a message which names the file, the key and the faulty value. */

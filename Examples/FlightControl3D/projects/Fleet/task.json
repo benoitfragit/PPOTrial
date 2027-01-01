@@ -1,7 +1,7 @@
 {
   "schema": "ppokit.task/1",
   "name": "flight_fleet",
-  "contract": "c172p@8-centreline1200+t6texan2@8-centreline1200+pc7@8-centreline1200+A4@8-centreline1200+T37@8-centreline1200+OV10@8-centreline1200",
+  "contract": "c172p@9-centreline1200+t6texan2@9-centreline1200+pc7@9-centreline1200+A4@9-centreline1200+T37@9-centreline1200+OV10@9-centreline1200",
   "namespace": "ppo::examples::flight::fleet_task",
   "agents": {
     "min": 1,

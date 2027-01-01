@@ -504,9 +504,14 @@ void GearExtensionLatch()
     Check(Near(env.Aircraft().gearPosition,0,1e-6) && !env.Mission().gearDownCommanded,
         "without a request the gear stays retracted");
     Controls extend=hold;extend.gear=1;
+    auto const request=[&](std::size_t decisions) {for(std::size_t i=0;i<decisions;++i) env.Step(extend);};
+    request(GearRequestDecisions-1);
+    env.Step(hold);
+    request(GearRequestDecisions-1);
+    Check(!env.Mission().gearDownCommanded,"an interrupted request starts again");
     env.Step(extend);
     Check(env.Mission().gearDownCommanded && env.ObservationNow()[GearCommandObservation]==1,
-        "the first request latches the extension");
+        "a request held long enough latches the extension");
     double previous=env.Aircraft().gearPosition;
     bool locked=false;
     for(int action=0;action<300 && !locked;++action)

@@ -66,11 +66,11 @@ endforeach()
 
 # Another fleet: here, its first aircraft under another contract version.
 file(READ "${WORK}/task.json" task)
-string(REPLACE "\"contract\": \"c172p@8" "\"contract\": \"pc7@8" task "${task}")
+string(REPLACE "\"contract\": \"c172p@9" "\"contract\": \"pc7@9" task "${task}")
 file(WRITE "${WORK}/task.json" "${task}")
 execute_process(COMMAND "${RUN}" eval --suite smoke --project "${WORK}"
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors)
-if(result EQUAL 0 OR NOT errors MATCHES "pc7@8")
+if(result EQUAL 0 OR NOT errors MATCHES "pc7@9")
     message(FATAL_ERROR "the network of another fleet was not refused (${result}):\n${output}\n${errors}")
 endif()
 file(REMOVE_RECURSE "${WORK}")

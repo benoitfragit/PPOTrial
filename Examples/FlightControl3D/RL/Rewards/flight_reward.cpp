@@ -6,7 +6,8 @@
  *
  * Potential-based shaping (Ng et al., 1999): adding F = gamma * Phi(s') - Phi(s) to the
  * reward leaves the optimal policy unchanged. An out-and-back path cancels, so the terms
- * cannot be farmed. This needs Phi = 0 on absorbing states and the learner's gamma.
+ * cannot be farmed. This needs the learner's gamma, and Phi = 0 on absorbing states: one
+ * deliberate exception, a crash keeps its Path potential, so it costs less near the runway.
  * Each potential below is bounded by its weight and saturates far from the reference, so a
  * distant start cannot dominate the event rewards. One action has actionSubsteps substeps:
  * gamma_sub = gamma^(1 / actionSubsteps) per substep (flight_mission.cpp), and the
@@ -28,12 +29,6 @@ constexpr double StationaryAlignment = -1.0;
 constexpr double DirectionCostScale = 0.5;
 /** @brief Largest fraction of the Touchdown reward lost to an excess touchdown speed. */
 constexpr double MaximumSpeedPenaltyFraction = 0.5;
-
-/** @brief Terminal states are absorbing and carry no potential; a truncated Timeout keeps it. */
-bool Absorbing(MissionState const& mission) noexcept
-{
-    return mission.outcome == Outcome::Crash || mission.outcome == Outcome::Stopped;
-}
 
 /** @brief Magnitude of a ratio, saturated at one. */
 double Saturated(double ratio) noexcept
@@ -175,10 +170,16 @@ std::array<double, RewardCount> ShapingPotentials(Config const& config, MissionS
     AircraftState const& aircraft) noexcept
 {
     std::array<double, RewardCount> potentials{};
-    // Phi = 0 on absorbing states keeps the shaping policy-invariant; a
-    // non-finite state cannot be evaluated and is about to crash anyway.
-    if (Absorbing(mission) || !IsFinite(aircraft))
+    // A stopped aircraft is absorbing: Phi = 0. A non-finite state cannot be evaluated.
+    if (mission.outcome == Outcome::Stopped || !IsFinite(aircraft))
     {
+        return potentials;
+    }
+    // A crash keeps the path flown: otherwise every crash costs the same, and since each second of
+    // flight may cost Direction, a policy that cannot land yet learns to crash sooner.
+    if (mission.outcome == Outcome::Crash)
+    {
+        potentials[static_cast<std::size_t>(Reward::Path)] = PathValue(config, mission, aircraft);
         return potentials;
     }
     auto const guidance = Guide(config, mission, aircraft);

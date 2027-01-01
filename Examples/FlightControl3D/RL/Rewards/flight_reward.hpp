@@ -77,7 +77,8 @@ double PathDistance(Config const& config, MissionState const& mission, AircraftS
  *   weight * (1 - min(ground speed / flare speed, 1)) on the ground, which is
  *   continuous at touchdown and rises while the aircraft brakes to a stop.
  *
- * Absorbing terminal states carry no potential; a truncated Timeout keeps it.
+ * A stopped aircraft carries no potential and a crash keeps only Path: the closer to the runway,
+ * the less it costs. A truncated Timeout keeps every potential.
  * @param config Active episode configuration.
  * @param mission Episode phase and terminal state.
  * @param aircraft Physical aircraft state at the same instant.

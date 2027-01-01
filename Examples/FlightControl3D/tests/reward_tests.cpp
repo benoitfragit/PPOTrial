@@ -4,14 +4,14 @@
  * @file Examples/FlightControl3D/tests/reward_tests.cpp
  * @brief Regressions of the reward channels and of the potential-based shaping.
  *
- * Protects: the sign and saturation of each potential, the zero potential of absorbing
+ * Protects: the sign and saturation of each potential, the potentials of terminal
  * states, the telescoping of gamma_sub * Phi(s') - Phi(s) over an action, the Path
  * potential past the threshold, and the touchdown quality factors.
  *
  * Read next: RL/Rewards/flight_reward.hpp (channel table), simulator_tests.cpp (action level).
  *
  * Why it matters: potential-based shaping leaves the optimal behaviour unchanged only if it
- * telescopes with the right discount and is zero in absorbing states.
+ * telescopes with the right discount, is zero once stopped, and a crash keeps only Path.
  */
 #include "test_support.hpp"
 #include "flight_mission.hpp"
@@ -91,7 +91,13 @@ void PotentialShaping()
     Check(crash.terminated && Near(Channel(crash,Reward::Crash),Weight(c.reward,Reward::Crash),1e-6),
         "a crash is terminal");
     for(auto const channel : PotentialChannels)
-        Check(Near(Channel(crash,channel),-Potential(c,mission,before,channel),1e-6),"a crash clears every potential");
+        Check(Near(Channel(crash,channel),-Potential(c,mission,before,channel),1e-6),
+            "a crash on an invalid state clears every potential");
+    auto crashed=mission;crashed.outcome=Outcome::Crash;
+    Check(Near(PathPotential(c,crashed,closer),PathPotential(c,mission,closer),1e-12)
+        && PathPotential(c,crashed,closer)>PathPotential(c,crashed,before),"a crash costs less near the runway");
+    for(auto const channel : {Reward::VerticalSpeed,Reward::Speed})
+        Check(Potential(c,crashed,closer,channel)==0,"a crash keeps no other potential");
 }
 
 /** @brief A closed trajectory cannot farm any shaping potential. */

@@ -37,10 +37,10 @@ using Json = nlohmann::json;
  * @brief Version of the observation, action, guidance, reward and spawn semantics stored in checkpoints.
  *
  * Bump it when the meaning of a network input or output changes without any JSON field
- * changing, so that older checkpoints are refused. Version 8 has the geometric holding
- * guidance.
+ * changing, so that older checkpoints are refused. Version 9 keeps the path
+ * flown by a crash in the reward, and wants a held gear request.
  */
-constexpr int ContractVersion = 8;
+constexpr int ContractVersion = 9;
 /** @brief Accepted value of the scenario "formatVersion" field. */
 constexpr int ConfigurationFormatVersion = 2;
 

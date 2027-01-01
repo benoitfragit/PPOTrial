@@ -1,8 +1,9 @@
-# FlightControl3D: an agent that learns to land an aircraft
+# FlightControl3D: one agent that learns to land six aircraft
 
 FlightControl3D is an arcade landing game played by a neural network. The aircraft starts in the air, up to 17 km
 from a runway that changes place and direction in every episode. The network holds the stick, the pedals, the
-throttle, the brakes and the gear lever. It wins when the aircraft has touched down safely and stands still on the
+throttle, the brakes and the gear lever. The same network lands six aircraft, from the Cessna 172 (30 m/s in approach) to
+the A-4 (78 m/s), and two of them never flew in its training. It wins when the aircraft has touched down safely and stands still on the
 runway.
 
 [![A T-6 flies the approach, flares, touches down and brakes to a stop](../images/flightcontrol3d/t6-landing.gif)](../videos/t6-landing.mp4)
@@ -14,14 +15,26 @@ No landing rule is written in the controller. The network starts with random wei
 with an algorithm called PPO. This guide explains what was built, how the learning works and why each choice was made.
 Tables, constants, module map and CI procedure are in the [reference](reference.md).
 
-Two projects share the same code: the T-6 (`projects/T6`) and the PC-7 (`projects/PC7`). Unless the text says
-otherwise, the numbers are those of the T-6 project.
+There is one project, `projects/Fleet`. Unless the text says otherwise, the numbers of speed and trim are those of the T-6.
+
+## The aircraft
+
+| Aircraft | JSBSim model | Approach speed | In training |
+|---|---|---:|---|
+| Cessna 172 | `c172p` | 30 m/s | yes |
+| PC-7 | `pc7` | 45 m/s | yes |
+| T-37 | `T37` | 49 m/s | **never** |
+| T-6 | `t6texan2` | 52 m/s | yes |
+| OV-10 | `OV10` | 67 m/s | **never** |
+| A-4 | `A4` | 78 m/s | yes |
+
+Nothing tells the network which one it flies. Chapter 13 explains what makes this possible.
 
 ## 1. The game
 
 | Question | Answer |
 |---|---|
-| Who moves the aircraft? | JSBSim 1.3.3, an open flight dynamics library, with its `t6texan2` and `pc7` models |
+| Who moves the aircraft? | JSBSim 1.3.3, an open flight dynamics library, with the models of six aircraft |
 | How often does the agent act? | Every 0.1 s. The physics runs 10 steps of 0.01 s inside each action |
 | What is the runway? | 3600 m by 120 m, plus a flat margin of 50 m on every side, on a deck 14 to 16 m above the sea |
 | What changes in each episode? | Runway position (up to 2 km north and east), runway heading (any), deck height, start of the aircraft |
@@ -49,7 +62,7 @@ that well rewarded actions become more likely.
 ```mermaid
 flowchart LR
     S[JSBSim state] --> G[Guidance: where should it go now?]
-    G --> O[Observation: 35 numbers]
+    G --> O[Observation: 38 numbers]
     O --> P[Actor network]
     P --> A[Action: 5 controls and the gear]
     A --> S
@@ -101,12 +114,12 @@ which could be 90 to 180 degrees away. The cost of a wrong direction was then so
 was cheaper, and the agent did exactly that. The holding lap uses another rule: the exact tangent of the oval, plus a correction toward
 it.
 
-## 4. What the network sees: 35 numbers
+## 4. What the network sees: 38 numbers
 
 | Group | Values | Why |
 |---|---|---|
 | Position | distance to the threshold, side offset, height, error from the glide plane, runway left | where am I? |
-| Speed | three components along the runway axes, airspeed error, vertical speed error | how do I move, and how far from the reference? |
+| Speed | three components along the runway axes, airspeed, its two limits, vertical speed error | how do I move, and how far from the reference? |
 | Attitude | bank, pitch, heading relative to the runway, three rotation rates | how is the aircraft turned? |
 | Directions | the commanded direction and the real one, seen from the cockpit | which way should I turn? |
 | Phase | wheels loaded, rolling, stop progress, elapsed time, gear position, gear commanded | what part of the job is this? |

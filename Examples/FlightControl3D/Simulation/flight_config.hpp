@@ -432,7 +432,7 @@ Config LoadConfig(std::filesystem::path const& project, std::filesystem::path co
 /**
  * @brief The environment a policy of this configuration is trained in, as task.json
  *        "contract" names it: the aircraft and the version of the observation and guidance
- *        contract, e.g. "t6texan2@8-centreline1200". Checkpoints of another contract are refused.
+ *        contract, e.g. "t6texan2@9-centreline1200". Checkpoints of another contract are refused.
  */
 std::string EnvironmentContract(Config const& config);
 

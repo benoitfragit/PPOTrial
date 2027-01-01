@@ -136,7 +136,7 @@ struct Controls final
     /**
      * @brief Gear lever, 0 (up) or 1 (down).
      *
-     * From the policy it is an extension request; the environment latches the first
+     * From the policy it is an extension request; the environment latches a held
      * request, so the gear is never retracted during an episode.
      */
     double gear{};
@@ -336,6 +336,8 @@ struct MissionState final
     Controls filteredControls{};
     /** @brief True once the gear extension is commanded; it stays latched until the episode ends. */
     bool gearDownCommanded{true};
+    /** @brief Consecutive decisions that requested the gear while it was not commanded yet. */
+    std::size_t gearRequests{};
     /** @brief Gates to fly before the final approach; empty for a direct approach. */
     Route route{};
     /** @brief Index of the next gate; equal to route.count once the route is complete. */

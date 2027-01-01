@@ -12,7 +12,7 @@
  * only during the ground roll; in flight it is released whatever the actor outputs.
  *
  * Gear: an extension request. It is active only while the extension is not yet commanded;
- * the environment latches the first request, so the gear is never retracted.
+ * the environment latches a request held for GearRequestDecisions, so the gear is never retracted.
  *
  * Why actions are offsets around a trimmed approach: a zero output already descends on the
  * glide slope, so an untrained policy does not simply dive.
@@ -38,6 +38,14 @@ inline constexpr std::size_t GearOutput = ContinuousActions;
 inline constexpr std::size_t BrakeAction = 4;
 /** @brief Index of the throttle action. */
 inline constexpr std::size_t ThrottleAction = 3;
+/**
+ * @brief Consecutive decisions that must request the gear before it extends (0.6 s).
+ *
+ * Training draws the request at every decision, an evaluation takes it above a probability of 0.5.
+ * If one draw were enough, a probability of 0.3 would extend the gear within a second in training
+ * and never in an evaluation. Held requests need a probability well above 0.5 in both.
+ */
+inline constexpr std::size_t GearRequestDecisions = 6;
 /** @brief Names of the continuous action axes, in the order of task.json "actions". */
 inline constexpr std::array<char const*, ContinuousActions> ActionNames{
     "elevator", "aileron", "rudder", "throttle", "brake"};

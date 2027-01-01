@@ -9,7 +9,7 @@
  * 2. guidance and contact detection on the state after the substep, first contact recorded;
  * 3. crash rules, else envelope timeout, else the running Direction cost, the route gates,
  *    the touchdown, the rollout and the time limit;
- * 4. potentials Phi(s') after the outcome update (zero if absorbing), then the shaping
+ * 4. potentials Phi(s') after the outcome update (see ShapingPotentials for the terminal states), then the shaping
  *    gamma_sub * Phi(s') - Phi(s) is added to each channel.
  *
  * Why this order: Phi(s) must be evaluated before the mission changes (phase, route gate),
@@ -153,7 +153,7 @@ void AdvanceNominal(Config const& config, MissionState& mission, AircraftState c
  *
  * F = gamma_sub * Phi(s') - Phi(s), with gamma_sub = gamma^(1 / actionSubsteps) so that
  * the substep terms of one action telescope to gamma * Phi(s_next) - Phi(s_now) once the
- * environment discounts them inside the action. A terminal state has zero potential; a
+ * environment discounts them inside the action. A stopped aircraft has zero potential, a crash keeps Path, and a
  * truncated Timeout keeps its potential for the critic bootstrap.
  */
 void AddShaping(Config const& config, MissionState const& mission, AircraftState const& after,

@@ -19,6 +19,7 @@
 #include "flight_environment.hpp"
 #include "flight_landing.hpp"
 #include "flight_mission.hpp"
+#include "flight_policy.hpp"
 #include "flight_reward.hpp"
 #include <algorithm>
 #include <stdexcept>
@@ -397,8 +398,9 @@ StepResult FlightEnvironment::Step(Controls const& action)
     }
     // Order: latch the gear, set flap and brake for the phase, bound, then fly the substeps. The phase
     // is read once, at the start of the action: a touchdown during it changes the mapping next action.
-    // The first extension request latches the gear down for the rest of the episode.
-    if (action.gear > GearRequestThreshold)
+    // A request held for GearRequestDecisions latches the gear down for the rest of the episode.
+    mission_.gearRequests = action.gear > GearRequestThreshold ? mission_.gearRequests + 1 : 0;
+    if (mission_.gearRequests >= GearRequestDecisions)
     {
         mission_.gearDownCommanded = true;
     }

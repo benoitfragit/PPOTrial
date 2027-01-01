@@ -2,9 +2,9 @@
   "schema": "ppokit.train/1",
   "ppo": {
     "gamma": 0.9997,
-    "lambda": 0.995,
-    "rollout_steps": 131072,
-    "minibatch": 16384,
+    "lambda": 0.98,
+    "rollout_steps": 32768,
+    "minibatch": 4096,
     "epochs": 4,
     "actor_learning_rate": 0.0003,
     "critic_learning_rate": 0.0005,
