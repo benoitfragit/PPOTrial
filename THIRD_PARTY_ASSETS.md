@@ -23,6 +23,10 @@ The aircraft come from the same JSBSim sources. The build copies their files to 
 |---|---|---|
 | T-6, in FlightControl3D | `aircraft/t6texan2`, `engine/PT6A-68.xml`, `engine/direct.xml` | for educational and entertainment purposes only; not endorsed by the manufacturer; **not to be sold** |
 | PC-7, in FlightControl3D | `aircraft/pc7`, which holds its engine and its propeller | for educational and entertainment purposes only; not endorsed by the manufacturer |
+| Cessna 172P, in FlightControl3D | `aircraft/c172p`, `engine/eng_io320.xml`, `engine/prop_75in2f.xml` | for educational and entertainment purposes only; not endorsed by the manufacturer; **not to be sold** |
+| A-4, in FlightControl3D | `aircraft/A4`, `engine/J52.xml`, `engine/direct.xml` | the same as the Cessna 172P |
+| T-37, in FlightControl3D | `aircraft/T37`, `engine/J69-T25.xml`, `engine/direct.xml` | the same as the Cessna 172P |
+| OV-10, in FlightControl3D | `aircraft/OV10`, `engine/T76.xml`, `engine/direct.xml` | the same as the Cessna 172P |
 | `jet`, in Cloudbreak | `aircraft/f16`, copied as `aircraft/jet` with `f16.xml` renamed `jet.xml`; `engine/F100-PW-229.xml`, `engine/direct.xml` | GNU GPL; made from publicly available data; in no way related to the manufacturer of the real aircraft |
 
 The build also copies `systems/GNCUtilities.xml`, by Jon Berndt, from the same sources.

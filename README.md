@@ -8,7 +8,7 @@ Le dépôt est la vitrine de [PPOStudio](https://benoitfragit.github.io/ppostudi
 
 | ![Un T-6 s'approche, se pose et s'arrête sur la piste](docs/images/flightcontrol3d/t6-landing.gif) | ![Trois Bleus contre trois Rouges dans Cloudbreak](docs/images/cloudbreak/copilot-3v3.gif) |
 |---|---|
-| **FlightControl3D** (3D) : un avion se pose et s'arrête sur une piste qui change de place à chaque partie. [Guide en anglais](docs/flightcontrol3d/README.md) | **Cloudbreak** (3D) : un réseau tient le manche, un autre donne ses consignes à l'équipe, face à des adversaires scriptés. [Guide en anglais](docs/cloudbreak/README.md) |
+| **FlightControl3D** (3D) : un seul réseau pose six avions différents, du Cessna 172 à l'A-4, sur une piste qui change de place à chaque partie. [Guide en anglais](docs/flightcontrol3d/README.md) | **Cloudbreak** (3D) : un réseau tient le manche, un autre donne ses consignes à l'équipe, face à des adversaires scriptés. [Guide en anglais](docs/cloudbreak/README.md) |
 | ![Quatre Bleus défendent leur zone contre quatre Rouges](docs/images/bluedefense/blue-patrol.gif) | ![Un avion bleu contourne deux zones interdites et rejoint sa cible](docs/images/airspace/rlmission.gif) |
 | **BlueDefense** (2D) : une équipe de 1 à 9 Bleus patrouille et protège un objectif. [Guide](docs/adapter-agent-blue.md) | **Airspace** (2D) : un avion doit rejoindre sa cible malgré un adversaire et des zones interdites. [Réglages](docs/configuration-guide.md) |
 
@@ -31,8 +31,7 @@ ouvre le Studio :
 | Lanceur | Ce qu'il ouvre |
 |---|---|
 | `Lancer_PPOKit_Studio.bat` | l'accueil du Studio, ou le projet donné en argument |
-| `Lancer_FlightControl3D_Curriculum_Release.bat` | l'atterrissage du T-6 |
-| `Lancer_FlightControl3D_PC7_Curriculum_Release.bat` | l'atterrissage du PC-7 |
+| `Lancer_FlightControl3D_Curriculum_Release.bat` | l'atterrissage des six avions de FlightControl3D |
 
 ### Linux
 
@@ -48,7 +47,7 @@ dépôt. Pour ouvrir le Studio sur un jeu :
 ```sh
 cd install/release
 export PATH="$PWD/bin:$PATH"
-ppokit-studio Examples/FlightControl3D/projects/T6
+ppokit-studio Examples/FlightControl3D/projects/Fleet
 ```
 
 ### Le dossier `install/release`
@@ -82,8 +81,7 @@ sources sont dans le dépôt, sa copie prête à jouer est au même endroit dans
 
 | Jeu | Projets |
 |---|---|
-| FlightControl3D | `Examples/FlightControl3D/projects/T6` et `PC7` |
-| MultiAircraft | `Examples/MultiAircraft/projects/Fleet` : un seul réseau pour plusieurs avions. [Guide en anglais](docs/multiaircraft/README.md) |
+| FlightControl3D | `Examples/FlightControl3D/projects/Fleet` : un seul réseau pour six avions |
 | Cloudbreak | `Examples/Cloudbreak/projects/Cloudbreak` (l'équipe) et `CloudbreakPilot` (le pilote) |
 | BlueDefense | `Examples/BlueDefense/projects/BluePatrol` |
 | Airspace | `Examples/Airspace/projects/RLMission` et `RLSNA` |
@@ -108,15 +106,15 @@ Pour mesurer les agents de Cloudbreak, il faut aussi donner l'étape : [voir ici
 **Play** ouvre aussi la vue du jeu. En ligne de commande, il faut l'ouvrir d'abord ; par exemple, sous Linux :
 
 ```sh
-ppokit-viewer --view Examples/FlightControl3D/projects/T6/runtime/flight_visualiser.so --port 47000 &
-ppokit-run play --project Examples/FlightControl3D/projects/T6 --realtime
+ppokit-viewer --view Examples/FlightControl3D/projects/Fleet/runtime/flight_visualiser.so --port 47000 &
+ppokit-run play --project Examples/FlightControl3D/projects/Fleet --realtime
 ```
 
 La vue et le port de chaque jeu sont [dans ce tableau](docs/projets.md#les-dll-de-runtime).
 
 `train` écrit dans le dossier `checkpoints/` du projet installé, et une seule évaluation suffit souvent à y remplacer le meilleur modèle.
 Pour retrouver les modèles livrés, supprimer ce dossier et réinstaller. Les entraînements livrés ne se reprennent pas tous de la même
-façon : [le tableau des sept projets](docs/projets.md#les-sept-projets) dit comment.
+façon : [le tableau des six projets](docs/projets.md#les-six-projets) dit comment.
 
 ## Tests
 
