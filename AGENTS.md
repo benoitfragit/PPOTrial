@@ -35,6 +35,39 @@ repository. Adapted from the MFDStudio AGENTS.md engineering conventions.
 - Avoid allocations in per-step actor, critic, observation and reward loops.
 - Preserve 1..9 blue and 0..10 red capacity, masking and permutation behavior.
 
+## CMake: one CMakeLists.txt per folder
+The test tools/ci/test_cmake_rules.py checks the first list. Change a rule here and there together.
+- A folder that holds sources holds a CMakeLists.txt, which builds these sources
+  and no others, each named, without a GLOB. Only `src/` and `data/`, which sort
+  the files of one library, leave it to the folder above. Otherwise the folder
+  above only calls add_subdirectory.
+- Set options on a target, never on a folder: no include_directories,
+  link_libraries, add_compile_options nor CMAKE_CXX_FLAGS. What is for the whole
+  build is in cmake/ (CompilerOptions, Warnings), nowhere else.
+- Give each library a namespaced name (Framework::, Shared::, Airspace::,
+  BlueDefense::, Flight::, Cloudbreak::) and link it by this name: a wrong one
+  stops the configuration. Its headers come with it: no include path starts from
+  the root of the repository or climbs with "..".
+- Declare tests with ppo_add_test or ppo_add_command_test (cmake/Tests.cmake),
+  which give them a label and a time limit, in the `tests/` folder of what they test.
+- Pin a dependency by the SHA-256 of an archive or by a full commit, never by a
+  tag, and never FORCE a cache variable of the user.
+
+The review checks the others:
+- A folder declares one library, or the DLLs or programs of one kind with the
+  library that they wrap. It declares a second one only to keep a dependency (the
+  ECS world, JSBSim, PPOKit) away from those that do without it. When folders
+  include each other, they are one library, declared by the folder above, and each
+  folder adds its own part.
+- `Simulation/` never links `RL/`. `projects/CMakeLists.txt` installs the projects.
+- Say who needs whom with target_link_libraries, which also orders the build:
+  PUBLIC when a header shows it, PRIVATE otherwise. Keep add_dependencies for what
+  no link names: a DLL loaded while running, a program started, a generated file.
+  A test names them in DEPENDS.
+- After a change of structure, compare the names of the tests, the files installed
+  and the trainings (tools/regression/compare_trees.py) before and after. Also
+  configure the reduced builds of the CI: core, flight only, Cloudbreak only.
+
 ## Testing and review
 - Every functional fix needs deterministic regression tests, including P=1,
   N=0, multiple tracks, collisions and critical edge cases when applicable.
