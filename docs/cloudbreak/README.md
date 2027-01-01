@@ -2,7 +2,7 @@
 
 [![One 3v3 episode of Cloudbreak](../images/cloudbreak/copilot-3v3.gif)](../videos/cloudbreak-3v3.mp4)
 
-One 3v3 episode (three Blues against three Reds) played by the versioned copilot: look at how the Blues leave the racetrack, close in, launch and turn towards the next Red. The pictures of this page are drawn from recorded evaluation episodes; the aircraft are drawn much larger than they are. Click one for the video.
+One 3v3 episode (three Blues against three Reds) played by the copilot versioned before this one (update 1259): look at how the Blues leave the racetrack, close in, launch and turn towards the next Red. The pictures of this page are drawn from recorded evaluation episodes; the aircraft are drawn much larger than they are. Click one for the video.
 
 Cloudbreak is a 3D arcade air-combat video game. A team of Blue aircraft learns to patrol and to fight Red aircraft.
 It runs on the flight models of JSBSim and is driven only by the PPOKit programs of PPOStudio (`ppokit-run`,
@@ -112,7 +112,7 @@ repository they are the same file, for the pilot and for the copilot.
 
 | Model | Update | Policy SHA-256 (start) | State when saved |
 |---|---:|---|---|
-| Copilot | 1259 | `a4efed5d9264` | stage `3v3-consolidation`, 89 of its 300 updates |
+| Copilot | 1177 | `df83d887a659` | stage `3v3-consolidation`, 87 updates after its first complete pass |
 | Pilot | 1080 | `da1f760adec3` | all 16 stages of its course completed |
 
 The copilot's curriculum therefore goes on beyond what this model has learned.

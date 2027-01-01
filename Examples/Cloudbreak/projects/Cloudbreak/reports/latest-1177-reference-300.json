@@ -1,0 +1,187 @@
+{
+ "schema": "cloudbreak.reference-qualification/1",
+ "model": {
+  "run": 53130713830,
+  "update": 1177,
+  "start": "from scratch to 1090 (run 53095389849, commit 06a25bd), then LATEST 1090 transferred to 3v3-consolidation",
+  "policy_sha256": "df83d887a65917dca62d3648740d9b8b7ed4b186d7ea1b637f44665b2e8f63fe",
+  "training_sha256": "14b0c54fbe939330a8e15dc56ca60038f4ca6899622dadd5cb3e0b80cae7fcfe",
+  "pilot_sha256": "da1f760adec366a42f59a82d93f59ab2f033e84a372f5bf41c7eab49f5c875c4",
+  "contract": "cloudbreak@9",
+  "commit": "190778f"
+ },
+ "ppostudio": {
+  "training": "v2.10.0",
+  "qualification": "v2.10.0"
+ },
+ "suite": "eval/reference.json",
+ "seeds": [
+  1650001,
+  1650300
+ ],
+ "policy": "deterministic",
+ "measure": "ppokit-run eval --suite reference --model LATEST --curriculum-stage <stage>, one campaign of 300 episodes per stage; defeats = metric defeat, timeouts = metric draw (400 s reached); ci95 = Wilson; latest_1259 = the same 300 episodes played by the former versioned copilot (update 1259, policy a4efed5d9264) with the same game and programs, paired exact McNemar test on the discordant seeds",
+ "threshold": 0.75,
+ "stages": [
+  {
+   "stage": "1v1-fighter",
+   "n": 300,
+   "successes": 278,
+   "rate": 0.9266666666666666,
+   "ci95": [
+    0.8914686583942826,
+    0.9510760061607713
+   ],
+   "defeats": 6,
+   "timeouts": 16,
+   "threshold_75": true,
+   "ci_low_above_75": true,
+   "latest_1259": {
+    "successes": 224,
+    "seeds_gained": 69,
+    "seeds_lost": 15,
+    "mcnemar_p": 1.938192405161976e-09
+   }
+  },
+  {
+   "stage": "2v0",
+   "n": 300,
+   "successes": 286,
+   "rate": 0.9533333333333334,
+   "ci95": [
+    0.923202639772079,
+    0.9720010663176659
+   ],
+   "defeats": 0,
+   "timeouts": 14,
+   "threshold_75": true,
+   "ci_low_above_75": true,
+   "latest_1259": {
+    "successes": 297,
+    "seeds_gained": 3,
+    "seeds_lost": 14,
+    "mcnemar_p": 0.012725830078125
+   }
+  },
+  {
+   "stage": "2v1-free",
+   "n": 300,
+   "successes": 296,
+   "rate": 0.9866666666666667,
+   "ci95": [
+    0.9662244697474675,
+    0.9948030382606411
+   ],
+   "defeats": 0,
+   "timeouts": 4,
+   "threshold_75": true,
+   "ci_low_above_75": true,
+   "latest_1259": {
+    "successes": 276,
+    "seeds_gained": 22,
+    "seeds_lost": 2,
+    "mcnemar_p": 3.5881996154785156e-05
+   }
+  },
+  {
+   "stage": "2v2",
+   "n": 300,
+   "successes": 285,
+   "rate": 0.95,
+   "ci95": [
+    0.9191529665272558,
+    0.9694683593706526
+   ],
+   "defeats": 8,
+   "timeouts": 7,
+   "threshold_75": true,
+   "ci_low_above_75": true,
+   "latest_1259": {
+    "successes": 264,
+    "seeds_gained": 35,
+    "seeds_lost": 14,
+    "mcnemar_p": 0.003801654409748778
+   }
+  },
+  {
+   "stage": "3v0",
+   "n": 300,
+   "successes": 279,
+   "rate": 0.93,
+   "ci95": [
+    0.8953639895740667,
+    0.9537630551728237
+   ],
+   "defeats": 0,
+   "timeouts": 21,
+   "threshold_75": true,
+   "ci_low_above_75": true,
+   "latest_1259": {
+    "successes": 300,
+    "seeds_gained": 0,
+    "seeds_lost": 21,
+    "mcnemar_p": 9.5367431640625e-07
+   }
+  },
+  {
+   "stage": "3v2",
+   "n": 300,
+   "successes": 295,
+   "rate": 0.9833333333333333,
+   "ci95": [
+    0.9615846051669054,
+    0.9928605226493666
+   ],
+   "defeats": 2,
+   "timeouts": 3,
+   "threshold_75": true,
+   "ci_low_above_75": true,
+   "latest_1259": {
+    "successes": 287,
+    "seeds_gained": 13,
+    "seeds_lost": 5,
+    "mcnemar_p": 0.09625244140625
+   }
+  },
+  {
+   "stage": "3v3",
+   "n": 300,
+   "successes": 278,
+   "rate": 0.9266666666666666,
+   "ci95": [
+    0.8914686583942826,
+    0.9510760061607713
+   ],
+   "defeats": 15,
+   "timeouts": 7,
+   "threshold_75": true,
+   "ci_low_above_75": true,
+   "latest_1259": {
+    "successes": 259,
+    "seeds_gained": 36,
+    "seeds_lost": 17,
+    "mcnemar_p": 0.012660335802414213
+   }
+  },
+  {
+   "stage": "3v3-zones",
+   "n": 300,
+   "successes": 275,
+   "rate": 0.9166666666666666,
+   "ci95": [
+    0.8798783980359391,
+    0.9429191259436057
+   ],
+   "defeats": 19,
+   "timeouts": 6,
+   "threshold_75": true,
+   "ci_low_above_75": true,
+   "latest_1259": {
+    "successes": 275,
+    "seeds_gained": 21,
+    "seeds_lost": 21,
+    "mcnemar_p": 1.0
+   }
+  }
+ ]
+}

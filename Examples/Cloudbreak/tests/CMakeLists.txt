@@ -25,7 +25,9 @@ ppo_add_test(CloudbreakCombatTests SOURCES combat_tests.cpp LIBRARIES Cloudbreak
 ppo_add_test(CloudbreakMissileTests SOURCES missile_tests.cpp LIBRARIES Cloudbreak::TestSupport Cloudbreak::ScriptedPilot)
 ppo_add_test(CloudbreakScriptedPilotTests SOURCES scripted_pilot_tests.cpp LIBRARIES Cloudbreak::TestSupport Cloudbreak::ScriptedPilot)
 ppo_add_test(CloudbreakObservationTests SOURCES observation_tests.cpp LIBRARIES Cloudbreak::TestSupport Cloudbreak::Observation)
-ppo_add_test(CloudbreakArrivalTests SOURCES arrival_tests.cpp LIBRARIES Cloudbreak::TestSupport Cloudbreak::Observation)
+# It starts more than 400 episodes: 20 to 30 minutes in Debug on the Windows machines of the CI.
+ppo_add_test(CloudbreakArrivalTests SOURCES arrival_tests.cpp TIMEOUT 3000
+    LIBRARIES Cloudbreak::TestSupport Cloudbreak::Observation)
 ppo_add_test(CloudbreakRewardsTests SOURCES rewards_tests.cpp
     LIBRARIES Cloudbreak::TestSupport Cloudbreak::Rewards Cloudbreak::MissionControl)
 ppo_add_test(CloudbreakMissionControlTests SOURCES mission_control_tests.cpp

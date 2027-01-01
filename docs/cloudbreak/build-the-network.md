@@ -296,7 +296,7 @@ window.
 
 ![Play is clicked in Studio, the viewer opens, and the trained copilot flies three against three](../images/cloudbreak/studio-play.gif)
 
-Studio says "Model: BEST, update 1259": those are the trained weights, running in the network you have just drawn. In
+Studio says "Model: BEST, update 1177": those are the trained weights, running in the network you have just drawn. In
 the viewer, the wheel zooms and the right button changes the camera. **Stop** ends the game.
 
 If a name, an order, a size or a wire of the actor or the critic is different, the model is refused: PPOKit checks a
@@ -314,7 +314,7 @@ fingerprint of the whole network before it loads anything. So a game that starts
 "From scratch" counts for one training only: once it has saved a model, the next **Train** goes on from there.
 
 The first stage, `1v0`, is a patrol for one aircraft. On a computer with 4 cores, count about 25 seconds per update.
-The published copilot stands at update 1259, so a whole training takes hours: see [Training](training.md). **Stop**
+The published copilot stands at update 1177, so a whole training takes hours: see [Training](training.md). **Stop**
 saves at the end of the current update. Studio waits 30 seconds for that: if your updates take longer, first raise
 **Wait when stopping**, in the advanced part of **Launch settings...**.
 
