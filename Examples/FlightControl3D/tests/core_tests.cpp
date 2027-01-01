@@ -35,7 +35,7 @@ template<typename Change> Config LoadChanged(Change&& change)
     auto const file=folder.Path()/"scenario.json";
     std::filesystem::copy_file(T6Scenario,file);
     EditJson(file,change);
-    return LoadConfig(PPO_FLIGHT_T6_PROJECT,file);
+    return LoadConfig(PPO_FLIGHT_PROJECT,file);
 }
 
 /** @brief A T-6 scenario with this value at a JSON pointer is refused by a message ending with `error`. */
@@ -87,7 +87,7 @@ void Configuration()
             "the T-6 flap lift table is unchanged");
     Check(Near(FlapLiftIncrement(Pc7Performance,10),0.092,1e-12) && StallCalibratedSpeed(Pc7Performance,0.33)>31
         && StallCalibratedSpeed(Pc7Performance,0.33)<34,"the PC-7 lift implies a 31-34 m/s stall CAS with approach flaps");
-    Check(FindAircraftPerformance("B747")==nullptr && FindAircraftPerformance("pc7")==&SupportedAircraft[1],
+    Check(FindAircraftPerformance("B747")==nullptr && FindAircraftPerformance("pc7")==&SupportedAircraft[2],
         "an aircraft without performance data is not supported");
     // 1.3 Vs with the approach flaps, from the slowest aircraft to the fastest.
     for (auto const& [name, speed] : {std::pair{"c172p",29.5}, {"T37",48.9}, {"OV10",66.6}, {"A4",77.8}})
@@ -119,13 +119,13 @@ void Configuration()
 /** @brief A wrong scenario is refused by a message which names the file, the key and the faulty value. */
 void ConfigurationErrors()
 {
-    RejectsNaming([] { LoadConfig(PPO_FLIGHT_T6_PROJECT,"nowhere/scenario.json"); },
+    RejectsNaming([] { LoadConfig(PPO_FLIGHT_PROJECT,"nowhere/scenario.json"); },
         "nowhere/scenario.json: cannot open the file",
         "a missing file");
     ScratchFolder const folder("flight-scenario");
     auto const file=folder.Path()/"scenario.json";
     std::ofstream(file)<<"{\"mission\": ";
-    RejectsNaming([&] { LoadConfig(PPO_FLIGHT_T6_PROJECT,file); },file.string()+": not valid JSON: ",
+    RejectsNaming([&] { LoadConfig(PPO_FLIGHT_PROJECT,file); },file.string()+": not valid JSON: ",
         "a file which is not JSON");
     RejectsNaming([] { LoadChanged([](Json& scenario) { scenario["mission"].erase("flareSpeed"); }); },
         "scenario.json: mission.flareSpeed: missing field","a missing setting is named");

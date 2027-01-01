@@ -11,5 +11,4 @@ target_compile_definitions(SharedTesting INTERFACE
     PPO_SHARED_SETTINGS="${PPO_TEST_TREE}/Examples/Shared/settings"
     PPO_AIRSPACE_PROJECTS="${PPO_TEST_TREE}/Examples/Airspace/projects"
     PPO_BLUEDEFENSE_PROJECT="${PPO_TEST_TREE}/Examples/BlueDefense/projects/BluePatrol"
-    PPO_FLIGHT_T6_PROJECT="${PPO_TEST_TREE}/Examples/FlightControl3D/projects/T6"
-    PPO_FLIGHT_PC7_PROJECT="${PPO_TEST_TREE}/Examples/FlightControl3D/projects/PC7")
+    PPO_FLIGHT_PROJECT="${PPO_TEST_TREE}/Examples/FlightControl3D/projects/Fleet")

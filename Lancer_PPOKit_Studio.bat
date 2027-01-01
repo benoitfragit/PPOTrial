@@ -3,7 +3,7 @@ rem SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 rem SPDX-License-Identifier: LicenseRef-AllRightsReserved
 rem ppokit-studio (PPOStudio): open, create, train and run PPOKit projects.
 rem Without argument: the start screen (open a folder, new project, recent projects).
-rem A project folder as argument opens it directly: Examples\FlightControl3D\projects\T6 is the one of
+rem A project folder as argument opens it directly: Examples\FlightControl3D\projects\Fleet is the one of
 rem install\release, a copy of the repository's with its DLLs (cmake\Install.cmake). What is trained or
 rem changed there stays there, and this launcher never overwrites it.
 setlocal

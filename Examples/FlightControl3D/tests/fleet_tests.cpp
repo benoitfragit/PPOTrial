@@ -71,6 +71,26 @@ void LimitsOfEachAircraft()
     }
 }
 
+/** @brief Training episodes alternate, and a saved training state gives the same next episodes, aircraft included. */
+void AResumedTrainingGoesOn()
+{
+    Flight first(FLIGHT_ENVIRONMENT_LIBRARY, PPO_FLIGHT_PROJECT, 7);
+    auto const reset = [](Flight& flight) {
+        flight.environment.Reset(flight.observation.data(), &flight.available, flight.row.data());
+    };
+    for (int episode = 0; episode < 3; ++episode) reset(first);
+    Flight second(FLIGHT_ENVIRONMENT_LIBRARY, PPO_FLIGHT_PROJECT, 99);
+    second.environment.RestoreTrainingState(first.environment.TrainingState());
+    bool same = true;
+    for (int episode = 0; episode < 5; ++episode)
+    {
+        reset(first);
+        reset(second);
+        same = same && first.observation == second.observation;
+    }
+    Check(same, "a resumed training goes on with the same episodes");
+}
+
 /** @brief The fleet: four aircraft in training, six in evaluation, told apart by their maximum speed. */
 void FleetTeachesFourOfSix()
 {
@@ -78,7 +98,7 @@ void FleetTeachesFourOfSix()
     constexpr std::array<double, 6> CleanKnots{158.0, 316.0, 270.0, 575.0, 275.0, 350.0};
     constexpr std::size_t Taught = 4;
     constexpr std::size_t FirstMetric = 8;
-    Flight fleet(FLIGHT_FLEET_LIBRARY, FLIGHT_FLEET_PROJECT, 7);
+    Flight fleet(FLIGHT_ENVIRONMENT_LIBRARY, PPO_FLIGHT_PROJECT, 7);
     auto const flies = [&](std::size_t aircraft) {
         double const knots = fleet.observation[ObservationSize + 2] / KnotsToMetersPerSecond;
         return std::abs(knots - ExtendedKnots[aircraft]) < 0.01 || std::abs(knots - CleanKnots[aircraft]) < 0.01;
@@ -91,7 +111,8 @@ void FleetTeachesFourOfSix()
     for (std::uint32_t episode = 0; episode < ExtendedKnots.size(); ++episode)
     {
         fleet.environment.ResetEvaluation(4342, episode, 60, fleet.observation.data(), &fleet.available, fleet.row.data());
-        Check(flies(episode), "an evaluation flies every aircraft in turn");
+        Check(flies(episode) && fleet.row[world::MissionAt + world::AircraftType] == static_cast<float>(episode),
+            "an evaluation flies every aircraft in turn, and the view knows which one");
         auto end = ppokit::runtime::StepEnd::Running;
         while (end == ppokit::runtime::StepEnd::Running) end = fleet.Step({1.F, 0.F, 0.F, 0.F, 0.F, 1.F});
         fleet.environment.EpisodeMetrics(fleet.metrics.data());
@@ -111,8 +132,9 @@ void FleetTeachesFourOfSix()
 
 int main()
 {
-    return Run("MultiAircraft fleet tests", [] {
+    return Run("FlightControl3D fleet tests", [] {
         LimitsOfEachAircraft();
         FleetTeachesFourOfSix();
+        AResumedTrainingGoesOn();
     });
 }

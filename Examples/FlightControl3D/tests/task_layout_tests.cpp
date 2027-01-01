@@ -11,6 +11,7 @@
  * Why it matters: a mismatch would feed the network shifted values without any error.
  */
 #include "check.hpp"
+#include "flight_airspeed_range.hpp"
 #include "flight_observation.hpp"
 #include "flight_policy.hpp"
 #include "flight_task_layout.hpp"
@@ -19,9 +20,9 @@
 
 using namespace ppo::examples::flight;
 using ppo::shared::testing::Check;
-using Layout = task::TaskLayout;
+using Layout = fleet_task::TaskLayout;
 
-static_assert(Layout::Observation::Size == ObservationSize, "observation size");
+static_assert(Layout::Observation::Size == ObservationSize + AirspeedRangeSize, "observation size");
 static_assert(static_cast<std::size_t>(Layout::Observation::Slot::Rollout) == RolloutObservation, "rollout slot");
 static_assert(Layout::Action::Size == PolicyOutputs, "one actor output per action component");
 static_assert(Layout::Action::Controls::Size == ContinuousActions && Layout::Action::Controls::Gaussian,
@@ -57,6 +58,10 @@ int main()
 {
     return ppo::shared::testing::Run("FlightControl3D task.json layout", [] {
         CheckSameNames(Layout::Observation::SlotNames, ObservationNames, ObservationSize, "observation slot");
+        for (std::size_t index = 0; index < AirspeedRangeSize; ++index)
+        {
+            CheckSameName(Layout::Observation::SlotNames[ObservationSize + index], AirspeedRangeNames[index], "airspeed range");
+        }
         CheckSameNames(Layout::Action::ComponentNames, ActionNames, ContinuousActions, "continuous action");
         CheckSameName(Layout::Action::ComponentNames[GearOutput], "gear", "gear action");
         CheckSameNames(Layout::Reward::Names, RewardNames, RewardCount, "reward channel");

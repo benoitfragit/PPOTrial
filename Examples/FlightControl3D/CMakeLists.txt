@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 # SPDX-License-Identifier: LicenseRef-AllRightsReserved
-# T6 and PC7: a policy that lands an aircraft simulated by JSBSim.
-set(FLIGHT_PROJECTS "${CMAKE_CURRENT_SOURCE_DIR}/projects")
+# Fleet: one policy that lands six aircraft simulated by JSBSim.
+set(FLIGHT_PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/projects/Fleet")
 
 add_subdirectory(Simulation)
 add_subdirectory(RL)

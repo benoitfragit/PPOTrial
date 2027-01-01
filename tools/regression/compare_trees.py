@@ -35,7 +35,7 @@ from pathlib import Path
 
 PROJECTS = {
     "RLMission": "Airspace", "RLSNA": "Airspace", "BluePatrol": "BlueDefense",
-    "T6": "FlightControl3D", "PC7": "FlightControl3D",
+    "Fleet": "FlightControl3D",
     "CloudbreakPilot": "Cloudbreak", "Cloudbreak": "Cloudbreak",
 }
 SEEDS = (101, 202, 303)
@@ -134,18 +134,18 @@ class Recorder:
         return project_of(folder, name)
 
     def set_seed(self, project: Path, seed):
-        """The learner's seed, and no seed drawn from the machine for the flight projects."""
+        """The learner's seed, and no seed drawn from the machine for the aircraft of the fleet."""
         if seed is not None:
             path = project / "training.json"
             training = json.loads(path.read_text(encoding="utf-8"))
             training["ppo"]["seed"] = seed
             path.write_text(json.dumps(training, indent=2), encoding="utf-8")
-        settings = json.loads((project / "project.json").read_text(encoding="utf-8")).get("settings")
-        if settings and project.name in ("T6", "PC7"):
-            path = project / settings
-            scenario = json.loads(path.read_text(encoding="utf-8"))
-            scenario["training"]["randomizeEnvironmentSeed"] = False
-            path.write_text(json.dumps(scenario, indent=2), encoding="utf-8")
+        if project.name == "Fleet":
+            for path in (project / "config").glob("*.json"):
+                scenario = json.loads(path.read_text(encoding="utf-8"))
+                if "training" in scenario:
+                    scenario["training"]["randomizeEnvironmentSeed"] = False
+                    path.write_text(json.dumps(scenario, indent=2), encoding="utf-8")
 
     def run_job(self, job: str, name: str, steps: list, seed=None, before=None):
         """Run each ppokit-run command in turn on one copy; record its files after each one."""
@@ -184,8 +184,6 @@ class Recorder:
             jobs[f"best_eval_{name}"] = lambda n=name: self.run_job(f"best_eval_{n}", n, [
                 # The pilot's task declares no world to record.
                 ["eval", "--best", *([] if n == "CloudbreakPilot" else ["--replay"]), "--suite", self.suite_of(n)], ["play", "--best", "--episodes", "2"]])
-            if name == "PC7":
-                continue  # No versioned training checkpoint: nothing to resume, by design.
             extra = {"CloudbreakPilot": ["--no-curriculum"], "Cloudbreak": ["--curriculum-stage", "3v3-consolidation"],
                      "BluePatrol": ["--curriculum-stage", "4v4"]}.get(name, [])
             resume = ["train", "--threads", "1", "--resume", "--updates", "2", *each]

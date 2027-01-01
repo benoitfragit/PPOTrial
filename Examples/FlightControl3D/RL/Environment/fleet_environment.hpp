@@ -21,6 +21,7 @@
 
 #include "aircraft_environment.hpp"
 #include "flight_airspeed_range.hpp"
+#include "flight_reward.hpp"
 
 #include <algorithm>
 #include <cmath>

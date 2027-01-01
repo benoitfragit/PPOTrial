@@ -4,7 +4,7 @@
  * @file Examples/FlightControl3D/tests/visualiser_tests.cpp
  * @brief The FlightControl3D Visualiseur end to end, and the level a curriculum stage sets.
  * @details
- * - ppokit-run plays T6's policy in a copy of the project whose flight_watch sends to this
+ * - ppokit-run plays the network's policy in a copy of the project whose flight_watch sends to this
  *   test's port; the frames arrive in UDP and FlightView draws the last one on a recording
  *   canvas: the 3D scene (runway surfaces), the profile, and each tab of the panel, chosen
  *   by clicks as a user would.
@@ -21,6 +21,7 @@
  */
 #include "check.hpp"
 #include "end_to_end.hpp"
+#include "flight_aircraft_performance.hpp"
 #include "flight_world.hpp"
 #include "recording_canvas.hpp"
 
@@ -43,16 +44,15 @@ namespace fs = std::filesystem;
 namespace world = ppo::examples::flight::world;
 using namespace ppo::shared::testing;
 
-/** @brief A copy of T6 whose Visualiseur sends to `port`, at its highest rate. */
+/** @brief A copy of the project whose Visualiseur sends to `port`, at its highest rate. */
 fs::path CopyProject(fs::path const& folder, int port)
 {
-    fs::path const original(PPO_FLIGHT_T6_PROJECT);
-    for (char const* file : {"config/scenario.json", "network.json", "project.json", "task.json", "training.json",
-             "curriculum.json", "eval/validation.json", "checkpoints/best/validation.json",
-             "checkpoints/best/policy.ppokit", "checkpoints/best/training.ppokit", "checkpoints/latest/policy.ppokit"})
+    fs::path const original(PPO_FLIGHT_PROJECT);
+    fs::create_directories(folder);
+    for (char const* part : {"config", "eval", "checkpoints", "network.json", "project.json", "task.json", "training.json",
+             "curriculum.json"})
     {
-        fs::create_directories((folder / file).parent_path());
-        fs::copy_file(original / file, folder / file);
+        fs::copy(original / part, folder / part, fs::copy_options::recursive);
     }
     EditJson(folder / "network.json", [port](Json& network) {
         network["observers"]["nodes"]["watch"]["config"] = {{"port", port}, {"rate", 240}};
@@ -87,7 +87,7 @@ float TabX(int tab)
     return panelX + 10.F + (static_cast<float>(tab) + 0.5F) * tabWidth;
 }
 
-/** @brief Plays T6 with its Visualiseur and checks what the view draws of the frames. */
+/** @brief Plays an episode with its Visualiseur and checks what the view draws of the frames. */
 void CheckPlayedEpisode(fs::path const& root)
 {
     auto const library = ppokit::view::ViewLibrary::Open(FLIGHT_VISUALISER_LIBRARY);
@@ -96,10 +96,10 @@ void CheckPlayedEpisode(fs::path const& root)
     Recording const waiting = Rendered(session);
     Check(!waiting.texts.empty() && waiting.texts[0].find("waiting") == 0, "the view says it waits");
 
-    fs::path const project = CopyProject(root / "T6", session.Port());
+    fs::path const project = CopyProject(root / "played", session.Port());
     int const code = RunWhileReceiving(
         "play --episodes 1 --realtime --step-seconds 0.002 --project \"" + project.string() + "\"", session);
-    Check(code == 0, "ppokit-run plays T6 with its Visualiseur");
+    Check(code == 0, "ppokit-run plays the project with its Visualiseur");
     Check(session.Received() > 100, "the frames of the episode arrive in UDP");
 
     // The flight tab (the first): status, guidance, runway, landing; the scene and the profile.
@@ -109,7 +109,7 @@ void CheckPlayedEpisode(fs::path const& root)
     Check(flight.scenes == 1 && flight.triangles3d >= RunwayTriangles + 2,
         "the view draws the 3D scene: the sea and the marked runway (" + std::to_string(flight.scenes) + " scene(s), "
             + std::to_string(flight.triangles3d) + " triangles)");
-    Check(Drew(flight, "Aircraft dynamics: T-6 Texan II"), "the status names the T-6");
+    Check(Drew(flight, "Aircraft dynamics: Cessna 172P"), "the status names the first aircraft of the fleet");
     Check(Drew(flight, "Inference | level 12 / 12"), "the status says ppokit-run plays, on the full task");
     Check(Drew(flight, "Guidance: ") && Drew(flight, "Aim point: ") && Drew(flight, "Episode time "),
         "the status shows the guidance, the aim point and the episode clock");
@@ -200,7 +200,7 @@ void CheckKnownFrames()
     frame.At(world::MissionAt, world::MaximumSeconds) = 900.F;
     frame.At(world::MissionAt, world::LastOutcome) = 2.F; // Crash
     frame.At(world::MissionAt, world::LastSeconds) = 7.5F;
-    frame.At(world::MissionAt, world::AircraftType) = static_cast<float>(world::Pc7);
+    frame.At(world::MissionAt, world::AircraftType) = static_cast<float>(ppo::examples::flight::AircraftIndex("pc7"));
     Send(frame, view);
     Recording flight = Rendered(view);
     auto const& silhouette = flight.corners3d[Blue];
@@ -306,7 +306,7 @@ MissionRow MissionOf(std::vector<float> const& row)
 /** @brief Index of the metrics of task.json "metrics" this test reads. */
 constexpr std::size_t StoppedMetric = 0;
 constexpr std::size_t AirborneStoppedMetric = 7;
-constexpr std::size_t MetricCount = 8;
+constexpr std::size_t MetricCount = 18;
 
 /** @brief One finished training episode: the mission values of its last step and its metrics. */
 struct PlayedEpisode final
@@ -378,11 +378,31 @@ std::vector<float> CampaignStart(ppokit::environment::Environment& environment, 
     return observation;
 }
 
-/** @brief Levels of T6's start scale and its last one, the full task. */
+/** @brief Levels of the start scale and its last one, the full task. */
 constexpr double ScaleLevels = 13.0;
 constexpr int LastLevel = 12;
 /** @brief A level of the start scale below the last one (the "downwind" stage of curriculum.json). */
 constexpr int StageLevel = 8;
+
+/** @brief The state that a training state holds for the first aircraft of the fleet, parsed. */
+Json FirstAircraftOf(std::string const& state)
+{
+    return Json::parse(Json::parse(state).at("trainers").at(0).get<std::string>());
+}
+
+/** @brief A training state whose first aircraft has this state instead. */
+std::string WithFirstAircraft(std::string const& state, std::string const& aircraft)
+{
+    Json changed = Json::parse(state);
+    changed["trainers"][0] = aircraft;
+    return changed.dump();
+}
+
+/** @brief The level the training episodes of an environment start up to. */
+int LevelOf(ppokit::environment::Environment const& environment)
+{
+    return FirstAircraftOf(environment.TrainingState()).at("level").get<int>();
+}
 
 /**
  * @brief A curriculum stage sets the level episodes start up to; only an airborne start
@@ -390,10 +410,13 @@ constexpr int StageLevel = 8;
  */
 void CheckCurriculumStage(fs::path const& root)
 {
-    fs::path const project = CopyProject(root / "T6_stage", 47999);
+    fs::path const project = CopyProject(root / "stage", 47999);
     // Half of the starts roll, so that both kinds of episode come soon in the training stream.
-    EditJson(project / "config" / "scenario.json",
-        [](Json& scenario) { scenario["training"]["startScale"]["rolloutStartShare"] = 0.5; });
+    for (ppo::examples::flight::AircraftPerformance const& aircraft : ppo::examples::flight::SupportedAircraft)
+    {
+        EditJson(project / "config" / (std::string(aircraft.name) + ".json"),
+            [](Json& scenario) { scenario["training"]["startScale"]["rolloutStartShare"] = 0.5; });
+    }
     // With its run profile, as ppokit-run opens it for a project that declares one (reset_inference).
     auto const library = ppokit::environment::EnvironmentLibrary::Open(FLIGHT_ENVIRONMENT_LIBRARY, {}, true);
     Check(library->Info().worldSize == world::Size, "the environment writes the world row of flight_world.hpp");
@@ -436,13 +459,13 @@ void CheckCurriculumStage(fs::path const& root)
         RejectsNaming([&] { environment.ApplyCurriculumStage("wrong", payload); }, "its payload must be {\"level\": n}",
             "a stage payload that is not exactly a level is refused");
     }
-    Check(Json::parse(environment.TrainingState()).at("level") == StageLevel, "a refused stage leaves the level");
+    Check(LevelOf(environment) == StageLevel, "a refused stage leaves the level");
 }
 
 /** @brief The environment takes the discount of its rewards in the training.json of its project. */
 void CheckLearnerDiscount(fs::path const& root)
 {
-    fs::path const project = CopyProject(root / "T6_discount", 47997);
+    fs::path const project = CopyProject(root / "discount", 47997);
     EditJson(project / "training.json", [](Json& training) { training["ppo"]["gamma"] = 2; });
     auto const library = ppokit::environment::EnvironmentLibrary::Open(FLIGHT_ENVIRONMENT_LIBRARY);
     RejectsNaming([&] { ppokit::environment::Environment const environment(library, project, 11); },
@@ -460,7 +483,7 @@ std::vector<double> WeightsOf(ppokit::environment::Environment const& environmen
 /** @brief The studio replaces all the reward weights, or none when one of them is refused. */
 void CheckRewardWeights(fs::path const& root)
 {
-    fs::path const project = CopyProject(root / "T6_weights", 47996);
+    fs::path const project = CopyProject(root / "weights", 47996);
     auto const library = ppokit::environment::EnvironmentLibrary::Open(FLIGHT_ENVIRONMENT_LIBRARY);
     ppokit::environment::Environment environment(library, project, 11);
     std::vector<double> const initial = WeightsOf(environment);
@@ -473,12 +496,6 @@ void CheckRewardWeights(fs::path const& root)
     weights.back() = -2.0;
     environment.SetWeights(weights.data());
     Check(WeightsOf(environment) == weights, "valid weights replace the scenario's");
-}
-
-/** @brief The training state of the environment, parsed. */
-Json StateOf(ppokit::environment::Environment const& environment)
-{
-    return Json::parse(environment.TrainingState());
 }
 
 /**
@@ -502,15 +519,15 @@ std::vector<float> NextStart(ppokit::environment::Environment& environment)
  */
 void CheckTrainingState(fs::path const& root)
 {
-    fs::path const project = CopyProject(root / "T6_state", 47998);
+    fs::path const project = CopyProject(root / "state", 47998);
     auto const library = ppokit::environment::EnvironmentLibrary::Open(FLIGHT_ENVIRONMENT_LIBRARY);
 
     ppokit::environment::Environment trained(library, project, 11);
-    Check(StateOf(trained).at("level") == LastLevel, "an environment starts on the full task");
+    Check(LevelOf(trained) == LastLevel, "an environment starts on the full task");
     trained.ApplyCurriculumStage("downwind", R"({"level": 8})");
     PlayEpisode(trained, true);
     std::string const saved = trained.TrainingState();
-    Json const state = Json::parse(saved);
+    Json const state = FirstAircraftOf(saved);
     Check(state.at("level") == StageLevel && state.size() == 4 && state.contains("random") && state.contains("next_side"),
         "the state holds the level and the stream of starts of the run");
     std::vector<float> const next = NextStart(trained);
@@ -520,35 +537,20 @@ void CheckTrainingState(fs::path const& root)
     Check(resumed.TrainingState() == saved, "a restored state reads back the same");
     Check(NextStart(resumed) == next, "a resumed run draws the same next start as the run it continues");
 
-    // A state saved while the environment owned its curriculum also held a promotion window.
-    Json earlier = state;
-    earlier["window"] = {{"episodes", 3}, {"stops", 2}};
-    earlier["curriculum_state"] = Json::object();
-    ppokit::environment::Environment fromEarlier(library, project, 99);
-    fromEarlier.RestoreTrainingState(earlier.dump());
-    Check(fromEarlier.TrainingState() == saved && NextStart(fromEarlier) == next,
-        "a state of an earlier version resumes its level and its stream");
-
     resumed.RestoreTrainingState({});
-    Check(StateOf(resumed).at("level") == LastLevel, "a fresh run forgets the level: the full task until a stage is applied");
+    Check(LevelOf(resumed) == LastLevel, "a fresh run forgets the level: the full task until a stage is applied");
 
     Json beyond = state;
     beyond["level"] = 99;
-    RejectsNaming([&] { resumed.RestoreTrainingState(beyond.dump()); }, "outside the start scale of 13 levels",
+    RejectsNaming([&] { resumed.RestoreTrainingState(WithFirstAircraft(saved, beyond.dump())); }, "outside the start scale of 13 levels",
         "a level beyond the start scale is refused");
-    RejectsNaming([&] { resumed.RestoreTrainingState("{}"); }, "not a flight.training_state/1",
-        "a state of another schema is refused");
-    RejectsNaming([&] { resumed.RestoreTrainingState("level 3"); }, "training state",
+    RejectsNaming([&] { resumed.RestoreTrainingState(WithFirstAircraft(saved, "{}")); }, "not a flight.training_state/1",
+        "an aircraft's state of another schema is refused");
+    RejectsNaming([&] { resumed.RestoreTrainingState(state.dump()); }, "not a flight.fleet_state/1",
+        "the state of one aircraft is refused");
+    RejectsNaming([&] { resumed.RestoreTrainingState("level 3"); }, "not a flight.fleet_state/1",
         "a state that is not JSON is refused");
-    Check(StateOf(resumed).at("level") == LastLevel, "a refused state leaves the level");
-
-    // The BEST of a project records the level it was evaluated at; only a played actor takes it.
-    std::string const evaluationLevel = R"({"level": 3, "schema": "flight.evaluation_level/1"})";
-    RejectsNaming([&] { resumed.RestoreTrainingState(evaluationLevel); }, "not a flight.training_state/1",
-        "a training run refuses an evaluation level");
-    resumed.SetLearning(false);
-    resumed.RestoreTrainingState(evaluationLevel);
-    Check(StateOf(resumed).at("level") == 3, "a played actor is evaluated at the level its record names");
+    Check(LevelOf(resumed) == LastLevel, "a refused state leaves the level");
 }
 
 } // namespace

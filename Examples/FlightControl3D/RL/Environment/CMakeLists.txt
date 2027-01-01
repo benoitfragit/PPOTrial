@@ -16,9 +16,7 @@ add_library(FlightEnvironment STATIC
 add_library(Flight::Environment ALIAS FlightEnvironment)
 target_link_libraries(FlightEnvironment PUBLIC Flight::Aircraft Flight::Mission Flight::Observation PRIVATE Flight::Rewards)
 
-# The example provides the simulation; ppokit_graph_network reads the project topology.
-ppo_add_environment(flight_environment TASK "${FLIGHT_PROJECTS}/T6/task.json" SOURCES flight_environment_library.cpp
-    LIBRARIES Flight::Environment nlohmann_json::nlohmann_json PPOKit::Schema)
-# The same for two aircraft: one network learns to land the T-6 and the PC-7.
-ppo_add_environment(trainers_environment TASK "${FLIGHT_PROJECTS}/Trainers/task.json" SOURCES trainers_environment_library.cpp
-    LIBRARIES Flight::Environment nlohmann_json::nlohmann_json PPOKit::Schema)
+# The DLL of the project: one environment per aircraft, one episode flies one of them.
+ppo_add_environment(flight_environment TASK "${FLIGHT_PROJECT}/task.json"
+    SOURCES aircraft_environment.hpp fleet_environment.hpp flight_environment_library.cpp
+    LIBRARIES Flight::Environment Flight::Rewards nlohmann_json::nlohmann_json PPOKit::Schema)

@@ -677,23 +677,34 @@ double AirborneHeadingChange(Config const& c,double rudder)
     return WrapAngle(environment.Aircraft().heading-initialHeading);
 }
 
-/** @brief The PC-7 loads, trims by simulated flight to its action reference, steers and extends its gear. */
+/** @brief The action reference of every scenario is the trim of its own aircraft, flown down its glide path. */
+void EachAircraftStartsOnItsTrim()
+{
+    for (AircraftPerformance const& supported : SupportedAircraft)
+    {
+        std::string const name(supported.name);
+        auto const c=LoadConfig(PPO_FLIGHT_PROJECT,std::filesystem::path(PPO_FLIGHT_PROJECT)/"config"/(name+".json"));
+        JsbsimAircraft aircraft(c,DefaultDataRoot());
+        TrimCondition nominal{};
+        nominal.calibratedSpeed=c.mission.approachSpeed;
+        nominal.flightPathRadians=-c.mission.glideDegrees*DegreesToRadians;
+        nominal.flap=c.initial.approachFlap;
+        nominal.heightMeters=300;
+        auto const flown=FlyTrim(aircraft,c,nominal);
+        std::cout<<"[FLIGHT_TRIM] aircraft="<<name<<" method=flight elevator="<<flown.elevator<<" throttle="<<flown.throttle<<'\n';
+        Check(flown.converged && Near(flown.elevator,c.initial.elevatorTrim,0.005) && Near(flown.throttle,c.initial.throttle,0.01),
+            name+": its action reference is its trimmed 3-degree approach");
+    }
+}
+
+/** @brief The PC-7 loads, steers and extends its gear. */
 void Pc7Aircraft()
 {
     auto const c=Pc7Config();
     Check(c.aircraft=="pc7" && !c.performance.jsbsimTrim && c.performance.name=="pc7",
         "the PC-7 scenario resolves the PC-7 performance");
     JsbsimAircraft aircraft(c,DefaultDataRoot());
-    TrimCondition nominal{};
-    nominal.calibratedSpeed=c.mission.approachSpeed;
-    nominal.flightPathRadians=-c.mission.glideDegrees*DegreesToRadians;
-    nominal.flap=c.initial.approachFlap;
-    nominal.heightMeters=300;
-    Check(!aircraft.Trim(nominal).converged,"FGTrim is never run on the PC-7 turboprop");
-    auto const flown=FlyTrim(aircraft,c,nominal);
-    std::cout<<"[FLIGHT_TRIM] aircraft=pc7 method=flight elevator="<<flown.elevator<<" throttle="<<flown.throttle<<'\n';
-    Check(flown.converged && Near(flown.elevator,c.initial.elevatorTrim,0.005) && Near(flown.throttle,c.initial.throttle,0.01),
-        "the PC-7 action reference is its trimmed 3-degree approach");
+    Check(!aircraft.Trim(TrimCondition{}).converged,"FGTrim is never run on the PC-7 turboprop");
     // Same steering convention as the T-6: the nose wheel turns the way the rudder yaws.
     double const airborne=AirborneHeadingChange(c,-0.5)-AirborneHeadingChange(c,0.5);
     double const taxi=TaxiHeadingChange(c,-0.5)-TaxiHeadingChange(c,0.5);
@@ -763,6 +774,7 @@ int main()
         StageEpisodes();
         MovingDeckGround();
         MovingDeckEpisode();
+        EachAircraftStartsOnItsTrim();
         Pc7Aircraft();
     });
 }

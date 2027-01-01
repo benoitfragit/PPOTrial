@@ -19,7 +19,7 @@
       7000.0,
       14000.0
     ],
-    "elevatorTrim": -0.085,
+    "elevatorTrim": -0.174,
     "headingOffsetDegrees": [
       -20.0,
       20.0
@@ -49,7 +49,7 @@
     },
     "slopeToleranceDegrees": 1.5,
     "speedToleranceMps": 2.0,
-    "throttle": 0.666
+    "throttle": 0.629
   },
   "mission": {
     "actionSubsteps": 10,

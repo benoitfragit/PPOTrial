@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/FlightControl3D/tests/test_support.hpp
- * @brief What the tests of this example share: the scenarios of its two projects and short builders.
+ * @brief What the tests of this example share: two scenarios of its project and short builders.
  *
  * The checks (Check, Near, Rejects, Run...) and the scratch folders are those of
  * Examples/Shared/Testing.
@@ -15,13 +15,13 @@
 using namespace ppo::examples::flight;
 using namespace ppo::shared::testing;
 
-/** @brief Scenario file of the T-6 project. */
-inline std::filesystem::path const T6Scenario = PPO_FLIGHT_T6_PROJECT "/config/scenario.json";
-/** @brief Scenario file of the PC-7 project. */
-inline std::filesystem::path const Pc7Scenario = PPO_FLIGHT_PC7_PROJECT "/config/scenario.json";
+/** @brief Scenario file of the T-6. */
+inline std::filesystem::path const T6Scenario = PPO_FLIGHT_PROJECT "/config/t6texan2.json";
+/** @brief Scenario file of the PC-7. */
+inline std::filesystem::path const Pc7Scenario = PPO_FLIGHT_PROJECT "/config/pc7.json";
 
-inline Config T6Config() { return LoadConfig(PPO_FLIGHT_T6_PROJECT, T6Scenario); }
-inline Config Pc7Config() { return LoadConfig(PPO_FLIGHT_PC7_PROJECT, Pc7Scenario); }
+inline Config T6Config() { return LoadConfig(PPO_FLIGHT_PROJECT, T6Scenario); }
+inline Config Pc7Config() { return LoadConfig(PPO_FLIGHT_PROJECT, Pc7Scenario); }
 
 /** @brief A mission in flight in the given phase. */
 inline MissionState Flying(Phase phase=Phase::Approach)

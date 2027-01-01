@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 # SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # JSBSim 1.3.3 (immutable release commit), for FlightControl3D and Cloudbreak, and the data of
-# their aircraft: T-6, PC-7, and the F-16 under Cloudbreak's name, `jet`.
+# their aircraft: the six of FlightControl3D, and the F-16 under Cloudbreak's name, `jet`.
 include(FetchContent)
 # Variables of this build, not entries of the cache of the user.
 foreach(option IN ITEMS BUILD_PYTHON_MODULE BUILD_JULIA_PACKAGE BUILD_MATLAB_SFUNCTION BUILD_DOCS BUILD_SHARED_LIBS)

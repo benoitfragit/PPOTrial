@@ -1,8 +1,8 @@
 {
   "schema": "ppokit.project/1",
-  "name": "MultiAircraft_Fleet",
+  "name": "FlightControl3D_Fleet",
   "libraries": {
-    "environment": "runtime/fleet_environment",
+    "environment": "runtime/flight_environment",
     "network": "runtime/ppokit_graph_network"
   },
   "program": {

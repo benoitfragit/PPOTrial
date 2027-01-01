@@ -8,7 +8,6 @@ on:
     # CMake adds to every build (Framework) and the dependencies.
     paths:
       - 'Examples/FlightControl3D/**'
-      - 'Examples/MultiAircraft/**'
       - 'cmake/**'
       - 'Framework/**'
       - 'Examples/Shared/Files/**'
@@ -18,7 +17,6 @@ on:
       - 'Examples/Shared/CMakeLists.txt'
       - 'tools/flight/**'
       - '.github/workflows/flight-control-training.yml'
-      - '.github/workflows/flight-control-pc7-training.yml'
       - '.github/workflows/flight-control.yml'
   workflow_dispatch:
 jobs:
@@ -50,9 +48,9 @@ jobs:
         run: cmake --build ${{ matrix.build_dir }} --config ${{ matrix.configuration }} --parallel 2
       - name: Deterministic CTest including real JSBSim and RLtools
         run: ctest --test-dir ${{ matrix.build_dir }} -C ${{ matrix.configuration }} --output-on-failure
-      - name: Set up Python for curriculum regression tests
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Validate curriculum runner behavior
+      - name: Check the training workflow and the launchers
         run: python -m unittest discover -s tools/flight -p 'test_curriculum*.py' -v

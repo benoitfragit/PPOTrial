@@ -75,7 +75,7 @@ expect("what was deleted comes back from the repository" "project.json=project 4
     "notes.txt=notes" "checkpoints/best/policy.ppokit=best 4" "checkpoints/latest/policy.ppokit=latest 1"
     "checkpoints/latest/training.ppokit=training 4")
 
-# Models that a training added where the repository had none (PC7 versions its BEST only).
+# Models that a training added where the repository had none.
 file(REMOVE_RECURSE "${source}/checkpoints/latest" "${copy}")
 ppo_install_files("${source}" "${copy}")
 file(WRITE "${copy}/checkpoints/latest/policy.ppokit" "trained")
