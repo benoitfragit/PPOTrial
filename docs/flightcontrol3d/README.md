@@ -367,7 +367,7 @@ There are 13 levels:
 The scenario of each aircraft (for the T-6 [config/t6texan2.json](../../Examples/FlightControl3D/projects/Fleet/config/t6texan2.json), `training.startScale`) says what a level *is*. The curriculum
 ([curriculum.json](../../Examples/FlightControl3D/projects/Fleet/curriculum.json)) says *when* to go to the next one.
 
-**The next level is earned.** The agent is promoted when at least 28 of 30 training flights that started in the air end with a stop (92 %). The count then starts again from zero, passed or not.
+**The next level is earned.** The agent is promoted when at least 56 of 60 training flights that started in the air, ten of each aircraft, end with a stop (92 %). The count then starts again from zero, passed or not.
 Starts on the ground do not count, because they test only the brakes.
 
 **Old levels are kept.** At level `L`, a start is drawn as `L * sqrt(u)` with `u` uniform between 0 and 1. The present level is practised the most, but the

@@ -306,7 +306,7 @@ Every airborne start also has small random differences, at all levels: 2 m/s in 
 **Moving deck.** The deck stays level. It moves along its heading (15 m/s at most) and heaves as a sine wave (amplitude 3 m at most, period 4 to 30 s, never below the sea). Its pose is updated at every physics step in the rules and in the ground seen by
 JSBSim, which therefore computes tyres and struts relative to it. The phase of the wave is drawn last, only when there is a wave, so stages without swell keep their random numbers.
 
-**Promotion.** `source: episode`, metric `airborne_stopped`, window of 30, threshold 0.92, all the aircraft together. A rolling start gives no value. The window restarts empty after each decision. The last stage has
+**Promotion.** `source: episode`, metric `airborne_stopped`, window of 60, threshold 0.92, all the aircraft together. A rolling start gives no value. The window restarts empty after each decision. The last stage has
 `auto_advance: false`.
 
 **Progress** (stage, window, start generator) is saved with each checkpoint and restored with it. If `curriculum.json` has changed, resuming is refused; `train --restart-curriculum` keeps the trained

@@ -103,7 +103,9 @@ public:
     {
         for (flight::Config const& config : LoadFleet(project))
         {
-            aircraft_.push_back(std::make_unique<AircraftEnvironment>(config, seed));
+            // One stream each: with the same seed, the six aircraft would fly the same starts one after the other,
+            // and a promotion window of 30 flights would hold five different starts only.
+            aircraft_.push_back(std::make_unique<AircraftEnvironment>(config, seed + aircraft_.size()));
         }
     }
 

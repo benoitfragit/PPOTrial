@@ -10,7 +10,7 @@
       "promotion": {
         "source": "episode",
         "metric": "airborne_stopped",
-        "window": 30,
+        "window": 60,
         "threshold": 0.92
       }
     },
@@ -22,7 +22,7 @@
       "promotion": {
         "source": "episode",
         "metric": "airborne_stopped",
-        "window": 30,
+        "window": 60,
         "threshold": 0.92
       }
     },
@@ -34,7 +34,7 @@
       "promotion": {
         "source": "episode",
         "metric": "airborne_stopped",
-        "window": 30,
+        "window": 60,
         "threshold": 0.92
       }
     },
@@ -46,7 +46,7 @@
       "promotion": {
         "source": "episode",
         "metric": "airborne_stopped",
-        "window": 30,
+        "window": 60,
         "threshold": 0.92
       }
     },
@@ -58,7 +58,7 @@
       "promotion": {
         "source": "episode",
         "metric": "airborne_stopped",
-        "window": 30,
+        "window": 60,
         "threshold": 0.92
       }
     },
@@ -70,7 +70,7 @@
       "promotion": {
         "source": "episode",
         "metric": "airborne_stopped",
-        "window": 30,
+        "window": 60,
         "threshold": 0.92
       }
     },
@@ -82,7 +82,7 @@
       "promotion": {
         "source": "episode",
         "metric": "airborne_stopped",
-        "window": 30,
+        "window": 60,
         "threshold": 0.92
       }
     },
@@ -94,7 +94,7 @@
       "promotion": {
         "source": "episode",
         "metric": "airborne_stopped",
-        "window": 30,
+        "window": 60,
         "threshold": 0.92
       }
     },
@@ -106,7 +106,7 @@
       "promotion": {
         "source": "episode",
         "metric": "airborne_stopped",
-        "window": 30,
+        "window": 60,
         "threshold": 0.92
       }
     },
@@ -118,7 +118,7 @@
       "promotion": {
         "source": "episode",
         "metric": "airborne_stopped",
-        "window": 30,
+        "window": 60,
         "threshold": 0.92
       }
     },
@@ -130,7 +130,7 @@
       "promotion": {
         "source": "episode",
         "metric": "airborne_stopped",
-        "window": 30,
+        "window": 60,
         "threshold": 0.92
       }
     },
@@ -142,7 +142,7 @@
       "promotion": {
         "source": "episode",
         "metric": "airborne_stopped",
-        "window": 30,
+        "window": 60,
         "threshold": 0.92
       }
     },
@@ -154,7 +154,7 @@
       "promotion": {
         "source": "episode",
         "metric": "airborne_stopped",
-        "window": 30,
+        "window": 60,
         "threshold": 0.92
       },
       "auto_advance": false

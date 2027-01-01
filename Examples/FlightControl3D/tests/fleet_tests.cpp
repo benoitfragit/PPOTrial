@@ -8,6 +8,7 @@
  */
 #include "check.hpp"
 #include "flight_airspeed_range.hpp"
+#include "flight_observation.hpp"
 #include "flight_policy.hpp"
 #include "flight_world.hpp"
 
@@ -16,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -102,11 +104,14 @@ void EveryAircraftFliesInTurn()
         double const knots = fleet.observation[ObservationSize + 2] / KnotsToMetersPerSecond;
         return std::abs(knots - ExtendedKnots[aircraft]) < 0.01 || std::abs(knots - CleanKnots[aircraft]) < 0.01;
     };
+    std::set<float> starts;
     for (std::size_t episode = 0; episode < 2 * ExtendedKnots.size(); ++episode)
     {
         fleet.environment.Reset(fleet.observation.data(), &fleet.available, fleet.row.data());
+        starts.insert(fleet.observation[static_cast<std::size_t>(ObservationIndex::Along)]);
         Check(flies(episode % ExtendedKnots.size()), "training episodes alternate between the six aircraft");
     }
+    Check(starts.size() == 2 * ExtendedKnots.size(), "each aircraft draws its own starts");
     for (std::uint32_t episode = 0; episode < ExtendedKnots.size(); ++episode)
     {
         fleet.environment.ResetEvaluation(4342, episode, 60, fleet.observation.data(), &fleet.available, fleet.row.data());
