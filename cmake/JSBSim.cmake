@@ -23,11 +23,15 @@ set_target_properties(libJSBSim PROPERTIES INTERFACE_SYSTEM_INCLUDE_DIRECTORIES 
 set(PPO_JSBSIM_DATA_ROOT "resources/jsbsim")
 set(jsbsim_data "${CMAKE_BINARY_DIR}/${PPO_JSBSIM_DATA_ROOT}")
 file(COPY "${jsbsim_SOURCE_DIR}/aircraft/t6texan2" "${jsbsim_SOURCE_DIR}/aircraft/pc7"
+    "${jsbsim_SOURCE_DIR}/aircraft/c172p" "${jsbsim_SOURCE_DIR}/aircraft/A4" "${jsbsim_SOURCE_DIR}/aircraft/T37"
+    "${jsbsim_SOURCE_DIR}/aircraft/OV10"
     DESTINATION "${jsbsim_data}/aircraft")
 file(REMOVE_RECURSE "${jsbsim_data}/aircraft/jet")
 file(COPY "${jsbsim_SOURCE_DIR}/aircraft/f16/" DESTINATION "${jsbsim_data}/aircraft/jet")
 file(RENAME "${jsbsim_data}/aircraft/jet/f16.xml" "${jsbsim_data}/aircraft/jet/jet.xml")
 file(COPY "${jsbsim_SOURCE_DIR}/engine/PT6A-68.xml" "${jsbsim_SOURCE_DIR}/engine/direct.xml"
-    "${jsbsim_SOURCE_DIR}/engine/F100-PW-229.xml" DESTINATION "${jsbsim_data}/engine")
+    "${jsbsim_SOURCE_DIR}/engine/F100-PW-229.xml" "${jsbsim_SOURCE_DIR}/engine/eng_io320.xml"
+    "${jsbsim_SOURCE_DIR}/engine/prop_75in2f.xml" "${jsbsim_SOURCE_DIR}/engine/J52.xml"
+    "${jsbsim_SOURCE_DIR}/engine/J69-T25.xml" "${jsbsim_SOURCE_DIR}/engine/T76.xml" DESTINATION "${jsbsim_data}/engine")
 file(COPY "${jsbsim_SOURCE_DIR}/systems/GNCUtilities.xml" DESTINATION "${jsbsim_data}/systems")
 file(COPY "${jsbsim_SOURCE_DIR}/COPYING" DESTINATION "${jsbsim_data}")

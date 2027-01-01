@@ -9,6 +9,8 @@ endif()
 add_subdirectory(BlueDefense)
 if (PPO_BUILD_FLIGHT_CONTROL)
     add_subdirectory(FlightControl3D)
+    # The same flights, with one network for several aircraft.
+    add_subdirectory(MultiAircraft)
 endif()
 if (PPO_BUILD_CLOUDBREAK)
     add_subdirectory(Cloudbreak)

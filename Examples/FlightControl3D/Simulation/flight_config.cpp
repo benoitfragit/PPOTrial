@@ -969,7 +969,7 @@ void Validate(Config const& config)
     auto const* const performance = FindAircraftPerformance(config.aircraft);
     if (performance == nullptr || performance->name != config.performance.name)
     {
-        Fail("aircraft", "'" + config.aircraft + "' is not t6texan2 or pc7 with its performance data");
+        Fail("aircraft", "'" + config.aircraft + "' is not an aircraft with its performance data (flight_aircraft_performance.hpp)");
     }
     ValidateRunway(config);
     ValidateMission(config);

@@ -22,7 +22,8 @@ par PPOStudio. Tout le reste de la simulation est dans `config/`.
 
 ## Le code C++ : la simulation d'un côté, l'apprentissage de l'autre
 
-Les quatre exemples (`Airspace`, `BlueDefense`, `FlightControl3D`, `Cloudbreak`) séparent leur code de la même façon :
+Les quatre exemples (`Airspace`, `BlueDefense`, `FlightControl3D`, `Cloudbreak`) séparent leur code de la même façon (`MultiAircraft`
+réutilise la simulation de `FlightControl3D`) :
 
 ~~~text
 Examples/MonExemple/
@@ -91,6 +92,7 @@ dossier `runtime/` de l'original.
 | `Examples/FlightControl3D/projects/T6` | atterrissage du T-6 (PPO) | aucun | directe |
 | `Examples/FlightControl3D/projects/PC7` | atterrissage du PC-7 (PPO) | aucun | aucune : l'entraînement part de zéro, et déplace d'abord le BEST livré dans `checkpoints/archive/` |
 | `Examples/FlightControl3D/projects/Trainers` | essai : un seul réseau pour le T-6 et le PC-7 (PPO) | aucun | aucune : départ depuis les poids du T-6, voir le guide, chapitre 14 ; demande un PPOStudio avec le bloc `dynamic_range` |
+| `Examples/MultiAircraft/projects/Fleet` | un seul réseau pour six avions, dont deux jamais vus à l'entraînement (PPO) | aucun | aucune : départ depuis les poids du T-6, voir [son guide](multiaircraft/README.md) ; demande un PPOStudio avec le bloc `dynamic_range` |
 | `Examples/Cloudbreak/projects/CloudbreakPilot` | pilote de Cloudbreak (PPO) | `../Cloudbreak/config` : le monde du jeu | rien à reprendre : son curriculum est terminé, `train` s'arrête aussitôt |
 | `Examples/Cloudbreak/projects/Cloudbreak` | copilote de Cloudbreak (MAPPO) | `../CloudbreakPilot` : le pilote qu'il commande | nommer l'étape : `--curriculum-stage 3v3-consolidation` ; sinon il repart de la première |
 
@@ -132,8 +134,9 @@ inconnue. Airspace et les réglages communs l'ignorent sans prévenir : relire l
 | `blue_environment` | simulation BlueDefense | BluePatrol |
 | `flight_environment` | simulation JSBSim | T6, PC7 |
 | `trainers_environment` | le T-6 et le PC-7 tour à tour | Trainers |
+| `fleet_environment` | six avions, de 30 à 78 m/s | Fleet |
 | `cloudbreak_environment`, `cloudbreak_pilot_environment` | le jeu, et l'exercice du pilote | Cloudbreak, CloudbreakPilot |
-| `flight_visualiser`, port 47000 | vue affichée par `ppokit-viewer` | T6, PC7, Trainers |
+| `flight_visualiser`, port 47000 | vue affichée par `ppokit-viewer` | T6, PC7, Trainers, Fleet |
 | `blue_visualiser`, port 47001 | de même | BluePatrol |
 | `airspace_visualiser`, port 47002 | de même | RLMission, RLSNA |
 | `cloudbreak_visualiser`, port 47002 | de même | Cloudbreak ; CloudbreakPilot n'a pas de vue |

@@ -87,8 +87,11 @@ void Configuration()
             "the T-6 flap lift table is unchanged");
     Check(Near(FlapLiftIncrement(Pc7Performance,10),0.092,1e-12) && StallCalibratedSpeed(Pc7Performance,0.33)>31
         && StallCalibratedSpeed(Pc7Performance,0.33)<34,"the PC-7 lift implies a 31-34 m/s stall CAS with approach flaps");
-    Check(FindAircraftPerformance("c172p")==nullptr && FindAircraftPerformance("pc7")==&SupportedAircraft[1],
-        "only the T-6 and the PC-7 are supported");
+    Check(FindAircraftPerformance("B747")==nullptr && FindAircraftPerformance("pc7")==&SupportedAircraft[1],
+        "an aircraft without performance data is not supported");
+    // 1.3 Vs with the approach flaps, from the slowest aircraft to the fastest.
+    for (auto const& [name, speed] : {std::pair{"c172p",29.5}, {"T37",48.9}, {"OV10",66.6}, {"A4",77.8}})
+        Check(Near(MinimumCalibratedSpeed(*FindAircraftPerformance(name),0.33),speed,0.1),std::string(name)+": approach reserve");
     auto const pc7=Pc7Config();
     Check(pc7.aircraft=="pc7" && pc7.performance.name=="pc7","the PC-7 scenario is valid");
 
@@ -142,7 +145,7 @@ void ConfigurationErrors()
         "initial.distanceMeters: [14000,7000] is not a range [minimum, maximum]");
     RefusesSetting("/training/startScale/stages/0/kind","spiral",
         "training.startScale.stages[0].kind: \"spiral\" is not approach, pattern or holding");
-    RefusesSetting("/aircraft","c172p","aircraft: 'c172p' is not t6texan2 or pc7");
+    RefusesSetting("/aircraft","B747","aircraft: 'B747' is not an aircraft with its performance data");
     RefusesSetting("/runtime/centrelineInterceptMeters",1500,
         "runtime.centrelineInterceptMeters: 1500 is not 1200 or 2000");
     // Values outside a constant bound, a bound from another setting, and a bound on a combination.

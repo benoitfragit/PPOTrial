@@ -1,0 +1,11 @@
+{
+  "formatVersion": 1,
+  "scenarios": [
+    "c172p.json",
+    "t6texan2.json",
+    "pc7.json",
+    "A4.json",
+    "T37.json",
+    "OV10.json"
+  ]
+}

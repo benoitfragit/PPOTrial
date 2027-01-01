@@ -83,6 +83,7 @@ sources sont dans le dépôt, sa copie prête à jouer est au même endroit dans
 | Jeu | Projets |
 |---|---|
 | FlightControl3D | `Examples/FlightControl3D/projects/T6` et `PC7` |
+| MultiAircraft | `Examples/MultiAircraft/projects/Fleet` : un seul réseau pour plusieurs avions. [Guide en anglais](docs/multiaircraft/README.md) |
 | Cloudbreak | `Examples/Cloudbreak/projects/Cloudbreak` (l'équipe) et `CloudbreakPilot` (le pilote) |
 | BlueDefense | `Examples/BlueDefense/projects/BluePatrol` |
 | Airspace | `Examples/Airspace/projects/RLMission` et `RLSNA` |

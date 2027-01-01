@@ -8,6 +8,7 @@ on:
     # CMake adds to every build (Framework) and the dependencies.
     paths:
       - 'Examples/FlightControl3D/**'
+      - 'Examples/MultiAircraft/**'
       - 'cmake/**'
       - 'Framework/**'
       - 'Examples/Shared/Files/**'

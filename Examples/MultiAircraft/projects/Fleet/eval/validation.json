@@ -1,0 +1,37 @@
+{
+  "schema": "ppokit.eval/1",
+  "suite": "validation",
+  "seeds": {
+    "first": 4342,
+    "count": 120
+  },
+  "episodes": 1,
+  "environment_scope": "campaign",
+  "policy": "deterministic",
+  "gates": {
+    "c172_stopped.rate": ">= 0.8",
+    "t6_stopped.rate": ">= 0.8",
+    "pc7_stopped.rate": ">= 0.8",
+    "a4_stopped.rate": ">= 0.8"
+  },
+  "during_training": {
+    "every_updates": 10
+  },
+  "goal": {
+    "difficulty.mean": ">= 1"
+  },
+  "best": [
+    {
+      "metric": "difficulty.mean",
+      "prefer": "higher"
+    },
+    {
+      "metric": "taught_stopped.rate",
+      "prefer": "higher"
+    },
+    {
+      "metric": "stop_m.mean",
+      "prefer": "lower"
+    }
+  ]
+}

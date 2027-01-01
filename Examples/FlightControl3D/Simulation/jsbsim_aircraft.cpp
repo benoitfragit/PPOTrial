@@ -264,6 +264,10 @@ struct JsbsimAircraft::Impl final
         state.yawRate = value[YawRate];
         state.gearPosition = value[GearPosition];
         state.flapPosition = value[FlapPosition];
+        if (config.performance.flapReadInDegrees)
+        {
+            state.flapPosition = fdm.GetFCS()->GetDfPos(JSBSim::ofDeg) / config.performance.flapTravelDegrees;
+        }
         state.weightOnWheels = value[NoseWheelWeight] != 0 || value[LeftWheelWeight] != 0
             || value[RightWheelWeight] != 0;
         ReadContacts(state);
