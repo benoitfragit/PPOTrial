@@ -2,8 +2,8 @@
 
 FlightControl3D is an arcade landing game played by a neural network. The aircraft starts in the air, up to 17 km
 from a runway that changes place and direction in every episode. The network holds the stick, the pedals, the
-throttle, the brakes and the gear lever. The same network lands six aircraft, from the Cessna 172 (30 m/s in approach) to
-the A-4 (78 m/s), and two of them never flew in its training. It wins when the aircraft has touched down safely and stands still on the
+throttle, the brakes and the gear lever. The same network lands six aircraft, from the Cessna 172 (34 m/s in approach) to
+the A-4 (84 m/s). It wins when the aircraft has touched down safely and stands still on the
 runway.
 
 [![A T-6 flies the approach, flares, touches down and brakes to a stop](../images/flightcontrol3d/t6-landing.gif)](../videos/t6-landing.mp4)
@@ -19,14 +19,14 @@ There is one project, `projects/Fleet`. Unless the text says otherwise, the numb
 
 ## The aircraft
 
-| Aircraft | JSBSim model | Approach speed | In training |
-|---|---|---:|---|
-| Cessna 172 | `c172p` | 30 m/s | yes |
-| PC-7 | `pc7` | 45 m/s | yes |
-| T-37 | `T37` | 49 m/s | **never** |
-| T-6 | `t6texan2` | 52 m/s | yes |
-| OV-10 | `OV10` | 67 m/s | **never** |
-| A-4 | `A4` | 78 m/s | yes |
+| Aircraft | JSBSim model | Approach speed | Touchdown speed |
+|---|---|---:|---:|
+| Cessna 172 | `c172p` | 34 m/s | 30 m/s |
+| PC-7 | `pc7` | 49 m/s | 45 m/s |
+| T-37 | `T37` | 54 m/s | 49 m/s |
+| T-6 | `t6texan2` | 56 m/s | 52 m/s |
+| OV-10 | `OV10` | 75 m/s | 67 m/s |
+| A-4 | `A4` | 84 m/s | 78 m/s |
 
 Nothing tells the network which one it flies. Chapter 13 explains what makes this possible.
 
@@ -119,13 +119,14 @@ it.
 | Group | Values | Why |
 |---|---|---|
 | Position | distance to the threshold, side offset, height, error from the glide plane, runway left | where am I? |
-| Speed | three components along the runway axes, airspeed, its two limits, vertical speed error | how do I move, and how far from the reference? |
+| Speed | three components along the runway axes, vertical speed error | how do I move? |
+| Airspeed | airspeed, stall speed and maximum speed with the present flaps and gear | how fast may *this* aircraft fly now? |
 | Attitude | bank, pitch, heading relative to the runway, three rotation rates | how is the aircraft turned? |
 | Directions | the commanded direction and the real one, seen from the cockpit | which way should I turn? |
 | Phase | wheels loaded, rolling, stop progress, elapsed time, gear position, gear commanded | what part of the job is this? |
 | Controls | the five controls really applied | what are my hands doing already? |
 
-Three details make these numbers usable by a network.
+Four details make these numbers usable by a network.
 
 **Everything is between -1 and 1.** A network learns badly when one input is 14 000 and another is 0.02. Speeds and rates are
 divided by a typical value. Angles that go around are given as sine and cosine, because 359 and 1 degree are close but the
@@ -144,7 +145,11 @@ near zero and coarse detail far away. `r` is the size of the detail that still m
 do. The aircraft therefore does not react at once. If the network did not see the filtered controls, two identical observations could
 have two different futures, and it could not learn which.
 
-The network does not see the number of the next gate, the deck speed or the swell. It feels them through the commanded direction
+**The airspeed enters as a place between two limits.** The `dynamic_range` block of the network turns the three airspeed values into one: -1 at the stall speed,
++1 at the maximum speed. 50 m/s is fast for a Cessna and below the stall speed of an A-4; the place in the range means the same for both.
+
+The network does not see the error to the target speed (the observation of the environment has it, `network.json` leaves it out): with it the code would do
+the work of the block. Nor does it see the number of the next gate, the deck speed or the swell. It feels them through the commanded direction
 and through speeds measured relative to the deck. The complete list is in the [reference](reference.md#observations).
 
 ## 5. What the network does: 6 outputs
@@ -156,9 +161,10 @@ and through speeds measured relative to the deck. The complete list is in the [r
 | Rudder | -1 to 1 | negative yaws the nose right; 40 % authority in flight, 100 % on the ground, where it also steers the nose wheel |
 | Throttle | -1 to 1 | -1 idle, 0 trim, +1 full power |
 | Brake | -1 to 1 | -1 released, 0 half, +1 full; only while rolling |
-| Gear | yes or no | asks for the gear to go down; the first request is kept for the whole episode |
+| Gear | yes or no | asks for the gear to go down; held for 6 decisions (0.6 s), the request is kept for the whole episode |
 
-**Zero already flies.** An output of zero means "keep the controls of a steady 3-degree descent" (elevator -0.194, throttle 0.41).
+**Zero already flies.** An output of zero means "keep the controls of a steady 3-degree descent". Each aircraft has its own: elevator -0.194 and throttle 0.41
+for the T-6, -0.079 and 0.46 for the Cessna.
 An untrained network has outputs near zero, so its first flights go down toward the runway and give it something to learn from.
 Without this trim, its first flights would simply dive.
 
@@ -170,12 +176,15 @@ the runway. Now every value has a different effect, and the neutral value stops 
 (a *Gaussian* distribution, a bell curve). The gear is a yes or no, so the actor gives a probability (a *Bernoulli* distribution, a biased coin). Half of the starts of
 several stages have the gear up, so the agent must learn to lower it. There is no gear reward: landing without wheels is already a crash.
 
+Why must the request be held? Training draws it at every decision, ten times per second; an evaluation takes it when its probability is above 0.5. If one draw were
+enough, a probability of 0.3 would lower the gear within a second in training and never in an evaluation, and training would never see the problem.
+
 **An action without effect is not learned from.** The brake in flight and the gear once commanded are masked: they are neither drawn nor
 counted in the learning formula. Otherwise the learner would credit or blame a brake value that did nothing.
 
 ## 6. The networks
 
-Two networks of the same shape read the 35 numbers ([network.json](../../Examples/FlightControl3D/projects/T6/network.json)). Each has two hidden
+Two networks of the same shape read the observation ([network.json](../../Examples/FlightControl3D/projects/Fleet/network.json)). Each has two hidden
 layers of 128 `tanh` units. They share no weights.
 
 - The **actor** decides. It outputs five means and one number for the gear. The width of each draw (its standard deviation) is a learned value too, the
@@ -189,7 +198,7 @@ Evaluation and inference use the actor *without* random draws: the means, and ge
 
 PPO stands for Proximal Policy Optimization. One *update* does this:
 
-1. **Fly.** The actor flies 32 768 actions with random draws around its means. That is about 55 minutes of simulated flight. The draws are how it tries
+1. **Fly.** The actor flies 32 768 actions with random draws around its means. That is about 55 minutes of simulated flight, shared between the six aircraft in turn. The draws are how it tries
    new things.
 2. **Compare.** For each action, compute the *advantage*: did things go better or worse than the critic expected?
 
@@ -213,17 +222,17 @@ PPO stands for Proximal Policy Optimization. One *update* does this:
 
 ### Every setting of training.json
 
-[training.json](../../Examples/FlightControl3D/projects/T6/training.json) is the same for the T-6 and the PC-7.
+The file is [training.json](../../Examples/FlightControl3D/projects/Fleet/training.json).
 
 | Setting | Value | What it does here, and why |
 |---|---:|---|
-| `gamma` | 0.999 | How much the future counts. The horizon is about 1 / (1 - 0.999) = 1000 actions, so 100 s. From a 14 km start (about 2500 actions) the final reward still weighs 0.08. With the common 0.99 it would weigh about 1e-11: the agent would not know that landing is the goal |
+| `gamma` | 0.9997 | How much the future counts. The horizon is about 1 / (1 - 0.9997) = 3300 actions, so 5 to 6 minutes. A circuit lasts from 3 minutes (A-4) to 15 minutes (Cessna): with 0.999, or 100 s, the landing at its end weighed almost nothing. With the common 0.99 the agent would not know that landing is the goal |
 | `lambda` | 0.98 | How far a surprise is spread back over earlier actions: about 5 s here. With 0.95 it was about 2 s. A turn far from the ground then looked good because it delayed the crash, before the critic had learned its cost, and the agent learned to turn back |
 | `rollout_steps` | 32768 | Actions flown per update. A holding episode takes about 4500 actions; an earlier value of 8192 held only one or two, too few to judge a change |
 | `minibatch` | 4096 | Actions per gradient step: 8 steps per pass. Large groups average out the noise of single flights |
 | `epochs` | 4 | Passes over the same flights: at most 32 gradient steps per update. More passes use the data better but move further from the actor that flew it |
 | `actor_learning_rate` | 0.0003 | Size of one actor step (Adam optimizer) |
-| `critic_learning_rate` | 0.0003 | Same for the critic |
+| `critic_learning_rate` | 0.0005 | Same for the critic |
 | `clip` | 0.2 | The 20 % limit of step 3 |
 | `target_kl` | 0.02 | A second safety. If a minibatch shows that the actor has moved too far (a sampled KL distance of 1.5 x 0.02 or more), its actor step is skipped; the critic still learns |
 | `entropy_coefficient` | 0.002 | A small bonus for staying random, so that exploration does not vanish too early |
@@ -236,7 +245,7 @@ Settings that are not in the file keep the defaults of PPOStudio: one environmen
 normalization of the critic targets. The last point is one reason to keep rewards around 10: a critic asked to predict
 thousands would need much larger weights.
 
-PPO reads `training.json` only. The `training` section of `config/scenario.json` holds the seed, the budget, the checkpoint and
+PPO reads `training.json` only. `config/scenario.json` lists the scenarios, one file per aircraft. The `training` section of each holds the seed, the budget, the checkpoint and
 resume settings and `startScale`. The environment takes one setting from `training.json` too, `gamma`, for the shaping of the next
 chapter: the rewards always discount as the learner does.
 
@@ -298,8 +307,13 @@ nothing the agent did. Every strategy receives the same extra amount, so their r
 
 The code follows the two conditions of this proof:
 
-- `Phi` is zero after a crash or a stop, because the episode is really over.
+- `Phi` is zero after a stop, because the episode is really over.
 - `Phi` is kept after a timeout. The flight was cut from outside, so PPO asks the critic what would have come next, and the potential must agree with it.
+
+One exception is deliberate: **a crash keeps its `Path` potential**, so it costs less near the runway than far from it. By the proof above, this changes what is best,
+and that is the aim. With zero, every crash costs the same wherever it happens, while each second of flight may cost `Direction`. An agent that cannot land yet
+then gains by crashing sooner, and it learned exactly that: over 200 updates its flights went from 19 to 11 seconds while its score rose, and it never reached the
+runway. With the exception, the first landings came after about 60 updates. A landing remains far better than any crash.
 
 The physics runs 10 steps inside each action, so the shaping is computed 10 times with `gamma^(1/10)`. The sum over an action is exactly
 `gamma * Phi(next) - Phi(now)`, which is what PPO needs. If a timeout falls in the middle of an action, a small correction keeps this true. Tests check
@@ -321,7 +335,7 @@ Together the three potentials stay between -4 and +6, a span of 10, below the 15
 ### Why Direction is not a potential
 
 `Direction` is a real cost: every second of flight in the wrong direction costs `2.012 * (1 - cos(angle)) / 2`. It does change what is best, on purpose. It says
-"do not wander". It must remain smaller than a crash, or crashing early becomes a way to stop paying. With the 10-degree limit of the circuit command,
+"do not wander". It must remain small, or crashing early becomes a way to stop paying. With the 10-degree limit of the circuit command,
 the horizontal part stays near 0.015 per second or below, so about 1.5 even over an endless route, against 5 for the crash.
 
 ## 9. The start ladder and the curriculum
@@ -348,10 +362,10 @@ There are 13 levels:
 | 11 | `moving-deck` | 7 to 9 km, the deck heaves and advances at 6 m/s |
 | 12 | `runway-heading-offset` | 3 to 7 km on the axis, first heading 0 to 10 degrees off |
 
-The scenario ([config/scenario.json](../../Examples/FlightControl3D/projects/T6/config/scenario.json), `training.startScale`) says what a level *is*. The curriculum
-([curriculum.json](../../Examples/FlightControl3D/projects/T6/curriculum.json)) says *when* to go to the next one.
+The scenario of each aircraft (for the T-6 [config/t6texan2.json](../../Examples/FlightControl3D/projects/Fleet/config/t6texan2.json), `training.startScale`) says what a level *is*. The curriculum
+([curriculum.json](../../Examples/FlightControl3D/projects/Fleet/curriculum.json)) says *when* to go to the next one.
 
-**The next level is earned.** The T-6 is promoted when at least 28 of 30 training flights that started in the air end with a stop (92 %). The count then starts again from zero, passed or not.
+**The next level is earned.** The agent is promoted when at least 28 of 30 training flights that started in the air end with a stop (92 %). The count then starts again from zero, passed or not.
 Starts on the ground do not count, because they test only the brakes.
 
 **Old levels are kept.** At level `L`, a start is drawn as `L * sqrt(u)` with `u` uniform between 0 and 1. The present level is practised the most, but the
@@ -368,17 +382,17 @@ would wait there forever.
 ## 10. Evaluation and BEST
 
 A training score says little: the actor is still drawing at random, and the level changes. Every 10 updates, training pauses and the
-`validation` suite plays 20 flights with other seeds, without random draws and without learning.
+`validation` suite plays 20 flights of each of the six aircraft with other seeds, without random draws and without learning.
 
-- The first 15 % of the flights start on the ground. The others are spread evenly from the easiest start to the present level. The same seeds are used every time, so two
+- For each aircraft, the first 15 % of the flights start on the ground. The others are spread evenly from the easiest start to the present level. The same seeds are used every time, so two
   campaigns can be compared.
-- The campaign **passes** when at least 92 % of the flights stop: 19 of 20.
+- The campaign **passes** when at least 90 % of the flights of each aircraft stop: 18 of 20.
 - It reaches its **goal** when it was also played on the full task. Passing an easy level is not enough to finish the training.
 
 The **BEST** is the best campaign that passed, with its network. A later curriculum stage always wins, since a score at an easy level does not compare with one at a hard level. At the same stage: higher
 difficulty, then more stops, then a shorter stop distance. The latest network can be worse than the BEST, because learning is not a straight line. This is why both are kept.
 
-Twenty flights are few: one more or less changes the verdict. The T-6 has a second suite, `confirmation`, with 100 seeds that play no part in training or in the choice of the BEST.
+Twenty flights are few: one more or less changes the verdict. A second suite, `confirmation`, plays 100 flights of each aircraft, with seeds that play no part in training or in the choice of the BEST.
 
 ## 11. Results
 
@@ -443,15 +457,12 @@ position factor, so the short landing is allowed, but it leaves little margin.
 
 ### With the Studio (Windows)
 
-`Lancer_FlightControl3D_Curriculum_Release.bat` builds the libraries, updates [`install/release`](../../README.md#le-dossier-installrelease) and opens its T-6 project in PPOKit Studio. Use
-`Lancer_FlightControl3D_PC7_Curriculum_Release.bat` for the PC-7. `build/release` must have been configured before. Then:
+`Lancer_FlightControl3D_Curriculum_Release.bat` builds the libraries, updates [`install/release`](../../README.md#le-dossier-installrelease) and opens the project in PPOKit Studio. `build/release` must have been configured before. Then:
 
 - **Play** makes the BEST fly. It does not learn.
 - **Evaluate** plays the validation suite.
 - **Train** continues the training from the latest checkpoint and overwrites it, in `install/release` only. To get the versioned agent
   back, delete the folder `checkpoints/` of the project there, then start the launcher again.
-  The PC-7 has no latest checkpoint: its training starts from zero and first moves the BEST to `checkpoints/archive/`, so
-  **Play** then shows the new agent.
 
 ### With the command line
 
@@ -468,24 +479,24 @@ commands there, after `export PATH="$PWD/bin:$PATH"` on Linux.
 
 ```sh
 # Watch the BEST. 0.1 is about real time, 0.002 is accelerated.
-ppokit-run play --project Examples/FlightControl3D/projects/T6 --realtime --step-seconds 0.1
+ppokit-run play --project Examples/FlightControl3D/projects/Fleet --realtime --step-seconds 0.1
 
-# Measure it on the 100 confirmation seeds. Exit code 3 means "played, but did not pass".
-ppokit-run eval --project Examples/FlightControl3D/projects/T6 --best --suite confirmation
+# Measure it on the 600 confirmation flights. Exit code 3 means "played, but did not pass".
+ppokit-run eval --project Examples/FlightControl3D/projects/Fleet --best --suite confirmation
 
 # Record the validation flights to look at them later.
-ppokit-run eval --project Examples/FlightControl3D/projects/T6 --best --suite validation --replay
+ppokit-run eval --project Examples/FlightControl3D/projects/Fleet --best --suite validation --replay
 
 # Train up to 100 more updates, or stop at the first validation that reaches its goal.
-ppokit-run train --project Examples/FlightControl3D/projects/T6 --updates 100 --until-passed validation
+ppokit-run train --project Examples/FlightControl3D/projects/Fleet --updates 100 --until-passed validation
 ```
 
 To see a live run or a recording, open the viewer with the view of the project (`.dll` on Windows, `.so` on Linux):
 
 ```sh
-ppokit-viewer --view Examples/FlightControl3D/projects/T6/runtime/flight_visualiser.so
-ppokit-viewer --view Examples/FlightControl3D/projects/T6/runtime/flight_visualiser.so \
-  --replay Examples/FlightControl3D/projects/T6/checkpoints/evaluation_validation.ppkr
+ppokit-viewer --view Examples/FlightControl3D/projects/Fleet/runtime/flight_visualiser.so
+ppokit-viewer --view Examples/FlightControl3D/projects/Fleet/runtime/flight_visualiser.so \
+  --replay Examples/FlightControl3D/projects/Fleet/checkpoints/evaluation_validation.ppkr
 ```
 
 ### What the viewer shows
@@ -494,77 +505,30 @@ The top is the 3D scene, with three cameras: behind the aircraft, a wide view of
 profile compares the aircraft with the glide plane. The panel has four tabs: `Flight`, `Controls` (with the reward of each channel in this episode), `Diagnostics` (inputs and outputs that are
 stuck at their limits) and `Crash` (every limit that was broken in the last crash). The view only draws: it cannot change the flight.
 
-## 13. What is different for the PC-7
+## 13. Why one network can fly them all
 
-The rules, the 35 inputs, the 6 outputs, the network shape, the rewards, the starts and `training.json` are the same. These things differ:
+Nothing in the inputs names the aircraft. Three things make the same decision right for a Cessna and for an A-4:
 
-| | T-6 | PC-7 |
-|---|---|---|
-| JSBSim model | `t6texan2` | `pc7` |
-| Neutral throttle | 0.41 | 0.666 |
-| Neutral elevator | -0.194 | -0.085 |
-| Trim | JSBSim's own solver | flown in simulation until steady |
-| Promotion | 92 %, 28 of 30 | 60 %, 18 of 30 |
-| Versioned files | latest and BEST, update 870, can continue training | BEST actor only, update 610; training starts from zero |
-| `confirmation` suite | yes | not in the project |
+- **The speed is relative.** The block `speed_range` gives the place of the airspeed between the stall speed and the maximum speed of the moment. The limits come from
+  [flight_airspeed_range.hpp](../../Examples/FlightControl3D/RL/Observation/flight_airspeed_range.hpp) and the data of each aircraft. They move with the flaps and the gear. On the ground the
+  value stays at -1.
+- **The controls are relative.** The same output means "no change from the trim" for all, and each aircraft has its own trim, measured by `flight_trim`.
+- **The flights are mixed.** The six aircraft fly in turn during the whole training, so none is learned, then forgotten.
 
-**Why another trim?** JSBSim solves a trim with time stopped. The PC-7 turboprop then keeps the power of its present rotation speed: moving the throttle changes nothing and the solver fails. The tool
-`flight_trim` instead flies the aircraft with simple controllers for 150 s, waits until it is steady and averages the controls for 40 s. On the T-6 both methods agree within 0.005.
-The PC-7 also starts its flights on this one trim, while the T-6 is trimmed again for each start.
+An evaluation counts each aircraft apart (`c172_stopped`, `t6_stopped`...): a good one cannot hide a weak one.
 
-**Why separate models?** Zero means another throttle and another elevator, and the aircraft reacts differently. Each project carries a *contract*
-(`t6texan2@8-centreline1200`, `pc7@8-centreline1200`), and `ppokit-run` refuses a policy of the wrong one.
+**All six are taught.** In a first training from zero, the T-37 and the OV-10 flew only in the evaluations. After 210 updates the four others landed, the T-37 touched down 1 to 4 m/s too
+fast, and the OV-10 flew parallel to the runway, 120 to 180 m beside it. Relative speed and trim carry most of the skill to a new aircraft, not all of it.
 
-**Why does it fail its holding laps?** This is not established. One fact is relevant: the versioned PC-7 actor was trained with an earlier guidance that joined the
-axis 2 km ahead, on a ladder without the last level. It was transferred to the present contract without new training.
-Training it with the present guidance would be the test.
+**Two ways to trim.** JSBSim solves a trim with time stopped. The turboprop of the PC-7 then keeps the power of its present rotation speed: moving the throttle changes nothing and the
+solver fails. `flight_trim` also flies the aircraft with simple controllers for 150 s, waits until it is steady and averages the controls for 40 s. On the T-6 both methods agree within 0.005.
 
-## 14. One network for both aircraft
+**The F-16 was tried and left out.** Its flight control system filters the controls and moves the flaps alone: never taught, it crashed on almost every approach.
 
-The `projects/Trainers` project trains one network that flies the T-6 and the PC-7. It is a trial: the T6 and PC7 projects do not
-depend on it. Its versioned BEST (update 390) lands both at the full difficulty:
+**Speed limits of the A-4 and the OV-10** are orders of magnitude, no published source was found. Those of the Cessna and the T-37 come from study cards of pilots. See
+[flight_aircraft_performance.hpp](../../Examples/FlightControl3D/Simulation/flight_aircraft_performance.hpp).
 
-| Stopped on the runway | T-6 | PC-7 |
-|---|---:|---:|
-| one network, 200 new flights per aircraft | 94 % | 93 % |
-| the separate T6 and PC7 models, 200 flights each | 95 % | 89 % |
-
-The flights of the two rows follow the same plan, but are not the same draws. What still fails: the moving deck (15 stops of 28) and the
-holding laps of the PC-7 (8 of 14).
-
-- **Training** alternates the two aircraft, one flight each. In an evaluation, even episodes are T-6 flights and odd ones PC-7 flights,
-  and the gate is counted for each aircraft (`t6_stopped`, `pc7_stopped`): the good one cannot hide the weak one.
-- **The network is not told which aircraft it flies.** It receives the 35 usual inputs, and the `dynamic_range` block `speed_range`
-  replaces the airspeed by its place between two limits that the environment gives at each decision: -1 at the stall speed with the
-  present flaps, +1 at the maximum speed with the present flaps.
-- **Each aircraft keeps its own neutral controls.** The same output means "no change from the trim" for both.
-
-**How it was trained.** From zero, two runs found the landing, reached the circuits, then forgot what they knew. What worked was to start from
-the T-6 network, with a weight of 0 for the new input, and to fly all the levels at once:
-
-```sh
-# a first checkpoint of the Trainers project gives the header; then the weights of the T-6 replace its own
-ppokit-run train --project <Trainers> --fresh --updates 1
-python3 tools/flight/start_trainers_from_t6.py <T6>/checkpoints/best/training.ppokit \
-    <Trainers>/checkpoints/latest/training.ppokit training.ppokit     # the same for policy.ppokit
-# put the two files alone in <Trainers>/checkpoints/latest, without the other files of checkpoints/
-ppokit-run train --project <Trainers> --resume --curriculum-stage runway-heading-offset --until-passed validation --evaluate-every 10
-```
-
-**What this does not show: that the block helps.** With the weights of `speed_range` set to 0 in the BEST, the result is the same: 93 % and
-93 % on 200 of those flights, against 93 % and 91 %. Started from the T-6, the network learned the PC-7 with almost no use of the new input.
-The 35 inputs already give the error to the target speed, which the code computes for each aircraft.
-
-The validation passed after about 60 updates. `rollout_steps` and `minibatch` are twice those of the T-6, so that each aircraft has as
-many flights per update as alone.
-
-The block needs a PPOStudio version that has `dynamic_range`. The version pinned in this repository does not have it yet: build with
-`-DPPO_PPOSTUDIO_DIR=<installed SDK>`.
-
-The code is in [trainers_environment_library.cpp](../../Examples/FlightControl3D/RL/Environment/trainers_environment_library.cpp), the
-speed limits in [flight_airspeed_range.hpp](../../Examples/FlightControl3D/RL/Observation/flight_airspeed_range.hpp).
-
-## 15. Limits
+## 14. Limits
 
 - **It is a game.** The flight models come from JSBSim, but the runway, the limits and the scoring are simple rules of this project. Nothing here applies to a real aircraft.
 - **There is no wind, turbulence or failure**, and the agent sees exact values without sensor noise.
@@ -572,7 +536,7 @@ speed limits in [flight_airspeed_range.hpp](../../Examples/FlightControl3D/RL/Ob
 - **The deck stays level.** It advances and heaves but does not roll or pitch. The network is not told the swell.
 - **The gear is never raised**, and the flaps are chosen by the phase, not by the agent.
 - **A result belongs to its seeds and its starts.** The success rate is for this mix of starts, not for any landing. A unit test proves that the rules work, never that an agent has learned.
-- **Training from zero does not always work.** The first 100 updates or so decide whether the landing is found at all, and a few seeds of the environment stay stuck. The CI uses a fixed seed by default for this reason.
+- **One seed.** The training was done from zero with one seed of the learner and of the environment. The CI uses that seed by default, so that two runs of the same code can be compared.
 
 ## Read next
 

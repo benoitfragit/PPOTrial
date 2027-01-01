@@ -40,7 +40,7 @@ class RepositoryWiringTests(unittest.TestCase):
         self.assertIn("it needs resume_run_id and excludes from_scratch", workflow)
         validation = json.loads((FLEET / "eval" / "validation.json").read_text())
         confirmation = json.loads((FLEET / "eval" / "confirmation.json").read_text())
-        # The gates of the validation, one per aircraft taught, on other and more seeds.
+        # The gates of the validation, one per aircraft, on other and more seeds.
         self.assertEqual(confirmation["gates"], validation["gates"])
         self.assertEqual(confirmation["policy"], validation["policy"])
         first, count = validation["seeds"]["first"], validation["seeds"]["count"]

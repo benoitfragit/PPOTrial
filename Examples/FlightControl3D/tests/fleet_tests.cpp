@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file fleet_tests.cpp
- * @brief The fleet project: four aircraft taught, two never seen, told apart by their speed limits.
+ * @brief The fleet project: six aircraft in turn, told apart by their speed limits.
  *
  * Checks the limits of every aircraft, who flies in training and in evaluation, and the metrics of each of them.
  */
@@ -91,22 +91,21 @@ void AResumedTrainingGoesOn()
     Check(same, "a resumed training goes on with the same episodes");
 }
 
-/** @brief The fleet: four aircraft in training, six in evaluation, told apart by their maximum speed. */
-void FleetTeachesFourOfSix()
+/** @brief The six aircraft fly in turn, in training and in evaluation, told apart by their maximum speed. */
+void EveryAircraftFliesInTurn()
 {
     constexpr std::array<double, 6> ExtendedKnots{85.0, 150.0, 135.0, 225.0, 135.0, 155.0};
     constexpr std::array<double, 6> CleanKnots{158.0, 316.0, 270.0, 575.0, 275.0, 350.0};
-    constexpr std::size_t Taught = 4;
     constexpr std::size_t FirstMetric = 8;
     Flight fleet(FLIGHT_ENVIRONMENT_LIBRARY, PPO_FLIGHT_PROJECT, 7);
     auto const flies = [&](std::size_t aircraft) {
         double const knots = fleet.observation[ObservationSize + 2] / KnotsToMetersPerSecond;
         return std::abs(knots - ExtendedKnots[aircraft]) < 0.01 || std::abs(knots - CleanKnots[aircraft]) < 0.01;
     };
-    for (std::size_t episode = 0; episode < 2 * Taught; ++episode)
+    for (std::size_t episode = 0; episode < 2 * ExtendedKnots.size(); ++episode)
     {
         fleet.environment.Reset(fleet.observation.data(), &fleet.available, fleet.row.data());
-        Check(flies(episode % Taught), "training episodes alternate between the four aircraft taught");
+        Check(flies(episode % ExtendedKnots.size()), "training episodes alternate between the six aircraft");
     }
     for (std::uint32_t episode = 0; episode < ExtendedKnots.size(); ++episode)
     {
@@ -120,9 +119,6 @@ void FleetTeachesFourOfSix()
         {
             Check(std::isnan(fleet.metrics[FirstMetric + metric]) == (metric != episode), "one metric per aircraft");
         }
-        std::size_t const groups = FirstMetric + ExtendedKnots.size();
-        Check(std::isnan(fleet.metrics[groups]) == (episode >= Taught)
-                && std::isnan(fleet.metrics[groups + 1]) == (episode < Taught), "taught or never seen");
         float const* const range = fleet.observation.data() + ObservationSize;
         Check(range[1] < range[2], "the limits are in order, also in the last observation");
     }
@@ -134,7 +130,7 @@ int main()
 {
     return Run("FlightControl3D fleet tests", [] {
         LimitsOfEachAircraft();
-        FleetTeachesFourOfSix();
+        EveryAircraftFliesInTurn();
         AResumedTrainingGoesOn();
     });
 }

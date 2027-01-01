@@ -549,14 +549,6 @@
       "kind": "flag",
       "label": "OV-10 stopped on the runway"
     },
-    "taught_stopped": {
-      "kind": "flag",
-      "label": "Stopped, aircraft of the training"
-    },
-    "new_stopped": {
-      "kind": "flag",
-      "label": "Stopped, aircraft never seen in training"
-    },
     "airspeed_error": {
       "kind": "number",
       "label": "Mean airspeed error in flight (10 at most)",

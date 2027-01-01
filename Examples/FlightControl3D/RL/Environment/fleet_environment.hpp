@@ -6,11 +6,9 @@
  * @details The aircraft are those of SupportedAircraft (Simulation/flight_aircraft_performance.hpp), each with its own
  * scenario and its own AircraftEnvironment. This file adds three things:
  *
- * - who flies: training episodes alternate between the aircraft taught; an evaluation campaign gives every aircraft
- *   the same starts, one episode after the other;
+ * - who flies: the aircraft in turn, one episode each; an evaluation campaign gives all of them the same starts;
  * - what is seen: after the ObservationSize values of an aircraft, its airspeed and its two limits in m/s (AirspeedRangeOf);
- * - metrics after those of an aircraft: one `stopped` per aircraft, NaN for the others, then one for the aircraft
- *   taught, one for those never taught, and two for the airspeed.
+ * - metrics after those of an aircraft: one `stopped` per aircraft, NaN for the others, and two for the airspeed.
  *
  * The scenario of project.json "settings" is a list: {"formatVersion": 1, "scenarios": [<one file per aircraft>]},
  * file names relative to it. The seeds and the run budget are those of the first one.
@@ -34,9 +32,6 @@ namespace ppo::examples::flight_library {
 
 /** @brief Aircraft of the project, in the order of its scenarios and of their metrics. */
 inline constexpr std::size_t AircraftCount = flight::SupportedAircraft.size();
-/** @brief The first ones fly in training; the others only fly in evaluation. */
-inline constexpr std::size_t TaughtAircraft = 4;
-static_assert(TaughtAircraft < AircraftCount, "the metrics compare the aircraft taught and those never taught");
 /** @brief Observation of an aircraft, then its airspeed and the two limits. */
 inline constexpr std::size_t FleetObservationSize = flight::ObservationSize + flight::AirspeedRangeSize;
 /** @brief Schema of the training state text. */
@@ -93,9 +88,7 @@ public:
     /** @brief Metrics after those of an aircraft and the `stopped` of each one, in the order of task.json "metrics". */
     enum FleetMetric : std::size_t
     {
-        TaughtStoppedMetric = MetricTotal + AircraftCount,
-        NeverTaughtStoppedMetric,
-        AirspeedErrorMetric, /**< Mean distance to the guidance speed in flight, in m/s. */
+        AirspeedErrorMetric = MetricTotal + AircraftCount, /**< Mean distance to the guidance speed in flight, in m/s. */
         InsideLimitsMetric, /**< 1 when the airspeed stayed between its limits during the whole flight. */
         MetricCount,
     };
@@ -117,7 +110,7 @@ public:
     void Reset(float* observation, float* world)
     {
         flying_ = next_;
-        next_ = (next_ + 1) % TaughtAircraft;
+        next_ = (next_ + 1) % AircraftCount;
         Flying().Reset(observation, world);
         WriteRange(observation);
         StartWatch();
@@ -136,8 +129,8 @@ public:
     /** @brief The state of each aircraft, and who flies next. */
     std::string TrainingState() const
     {
-        nlohmann::json state{{"schema", FleetStateSchema}, {"next", next_}, {"trainers", nlohmann::json::array()}};
-        for (auto const& aircraft : aircraft_) state["trainers"].push_back(aircraft->TrainingState());
+        nlohmann::json state{{"schema", FleetStateSchema}, {"next", next_}, {"aircraft", nlohmann::json::array()}};
+        for (auto const& aircraft : aircraft_) state["aircraft"].push_back(aircraft->TrainingState());
         return state.dump();
     }
 
@@ -153,14 +146,14 @@ public:
         nlohmann::json const state = nlohmann::json::parse(text, nullptr, false);
         if (!state.is_object() || state.value("schema", std::string()) != FleetStateSchema
             || !state.contains("next") || !state.at("next").is_number_unsigned()
-            || state.at("next").get<std::size_t>() >= TaughtAircraft || !state.contains("trainers")
-            || !state.at("trainers").is_array() || state.at("trainers").size() != AircraftCount)
+            || state.at("next").get<std::size_t>() >= AircraftCount || !state.contains("aircraft")
+            || !state.at("aircraft").is_array() || state.at("aircraft").size() != AircraftCount)
         {
             throw std::runtime_error("FlightControl3D training state: not a " + std::string(FleetStateSchema));
         }
         for (std::size_t index = 0; index < AircraftCount; ++index)
         {
-            aircraft_[index]->RestoreTrainingState(state.at("trainers").at(index).get<std::string>());
+            aircraft_[index]->RestoreTrainingState(state.at("aircraft").at(index).get<std::string>());
         }
         next_ = state.at("next").get<std::size_t>();
     }
@@ -198,8 +191,6 @@ public:
         {
             metrics[MetricTotal + index] = ValueIf(index == flying_, metrics[StoppedMetric]);
         }
-        metrics[TaughtStoppedMetric] = ValueIf(flying_ < TaughtAircraft, metrics[StoppedMetric]);
-        metrics[NeverTaughtStoppedMetric] = ValueIf(flying_ >= TaughtAircraft, metrics[StoppedMetric]);
         metrics[AirspeedErrorMetric] = ValueIf(airborneSteps_ > 0, airspeedErrorSum_ / std::max(airborneSteps_, 1.0));
         metrics[InsideLimitsMetric] = ValueIf(airborneSteps_ > 0, outsideLimits_ ? 0.0 : 1.0);
     }

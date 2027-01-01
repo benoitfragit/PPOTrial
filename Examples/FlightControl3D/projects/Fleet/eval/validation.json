@@ -12,7 +12,9 @@
     "c172_stopped.rate": ">= 0.9",
     "t6_stopped.rate": ">= 0.9",
     "pc7_stopped.rate": ">= 0.9",
-    "a4_stopped.rate": ">= 0.9"
+    "a4_stopped.rate": ">= 0.9",
+    "t37_stopped.rate": ">= 0.9",
+    "ov10_stopped.rate": ">= 0.9"
   },
   "during_training": {
     "every_updates": 10
@@ -26,7 +28,7 @@
       "prefer": "higher"
     },
     {
-      "metric": "taught_stopped.rate",
+      "metric": "stopped.rate",
       "prefer": "higher"
     },
     {
