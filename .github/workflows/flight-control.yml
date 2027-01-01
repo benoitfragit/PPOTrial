@@ -13,6 +13,8 @@ on:
       - 'Examples/Shared/Files/**'
       - 'Examples/Shared/Testing/**'
       - 'CMakeLists.txt'
+      - 'Examples/CMakeLists.txt'
+      - 'Examples/Shared/CMakeLists.txt'
       - 'tools/flight/**'
       - '.github/workflows/flight-control-training.yml'
       - '.github/workflows/flight-control-pc7-training.yml'
@@ -27,7 +29,7 @@ jobs:
         configuration: [Debug, Release]
         include:
           - os: ubuntu-24.04
-            compiler_flags: -DCMAKE_C_COMPILER=gcc-13 -DCMAKE_CXX_COMPILER=g++-13
+            compiler_flags: -DCMAKE_C_COMPILER=gcc-13 -DCMAKE_CXX_COMPILER=g++-13 -DPPO_WARNINGS_AS_ERRORS=ON
           - configuration: Debug
             build_dir: build/debug
           - configuration: Release

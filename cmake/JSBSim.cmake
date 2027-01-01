@@ -3,8 +3,9 @@
 # JSBSim 1.3.3 (immutable release commit), for FlightControl3D and Cloudbreak, and the data of
 # their aircraft: T-6, PC-7, and the F-16 under Cloudbreak's name, `jet`.
 include(FetchContent)
+# Variables of this build, not entries of the cache of the user.
 foreach(option IN ITEMS BUILD_PYTHON_MODULE BUILD_JULIA_PACKAGE BUILD_MATLAB_SFUNCTION BUILD_DOCS BUILD_SHARED_LIBS)
-    set(${option} OFF CACHE BOOL "" FORCE)
+    set(${option} OFF)
 endforeach()
 FetchContent_Declare(jsbsim
     GIT_REPOSITORY https://github.com/JSBSim-Team/jsbsim.git
@@ -13,6 +14,9 @@ FetchContent_Declare(jsbsim
 FetchContent_MakeAvailable(jsbsim)
 # Only its library, for the targets that link it: neither its programs nor its installation.
 set_property(DIRECTORY "${jsbsim_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL ON)
+# Its headers are not ours: no warning about them.
+get_target_property(jsbsim_headers libJSBSim INTERFACE_INCLUDE_DIRECTORIES)
+set_target_properties(libJSBSim PROPERTIES INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${jsbsim_headers}")
 
 # The code looks for these data around itself (Examples/Shared/Files): a project has them in its
 # runtime/ (ppo_install_project, DATA), a program of the build folder in the build folder.

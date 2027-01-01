@@ -10,12 +10,12 @@ disagree, the code is right.
 
 The chain is: JSBSim, mission, reward, observation, environment library, `ppokit-run`. The example supplies the simulation. PPOStudio
 supplies the network (`network.json`), PPO (`training.json`), the curriculum (`curriculum.json`), the evaluations (`eval/`) and the
-checkpoints. The two frames below are CMake libraries, the boxes inside them are source
-modules, and an arrow means "is used by" (only the main dependencies are drawn).
+checkpoints. The boxes below are source modules, each folder builds its own CMake library, the
+two frames separate what does without JSBSim from what needs it, and an arrow means "is used by" (only the main dependencies are drawn).
 
 ```mermaid
 flowchart LR
-    subgraph Core["FlightControlCore"]
+    subgraph Core["Without JSBSim"]
         types[flight_types] --> config[flight_config]
         perf[flight_aircraft_performance] --> config
         config --> geometry[runway_geometry]
@@ -29,7 +29,7 @@ flowchart LR
         config --> policy[flight_policy]
         types --> world[flight_world]
     end
-    subgraph Simulator["FlightControlSimulator"]
+    subgraph Simulator["With JSBSim"]
         jsbsim[jsbsim_aircraft] --> environment[flight_environment]
         jsbsim --> trim[flight_trim]
     end

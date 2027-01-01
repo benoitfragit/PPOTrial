@@ -19,4 +19,6 @@ if (PPO_BUILD_WORLD)
     add_library(BlueDefense::Simulation ALIAS BlueDefenseSimulation)
     target_link_libraries(BlueDefenseSimulation PUBLIC
         BlueDefense::Patrol Airspace::Rules Framework::Entities Framework::Settings Shared::World2D)
+    # GCC takes the value of an empty std::optional for a read one, although patrol_geometry.hpp asks first.
+    target_compile_options(BlueDefenseSimulation PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wno-maybe-uninitialized>)
 endif()

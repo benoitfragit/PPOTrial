@@ -10,7 +10,7 @@ them: each one keeps its own. None of them is stored here. The first configurati
 | [PPOStudio](https://benoitfragit.github.io/ppostudio-production/) | `PPOSTUDIO_VERSION` in the file of the last column | every project | PolyForm Noncommercial 1.0.0: free for noncommercial use | [cmake/PPOStudio.cmake](cmake/PPOStudio.cmake) |
 | [nlohmann/json](https://github.com/nlohmann/json) | 3.12.0 | every project | MIT | comes with PPOStudio |
 | [JSBSim](https://github.com/JSBSim-Team/jsbsim) | 1.3.3, commit `66f7fafc07fe13e7ede9db20873030fed2881713` | FlightControl3D, Cloudbreak | GNU LGPL 2.1 (its `COPYING` file) | [cmake/JSBSim.cmake](cmake/JSBSim.cmake) |
-| [EnTT](https://github.com/skypjack/entt) | 3.16.0 | Airspace, BlueDefense | MIT | [cmake/EnTT.cmake](cmake/EnTT.cmake) |
+| [EnTT](https://github.com/skypjack/entt) | 3.16.0, commit `b4e58bdd364ad72246c123a0c28538eab3252672` | Airspace, BlueDefense | MIT | [cmake/EnTT.cmake](cmake/EnTT.cmake) |
 
 The license of PPOStudio and the notices of the components inside it are in `<build>/ppostudio/share/doc/PPOStudio`.
 

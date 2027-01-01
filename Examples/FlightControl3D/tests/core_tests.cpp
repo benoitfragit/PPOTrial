@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
  * @file Examples/FlightControl3D/tests/core_tests.cpp
- * @brief Deterministic regressions of FlightControlCore: configuration, geometry, guidance, landing,
+ * @brief Deterministic regressions of the game without JSBSim: configuration, geometry, guidance, landing,
  *        observation, spawns, the start scale, evaluation plans and display references.
  *
  * Protects: the strict JSON schema, its validation rules and their messages, the environment
@@ -215,7 +215,7 @@ void TargetSpeed()
 {
     auto const c=T6Config();
     auto approach=Flying();
-    for(auto const sample : {std::pair<double,double>{-2700,56},{-2350,54},{-2000,52},{0,52}})
+    for(auto const& sample : {std::pair<double,double>{-2700,56},{-2350,54},{-2000,52},{0,52}})
     {
         auto aircraft=Approach(c,sample.first);aircraft.flapPosition=c.initial.approachFlap;
         Check(Near(Guide(c,approach,aircraft).targetSpeed,sample.second,1e-6),
