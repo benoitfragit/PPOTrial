@@ -7,3 +7,5 @@ ppo_install_project(PROJECT Trainers TARGETS trainers_environment flight_visuali
 ppo_test_published_models(T6 resume)
 # PC7 has a published historical actor but no committed resumable LATEST.
 ppo_test_published_models(PC7 scratch)
+# A BEST without a LATEST: the training starts from the T6 (docs/flightcontrol3d/README.md, chapter 14).
+ppo_test_published_models(Trainers scratch)

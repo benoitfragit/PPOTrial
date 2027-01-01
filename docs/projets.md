@@ -90,7 +90,7 @@ dossier `runtime/` de l'original.
 | `Examples/BlueDefense/projects/BluePatrol` | défense en équipe 2D (MAPPO) | `Examples/Shared/settings`, le BEST de RLMission (les Rouges) | ajouter `--no-curriculum` : il continue sur la scène de `config/scenario.json`, le 4 contre 4 ; sinon il repart de la première étape, `1v0` |
 | `Examples/FlightControl3D/projects/T6` | atterrissage du T-6 (PPO) | aucun | directe |
 | `Examples/FlightControl3D/projects/PC7` | atterrissage du PC-7 (PPO) | aucun | aucune : l'entraînement part de zéro, et déplace d'abord le BEST livré dans `checkpoints/archive/` |
-| `Examples/FlightControl3D/projects/Trainers` | essai : un seul réseau pour le T-6 et le PC-7 (PPO) | aucun | aucune : l'entraînement part de zéro ; demande un PPOStudio avec le bloc `dynamic_range` |
+| `Examples/FlightControl3D/projects/Trainers` | essai : un seul réseau pour le T-6 et le PC-7 (PPO) | aucun | aucune : départ depuis les poids du T-6, voir le guide, chapitre 14 ; demande un PPOStudio avec le bloc `dynamic_range` |
 | `Examples/Cloudbreak/projects/CloudbreakPilot` | pilote de Cloudbreak (PPO) | `../Cloudbreak/config` : le monde du jeu | rien à reprendre : son curriculum est terminé, `train` s'arrête aussitôt |
 | `Examples/Cloudbreak/projects/Cloudbreak` | copilote de Cloudbreak (MAPPO) | `../CloudbreakPilot` : le pilote qu'il commande | nommer l'étape : `--curriculum-stage 3v3-consolidation` ; sinon il repart de la première |
 

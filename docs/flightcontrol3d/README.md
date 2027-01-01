@@ -509,7 +509,15 @@ Training it with the present guidance would be the test.
 ## 14. One network for both aircraft
 
 The `projects/Trainers` project trains one network that flies the T-6 and the PC-7. It is a trial: the T6 and PC7 projects do not
-depend on it, and it has no versioned model yet.
+depend on it. Its versioned BEST (update 390) lands both at the full difficulty:
+
+| Stopped on the runway | T-6 | PC-7 |
+|---|---:|---:|
+| one network, 200 new flights per aircraft | 94 % | 93 % |
+| the separate T6 and PC7 models, 200 flights each | 95 % | 89 % |
+
+The flights of the two rows follow the same plan, but are not the same draws. What still fails: the moving deck (15 stops of 28) and the
+holding laps of the PC-7 (8 of 14).
 
 - **Training** alternates the two aircraft, one flight each. In an evaluation, even episodes are T-6 flights and odd ones PC-7 flights,
   and the gate is counted for each aircraft (`t6_stopped`, `pc7_stopped`): the good one cannot hide the weak one.
@@ -517,6 +525,25 @@ depend on it, and it has no versioned model yet.
   replaces the airspeed by its place between two limits that the environment gives at each decision: -1 at the stall speed with the
   present flaps, +1 at the maximum speed with the present flaps.
 - **Each aircraft keeps its own neutral controls.** The same output means "no change from the trim" for both.
+
+**How it was trained.** From zero, two runs found the landing, reached the circuits, then forgot what they knew. What worked was to start from
+the T-6 network, with a weight of 0 for the new input, and to fly all the levels at once:
+
+```sh
+# a first checkpoint of the Trainers project gives the header; then the weights of the T-6 replace its own
+ppokit-run train --project <Trainers> --fresh --updates 1
+python3 tools/flight/start_trainers_from_t6.py <T6>/checkpoints/best/training.ppokit \
+    <Trainers>/checkpoints/latest/training.ppokit training.ppokit     # the same for policy.ppokit
+# put the two files alone in <Trainers>/checkpoints/latest, without the other files of checkpoints/
+ppokit-run train --project <Trainers> --resume --curriculum-stage runway-heading-offset --until-passed validation --evaluate-every 10
+```
+
+**What this does not show: that the block helps.** With the weights of `speed_range` set to 0 in the BEST, the result is the same: 93 % and
+93 % on 200 of those flights, against 93 % and 91 %. Started from the T-6, the network learned the PC-7 with almost no use of the new input.
+The 35 inputs already give the error to the target speed, which the code computes for each aircraft.
+
+The validation passed after about 60 updates. `rollout_steps` and `minibatch` are twice those of the T-6, so that each aircraft has as
+many flights per update as alone.
 
 The block needs a PPOStudio version that has `dynamic_range`. The version pinned in this repository does not have it yet: build with
 `-DPPO_PPOSTUDIO_DIR=<installed SDK>`.
