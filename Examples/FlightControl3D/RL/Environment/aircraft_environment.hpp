@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
- * @file Examples/FlightControl3D/RL/Environment/flight_environment_library.hpp
- * @brief The FlightControl3D simulation as the environment of ppokit-run.
- * @details Everything of the example: JSBSim, mission, rewards, observation and the training
- * stream of starts. ppokit-run decides and learns through the project's network DLL, and runs
+ * @file Examples/FlightControl3D/RL/Environment/aircraft_environment.hpp
+ * @brief The flights of one aircraft, as ppokit-run asks for them.
+ * @details The environment of the project (fleet_environment.hpp) holds one per aircraft. Each has its
+ * JSBSim model, mission, rewards, observation and training stream of starts. ppokit-run decides and learns through the project's network DLL, and runs
  * the project's curriculum (curriculum.json).
  *
  * - Action: the task's six values (five Gaussian controls, then the gear Bernoulli draw),
@@ -24,8 +24,7 @@
  *   (random engine, next approach side). ppokit-run saves it with each checkpoint of the run
  *   and gives it back when the run resumes, so the weights and the stream of starts resume
  *   together; a fresh run gets the empty state (the full task, until a stage is applied).
- * - Inference (ResetInference): the mix of a campaign at full difficulty, whatever the level. A packaged
- *   actor's state "flight.evaluation_level/1" is accepted when not learning and only sets the level.
+ * - Inference (ResetInference): the mix of a campaign at full difficulty, whatever the level.
  * - Evaluation (the suites of eval/): an episode of a campaign is seeded and its start is
  *   spread over the campaign, Reset(seed, EvaluationStart(episode, episodes, rolling share,
  *   difficulty of the level)). Its metrics (task.json "metrics", in this order): stopped,
@@ -88,16 +87,6 @@ inline std::filesystem::path SettingsOf(std::filesystem::path const& project)
 inline float Value(double value) noexcept
 {
     return static_cast<float>(value);
-}
-
-/** @brief Aircraft type of a scenario's JSBSim model name (t6texan2 or pc7, as LoadConfig validates). */
-inline world::AircraftKind KindOf(std::string const& aircraft) noexcept
-{
-    if (aircraft == "pc7")
-    {
-        return world::Pc7;
-    }
-    return world::T6Texan2;
 }
 
 /**
@@ -230,35 +219,15 @@ inline std::size_t StageLevel(std::string const& name, std::string const& payloa
     return static_cast<std::size_t>(level);
 }
 
-/**
- * @brief Loads a scenario of a project and checks it against its task.json, which names the
- *        aircraft and contract its checkpoints are trained in.
- * @param project Project folder.
- * @param scenario Scenario file: the project's own one, or a candidate of the editor.
- * @throws std::exception naming the file at fault.
- */
-inline flight::Config LoadProjectConfig(std::filesystem::path const& project, std::filesystem::path const& scenario)
-{
-    flight::Config config = flight::LoadConfig(project, scenario);
-    std::string const contract = flight::EnvironmentContract(config);
-    ppokit::schema::TaskSchema const task = ppokit::schema::LoadTaskSchema(project / "task.json");
-    if (task.contract != contract)
-    {
-        throw std::runtime_error(project.string() + ": task.json \"contract\" is '" + task.contract
-            + "', the scenario's aircraft and contract are '" + contract + "'");
-    }
-    return config;
-}
-
-/** @brief The environment class behind the C API of the DLL (PPOKIT_ENVIRONMENT): one aircraft, one agent. */
-class FlightEnvironmentLibrary final
+/** @brief The episodes of one aircraft: one agent, one scenario. */
+class AircraftEnvironment final
 {
 public:
     /** @brief Number of episode metrics, as task.json "metrics". */
     static constexpr std::size_t MetricCount = MetricTotal;
     /**
      * @brief Several flights may step on different threads.
-     * @details Holds for the models flown here, t6texan2 and pc7 (neither uses JSBSim's
+     * @details Holds for the models of SupportedAircraft (none uses JSBSim's
      * magnetometer nor its MSIS atmosphere, whose tables are shared): each instance owns its
      * JSBSim model, and what JSBSim shares (debug level, unit table) is only written while an
      * instance is created, which ppokit-run does one at a time while no other is called.
@@ -266,20 +235,11 @@ public:
      */
     static constexpr bool ParallelInstances = true;
 
-    /** @brief Loads the scenario of the project and JSBSim; starts at the full task.
-     * @param project Project folder (project.json, task.json).
+    /** @brief Loads JSBSim; starts at the full task.
+     * @param config Scenario of the aircraft, already loaded and checked.
      * @param seed Seed of the training stream.
-     * @throws std::exception for a missing or invalid scenario, or one that disagrees with task.json or
-     *         training.json. */
-    FlightEnvironmentLibrary(std::filesystem::path const& project, std::uint64_t seed)
-        : FlightEnvironmentLibrary(LoadProjectConfig(project, SettingsOf(project)), seed)
-    {
-    }
-
-    /** @brief The same with a scenario already loaded and checked.
-     * @param config Scenario of one aircraft.
-     * @param seed Seed of the training stream. */
-    FlightEnvironmentLibrary(flight::Config config, std::uint64_t seed)
+     * @throws std::exception when JSBSim cannot load the aircraft. */
+    AircraftEnvironment(flight::Config config, std::uint64_t seed)
         : config_(std::move(config)),
           environment_(config_, flight::DefaultDataRoot(), static_cast<std::uint32_t>(seed)),
           level_(LastLevel())
@@ -611,7 +571,7 @@ private:
         values[world::LastOutcome] = Value(static_cast<double>(lastEpisode_.outcome));
         values[world::LastSeconds] = Value(static_cast<double>(lastEpisode_.steps) * config_.mission.physicsDt);
         values[world::WeightOnWheels] = Value(Flag(environment_.Aircraft().weightOnWheels));
-        values[world::AircraftType] = Value(static_cast<double>(KindOf(config_.aircraft)));
+        values[world::AircraftType] = Value(static_cast<double>(flight::AircraftIndex(config_.aircraft)));
         values[world::Mode] = Value(static_cast<double>(Mode()));
         values[world::StartedAirborne] = Value(Flag(environment_.StartedAirborne()));
         values[world::CurriculumLevel] = Value(static_cast<double>(level_));
@@ -790,14 +750,7 @@ private:
         {
             throw std::runtime_error(std::string("FlightControl3D training state: ") + error.what());
         }
-        auto const schema = state.value("schema", std::string());
-        // A packaged actor has an evaluation level, but owns no training stream.
-        if (!learning_ && schema == "flight.evaluation_level/1")
-        {
-            SetLevel(SavedLevel(state));
-            return;
-        }
-        if (schema != TrainingStateSchema)
+        if (state.value("schema", std::string()) != TrainingStateSchema)
         {
             throw std::runtime_error("FlightControl3D training state: not a " + std::string(TrainingStateSchema));
         }

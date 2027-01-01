@@ -1,18 +1,18 @@
 {
   "schema": "ppokit.curriculum-status/1",
-  "plan": "flight-start-scale",
+  "plan": "fleet-start-scale",
   "stage": "runway-heading-offset",
   "active_stage": "runway-heading-offset",
   "index": 12,
   "count": 13,
   "completed": false,
   "window": {
-    "episodes": 0,
-    "successes": 0
+    "episodes": 7,
+    "successes": 7
   },
   "updates": {
-    "stage_start": 870,
-    "last": 870
+    "stage_start": 278,
+    "last": 279
   },
   "criterion": {
     "source": "episode",
@@ -25,5 +25,5 @@
     "max_seconds": 0.0
   },
   "last_evaluation": "",
-  "reason": "Curriculum has not received a result yet."
+  "reason": "Maintained: 7/7 successes; validation requires 92% over 30 episodes."
 }

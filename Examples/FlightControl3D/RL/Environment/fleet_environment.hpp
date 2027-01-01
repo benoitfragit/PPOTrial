@@ -1,70 +1,74 @@
 // SPDX-FileCopyrightText: 2026 benoitfragit. All rights reserved.
 // SPDX-License-Identifier: LicenseRef-AllRightsReserved
 /**
- * @file mixed_environment_library.hpp
- * @brief The environment of a project whose network flies several aircraft: one episode flies one of them.
- * @details Each aircraft is the environment of its own project (flight_environment_library.hpp), with its own scenario.
- * Only three things are added:
+ * @file Examples/FlightControl3D/RL/Environment/fleet_environment.hpp
+ * @brief The environment of the project: one network flies several aircraft, one episode flies one of them.
+ * @details The aircraft are those of SupportedAircraft (Simulation/flight_aircraft_performance.hpp), each with its own
+ * scenario and its own AircraftEnvironment. This file adds three things:
  *
  * - who flies: training episodes alternate between the aircraft taught; an evaluation campaign gives every aircraft
  *   the same starts, one episode after the other;
- * - what is seen: after the 35 values of FlightControl3D, the airspeed and its two limits in m/s (AirspeedRangeOf);
- * - metrics after those of FlightControl3D: one `stopped` per aircraft, NaN for the others, then one for the aircraft
- *   taught and one for those never taught, when there are some.
+ * - what is seen: after the ObservationSize values of an aircraft, its airspeed and its two limits in m/s (AirspeedRangeOf);
+ * - metrics after those of an aircraft: one `stopped` per aircraft, NaN for the others, then one for the aircraft
+ *   taught, one for those never taught, and two for the airspeed.
  *
  * The scenario of project.json "settings" is a list: {"formatVersion": 1, "scenarios": [<one file per aircraft>]},
  * file names relative to it. The seeds and the run budget are those of the first one.
+ *
+ * Read next: aircraft_environment.hpp (an episode), flight_environment_library.cpp (the C entry points).
  */
 #pragma once
 
+#include "aircraft_environment.hpp"
 #include "flight_airspeed_range.hpp"
-#include "flight_environment_library.hpp"
-#include "flight_reward.hpp"
 
-#include "ppokit/environment/run_profile.h"
-
-#include <array>
+#include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <memory>
-#include <string_view>
+#include <string>
 #include <vector>
 
 namespace ppo::examples::flight_library {
 
-/** @brief The raw airspeed, its minimum and its maximum. */
-inline constexpr std::size_t RangeSize = 3;
-inline constexpr std::size_t MixedObservationSize = flight::ObservationSize + RangeSize;
+/** @brief Aircraft of the project, in the order of its scenarios and of their metrics. */
+inline constexpr std::size_t AircraftCount = flight::SupportedAircraft.size();
+/** @brief The first ones fly in training; the others only fly in evaluation. */
+inline constexpr std::size_t TaughtAircraft = 4;
+static_assert(TaughtAircraft < AircraftCount, "the metrics compare the aircraft taught and those never taught");
+/** @brief Observation of an aircraft, then its airspeed and the two limits. */
+inline constexpr std::size_t FleetObservationSize = flight::ObservationSize + flight::AirspeedRangeSize;
+/** @brief Schema of the training state text. */
+inline constexpr char const* FleetStateSchema = "flight.fleet_state/1";
 
 /**
  * @brief Loads the scenario of every aircraft and checks them against task.json.
- * @tparam Fleet The aircraft of the project (see MixedEnvironmentLibrary).
  * @param project Project folder.
  * @throws std::exception naming the file at fault.
  */
-template <typename Fleet>
-std::vector<flight::Config> LoadFleet(std::filesystem::path const& project)
+inline std::vector<flight::Config> LoadFleet(std::filesystem::path const& project)
 {
     std::filesystem::path const list = SettingsOf(project);
     std::ifstream input(list);
     nlohmann::json const document = nlohmann::json::parse(input, nullptr, false);
     if (!document.is_object() || document.size() != 2 || document.value("formatVersion", 0) != 1
         || !document.contains("scenarios") || !document.at("scenarios").is_array()
-        || document.at("scenarios").size() != Fleet::Aircraft.size())
+        || document.at("scenarios").size() != AircraftCount)
     {
         throw std::runtime_error(list.string() + ": expected {\"formatVersion\": 1, \"scenarios\": [<one file per aircraft>]}");
     }
     std::vector<flight::Config> configs;
     std::string contract;
-    for (std::size_t index = 0; index < Fleet::Aircraft.size(); ++index)
+    for (std::size_t index = 0; index < AircraftCount; ++index)
     {
         std::filesystem::path const file =
             list.parent_path() / document.at("scenarios").at(index).get<std::string>();
         configs.push_back(flight::LoadConfig(project, file));
         flight::Config const& config = configs.back();
-        if (config.aircraft != Fleet::Aircraft[index])
+        if (config.aircraft != flight::SupportedAircraft[index].name)
         {
             throw std::runtime_error(file.string() + ": \"aircraft\" is '" + config.aircraft + "', expected '"
-                + std::string(Fleet::Aircraft[index]) + "' at this place of the list");
+                + std::string(flight::SupportedAircraft[index].name) + "' at this place of the list");
         }
         if (flight::StartLevels(config.training.startScale) != flight::StartLevels(configs.front().training.startScale))
         {
@@ -81,40 +85,38 @@ std::vector<flight::Config> LoadFleet(std::filesystem::path const& project)
     return configs;
 }
 
-/**
- * @brief The environments of several aircraft behind the C API of a DLL: one episode flies one of them.
- * @tparam Fleet What the project flies:
- *   - `Aircraft`: array of JSBSim names, in the order of the scenarios and of the metrics;
- *   - `Taught`: how many of the first ones fly in training; the others only fly in evaluation;
- *   - `StateSchema`: name of the training state;
- *   - `LimitsInFlightOnly`: on the ground the airspeed given is then the minimum one, a constant.
- */
-template <typename Fleet>
-class MixedEnvironmentLibrary final
+/** @brief The environment class behind the C API of the DLL (PPOKIT_ENVIRONMENT). */
+class FleetEnvironment final
 {
 public:
-    /** @brief Whether some aircraft never fly in training: FleetMetricCount more metrics then. */
-    static constexpr bool SomeNeverTaught = Fleet::Taught < Fleet::Aircraft.size();
-    /** @brief Stopped for the taught ones, for the others, mean airspeed error, and inside the limits all the flight. */
-    static constexpr std::size_t FleetMetricCount = 4;
-    static constexpr std::size_t MetricCount =
-        MetricTotal + Fleet::Aircraft.size() + (SomeNeverTaught ? FleetMetricCount : 0);
-    /** @brief As each of its environments (FlightEnvironmentLibrary::ParallelInstances). */
-    static constexpr bool ParallelInstances = FlightEnvironmentLibrary::ParallelInstances;
-
-    MixedEnvironmentLibrary(std::filesystem::path const& project, std::uint64_t seed)
+    /** @brief Metrics after those of an aircraft and the `stopped` of each one, in the order of task.json "metrics". */
+    enum FleetMetric : std::size_t
     {
-        for (flight::Config const& config : LoadFleet<Fleet>(project))
+        TaughtStoppedMetric = MetricTotal + AircraftCount,
+        NeverTaughtStoppedMetric,
+        AirspeedErrorMetric, /**< Mean distance to the guidance speed in flight, in m/s. */
+        InsideLimitsMetric, /**< 1 when the airspeed stayed between its limits during the whole flight. */
+        MetricCount,
+    };
+    /** @brief As each of its environments (AircraftEnvironment::ParallelInstances). */
+    static constexpr bool ParallelInstances = AircraftEnvironment::ParallelInstances;
+
+    /** @brief Loads every scenario and JSBSim once per aircraft; starts at the full task.
+     * @param project Project folder (project.json, task.json).
+     * @param seed Seed of the training streams.
+     * @throws std::exception for a missing or invalid scenario, or one that disagrees with task.json or training.json. */
+    FleetEnvironment(std::filesystem::path const& project, std::uint64_t seed)
+    {
+        for (flight::Config const& config : LoadFleet(project))
         {
-            performances_.push_back(config.performance);
-            trainers_.push_back(std::make_unique<FlightEnvironmentLibrary>(config, seed));
+            aircraft_.push_back(std::make_unique<AircraftEnvironment>(config, seed));
         }
     }
 
     void Reset(float* observation, float* world)
     {
         flying_ = next_;
-        next_ = (next_ + 1) % Fleet::Taught;
+        next_ = (next_ + 1) % TaughtAircraft;
         Flying().Reset(observation, world);
         WriteRange(observation);
         StartWatch();
@@ -122,19 +124,19 @@ public:
 
     void SetLearning(bool learning)
     {
-        for (auto const& trainer : trainers_) trainer->SetLearning(learning);
+        for (auto const& aircraft : aircraft_) aircraft->SetLearning(learning);
     }
 
     void ApplyCurriculumStage(std::string const& name, std::string const& payload)
     {
-        for (auto const& trainer : trainers_) trainer->ApplyCurriculumStage(name, payload);
+        for (auto const& aircraft : aircraft_) aircraft->ApplyCurriculumStage(name, payload);
     }
 
     /** @brief The state of each aircraft, and who flies next. */
     std::string TrainingState() const
     {
-        nlohmann::json state{{"schema", Fleet::StateSchema}, {"next", next_}, {"trainers", nlohmann::json::array()}};
-        for (auto const& trainer : trainers_) state["trainers"].push_back(trainer->TrainingState());
+        nlohmann::json state{{"schema", FleetStateSchema}, {"next", next_}, {"trainers", nlohmann::json::array()}};
+        for (auto const& aircraft : aircraft_) state["trainers"].push_back(aircraft->TrainingState());
         return state.dump();
     }
 
@@ -144,20 +146,20 @@ public:
         if (text.empty())
         {
             next_ = 0;
-            for (auto const& trainer : trainers_) trainer->RestoreTrainingState(text);
+            for (auto const& aircraft : aircraft_) aircraft->RestoreTrainingState(text);
             return;
         }
         nlohmann::json const state = nlohmann::json::parse(text, nullptr, false);
-        if (!state.is_object() || state.value("schema", std::string()) != Fleet::StateSchema
+        if (!state.is_object() || state.value("schema", std::string()) != FleetStateSchema
             || !state.contains("next") || !state.at("next").is_number_unsigned()
-            || state.at("next").get<std::size_t>() >= Fleet::Taught || !state.contains("trainers")
-            || !state.at("trainers").is_array() || state.at("trainers").size() != Fleet::Aircraft.size())
+            || state.at("next").get<std::size_t>() >= TaughtAircraft || !state.contains("trainers")
+            || !state.at("trainers").is_array() || state.at("trainers").size() != AircraftCount)
         {
-            throw std::runtime_error("FlightControl3D training state: not a " + std::string(Fleet::StateSchema));
+            throw std::runtime_error("FlightControl3D training state: not a " + std::string(FleetStateSchema));
         }
-        for (std::size_t index = 0; index < Fleet::Aircraft.size(); ++index)
+        for (std::size_t index = 0; index < AircraftCount; ++index)
         {
-            trainers_[index]->RestoreTrainingState(state.at("trainers").at(index).get<std::string>());
+            aircraft_[index]->RestoreTrainingState(state.at("trainers").at(index).get<std::string>());
         }
         next_ = state.at("next").get<std::size_t>();
     }
@@ -165,7 +167,7 @@ public:
     void ResetEvaluation(std::uint32_t seed, std::uint32_t episode, std::uint32_t episodes, float* observation,
         float* world)
     {
-        flying_ = episode % Fleet::Aircraft.size();
+        flying_ = episode % AircraftCount;
         Flying().ResetEvaluation(seed, EpisodeOf(episode), EpisodesOf(episodes), observation, world);
         WriteRange(observation);
         StartWatch();
@@ -174,7 +176,7 @@ public:
     void ResetInference(std::uint32_t seed, std::uint32_t episode, std::uint32_t episodes, float* observation,
         float* world)
     {
-        flying_ = episode % Fleet::Aircraft.size();
+        flying_ = episode % AircraftCount;
         Flying().ResetInference(seed, EpisodeOf(episode), EpisodesOf(episodes), observation, world);
         WriteRange(observation);
         StartWatch();
@@ -190,41 +192,37 @@ public:
 
     void EpisodeMetrics(double* metrics) const
     {
-        trainers_[flying_]->EpisodeMetrics(metrics);
-        for (std::size_t index = 0; index < Fleet::Aircraft.size(); ++index)
+        aircraft_[flying_]->EpisodeMetrics(metrics);
+        for (std::size_t index = 0; index < AircraftCount; ++index)
         {
             metrics[MetricTotal + index] = ValueIf(index == flying_, metrics[StoppedMetric]);
         }
-        if constexpr (SomeNeverTaught)
-        {
-            std::size_t const after = MetricTotal + Fleet::Aircraft.size();
-            metrics[after] = ValueIf(flying_ < Fleet::Taught, metrics[StoppedMetric]);
-            metrics[after + 1] = ValueIf(flying_ >= Fleet::Taught, metrics[StoppedMetric]);
-            metrics[after + 2] = ValueIf(airborneSteps_ > 0, airspeedErrorSum_ / std::max(airborneSteps_, 1.0));
-            metrics[after + 3] = ValueIf(airborneSteps_ > 0, outsideLimits_ ? 0.0 : 1.0);
-        }
+        metrics[TaughtStoppedMetric] = ValueIf(flying_ < TaughtAircraft, metrics[StoppedMetric]);
+        metrics[NeverTaughtStoppedMetric] = ValueIf(flying_ >= TaughtAircraft, metrics[StoppedMetric]);
+        metrics[AirspeedErrorMetric] = ValueIf(airborneSteps_ > 0, airspeedErrorSum_ / std::max(airborneSteps_, 1.0));
+        metrics[InsideLimitsMetric] = ValueIf(airborneSteps_ > 0, outsideLimits_ ? 0.0 : 1.0);
     }
 
     void SetWeights(double const* weights)
     {
-        for (auto const& trainer : trainers_) trainer->SetWeights(weights);
+        for (auto const& aircraft : aircraft_) aircraft->SetWeights(weights);
     }
 
-    void Weights(double* weights) const { trainers_.front()->Weights(weights); }
+    void Weights(double* weights) const { aircraft_.front()->Weights(weights); }
 
 private:
-    FlightEnvironmentLibrary& Flying() { return *trainers_[flying_]; }
+    AircraftEnvironment& Flying() { return *aircraft_[flying_]; }
 
     /** @brief Place of a campaign's episode among those of its aircraft. */
     static std::uint32_t EpisodeOf(std::uint32_t episode) noexcept
     {
-        return episode / static_cast<std::uint32_t>(Fleet::Aircraft.size());
+        return episode / static_cast<std::uint32_t>(AircraftCount);
     }
 
     /** @brief Episodes of the aircraft that flies, out of a campaign of `episodes`. */
     std::uint32_t EpisodesOf(std::uint32_t episodes) const noexcept
     {
-        auto const count = static_cast<std::uint32_t>(Fleet::Aircraft.size());
+        auto const count = static_cast<std::uint32_t>(AircraftCount);
         return std::max<std::uint32_t>((episodes + count - 1 - static_cast<std::uint32_t>(flying_)) / count, 1);
     }
 
@@ -253,18 +251,17 @@ private:
         outsideLimits_ = outsideLimits_ || range[0] < range[1] || range[0] > range[2];
     }
 
+    /** @brief Writes the airspeed and its limits. On the ground the airspeed given is the minimum one, a constant. */
     void WriteRange(float* observation) const noexcept
     {
         flight::AirspeedRange const range =
-            flight::AirspeedRangeOf(performances_[flying_], trainers_[flying_]->Aircraft());
-        bool const rolling = Fleet::LimitsInFlightOnly && OnTheGround(observation);
-        observation[flight::ObservationSize] = Value(rolling ? range.minimum : range.speed);
+            flight::AirspeedRangeOf(flight::SupportedAircraft[flying_], aircraft_[flying_]->Aircraft());
+        observation[flight::ObservationSize] = Value(OnTheGround(observation) ? range.minimum : range.speed);
         observation[flight::ObservationSize + 1] = Value(range.minimum);
         observation[flight::ObservationSize + 2] = Value(range.maximum);
     }
 
-    std::vector<flight::AircraftPerformance> performances_;
-    std::vector<std::unique_ptr<FlightEnvironmentLibrary>> trainers_;
+    std::vector<std::unique_ptr<AircraftEnvironment>> aircraft_; /**< In the order of SupportedAircraft. */
     /** @brief The aircraft of this episode, and that of the next training one. */
     std::size_t flying_ = 0;
     std::size_t next_ = 0;
@@ -272,34 +269,5 @@ private:
     double airspeedErrorSum_ = 0.0;
     bool outsideLimits_ = false;
 };
-
-/**
- * @brief The run profile of the first scenario (see ppokit_environment_run_profile_v1 of flight_environment_library.cpp).
- * @tparam Fleet The aircraft of the project.
- * @return 0, or 1 with a message in `error`.
- */
-template <typename Fleet>
-int FleetRunProfile(char const* project, std::uint64_t update, PpokitRunProfileV1* profile, char* error,
-    std::size_t errorSize)
-{
-    try
-    {
-        flight::Config const config = LoadFleet<Fleet>(project).front();
-        auto const& training = config.training;
-        *profile = {training.maxUpdates, training.checkpointEvery, flight::TrainingSeed(training.seed, update),
-            training.randomizeEnvironmentSeed, training.resume, config.evaluation.seed,
-            static_cast<std::uint32_t>(config.evaluation.episodes)};
-        return 0;
-    }
-    catch (std::exception const& failure)
-    {
-        ppokit::environment::sdk::CopyError(failure.what(), error, errorSize);
-    }
-    catch (...)
-    {
-        ppokit::environment::sdk::CopyError("unknown FlightControl3D run profile error", error, errorSize);
-    }
-    return 1;
-}
 
 } // namespace ppo::examples::flight_library
