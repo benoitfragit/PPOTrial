@@ -373,6 +373,10 @@ Starts on the ground do not count, because they test only the brakes.
 **Old levels are kept.** At level `L`, a start is drawn as `L * sqrt(u)` with `u` uniform between 0 and 1. The present level is practised the most, but the
 easier ones always come back. With only the new level, the network would forget the old ones.
 
+**One airborne flight in five is a preview.** It is drawn from the whole scale, circuits included, whatever the present level, and it does not count for the promotion.
+Without previews the network only sees direct approaches for a long time, and learns to steer by its place beside the runway. On the first circuit it then turns back to the
+runway at once instead of flying away first, and more training does not correct it.
+
 **15 % of the episodes start already rolling** on the runway at 12 to 35 m/s. At the beginning almost no flight reaches the runway, so without these starts
 the braking part would get no practice.
 

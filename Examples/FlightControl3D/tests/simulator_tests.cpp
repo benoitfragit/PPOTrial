@@ -104,6 +104,7 @@ void TrainingStartsAndRudderAuthority()
 {
     auto c=T6Config();
     c.training.startScale.rolloutStartShare=0.5;
+    c.training.startScale.previewStartShare=0;
     auto const& first=c.training.startScale.firstDistanceMeters;
     double const alpha=-std::expm1(-c.StepSeconds()/c.mission.controlFilterTimeConstantSeconds);
     auto rudder=Neutral(c);rudder.rudder=0.8;
@@ -144,6 +145,20 @@ void TrainingStartsAndRudderAuthority()
         sawRolling=true;
     }
     Check(sawRolling && sawAirborne,"training mixes rolling and airborne starts");
+    c.training.startScale.previewStartShare=0.5;
+    FlightEnvironment previews(c,DefaultDataRoot(),123U);
+    previews.SetDifficulty(0);
+    bool sawPreview=false,sawLevel=false;
+    for(int episode=0;episode<24;++episode)
+    {
+        previews.Reset();
+        bool const easy=previews.CurrentGuidance().distance<=first.maximum+1;
+        Check(!previews.MeasuresLevel() || (previews.StartedAirborne() && easy),
+            "only an airborne start of the level measures the level");
+        sawPreview=sawPreview || (previews.StartedAirborne() && !easy);
+        sawLevel=sawLevel || previews.MeasuresLevel();
+    }
+    Check(sawPreview && sawLevel,"some training starts preview the harder levels");
     // The seeded default selects the frontier of the start scale, not the initial approach envelope.
     // It starts closer to the runway than the moving-deck stage before it.
     auto const& frontier=c.training.startScale.stages.back();

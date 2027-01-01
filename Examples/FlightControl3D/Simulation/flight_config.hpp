@@ -310,6 +310,8 @@ struct StartScaleSettings final
     std::size_t levels{1};
     /** @brief Share of training episodes that start already landed, to practise braking. */
     double rolloutStartShare{};
+    /** @brief Share of the airborne training episodes drawn from the whole scale, whatever the level. */
+    double previewStartShare{};
     /** @brief Stages after the approach levels, in order of difficulty. */
     std::vector<StageSettings> stages;
 };

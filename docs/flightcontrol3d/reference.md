@@ -167,7 +167,7 @@ The touchdown limits stay active while rolling, because a loaded wheel is a cont
 There are two ways to start an episode:
 
 - **Training** uses one continuous random stream. A rolling start is drawn with probability 0.15. Otherwise the side alternates left and right, and the difficulty is
-  `level * sqrt(u)`.
+  `level * sqrt(u)`, or `u` for the preview flights (`previewStartShare`, 0.2), which are drawn from the whole scale and do not feed `airborne_stopped`.
 - **Evaluation and inference** give a seed and an explicit start. The episode is then fully determined by them, whatever was flown before.
 
 ### Crash reasons
@@ -306,7 +306,7 @@ Every airborne start also has small random differences, at all levels: 2 m/s in 
 **Moving deck.** The deck stays level. It moves along its heading (15 m/s at most) and heaves as a sine wave (amplitude 3 m at most, period 4 to 30 s, never below the sea). Its pose is updated at every physics step in the rules and in the ground seen by
 JSBSim, which therefore computes tyres and struts relative to it. The phase of the wave is drawn last, only when there is a wave, so stages without swell keep their random numbers.
 
-**Promotion.** `source: episode`, metric `airborne_stopped`, window of 60, threshold 0.92, all the aircraft together. A rolling start gives no value. The window restarts empty after each decision. The last stage has
+**Promotion.** `source: episode`, metric `airborne_stopped`, window of 60, threshold 0.92, all the aircraft together. A rolling start or a preview gives no value. The window restarts empty after each decision. The last stage has
 `auto_advance: false`.
 
 **Progress** (stage, window, start generator) is saved with each checkpoint and restored with it. If `curriculum.json` has changed, resuming is refused; `train --restart-curriculum` keeps the trained
@@ -325,7 +325,7 @@ always plays this plan on the full task.
 | `timed_out` | cut by the time, distance **or** altitude limit |
 | `stop_m`, `touchdown_m` | metres after the threshold; empty when it did not happen; `touchdown_m` is 0 for a rolling start |
 | `difficulty` | maximum difficulty of the campaign, not of this episode |
-| `airborne_stopped` | `stopped`, only for an airborne start; used by the curriculum |
+| `airborne_stopped` | `stopped`, only for an airborne start that is not a preview; used by the curriculum |
 | `c172_stopped`, `t6_stopped`, `pc7_stopped`, `a4_stopped`, `t37_stopped`, `ov10_stopped` | `stopped`, only for this aircraft |
 | `airspeed_error` | mean error to the target speed in flight, 10 m/s at most for one decision |
 | `in_limits` | never below the stall speed nor above the maximum speed of the moment |

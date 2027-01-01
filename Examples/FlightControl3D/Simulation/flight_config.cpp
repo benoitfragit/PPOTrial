@@ -452,9 +452,10 @@ std::string StagePath(std::size_t stage)
 /** @brief Reads "training.startScale": the approach levels and the ordered stages after them. */
 StartScaleSettings ReadStartScale(Section const& section)
 {
-    Keys(section, {"firstDistanceMeters", "levels", "rolloutStartShare", "stages"});
+    Keys(section, {"firstDistanceMeters", "levels", "rolloutStartShare", "previewStartShare", "stages"});
     StartScaleSettings scale{Bounds(section, "firstDistanceMeters"),
-        Integer(section, "levels", MaximumStartLevels), Number(section, "rolloutStartShare"), {}};
+        Integer(section, "levels", MaximumStartLevels), Number(section, "rolloutStartShare"),
+        Number(section, "previewStartShare"), {}};
     auto const& stages = Value(section, "stages");
     if (!stages.is_array() || stages.size() > MaximumStartStages)
     {
@@ -895,6 +896,7 @@ void ValidateStartScale(Config const& config)
         {Above(config.mission.flareHeightMeters, "mission.flareHeightMeters")});
     Require("training.startScale.levels", static_cast<double>(scale.levels), {AtLeast(1)});
     Require("training.startScale.rolloutStartShare", scale.rolloutStartShare, {AtLeast(0), Below(1)});
+    Require("training.startScale.previewStartShare", scale.previewStartShare, {AtLeast(0), Below(1)});
     for (std::size_t stage = 0; stage < scale.stages.size(); ++stage)
     {
         ValidateStage(config, scale.stages[stage], StagePath(stage));

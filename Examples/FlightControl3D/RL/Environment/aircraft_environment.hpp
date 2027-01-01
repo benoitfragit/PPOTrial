@@ -334,8 +334,8 @@ public:
         metrics[StopMetersMetric] = ValueIf(stopped, mission.stopFromThreshold);
         metrics[TouchdownMetersMetric] = ValueIf(mission.touchedDown, mission.touchdownFromThreshold);
         metrics[DifficultyMetric] = Difficulty();
-        // Only an airborne start measures a level: a rolling start practises braking alone.
-        metrics[AirborneStoppedMetric] = ValueIf(environment_.StartedAirborne(), Flag(stopped));
+        // A rolling start practises braking alone, and a preview may be far above the level.
+        metrics[AirborneStoppedMetric] = ValueIf(environment_.MeasuresLevel(), Flag(stopped));
     }
 
     /** @brief One policy action. Order: map the action with the flags of the observation it was chosen on,

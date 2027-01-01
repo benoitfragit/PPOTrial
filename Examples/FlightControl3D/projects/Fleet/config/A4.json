@@ -131,6 +131,7 @@
       ],
       "levels": 6,
       "rolloutStartShare": 0.15,
+      "previewStartShare": 0.2,
       "stages": [
         {
           "bearingDegrees": [
