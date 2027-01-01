@@ -18,7 +18,7 @@
  * motion: a route is seen through the commanded direction, a moving deck through the
  * deck-relative positions and velocities.
  *
- * Not here: diagnostics of the observation statistics (RL/Environment/flight_environment_library.cpp).
+ * Not here: diagnostics of the observation statistics (RL/Environment/flight_environment_library.hpp).
  *
  * Read next: flight_observation.cpp (scales and resolutions), flight_guidance.hpp.
  */

@@ -17,6 +17,11 @@
  *   CLmax = 1.7471 (peak of the alpha lift table), 30 degrees of flap with delta CL =
  *   0.0092 per degree.
  *
+ * The two maximum speeds are published operating limits, in knots:
+ * - T-6A: VMO 316 KIAS, VLE and VFE 150 KIAS (operating limits sheet of the US Navy squadron VT-10);
+ * - PC-7: VMO 270 KCAS, VFE and VLO 135 KCAS (Swiss type certificate data sheet FOCA F 56-20).
+ * The simulation does not enforce them: a project that shows them to the network reads them.
+ *
  * Read next: flight_guidance.cpp (TargetSpeed), flight_config.cpp (ValidateMission).
  */
 #pragma once
@@ -33,6 +38,8 @@ namespace ppo::examples::flight {
 inline constexpr double PoundsToKilograms = 0.45359237;
 /** @brief Standard gravity, in metres per second squared. */
 inline constexpr double StandardGravity = 9.80665;
+/** @brief Exact knot, in metres per second. */
+inline constexpr double KnotsToMetersPerSecond = 1852.0 / 3600.0;
 /** @brief Exact square foot, in square metres. */
 inline constexpr double SquareFeetToSquareMeters = 0.09290304;
 /** @brief ISA sea-level air density, in kilograms per cubic metre. */
@@ -75,14 +82,18 @@ struct AircraftPerformance final
      * aircraft is trimmed by simulated flight (FlyTrim) and starts on its action reference.
      */
     bool jsbsimTrim{};
+    /** @brief Maximum operating speed with the gear and the flaps up, in knots. */
+    double cleanMaximumKnots{};
+    /** @brief Maximum speed with the gear or the flaps extended, in knots. */
+    double extendedMaximumKnots{};
 };
 
 /** @brief Pinned JSBSim T-6 Texan II. */
 inline constexpr AircraftPerformance T6Performance{"t6texan2", 5500.0, 176.0, 1.47, 30.0,
-    {{{0.0, 0.0}, {10.0, 0.2}, {20.0, 0.3}, {30.0, 0.35}}}, 4, true};
+    {{{0.0, 0.0}, {10.0, 0.2}, {20.0, 0.3}, {30.0, 0.35}}}, 4, true, 316.0, 150.0};
 /** @brief Pinned JSBSim Pilatus PC-7. */
 inline constexpr AircraftPerformance Pc7Performance{"pc7", 2932.65 + 1147.26 + 2.0 * 181.58, 178.68, 1.7471,
-    30.0, {{{0.0, 0.0}, {30.0, 0.0092 * 30.0}}}, 2, false};
+    30.0, {{{0.0, 0.0}, {30.0, 0.0092 * 30.0}}}, 2, false, 270.0, 135.0};
 /** @brief Every supported aircraft. */
 inline constexpr std::array<AircraftPerformance, 2> SupportedAircraft{T6Performance, Pc7Performance};
 

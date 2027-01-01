@@ -19,7 +19,7 @@
  *
  * Not here: the networks, the sampling and the optimizer (PPOKit, task.json "actions").
  *
- * Read next: flight_types.hpp (Controls), RL/Environment/flight_environment_library.cpp.
+ * Read next: flight_types.hpp (Controls), RL/Environment/flight_environment_library.hpp.
  */
 #pragma once
 

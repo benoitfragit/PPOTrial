@@ -58,10 +58,12 @@ flowchart LR
 | | `flight_trim` | trim by simulated flight | run during training |
 | | `flight_display` | display helpers of the viewer | |
 | [RL/Environment](../../Examples/FlightControl3D/RL/Environment) | `flight_environment_library` | the library loaded by `ppokit-run`: steps, metrics, world row, curriculum level, saved state | contain PPO |
+| | `trainers_environment_library` | the library of the Trainers project: two `flight_environment_library`, one per aircraft, in turn | change a flight rule |
 | | `flight_environment` | control filter, action loop, resets, moving deck | contain a policy |
 | | `flight_mission` | episode state machine, one physics step at a time | filter controls |
 | | `flight_world` | layout of the row sent to the viewer | |
 | [RL/Observation](../../Examples/FlightControl3D/RL/Observation) | `flight_observation` | the 35 normalized inputs | |
+| | `flight_airspeed_range` | stall speed and maximum speed with the present flaps | |
 | | `flight_policy` | raw action to physical controls | sample or learn |
 | [RL/Rewards](../../Examples/FlightControl3D/RL/Rewards) | `flight_reward` | potentials, direction cost, touchdown quality | decide when an event happens |
 | [Tools](../../Examples/FlightControl3D/Tools) | `flight_trim_tool` | prints the trim of a scenario | train |

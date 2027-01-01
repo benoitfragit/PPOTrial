@@ -506,7 +506,25 @@ The PC-7 also starts its flights on this one trim, while the T-6 is trimmed agai
 axis 2 km ahead, on a ladder without the last level. It was transferred to the present contract without new training.
 Training it with the present guidance would be the test.
 
-## 14. Limits
+## 14. One network for both aircraft
+
+The `projects/Trainers` project trains one network that flies the T-6 and the PC-7. It is a trial: the T6 and PC7 projects do not
+depend on it, and it has no versioned model yet.
+
+- **Training** alternates the two aircraft, one flight each. In an evaluation, even episodes are T-6 flights and odd ones PC-7 flights,
+  and the gate is counted for each aircraft (`t6_stopped`, `pc7_stopped`): the good one cannot hide the weak one.
+- **The network is not told which aircraft it flies.** It receives the 35 usual inputs, and the `dynamic_range` block `speed_range`
+  replaces the airspeed by its place between two limits that the environment gives at each decision: -1 at the stall speed with the
+  present flaps, +1 at the maximum speed with the present flaps.
+- **Each aircraft keeps its own neutral controls.** The same output means "no change from the trim" for both.
+
+The block needs a PPOStudio version that has `dynamic_range`. The version pinned in this repository does not have it yet: build with
+`-DPPO_PPOSTUDIO_DIR=<installed SDK>`.
+
+The code is in [trainers_environment_library.cpp](../../Examples/FlightControl3D/RL/Environment/trainers_environment_library.cpp), the
+speed limits in [flight_airspeed_range.hpp](../../Examples/FlightControl3D/RL/Observation/flight_airspeed_range.hpp).
+
+## 15. Limits
 
 - **It is a game.** The flight models come from JSBSim, but the runway, the limits and the scoring are simple rules of this project. Nothing here applies to a real aircraft.
 - **There is no wind, turbulence or failure**, and the agent sees exact values without sensor noise.

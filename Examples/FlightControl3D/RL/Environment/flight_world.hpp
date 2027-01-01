@@ -10,7 +10,7 @@
  * mission, landing, crash, episode rewards and the convergence diagnostics of the
  * observations and actions.
  *
- * Read next: RL/Environment/flight_environment_library.cpp (writer),
+ * Read next: RL/Environment/flight_environment_library.hpp (writer),
  * RL/Visualiser/flight_visualiser.cpp (reader).
  */
 #pragma once

@@ -19,3 +19,6 @@ target_link_libraries(FlightEnvironment PUBLIC Flight::Aircraft Flight::Mission 
 # The example provides the simulation; ppokit_graph_network reads the project topology.
 ppo_add_environment(flight_environment TASK "${FLIGHT_PROJECTS}/T6/task.json" SOURCES flight_environment_library.cpp
     LIBRARIES Flight::Environment nlohmann_json::nlohmann_json PPOKit::Schema)
+# The same for two aircraft: one network learns to land the T-6 and the PC-7.
+ppo_add_environment(trainers_environment TASK "${FLIGHT_PROJECTS}/Trainers/task.json" SOURCES trainers_environment_library.cpp
+    LIBRARIES Flight::Environment nlohmann_json::nlohmann_json PPOKit::Schema)

@@ -26,3 +26,11 @@ set(projects "${PPO_TEST_TREE}/Examples/FlightControl3D/projects")
 ppo_add_command_test(FlightControl_t6_evaluation_smoke TIMEOUT 600
     COMMAND ${CMAKE_COMMAND} -DRUN=$<TARGET_FILE:ppokit-run> -DPROJECT=${projects}/T6 -DPC7=${projects}/PC7
         -DWORK=${PPO_TEST_TREE}/work/t6_evaluation_smoke -P ${CMAKE_CURRENT_SOURCE_DIR}/t6_evaluation_smoke.cmake)
+# One environment for the T-6 and the PC-7: each flies as in its own project, with its own speed limits.
+ppo_add_test(FlightControl_trainers_tests SOURCES trainers_tests.cpp
+    LIBRARIES Flight::Mission Flight::Observation PPOKit::Network
+    DEFINITIONS
+        FLIGHT_ENVIRONMENT_LIBRARY="$<TARGET_FILE:flight_environment>"
+        FLIGHT_TRAINERS_LIBRARY="$<TARGET_FILE:trainers_environment>"
+        FLIGHT_TRAINERS_PROJECT="${PPO_TEST_TREE}/Examples/FlightControl3D/projects/Trainers"
+    DEPENDS flight_environment trainers_environment)
