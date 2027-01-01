@@ -712,29 +712,50 @@ The same numbers with their details, on the 100 episodes of the `confirmation` s
 | Stage | Success | Defeats | Draws | Blues that survive | Launches per episode | Hits per episode |
 |---|---:|---:|---:|---:|---:|---:|
 | `1v0` | 100 % | 0 % | 0 % | 100 % |  |  |
-| `1v1` | 93 % | 0 % | 7 % | 100 % | 1.2 | 0.9 |
-| `1v1-free` | 98 % | 0 % | 2 % | 100 % | 1.6 | 1.0 |
-| `1v1-fighter` | 75 % | 12 % | 13 % | 88 % | 1.6 | 0.7 |
-| `2v0` | 100 % | 0 % | 0 % | 100 % |  |  |
+| `1v1` | 100 % | 0 % | 0 % | 100 % | 1.1 | 1.0 |
+| `1v1-free` | 97 % | 1 % | 2 % | 99 % | 1.6 | 1.0 |
+| `1v1-fighter` | 95 % | 2 % | 3 % | 98 % | 1.9 | 0.9 |
+| `2v0` | 98 % | 0 % | 2 % | 100 % |  |  |
 | `2v1` | 100 % | 0 % | 0 % | 100 % | 1.6 | 1.0 |
-| `2v1-free` | 93 % | 0 % | 7 % | 100 % | 2.6 | 0.9 |
-| `2v1-fighter` | 96 % | 0 % | 4 % | 98 % | 2.6 | 1.0 |
-| `2v2-rookie` | 87 % | 7 % | 6 % | 86 % | 4.8 | 1.8 |
-| `2v2` | 93 % | 6 % | 1 % | 86 % | 4.0 | 1.9 |
-| `3v0` | 100 % | 0 % | 0 % | 100 % |  |  |
-| `3v2` | 98 % | 2 % | 0 % | 91 % | 5.9 | 2.0 |
-| `3v3` | 86 % | 4 % | 10 % | 74 % | 8.0 | 2.8 |
-| `3v3-zones` | 88 % | 8 % | 4 % | 70 % | 7.8 | 2.8 |
+| `2v1-free` | 98 % | 0 % | 2 % | 100 % | 2.8 | 1.0 |
+| `2v1-fighter` | 100 % | 0 % | 0 % | 99 % | 3.2 | 1.0 |
+| `2v2-rookie` | 92 % | 1 % | 7 % | 92 % | 5.3 | 1.9 |
+| `2v2` | 97 % | 3 % | 0 % | 90 % | 4.5 | 2.0 |
+| `3v0` | 87 % | 0 % | 13 % | 100 % |  |  |
+| `3v2` | 98 % | 1 % | 1 % | 92 % | 6.3 | 2.0 |
+| `3v3` | 96 % | 2 % | 2 % | 83 % | 8.7 | 2.9 |
+| `3v3-zones` | 93 % | 5 % | 2 % | 76 % | 8.3 | 2.9 |
 
 How to read it:
 
-- The patrol is never lost: the three stages without an enemy are at 100 %. Early skills are still there after the team fights.
-- The weakest stage is `1v1-fighter`, a lone Blue against a Red that hunts and fires. With a wingman, the same enemy is beaten 96 % of the time.
-- At 3 against 3 the Blues win 86 % of the episodes but lose about one aircraft in four on the way.
-- One hundred episodes leave an uncertainty of about 7 points around 86 %. A gap of a few points between two stages means nothing.
+- The fights are won: every stage against an enemy is at 92 % or more, a lone Blue against a Red that hunts and fires (`1v1-fighter`) included.
+- The weakest stage is `3v0`, a patrol of three: 87 %. No aircraft is lost, but in 13 % of the episodes the team does not finish its lap
+  within the 400 s. The previous copilot finished them all.
+- At 3 against 3 the Blues win 96 % of the episodes but lose about one aircraft in six on the way.
+- One hundred episodes leave an uncertainty of about 7 points around 87 %. A gap of a few points between two stages means nothing.
 
-The versioned copilot is update 1259, contract `cloudbreak@9`; BEST and LATEST are the same file, whose SHA-256
-starts with `a4efed5d9264`. It was saved during `3v3-consolidation`, after 89 of the 300 updates of that stage. It
+### Compared with the previous copilot
+
+The copilot versioned before (update 1259) and this one played the same 300 episodes per stage, with the same game:
+
+| Stage | Before | Now | Is the gap real? |
+|---|---:|---:|---|
+| `1v1-fighter` | 74.7 % | 92.7 % | yes |
+| `2v1-free` | 92.0 % | 98.7 % | yes |
+| `2v2` | 88.0 % | 95.0 % | yes |
+| `3v2` | 95.7 % | 98.3 % | too small to tell |
+| `3v3` | 86.3 % | 92.7 % | yes |
+| `3v3-zones` | 91.7 % | 91.7 % | no gap |
+| `2v0` | 99.0 % | 95.3 % | yes, lower |
+| `3v0` | 100 % | 93.0 % | yes, lower |
+
+"Yes" means less than 5 chances in 100 to see such a gap between two equal copilots (McNemar test on the same episodes). The numbers are in
+[`latest-1177-reference-300.json`](../../Examples/Cloudbreak/projects/Cloudbreak/reports/latest-1177-reference-300.json).
+
+The versioned copilot is update 1177, contract `cloudbreak@9`; BEST and LATEST are the same file, whose SHA-256
+starts with `df83d887a659`. It was trained from nothing with the files of this repository: 1090 updates to go through every stage up to the end of
+`3v3-consolidation`, then 87 more updates of that stage (decision 188,
+[how to do it again](training.md#retrain-the-versioned-copilot)). It
 flies with the pilot `da1f760adec3`: `play` and `eval --best` refuse another one unless `mission_control.json` accepts the
 change (`replaces`).
 
@@ -779,7 +800,7 @@ Each line is supported by the decision journal.
 ## Limits
 
 - **Beyond `3v3-consolidation`, nothing is shown** for this contract: neither teams of four to six nor self-play has
-  been trained. Even that last stage was not finished.
+  been trained.
 - **No reference proves the later stages.** From `2v2` on, the hand-written reference does not reach the pass
   mark on every stage, and it is not known how far a learned copilot can go.
 - **The far future weighs little.** At the start of an episode, a `Timeout` 400 s away counts for
@@ -790,6 +811,8 @@ Each line is supported by the decision journal.
   radar to manage.
 - **Ground objectives are coded and tested but not practised**, since no stage turns them on.
 - **One training seed.** The results do not say how much another run would differ.
+- **The patrol comes and goes.** During the last stage, `2v0` and `3v0` lose and regain several points within 50 updates: each gets one
+  update in 19. More of the same training did not settle it (decision 188).
 - **A change of contract makes old models unusable**, by design. A model that loaded with inputs of another meaning
   would fly badly without any error message.
 

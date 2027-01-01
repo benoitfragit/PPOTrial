@@ -59,7 +59,7 @@ Cette page dit quels modèles chaque projet garde, qui les écrit et qui les lit
 | `Examples/Airspace/projects/RLSNA` | mise à jour 888 | politique seule, mise à jour non connue (suite `campaign`) |
 | `Examples/BlueDefense/projects/BluePatrol` | mise à jour 5250, sans génération : reprendre avec `--no-curriculum` | mêmes poids (suite `validation`) |
 | `Examples/Cloudbreak/projects/CloudbreakPilot` | mise à jour 1080, curriculum terminé | le même (suite `validation`) |
-| `Examples/Cloudbreak/projects/Cloudbreak` | mise à jour 1259, sans génération : reprendre avec `--curriculum-stage 3v3-consolidation` | le même, étape `3v3-consolidation` (suite `validation`) |
+| `Examples/Cloudbreak/projects/Cloudbreak` | mise à jour 1177, sans génération : reprendre avec `--curriculum-stage 3v3-consolidation` | le même, étape `3v3-consolidation` (suite `validation`) |
 
 BluePatrol range ses modèles dans `checkpoints/shared/latest/` et `checkpoints/shared/best/` : ses workflows CI restaurent
 et publient ces chemins.
@@ -68,6 +68,9 @@ Un BEST « politique seule » se joue, mais l'entraînement ne peut pas en repar
 première évaluation qui le remplace.
 
 ### Origine des poids
+
+Le copilote de Cloudbreak a été entraîné de zéro le 1er janvier 2027, en environ 5 heures de CI, puis consolidé une heure :
+[réglages et commandes](cloudbreak/training.md#retrain-the-versioned-copilot).
 
 RLMission a été entraîné de zéro le 31 décembre 2026, avec les réglages du projet. Pour le refaire, supprimer le dossier
 `checkpoints/` de la copie installée, puis lancer `ppokit-run train --fresh --updates 120` sur ce projet : environ 12 minutes sur un

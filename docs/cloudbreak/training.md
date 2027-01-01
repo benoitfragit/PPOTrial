@@ -120,6 +120,18 @@ Its variables are described at the top of [train_segment.sh](../../tools/cloudbr
 job also publishes `cloudbreak-runtime-linux-release` (kept 30 days): programs, libraries, projects with their models,
 audit tools and the C++ runtime libraries, to evaluate or train without the CI.
 
+### Retrain the versioned copilot
+
+Two runs gave the versioned copilot (update 1177), on January 1st, 2027:
+
+```text
+project=Cloudbreak mode=train from_scratch=true stage=3v3-consolidation threshold=75 segment_minutes=90 max_minutes=900
+project=Cloudbreak mode=train resume_run_id=<first run> start_stage=3v3-consolidation start_model=LATEST stage=3v3-consolidation threshold=75 segment_minutes=30 max_minutes=60
+```
+
+The first passes the 15 stages in 1090 updates, a little more than 5 hours of training jobs. The second consolidates for one hour. Keep the
+LATEST, not the BEST of the run: the BEST is chosen on 26 episodes of the last stage only, and it patrolled less well (87.7 % at `2v0`).
+
 ### Exit codes
 
 | Code | Meaning |
