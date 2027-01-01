@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # The mobiles and the restricted zones of the 2D examples, with their motion, control and lidar.
 # Airspace and BlueDefense depend on this library, never the other way round.
-add_library(SharedWorld STATIC
+add_library(SharedWorld2D STATIC
     data/flightmodelsystem.hpp
     data/mobile.hpp
     data/objective.hpp
@@ -21,7 +21,10 @@ add_library(SharedWorld STATIC
     src/restrictedzonelidar.cpp
     src/snacontrolsystem.cpp
     src/snasystem.cpp)
-target_include_directories(SharedWorld PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/data")
-target_link_libraries(SharedWorld PUBLIC GenericEnv SharedFiles)
+add_library(Shared::World2D ALIAS SharedWorld2D)
+target_include_directories(SharedWorld2D PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/data")
+target_link_libraries(SharedWorld2D PUBLIC Framework::Entities Framework::Settings Shared::Files)
 
-ppo_add_test(SharedWorldLidarTests tests/restrictedzone_lidar_tests.cpp SharedWorld)
+if (PPO_BUILD_CORE_TESTS)
+    add_subdirectory(tests)
+endif()

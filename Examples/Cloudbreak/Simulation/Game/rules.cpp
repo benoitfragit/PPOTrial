@@ -58,16 +58,6 @@ void SetLeader(Team& team, std::size_t patrol, int slot) noexcept
     }
 }
 
-/** @brief Whether a slot holds the living leader of its patrol. */
-bool IsLivingLeader(Team const& team, std::size_t slot) noexcept
-{
-    if (slot >= team.count || !team.units[slot].alive)
-    {
-        return false;
-    }
-    return team.patrols[team.units[slot].patrol].leader == static_cast<int>(slot);
-}
-
 } // namespace
 
 std::size_t LivingCount(Team const& team) noexcept

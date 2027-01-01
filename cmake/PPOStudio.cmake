@@ -96,6 +96,7 @@ endif()
 
 # The registry of this build (ppokit_write_program_registry) also lists the PPOStudio programs
 # and the network library: the examples' own lookups (e.g. the frozen Cloudbreak pilot) find them there.
+set(PPO_PROGRAM_REGISTRY "${CMAKE_BINARY_DIR}/ppokit_programs_$<CONFIG>.txt")
 ppokit_register_program(ppokit_graph_network)
 ppokit_register_program(ppokit-run)
 if (TARGET ppokit-viewer)
@@ -124,34 +125,4 @@ function(ppo_add_visualiser name)
     target_link_libraries(${name} PRIVATE ${ARG_LIBRARIES} PPOKit::ComponentSdk PPOKit::Live)
     set_target_properties(${name} PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON PREFIX "")
     ppokit_register_program(${name})
-endfunction()
-
-# ppo_add_test(<name> <source> <library>...)
-#     A test program on the installed projects (PPOLayout), with the helpers of Examples/Shared/Testing
-#     (check.hpp, end_to_end.hpp, recording_canvas.hpp). Nothing without PPO_BUILD_CORE_TESTS.
-function(ppo_add_test name source)
-    if (NOT PPO_BUILD_CORE_TESTS)
-        return()
-    endif()
-    add_executable(${name} ${source})
-    target_include_directories(${name} PRIVATE "${CMAKE_SOURCE_DIR}/Examples/Shared/Testing")
-    target_compile_definitions(${name} PRIVATE PPOKIT_RUN="$<TARGET_FILE:ppokit-run>")
-    target_link_libraries(${name} PRIVATE ${ARGN} PPOLayout)
-    set_target_properties(${name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PPO_TEST_TREE}/bin")
-    add_test(NAME ${name} COMMAND ${name})
-    ppo_requires_installed_projects(${name})
-endfunction()
-
-# ppo_test_published_models(<project folder> resume|scratch <its DLLs>...)
-#     The versioned models of a project load and decide; `resume`: its LATEST also goes on training.
-function(ppo_test_published_models folder mode)
-    if (NOT TARGET PPOKitPublishedModelsTests)
-        return()
-    endif()
-    get_filename_component(project "${folder}" NAME)
-    file(RELATIVE_PATH place "${CMAKE_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/${folder}")
-    add_dependencies(PPOKitPublishedModelsTests ${ARGN})
-    add_test(NAME PPOKitPublishedModels_${project} COMMAND PPOKitPublishedModelsTests
-        "${PPO_TEST_TREE}/${place}" "${PPO_TEST_TREE}/work/published_models_${project}" ${mode})
-    ppo_requires_installed_projects(PPOKitPublishedModels_${project})
 endfunction()

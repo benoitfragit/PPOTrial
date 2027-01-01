@@ -37,8 +37,8 @@ ouvre le Studio :
 ### Linux
 
 ```sh
-cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
-cmake --build build/release --target project_dlls -j 4
+cmake --preset release
+cmake --build --preset release -j 4
 cmake --install build/release
 ```
 
@@ -120,10 +120,12 @@ façon : [le tableau des sept projets](docs/projets.md#les-sept-projets) dit com
 ## Tests
 
 ```sh
-cmake -S . -B build/release -DPPO_BUILD_CORE_TESTS=ON
-cmake --build build/release --config Release -j 4
-ctest --test-dir build/release -C Release --output-on-failure
+cmake --preset tests
+cmake --build --preset tests -j 4
+ctest --preset tests
 ```
+
+`ctest --preset tests -L Cloudbreak` ne lance que les tests d'un exemple. Le préréglage `debug` compile et teste dans `build/debug`.
 
 Les tests vérifient les règles du jeu, les observations, les récompenses et le chargement des modèles livrés. Ils ne disent pas si un
 agent joue bien : cela se mesure avec `eval`, sur des graines que l'entraînement ne voit pas.

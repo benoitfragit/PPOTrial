@@ -50,20 +50,21 @@ function(ppo_install_project)
     endif()
 endfunction()
 
-# The tests run on an installation of their own, never on the one where projects are trained:
-# <build>/tests holds the projects, installed again by the test PPOTrial_install_projects, and the
-# test programs (bin/), which look around themselves for the settings and the models they need.
-set(PPO_TEST_TREE "${CMAKE_BINARY_DIR}/tests")
-function(ppo_add_install_tests)
-    add_test(NAME PPOTrial_install_projects COMMAND "${CMAKE_COMMAND}" -DBUILD=${CMAKE_BINARY_DIR} -DCONFIG=$<CONFIG>
-        -DTREE=${PPO_TEST_TREE} -P "${CMAKE_SOURCE_DIR}/tests/install_test_tree.cmake")
-    set_tests_properties(PPOTrial_install_projects PROPERTIES FIXTURES_SETUP ppo_projects_installed)
-    # What was trained or changed in a copy stays (InstallFiles.cmake).
-    add_test(NAME PPOTrial_install_files COMMAND "${CMAKE_COMMAND}" -DWORK=${PPO_TEST_TREE}/work/install_files
-        -P "${CMAKE_SOURCE_DIR}/tests/install_files_tests.cmake")
+# ppo_place_tools(<program>...): the command-line tools of Examples/<Example>/Tools, in <build>/Examples/<Example>.
+function(ppo_place_tools)
+    cmake_path(GET CMAKE_CURRENT_BINARY_DIR PARENT_PATH folder)
+    set_target_properties(${ARGN} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${folder}")
 endfunction()
 
-# ppo_requires_installed_projects(<test>...): these tests run after PPOTrial_install_projects.
-function(ppo_requires_installed_projects)
-    set_tests_properties(${ARGN} PROPERTIES FIXTURES_REQUIRED ppo_projects_installed)
+# ppo_test_published_models(<project folder> resume|scratch)
+#     The versioned models of a project load and decide (tests/published_models_tests.cpp); `resume`: its LATEST also
+#     goes on training. Nothing without PPO_BUILD_CORE_TESTS.
+function(ppo_test_published_models folder mode)
+    if (NOT PPO_BUILD_CORE_TESTS)
+        return()
+    endif()
+    get_filename_component(project "${folder}" NAME)
+    file(RELATIVE_PATH place "${CMAKE_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/${folder}")
+    ppo_add_command_test(PPOKitPublishedModels_${project} COMMAND PPOKitPublishedModelsTests
+        "${PPO_TEST_TREE}/${place}" "${PPO_TEST_TREE}/work/published_models_${project}" ${mode})
 endfunction()
