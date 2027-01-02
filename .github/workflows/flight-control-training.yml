@@ -141,6 +141,8 @@ jobs:
             --updates "$MAX_ADDITIONAL_UPDATES" --until-passed validation \
             --evaluate-every "$ADDITIONAL_UPDATES" --max-seconds 16800 "${start[@]}" \
             | tee build/flight-training/training.log || status=$?
+          # The last scores, readable on the page of the run without opening the log or the artifact.
+          echo "::notice::$(grep -E "^evaluation 'validation'" build/flight-training/training.log | tail -n 1)"
           {
             echo "### FlightControl3D $FLIGHT_PROJECT training"
             if [ "$FROM_SCRATCH" = "true" ]; then echo "Started from scratch (update 0)."; fi
@@ -166,6 +168,7 @@ jobs:
           build/release/ppostudio/bin/ppokit-run eval --project "build/flight-training/$FLIGHT_PROJECT" \
             --suite confirmation --model LATEST \
             | tee build/flight-training/confirmation.log || status=$?
+          echo "::notice::$(grep -E "^evaluation 'confirmation'" build/flight-training/confirmation.log | tail -n 1)"
           {
             echo "### FlightControl3D $FLIGHT_PROJECT confirmation (100 other flights per aircraft)"
             grep -E "^SHA-256|^evaluation 'confirmation'" build/flight-training/confirmation.log || true
