@@ -116,7 +116,8 @@ void LostFlight()
     }
     Check(mission.outcome==Outcome::Crash && Near(mission.wrongWaySeconds,MaximumWrongWaySeconds,0.02),
         "a flight that turns its back on the runway is lost");
-    Check(Near(cost,Weight(c.reward,Reward::Direction)*mission.wrongWaySeconds,1e-6),"its cost is bounded");
+    Check(Near(cost,Weight(c.reward,Reward::Direction)*(mission.wrongWaySeconds+CrashFlightSeconds),0.05),
+        "its cost is bounded");
 
     // Level beyond the runway end, on the commanded heading: no wrong-way time, yet the runway is missed.
     auto missed=Flying();
@@ -129,6 +130,29 @@ void LostFlight()
     Check(missed.outcome==Outcome::Crash && missed.wrongWaySeconds<MaximumWrongWaySeconds
         && missed.setbackMeters>MaximumSetbackMeters && missed.setbackMeters<MaximumSetbackMeters+100,
         "a flight that leaves the runway behind is lost");
+}
+
+/** @brief A crash pays the missing seconds of flight the right way, so that diving sooner never pays. */
+void EarlyCrash()
+{
+    auto const c=NorthRunwayConfig();
+    // Flies along the command, or against it, then meets the sea.
+    auto const cost=[&c](double seconds,double speed)
+    {
+        auto mission=Flying();
+        auto state=At(c,-5000,0,300);state.velocity={speed,0,0};
+        auto invalid=state;invalid.finite=false;
+        double total=0;
+        for(double time=0;time<seconds;time+=c.mission.physicsDt)
+            total-=Channel(AdvanceMission(c,mission,state,state),Reward::Direction);
+        return total-Channel(AdvanceMission(c,mission,state,invalid),Reward::Direction);
+    };
+    double const speed=c.mission.approachSpeed;
+    double const weight=Weight(c.reward,Reward::Direction);
+    Check(cost(10,speed)<cost(5,speed)-4.5*weight,"flying the right way for longer makes a crash cheaper");
+    Check(cost(5,-speed)>cost(1,-speed)+3.5*weight,"flying the wrong way for longer makes it dearer");
+    Check(Near(cost(CrashFlightSeconds+5,speed),cost(CrashFlightSeconds+10,speed),0.1*weight),
+        "a longer flight pays nothing more");
 }
 
 /** @brief A closed trajectory cannot farm any shaping potential. */
@@ -344,6 +368,7 @@ int main()
     {
         PotentialShaping();
         LostFlight();
+        EarlyCrash();
         ShapingTelescopes();
         PathAfterThreshold();
         VerticalSpeedShaping();

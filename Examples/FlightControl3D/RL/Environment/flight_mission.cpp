@@ -224,6 +224,12 @@ StepResult AdvanceMission(Config const& config, MissionState& mission, AircraftS
         }
         mission.outcome = Outcome::Crash;
         SetReward(result, config, Reward::Crash, CrashEventValue);
+        if (mission.phase == Phase::Approach)
+        {
+            double const flownSeconds = static_cast<double>(mission.steps) * config.mission.physicsDt;
+            double const rightWaySeconds = flownSeconds - mission.wrongWaySeconds;
+            SetReward(result, config, Reward::Direction, std::min(0.0, rightWaySeconds - CrashFlightSeconds));
+        }
     }
     else if (OutsideLimits(report))
     {

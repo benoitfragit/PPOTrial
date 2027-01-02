@@ -11,7 +11,7 @@
  * | Channel       | Kind                | Active phase       | Unweighted range           |
  * |---------------|---------------------|--------------------|----------------------------|
  * | Path          | potential Phi       | approach + rollout | (0, 1], 1 on the ground    |
- * | Direction     | running cost        | approach           | [-dt, 0] per substep       |
+ * | Direction     | running cost        | approach           | [-dt, 0] per substep, down to -20 at a crash |
  * | VerticalSpeed | potential Phi       | approach           | [-1, 0], 0 on the ground   |
  * | Speed         | potential Phi       | approach + rollout | [-1, 0] airborne, [0, 1] ground |
  * | Touchdown     | one-shot event      | first safe contact | quality in [0, 1]          |
@@ -24,7 +24,7 @@
  * Why this split: the events say what success is (safe touchdown, stop, no crash). The
  * potentials guide every step toward them without changing which policy is optimal, so they
  * cannot be exploited in a loop. Direction is a plain running cost, not a potential: it
- * charges flying away from the command for as long as it lasts.
+ * charges flying away from the command for as long as it lasts, and a crash before its time.
  *
  * Not here: deciding when an event happens (flight_mission.cpp, flight_landing.cpp).
  *
@@ -96,6 +96,16 @@ std::array<double, RewardCount> ShapingPotentials(Config const& config, MissionS
  * @return Non-positive cost; a vanishing velocity receives the largest penalty.
  */
 double DirectionCost(Guidance const& guidance, double dt) noexcept;
+
+/**
+ * @brief Seconds of flight the right way that a crash must have behind it to cost nothing more.
+ *
+ * Direction is paid per second of flight. Before the first landings, a policy that cannot hold its course
+ * would save that cost by diving sooner, and would stay there. A crash in flight therefore pays the seconds
+ * that are missing: each second flown along the command is worth as much as a second flown against it
+ * costs. A flight from any start lasts longer, so landing flights never meet this rule.
+ */
+inline constexpr double CrashFlightSeconds = 20.0;
 
 /**
  * @brief Quality of the first wheel contact, applied to the Touchdown reward.

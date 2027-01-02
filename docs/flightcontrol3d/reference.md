@@ -256,7 +256,7 @@ Weights come from `reward.weights`. Source: [flight_reward.cpp](../../Examples/F
 | Channel | Weight | Kind | When | Formula before the weight | Range |
 |---|---:|---|---|---|---|
 | `Path` | 4 | potential | air and ground | air: `1500 / (1500 + d)`; ground: 1 | 0 to 1 |
-| `Direction` | 2.012 | running cost | air | `-dt * (1 - cos(angle)) / 2` | -dt to 0 per physics step |
+| `Direction` | 2.012 | running cost | air | `-dt * (1 - cos(angle)) / 2`; at a crash `-max(0, 20 - right)`, `right` being the seconds flown the right way | -dt to 0 per physics step, -20 to 0 at a crash |
 | `VerticalSpeed` | 2 | potential | air | `-min(abs(error) / 2 m/s, 1)`; ground: 0 | -1 to 0 |
 | `Speed` | 2 | potential | air and ground | air: `-min(abs(error) / 10 m/s, 1)`; ground: `1 - min(v / 52, 1)` | -1 to 0, then 0 to 1 |
 | `Touchdown` | 5 | event | first safe contact | area x zone x sink x speed | 0 to 1 |

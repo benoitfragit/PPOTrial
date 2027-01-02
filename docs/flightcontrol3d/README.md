@@ -317,7 +317,7 @@ The code follows the two conditions of this proof:
 One exception is deliberate: **a crash keeps its `Path` potential**, so it costs less near the runway than far from it. By the proof above, this changes what is best,
 and that is the aim. With zero, every crash costs the same wherever it happens, while each second of flight may cost `Direction`. An agent that cannot land yet
 then gains by crashing sooner, and it learned exactly that: over 200 updates its flights went from 19 to 11 seconds while its score rose, and it never reached the
-runway. With the exception, the first landings came after about 60 updates. A landing remains far better than any crash.
+runway. A landing remains far better than any crash. This alone does not always start the learning: `Direction` closes the door for good, as explained below.
 
 The physics runs 10 steps inside each action, so the shaping is computed 10 times with `gamma^(1/10)`. The sum over an action is exactly
 `gamma * Phi(next) - Phi(now)`, which is what PPO needs. If a timeout falls in the middle of an action, a small correction keeps this true. Tests check
@@ -342,7 +342,12 @@ Together the three potentials stay between -4 and +6, a span of 10, below the 15
 "do not wander". It must remain small, or crashing early becomes a way to stop paying. With the 10-degree limit of the circuit command,
 the horizontal part stays near 0.015 per second or below, so about 1.5 even over an endless route, against 5 for the crash.
 
-It is also bounded. A flight that has flown the wrong way for 10 s in total, or has lost 2 km of its way to the runway again, is *lost*, and ends as a crash. Before this rule, an aircraft that ignored the turn of a holding lap flew
+**A crash also pays for the flight it cuts short.** In its first flights the agent rolls over within about ten seconds. Each of these seconds costs
+`Direction`, so the cheapest way out is to dive at once, and some trainings stayed there for good: it depended on the seed. A crash in flight therefore pays one
+second of `Direction` for each second that is missing to reach 20 s flown the right way. Holding the course one second longer now always pays, and diving
+sooner never does. A flight that stops on the runway never meets this rule.
+
+The cost is also bounded. A flight that has flown the wrong way for 10 s in total, or has lost 2 km of its way to the runway again, is *lost*, and ends as a crash. Before this rule, an aircraft that ignored the turn of a holding lap flew
 on for up to 15 minutes. One such flight took a quarter of the actions of an update and cost several hundred points, which hid the other flights from the critic.
 
 ## 9. The start ladder and the curriculum
