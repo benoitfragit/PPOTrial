@@ -9,7 +9,7 @@ runway.
 [![A T-6 flies the approach, flares, touches down and brakes to a stop](../images/flightcontrol3d/t6-landing.gif)](../videos/t6-landing.mp4)
 
 *Look at the end of the approach: the descent becomes flatter just above the runway, then the aircraft rolls and
-brakes. Click the picture for the video.*
+brakes. Click the picture for the video. It was filmed with an earlier model, trained for the T-6 alone.*
 
 No landing rule is written in the controller. The network starts with random weights and learns by trial and error,
 with an algorithm called PPO. This guide explains what was built, how the learning works and why each choice was made.
@@ -52,7 +52,7 @@ same, whatever the compass heading. A test checks this property.
 [![The T-6 lands on a deck that moves forward and heaves in the swell](../images/flightcontrol3d/t6-moving-deck.gif)](../videos/t6-moving-deck.mp4)
 
 *In the `moving-deck` stage the runway advances at 6 m/s and rises and falls by 0.6 m every 9 s. Look at the swell on
-the sea and at the HEAVE value.*
+the sea and at the HEAVE value. Also filmed with the earlier model.*
 
 ## 2. The loop, in one picture
 
@@ -355,7 +355,7 @@ on for up to 15 minutes. One such flight took a quarter of the actions of an upd
 A beginner cannot learn from a 14 km approach: it crashes long before the runway and never meets the good rewards. The training therefore begins
 near the goal and moves away. This is a *curriculum*.
 
-![Tracks of evaluation flights at several levels of the start ladder](../images/flightcontrol3d/t6-start-ladder.png)
+![Tracks of evaluation flights at several levels of the start ladder](../images/flightcontrol3d/start-ladder.png)
 
 *Tracks of the confirmation flights, seen from above. The first levels are short and nearly aligned; the later ones come from the side, fly a circuit or a holding lap.*
 
@@ -414,62 +414,44 @@ Twenty flights are few: one more or less changes the verdict. A second suite, `c
 
 ## 11. Results
 
-Versioned BEST models, 100 seeds never used in training, full task, no random draws.
+The versioned model is the one of the [training run of the CI](https://github.com/benoitfragit/PPOTrial/actions/runs/53241595180) of 2027-01-02: one training from random weights,
+without interruption, 400 updates and 13 million actions in 23 minutes. BEST and LATEST are the same network.
 
-**T-6** (update 870)
+The `confirmation` suite then flies 100 new starts per aircraft, never used in training, on the full task and without random draws. **592 of the 600 flights stop on the runway.**
 
-| Measure, 100 flights | Value |
-|---|---:|
-| Stopped on the runway | 95 % |
-| Crashed | 2 % |
-| Cut by a limit | 3 % |
-| Stopped, among the 85 flights that start in the air | 94.1 % |
-| Mean touchdown after the threshold, airborne starts only | 66 m |
-| Mean stop after the threshold | 548 m |
+| Aircraft | Stops, 100 flights | Starts in the air, 85 flights | Mean touchdown | Mean stop |
+|---|---:|---:|---:|---:|
+| Cessna 172 | 100 | 100 % | 330 m | 560 m |
+| T-6 | 97 | 96 % | 335 m | 1072 m |
+| PC-7 | 97 | 96 % | 710 m | 1213 m |
+| A-4 | 100 | 100 % | 538 m | 1457 m |
+| T-37 | 99 | 99 % | 534 m | 966 m |
+| OV-10 | 99 | 99 % | 759 m | 1641 m |
 
-![Touchdown points and descent rates of 100 T-6 flights](../images/flightcontrol3d/t6-touchdowns.png)
+The distances are measured after the threshold, on the flights that stopped.
 
-*The 80 landings of the T-6 that began in the air and ended with a stop. They are gentle, but all come before the aim point, 286 m after the threshold.*
+![Touchdown points and descent rates of the six aircraft](../images/flightcontrol3d/touchdowns.png)
 
-**PC-7** (update 610)
+*The landings that began in the air and ended with a stop. All are gentle: at most 1.4 m/s, for a limit of 4.5 m/s.*
 
-| Measure, 100 flights | Value |
-|---|---:|
-| Stopped on the runway | 89 % |
-| Crashed | 11 % |
-| Cut by a limit | 0 % |
-| Stopped, among the 85 flights that start in the air | 87.1 % |
-| Mean touchdown after the threshold, airborne starts only | 367 m |
-| Mean stop after the threshold | 746 m |
+An average can hide a weak stage, so here are the stops by kind of start:
 
-The PC-7 is below the 92 % required, so this campaign **does not pass**. The PC-7 project has no `confirmation` suite: for this
-measure, the T-6 suite was copied into a temporary copy of the project, which is not in the repository.
+| Starts | Flights | Cessna 172 | T-6 | PC-7 | A-4 | T-37 | OV-10 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| rolling | 15 | 15 | 15 | 15 | 15 | 15 | 15 |
+| approach levels | 35 | 35 | 35 | 35 | 35 | 35 | 35 |
+| `offset` | 7 | 7 | 7 | 7 | 7 | 7 | 7 |
+| `high-far` | 7 | 7 | 7 | 7 | 7 | 7 | 7 |
+| `downwind` | 7 | 7 | 6 | 7 | 7 | 7 | 6 |
+| `holding` | 7 | 7 | 7 | 7 | 7 | 7 | 7 |
+| `swell` | 7 | 7 | 7 | 7 | 7 | 6 | 7 |
+| `moving-deck` | 7 | 7 | 5 | 4 | 7 | 7 | 7 |
+| `runway-heading-offset` | 8 | 8 | 8 | 8 | 8 | 8 | 8 |
 
-The average hides where the failures are. Splitting the 85 airborne flights of each campaign by level gives:
+Seven flights per stage are too few for a precise rate, but one weak point is clear: **the gear**. In seven of the eight failures, the aircraft started with the gear up, never asked for it and
+touched the runway without wheels: three times the T-6, three times the PC-7, once the T-37. Five of these seven are `moving-deck` starts. In the eighth, an OV-10 went down into the sea during its circuit.
 
-| Starts | Flights | T-6 stops | PC-7 stops |
-|---|---:|---:|---:|
-| approach levels | 35 | 35 | 35 |
-| `offset` | 7 | 7 | 7 |
-| `high-far` | 7 | 7 | 7 |
-| `downwind` | 7 | 6 | 3 |
-| `holding` | 7 | 7 | 0 |
-| `swell` | 7 | 6 | 7 |
-| `moving-deck` | 7 | 4 | 7 |
-| `runway-heading-offset` | 8 | 8 | 8 |
-
-Seven flights per stage are too few for a precise rate, but two weak points are clear:
-
-- **The T-6 sometimes never lowers the gear.** All five of its failures (two crashes and three cut flights, on a `downwind`, a
-  `swell` and three `moving-deck` starts) began with the gear up and never asked for it. The other 12 gear-up starts of the
-  100 flights lowered it and stopped. The two crashes are belly contacts on the runway, 1763 m and 1187 m past the threshold.
-  The three cut flights never touch: after the first 300 m of runway they fly 3 to 7 m above the deck, at about 45 m/s
-  relative to it, and on to the 18 km limit.
-- **The PC-7 has not mastered the circuits.** All its holding flights crash, and four of seven downwind ones. See chapter 13.
-
-The T-6 also touches early: about 66 m after the threshold on average over the airborne starts that
-touched down, and the PC-7 about 367 m after it. The `Touchdown` reward does not ask for the aim point. Any contact on the runway before 900 m gets the full
-position factor, so the short landing is allowed, but it leaves little margin.
+Most aircraft touch after the aim point, 286 m past the threshold. The `Touchdown` reward does not ask for it: any contact before 900 m gets the full position factor, and the runway is 3600 m long.
 
 ## 12. Run it and watch it
 
@@ -554,7 +536,8 @@ solver fails. `flight_trim` also flies the aircraft with simple controllers for 
 - **The deck stays level.** It advances and heaves but does not roll or pitch. The network is not told the swell.
 - **The gear is never raised**, and the flaps are chosen by the phase, not by the agent.
 - **A result belongs to its seeds and its starts.** The success rate is for this mix of starts, not for any landing. A unit test proves that the rules work, never that an agent has learned.
-- **One seed.** The training was done from zero with one seed of the learner and of the environment. The CI uses that seed by default, so that two runs of the same code can be compared.
+- **The pace depends on the seed.** The CI uses a fixed seed by default, and passed after 400 updates. With the same settings, three other seeds were followed for 300 to 375 updates on another computer and not to the
+  end: one had reached the last stage, the two others landed some aircraft but were still on the first approaches.
 
 ## Read next
 

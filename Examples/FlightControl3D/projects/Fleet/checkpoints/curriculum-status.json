@@ -1,0 +1,29 @@
+{
+  "schema": "ppokit.curriculum-status/1",
+  "plan": "fleet-start-scale",
+  "stage": "runway-heading-offset",
+  "active_stage": "runway-heading-offset",
+  "index": 12,
+  "count": 13,
+  "completed": false,
+  "window": {
+    "episodes": 53,
+    "successes": 52
+  },
+  "updates": {
+    "stage_start": 233,
+    "last": 400
+  },
+  "criterion": {
+    "source": "episode",
+    "threshold": 0.85,
+    "window": 60,
+    "updates": 0,
+    "suite": "",
+    "metric": "airborne_stopped",
+    "auto_advance": false,
+    "max_seconds": 0.0
+  },
+  "last_evaluation": "",
+  "reason": "Maintained: 52/53 successes; validation requires 85% over 60 episodes."
+}
