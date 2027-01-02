@@ -16,7 +16,7 @@ actuel est décrit dans [Les projets : où trouver quoi](projets.md).
 | `BluePatrol/scenario.json` | `BluePatrol/config/scenario.json` |
 | `BluePatrol/blue_patrol_training.json` | `BluePatrol/config/patrol.json` |
 | `tools/ci/adaptive_curriculum/gates.json` | `BluePatrol/curriculum.json` |
-| `T6/scenario.json`, `PC7/scenario.json` | `config/scenario.json` de chaque projet |
+| `FlightControl3D/projects/T6`, `PC7` | `FlightControl3D/projects/Fleet` : un seul réseau pour six avions ; les scénarios sont `config/t6texan2.json` et `config/pc7.json` |
 | `Cloudbreak/aircraft/`, `weapons/`, `red_types/` | `Cloudbreak/config/aircraft/`, `weapons/`, `red_types/` |
 | `Cloudbreak/qualification.json`, `CloudbreakPilot/qualification.json` | `reports/qualification.json` de chaque projet |
 | `Examples/Cloudbreak/qualification/*.json` | `Cloudbreak/reports/` |

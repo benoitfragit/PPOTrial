@@ -47,8 +47,6 @@ namespace {
 constexpr double EarthSemiMajor = 6378137.0;
 /** @brief WGS84 polar radius, in metres. */
 constexpr double EarthSemiMinor = 6356752.314245179;
-/** @brief One international knot (1852 m per hour), in metres per second. */
-constexpr double KnotsToMetersPerSecond = 1852.0 / 3600.0;
 /** @brief JSBSim engine index meaning "every engine". */
 constexpr int AllEngines = -1;
 
@@ -266,6 +264,10 @@ struct JsbsimAircraft::Impl final
         state.yawRate = value[YawRate];
         state.gearPosition = value[GearPosition];
         state.flapPosition = value[FlapPosition];
+        if (config.performance.flapReadInDegrees)
+        {
+            state.flapPosition = fdm.GetFCS()->GetDfPos(JSBSim::ofDeg) / config.performance.flapTravelDegrees;
+        }
         state.weightOnWheels = value[NoseWheelWeight] != 0 || value[LeftWheelWeight] != 0
             || value[RightWheelWeight] != 0;
         ReadContacts(state);

@@ -35,7 +35,7 @@ template<typename Change> Config LoadChanged(Change&& change)
     auto const file=folder.Path()/"scenario.json";
     std::filesystem::copy_file(T6Scenario,file);
     EditJson(file,change);
-    return LoadConfig(PPO_FLIGHT_T6_PROJECT,file);
+    return LoadConfig(PPO_FLIGHT_PROJECT,file);
 }
 
 /** @brief A T-6 scenario with this value at a JSON pointer is refused by a message ending with `error`. */
@@ -87,8 +87,11 @@ void Configuration()
             "the T-6 flap lift table is unchanged");
     Check(Near(FlapLiftIncrement(Pc7Performance,10),0.092,1e-12) && StallCalibratedSpeed(Pc7Performance,0.33)>31
         && StallCalibratedSpeed(Pc7Performance,0.33)<34,"the PC-7 lift implies a 31-34 m/s stall CAS with approach flaps");
-    Check(FindAircraftPerformance("c172p")==nullptr && FindAircraftPerformance("pc7")==&SupportedAircraft[1],
-        "only the T-6 and the PC-7 are supported");
+    Check(FindAircraftPerformance("B747")==nullptr && FindAircraftPerformance("pc7")==&SupportedAircraft[2],
+        "an aircraft without performance data is not supported");
+    // 1.3 Vs with the approach flaps, from the slowest aircraft to the fastest.
+    for (auto const& [name, speed] : {std::pair{"c172p",29.5}, {"T37",48.9}, {"OV10",66.6}, {"A4",77.8}})
+        Check(Near(MinimumCalibratedSpeed(*FindAircraftPerformance(name),0.33),speed,0.1),std::string(name)+": approach reserve");
     auto const pc7=Pc7Config();
     Check(pc7.aircraft=="pc7" && pc7.performance.name=="pc7","the PC-7 scenario is valid");
 
@@ -109,20 +112,20 @@ void Configuration()
     Check(archived.runtime.legacyCentreline && !c.runtime.legacyCentreline,
         "the archived runtime form keeps its own guidance");
     // The names task.json gives to the environments of the checkpoints.
-    Check(EnvironmentContract(c)=="t6texan2@8-centreline1200" && EnvironmentContract(pc7)=="pc7@8-centreline1200"
-        && EnvironmentContract(archived)=="t6texan2@8","the contract names the aircraft, the version and the guidance");
+    Check(EnvironmentContract(c)=="t6texan2@9-centreline1200" && EnvironmentContract(pc7)=="pc7@9-centreline1200"
+        && EnvironmentContract(archived)=="t6texan2@9","the contract names the aircraft, the version and the guidance");
 }
 
 /** @brief A wrong scenario is refused by a message which names the file, the key and the faulty value. */
 void ConfigurationErrors()
 {
-    RejectsNaming([] { LoadConfig(PPO_FLIGHT_T6_PROJECT,"nowhere/scenario.json"); },
+    RejectsNaming([] { LoadConfig(PPO_FLIGHT_PROJECT,"nowhere/scenario.json"); },
         "nowhere/scenario.json: cannot open the file",
         "a missing file");
     ScratchFolder const folder("flight-scenario");
     auto const file=folder.Path()/"scenario.json";
     std::ofstream(file)<<"{\"mission\": ";
-    RejectsNaming([&] { LoadConfig(PPO_FLIGHT_T6_PROJECT,file); },file.string()+": not valid JSON: ",
+    RejectsNaming([&] { LoadConfig(PPO_FLIGHT_PROJECT,file); },file.string()+": not valid JSON: ",
         "a file which is not JSON");
     RejectsNaming([] { LoadChanged([](Json& scenario) { scenario["mission"].erase("flareSpeed"); }); },
         "scenario.json: mission.flareSpeed: missing field","a missing setting is named");
@@ -142,7 +145,7 @@ void ConfigurationErrors()
         "initial.distanceMeters: [14000,7000] is not a range [minimum, maximum]");
     RefusesSetting("/training/startScale/stages/0/kind","spiral",
         "training.startScale.stages[0].kind: \"spiral\" is not approach, pattern or holding");
-    RefusesSetting("/aircraft","c172p","aircraft: 'c172p' is not t6texan2 or pc7");
+    RefusesSetting("/aircraft","B747","aircraft: 'B747' is not an aircraft with its performance data");
     RefusesSetting("/runtime/centrelineInterceptMeters",1500,
         "runtime.centrelineInterceptMeters: 1500 is not 1200 or 2000");
     // Values outside a constant bound, a bound from another setting, and a bound on a combination.
@@ -470,7 +473,7 @@ void RouteGuidanceUsesRunwayAxes()
             Check(Near(turn.north, std::cos(lead), 1e-9)
                 && Near(turn.east, side * std::sin(lead), 1e-9)
                 && Near(turn.up, 0.0, 1e-9),
-                "a route turn leads the runway-relative track by 10 degrees on the gate side");
+                "a route turn leads the runway-relative track by the maximum lead on the gate side");
 
             mission.route.gates[0] = {-12000.0, 0.0, 600.0};
             aircraft.velocity = Scale(RunwayForward(c.runway), -c.mission.approachSpeed);

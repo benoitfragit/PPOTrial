@@ -27,8 +27,7 @@ Cette page dit quels modèles chaque projet garde, qui les écrit et qui les lit
 - **Livrer un modèle entraîné** : remplacer tout le dossier `checkpoints/` du dépôt par celui de la copie, puis commiter. Les fichiers
   vont ensemble : un `latest/` mêlé à un autre `generation.json` arrête `train` sur « generation digest mismatch ».
 - Un départ de zéro (`--fresh`) n'efface rien : il déplace d'abord l'ancien LATEST, le BEST et le journal dans
-  `checkpoints/archive/run-<date>/`. **Le premier `train` du PC-7 fait de même**, car ce projet n'a pas de LATEST : `play` joue
-  ensuite le nouvel agent, qui débute.
+  `checkpoints/archive/run-<date>/` : `play` joue ensuite le nouvel agent, qui débute.
 - **RLMission est l'adversaire de BluePatrol.** Un entraînement de RLMission peut remplacer son BEST dès la première
   évaluation : les Rouges du BluePatrol installé changent alors aussi. Sans ce BEST, archivé par un départ de zéro, BluePatrol
   refuse de démarrer et nomme le fichier qui manque.
@@ -53,8 +52,7 @@ Cette page dit quels modèles chaque projet garde, qui les écrit et qui les lit
 
 | Projet | LATEST | BEST |
 |---|---|---|
-| `Examples/FlightControl3D/projects/T6` | mise à jour 870, dernière étape | le même (suite `validation`) |
-| `Examples/FlightControl3D/projects/PC7` | aucun : l'entraînement part de zéro | mise à jour 610, politique seule (suite `validation`) |
+| `Examples/FlightControl3D/projects/Fleet` | mise à jour 400, dernière étape | le même (suite `validation`) |
 | `Examples/Airspace/projects/RLMission` | mise à jour 120 | le même (suite `campaign`) |
 | `Examples/Airspace/projects/RLSNA` | mise à jour 888 | politique seule, mise à jour non connue (suite `campaign`) |
 | `Examples/BlueDefense/projects/BluePatrol` | mise à jour 5250, sans génération : reprendre avec `--no-curriculum` | mêmes poids (suite `validation`) |
@@ -76,34 +74,32 @@ RLMission a été entraîné de zéro le 31 décembre 2026, avec les réglages d
 `checkpoints/` de la copie installée, puis lancer `ppokit-run train --fresh --updates 120` sur ce projet : environ 12 minutes sur un
 seul cœur. [Ce que change chaque réglage](configuration-guide.md#exemple--ce-que-change-chaque-réglage-de-rlmission).
 
-Les modèles de FlightControl3D, de RLSNA et de BlueDefense viennent d'un format plus ancien. Ils ont été convertis sans
+FlightControl3D a été entraîné de zéro le 2 janvier 2027 par le [run CI 53241595180](https://github.com/benoitfragit/PPOTrial/actions/runs/53241595180), avec les
+réglages du projet. Pour le refaire : le workflow *FlightControl3D Landing Training*, avec `from_scratch`.
+
+Les modèles de RLSNA et de BlueDefense viennent d'un format plus ancien. Ils ont été convertis sans
 nouvel entraînement.
 
 | Fichier | SHA-256 (début) | Origine |
 |---|---|---|
-| `T6/checkpoints/best/policy.ppokit`, `T6/checkpoints/latest/policy.ppokit` | `00d13803d680` | `flight_870_092d842f035af06e.txt`, commit `b5ea3196`, mise à jour 870 |
-| `T6/checkpoints/best/training.ppokit`, `T6/checkpoints/latest/training.ppokit` | `b37b2553604f` | archive du [run CI 53](https://github.com/benoitfragit/PPOTrial/actions/runs/45572775396) |
-| `PC7/checkpoints/best/policy.ppokit` | `74a7e2851672` | `flight_610_0b6a880567ae4791.txt`, commit `dfeb2b43`, [run CI 45460292649](https://github.com/benoitfragit/PPOTrial/actions/runs/45460292649), mise à jour 610 |
 | `RLSNA/checkpoints/best/policy.ppokit` | `53bda4a79326` | ancien `prod/model.pt`, commit `b5ea3196` |
 | `RLSNA/checkpoints/latest/policy.ppokit` | `1121354dc4c1` | ancien `eval/model.pt`, commit `b5ea3196`, mise à jour 888 |
 | `BluePatrol/checkpoints/shared/best/policy.ppokit` | `ba73abb4e6c8` | `blue_patrol_generalized_v10.txt`, commit `b5ea3196`, run CI 42639806607, mise à jour 5250 |
 
-## Confirmer une validation du T-6
+## Confirmer une validation de FlightControl3D
 
-La suite `validation` du T-6 décide sur 20 épisodes : un arrêt de plus ou de moins change son verdict (le seuil de 0,92
-demande 19 arrêts sur 20). La suite `eval/confirmation.json` rejoue les mêmes critères sur 100 autres graines. Elle ne
+La suite `validation` décide sur 20 vols par avion : un arrêt de plus ou de moins change son verdict (le seuil de 0,95
+demande 19 arrêts sur 20). La suite `eval/confirmation.json` demande 90 arrêts sur 100 autres vols par avion. Elle ne
 tourne pas pendant l'entraînement et ne choisit pas le BEST :
 
 ```
-ppokit-run eval --project Examples/FlightControl3D/projects/T6 --suite confirmation --model LATEST
+ppokit-run eval --project Examples/FlightControl3D/projects/Fleet --suite confirmation --model LATEST
 ```
 
-Le LATEST du dépôt (mise à jour 870) y obtient 95 arrêts sur 100.
+Le modèle versionné la réussit : 592 arrêts sur 600 vols, de 97 à 100 sur 100 selon l'avion.
 
 ## Des fichiers identiques, gardés exprès
 
-- `T6` et `PC7` ont les mêmes `network.json`, `training.json` et `eval/validation.json` : deux projets de même forme, à
-  régler séparément.
 - Dans `Examples/Shared/settings/Platforms/RestrictedZone`, `restrictedzone.json` et `sam.json` ont les mêmes valeurs : l'un
   sert à BluePatrol, l'autre à RLMission.
 

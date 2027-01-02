@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: LicenseRef-AllRightsReserved
 # What the policy sees, and how its actions are read.
 add_library(FlightObservation STATIC
+    flight_airspeed_range.hpp
     flight_observation.hpp
     flight_observation.cpp
     flight_policy.hpp)

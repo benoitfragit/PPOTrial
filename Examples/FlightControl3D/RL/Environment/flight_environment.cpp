@@ -19,6 +19,7 @@
 #include "flight_environment.hpp"
 #include "flight_landing.hpp"
 #include "flight_mission.hpp"
+#include "flight_policy.hpp"
 #include "flight_reward.hpp"
 #include <algorithm>
 #include <stdexcept>
@@ -166,8 +167,8 @@ Observation FlightEnvironment::Reset()
     // linearly toward that level (two thirds on average), so the frontier is
     // practised most while easier cases keep being rehearsed: with u uniform
     // in [0, 1], difficulty = level * sqrt(u) has density 2x / level^2.
-    double const rollingShare = config_.training.startScale.rolloutStartShare;
-    bool const rolling = std::bernoulli_distribution(rollingShare)(rng_);
+    auto const& scale = config_.training.startScale;
+    bool const rolling = std::bernoulli_distribution(scale.rolloutStartShare)(rng_);
     PrepareEpisode(rolling);
     if (rolling)
     {
@@ -175,6 +176,13 @@ Observation FlightEnvironment::Reset()
     }
     auto const side = NextTrainingSide();
     double const difficulty = difficulty_ * std::sqrt(std::uniform_real_distribution<double>(0.0, 1.0)(rng_));
+    // Previews come from the whole scale at every level. With direct approaches only, the policy learns to steer
+    // by its place beside the runway, and cannot unlearn it when a circuit asks it to fly away first.
+    preview_ = std::bernoulli_distribution(scale.previewStartShare)(rng_);
+    if (preview_)
+    {
+        return StartAirborne(side, std::uniform_real_distribution<double>(0.0, 1.0)(rng_), false);
+    }
     return StartAirborne(side, difficulty, false);
 }
 
@@ -201,6 +209,7 @@ void FlightEnvironment::PrepareEpisode(bool rolling)
 {
     crashDiagnostic_ = {};
     startedAirborne_ = !rolling;
+    preview_ = false;
     episodeConfig_ = config_;
     episodeConfig_.runway = SampleRunway(config_, rng_);
     fdm_.SetRunway(episodeConfig_.runway);
@@ -397,8 +406,9 @@ StepResult FlightEnvironment::Step(Controls const& action)
     }
     // Order: latch the gear, set flap and brake for the phase, bound, then fly the substeps. The phase
     // is read once, at the start of the action: a touchdown during it changes the mapping next action.
-    // The first extension request latches the gear down for the rest of the episode.
-    if (action.gear > GearRequestThreshold)
+    // A request held for GearRequestDecisions latches the gear down for the rest of the episode.
+    mission_.gearRequests = action.gear > GearRequestThreshold ? mission_.gearRequests + 1 : 0;
+    if (mission_.gearRequests >= GearRequestDecisions)
     {
         mission_.gearDownCommanded = true;
     }

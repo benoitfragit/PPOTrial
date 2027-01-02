@@ -118,7 +118,7 @@ struct MissionView final
     double maximumSeconds{}; /**< Episode time limit, in simulated seconds. */
     flight::Outcome lastOutcome{flight::Outcome::Flying}; /**< Outcome of the last finished episode. */
     double lastSeconds{}; /**< Simulated duration of the last finished episode, in seconds. */
-    world::AircraftKind aircraft{world::T6Texan2}; /**< Aircraft flown. */
+    std::size_t aircraft{}; /**< Aircraft flown, its place in flight::SupportedAircraft. */
     world::RunMode mode{world::PlayMode}; /**< Training, evaluation or play. */
     std::size_t curriculumLevel{}; /**< Level of the start scale. */
     std::size_t curriculumLevels{}; /**< Number of levels of the start scale. */
@@ -347,7 +347,7 @@ void ReadMission(PortReader const& values, Scene& scene) noexcept
     mission.lastOutcome = OutcomeOf(values.Count(world::LastOutcome));
     mission.lastSeconds = values(world::LastSeconds);
     scene.aircraft.weightOnWheels = values.Flag(world::WeightOnWheels);
-    mission.aircraft = values.Count(world::AircraftType) == world::Pc7 ? world::Pc7 : world::T6Texan2;
+    mission.aircraft = values.Count(world::AircraftType);
     mission.mode = RunModeOf(values.Count(world::Mode));
     mission.curriculumLevel = values.Count(world::CurriculumLevel);
     mission.curriculumLevels = values.Count(world::CurriculumLevels);
@@ -1190,14 +1190,10 @@ char const* GuidanceModeName(flight::GuidanceMode mode) noexcept
     return "Unknown";
 }
 
-/** @brief Display name of the aircraft. */
-char const* AircraftName(world::AircraftKind kind) noexcept
+/** @brief Display name of the aircraft at a place of flight::SupportedAircraft. */
+char const* AircraftName(std::size_t aircraft) noexcept
 {
-    if (kind == world::Pc7)
-    {
-        return "Pilatus PC-7";
-    }
-    return "T-6 Texan II";
+    return aircraft < flight::SupportedAircraft.size() ? flight::SupportedAircraft[aircraft].label.data() : "Unknown";
 }
 
 /** @brief Side of the centreline for a lateral offset, in metres. */
@@ -1219,7 +1215,7 @@ char const* LateralSideName(double cross) noexcept
 constexpr std::array<char const*, flight::CrashReasonCount> CrashLabels{"Invalid aircraft state", "Distance",
     "Altitude", "Outside landing area", "Wheel outside landing area", "Gear extension", "Structural contact",
     "Sink rate (deck-relative)", "Speed (deck-relative)", "Roll", "Pitch", "Pitch", "Heading", "No wheel contact",
-    "Route not completed"};
+    "Route not completed", "Lost: too far the wrong way"};
 
 /** @brief The measured value and limit of a failed crash condition, in its unit, or empty. */
 void CrashConditionText(
@@ -1235,6 +1231,9 @@ void CrashConditionText(
     case flight::CrashReason::Sink:
     case flight::CrashReason::Speed:
         std::snprintf(text, size, "%.1f / max %.1f m/s", condition.value, condition.limit);
+        break;
+    case flight::CrashReason::Lost:
+        std::snprintf(text, size, "%.0f%% of the limit", 100 * condition.value);
         break;
     case flight::CrashReason::Gear:
         std::snprintf(text, size, "%.1f%% / min %.1f%%", 100 * condition.value, 100 * condition.limit);

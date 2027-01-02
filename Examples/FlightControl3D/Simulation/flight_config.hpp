@@ -310,6 +310,8 @@ struct StartScaleSettings final
     std::size_t levels{1};
     /** @brief Share of training episodes that start already landed, to practise braking. */
     double rolloutStartShare{};
+    /** @brief Share of the airborne training episodes drawn from the whole scale, whatever the level. */
+    double previewStartShare{};
     /** @brief Stages after the approach levels, in order of difficulty. */
     std::vector<StageSettings> stages;
 };
@@ -432,7 +434,7 @@ Config LoadConfig(std::filesystem::path const& project, std::filesystem::path co
 /**
  * @brief The environment a policy of this configuration is trained in, as task.json
  *        "contract" names it: the aircraft and the version of the observation and guidance
- *        contract, e.g. "t6texan2@8-centreline1200". Checkpoints of another contract are refused.
+ *        contract, e.g. "t6texan2@9-centreline1200". Checkpoints of another contract are refused.
  */
 std::string EnvironmentContract(Config const& config);
 

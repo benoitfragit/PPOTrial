@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace ppo::examples::flight {
 
@@ -136,7 +137,7 @@ struct Controls final
     /**
      * @brief Gear lever, 0 (up) or 1 (down).
      *
-     * From the policy it is an extension request; the environment latches the first
+     * From the policy it is an extension request; the environment latches a held
      * request, so the gear is never retracted during an episode.
      */
     double gear{};
@@ -180,6 +181,8 @@ enum class CrashReason : std::size_t
     NoWheelContact,
     /** @brief Contact while route gates remain: a shortcut. */
     RouteIncomplete,
+    /** @brief Flew the wrong way for too long: a flight that leaves its route does not come back. */
+    Lost,
     /** @brief Number of reasons, not a reason. */
     Count
 };
@@ -336,10 +339,18 @@ struct MissionState final
     Controls filteredControls{};
     /** @brief True once the gear extension is commanded; it stays latched until the episode ends. */
     bool gearDownCommanded{true};
+    /** @brief Consecutive decisions that requested the gear while it was not commanded yet. */
+    std::size_t gearRequests{};
     /** @brief Gates to fly before the final approach; empty for a direct approach. */
     Route route{};
     /** @brief Index of the next gate; equal to route.count once the route is complete. */
     std::size_t nextGate{};
+    /** @brief Time flown against the command so far, in seconds: the sum of the unweighted Direction costs. */
+    double wrongWaySeconds{};
+    /** @brief Shortest remaining path reached so far, in metres. */
+    double shortestPathMeters{std::numeric_limits<double>::infinity()};
+    /** @brief Remaining path minus the shortest one reached: the ground lost again, in metres. */
+    double setbackMeters{};
     /** @brief True after the first safe touchdown (or for a rolling start). */
     bool touchedDown{};
     /** @brief True once the first ground contact was recorded. */

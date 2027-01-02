@@ -1,0 +1,41 @@
+{
+  "schema": "ppokit.project/1",
+  "name": "FlightControl3D_Fleet",
+  "libraries": {
+    "environment": "runtime/flight_environment",
+    "network": "runtime/ppokit_graph_network"
+  },
+  "program": {
+    "executable": "ppokit-run",
+    "train": [
+      "train",
+      "--project",
+      "{project}"
+    ],
+    "evaluate": [
+      "eval",
+      "--project",
+      "{project}",
+      "--best",
+      "--suite",
+      "validation"
+    ],
+    "inference": [
+      "play",
+      "--project",
+      "{project}",
+      "--realtime",
+      "--step-seconds",
+      "0.002"
+    ]
+  },
+  "externalCurriculum": "curriculum.json",
+  "externalCurriculumProgress": "checkpoints/curriculum-status.json",
+  "runProfile": "environment/1",
+  "settings": "config/scenario.json",
+  "checkpoints": {
+    "training": "checkpoints/latest/training.ppokit",
+    "policy": "checkpoints/latest/policy.ppokit"
+  },
+  "networkEditable": true
+}

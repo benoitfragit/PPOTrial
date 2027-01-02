@@ -26,6 +26,24 @@
 namespace ppo::examples::flight {
 
 /**
+ * @brief Time flown against the command after which a flight is lost, in seconds.
+ *
+ * A flight 90 degrees off loses half a second per second. A good flight, holding lap included, stays
+ * near 1 s. Without this limit, an aircraft that ignores a turn flies on for up to 15 minutes: the
+ * episode teaches nothing more, and its cost of several hundred points hides the others from the critic.
+ */
+inline constexpr double MaximumWrongWaySeconds = 10.0;
+
+/**
+ * @brief Ground lost again on the way to the runway after which a flight is lost, in metres.
+ *
+ * In a turn the command leads the track by a few degrees only, so flying straight away from a gate costs
+ * almost no wrong-way time; neither does flying on beyond the runway. Both lengthen the remaining path.
+ * The widest turn of a good flight loses a few hundred metres.
+ */
+inline constexpr double MaximumSetbackMeters = 2000.0;
+
+/**
  * @brief Detects the first physical contact with the deck or the sea.
  * @param config Episode configuration and runway pose.
  * @param aircraft Aircraft state after a physics substep.

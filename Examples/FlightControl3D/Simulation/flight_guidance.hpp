@@ -64,13 +64,12 @@ inline constexpr double MaximumInterceptAngleDegrees = 30.0;
  *
  * Toward a gate behind or abeam (the turns of a pattern) the command
  * leads the deck-relative track by at most this angle on the side of the gate, instead of
- * jumping by up to 180 degrees. Any turn rate then keeps the horizontal part of the Direction
- * cost below weight * (1 - cos 10 deg) / 2 per second. With the T-6 scenario (Direction weight 2.012,
- * gamma 0.999 per 0.1 s action) that is 0.015/s, about 1.5 discounted over an unbounded
- * route, below the Crash penalty of 5: diving into the sea is never cheaper than turning,
- * as it was with a 90 to 180 degree command step at each turn.
+ * jumping by up to 180 degrees. The horizontal part of the Direction cost then stays below
+ * weight * (1 - cos 20 deg) / 2 per second, 0.06/s with a weight of 2.012: a half turn of one
+ * minute costs at most 3.6, less than the Crash penalty of 5. A smaller lead asks for too weak a turn:
+ * with 10 degrees the aircraft banked by 2 degrees only and flew past its gates.
  */
-inline constexpr double MaximumGateLeadDegrees = 10.0;
+inline constexpr double MaximumGateLeadDegrees = 20.0;
 
 /** @brief Horizontal radius within which a gate counts as passed, in metres (height is not checked). */
 inline constexpr double GateRadiusMeters = 300.0;

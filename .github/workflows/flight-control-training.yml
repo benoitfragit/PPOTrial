@@ -29,12 +29,12 @@ on:
         type: boolean
         default: false
       confirm_only:
-        description: "Do not train: replay the confirmation suite (100 other seeds) on the LATEST of resume_run_id"
+        description: "Do not train: replay the confirmation suite (100 other flights per aircraft) on the LATEST of resume_run_id"
         required: false
         type: boolean
         default: false
       random_seed:
-        description: "Draw a new environment seed (config/scenario.json default). Off: fixed seed, a reproducible non-regression test"
+        description: "Draw a new environment seed (default of the scenarios). Off: fixed seed, a reproducible non-regression test"
         required: false
         type: boolean
         default: false
@@ -44,7 +44,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: flight-control-training-${{ github.ref }}-T6
+  group: flight-control-training-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -53,8 +53,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     env:
-      # The PC-7 trains in its own workflow (flight-control-pc7-training.yml).
-      FLIGHT_PROJECT: T6
+      FLIGHT_PROJECT: Fleet
     steps:
       - name: Checkout exact training sources
         uses: actions/checkout@v4
@@ -92,14 +91,16 @@ jobs:
           fi
           mkdir -p build/flight-training
           cp -r "Examples/FlightControl3D/projects/$FLIGHT_PROJECT" "build/flight-training/$FLIGHT_PROJECT"
-          # From scratch, the first ~100 updates decide whether the landing is ever found, and a
-          # few environment seeds trap the policy there with any PPO core (run 50746518314).
-          # Unless random_seed is set, the run uses the scenario's fixed seed so that two runs
-          # of the same code compare.
+          # From scratch, the first updates decide whether the landing is ever found, and a few
+          # environment seeds trap the policy there (run 50746518314). Unless random_seed is set,
+          # the run uses the fixed seed of the scenarios so that two runs of the same code compare.
           if [ "$RANDOM_SEED" != "true" ]; then
             sed -i 's/"randomizeEnvironmentSeed": true/"randomizeEnvironmentSeed": false/' \
-              "build/flight-training/$FLIGHT_PROJECT/config/scenario.json"
-            grep -q '"randomizeEnvironmentSeed": false' "build/flight-training/$FLIGHT_PROJECT/config/scenario.json"
+              "build/flight-training/$FLIGHT_PROJECT"/config/*.json
+            if grep -q '"randomizeEnvironmentSeed": true' "build/flight-training/$FLIGHT_PROJECT"/config/*.json; then
+              echo "::error::a scenario still draws its environment seed"
+              exit 1
+            fi
           fi
 
       # Checkpoints of an earlier workflow run replace the repository's ones.
@@ -107,7 +108,7 @@ jobs:
         if: ${{ inputs.resume_run_id != '' }}
         uses: actions/download-artifact@v4
         with:
-          name: flight-control-training-T6
+          name: flight-control-training
           run-id: ${{ inputs.resume_run_id }}
           github-token: ${{ github.token }}
           path: build/flight-training/restored
@@ -119,7 +120,7 @@ jobs:
           mv "build/flight-training/restored/$FLIGHT_PROJECT/checkpoints" "build/flight-training/$FLIGHT_PROJECT/checkpoints"
 
       # Every ADDITIONAL_UPDATES updates (and at the end of the budget) the validation suite
-      # (eval/validation.json) plays 20 independent episodes; the run ends at the first one
+      # (eval/validation.json) plays 20 flights of each aircraft; the run ends at the first one
       # that passes its gates and reaches its goal (full task). Exit code 3: not validated.
       # from_scratch: --fresh archives the repository's LATEST and BEST (checkpoints/archive/)
       # and the run starts at update 0, curriculum level 0; the first validation that passes
@@ -140,6 +141,8 @@ jobs:
             --updates "$MAX_ADDITIONAL_UPDATES" --until-passed validation \
             --evaluate-every "$ADDITIONAL_UPDATES" --max-seconds 16800 "${start[@]}" \
             | tee build/flight-training/training.log || status=$?
+          # The last scores, readable on the page of the run without opening the log or the artifact.
+          echo "::notice::$(grep -E "^evaluation 'validation'" build/flight-training/training.log | tail -n 1)"
           {
             echo "### FlightControl3D $FLIGHT_PROJECT training"
             if [ "$FROM_SCRATCH" = "true" ]; then echo "Started from scratch (update 0)."; fi
@@ -152,10 +155,10 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
-      # The validation suite decides on 20 episodes: one more or one less success changes its
-      # verdict. The confirmation suite (eval/confirmation.json) replays the same criteria on
-      # 100 other seeds. After a training it only reports; with confirm_only it is the verdict.
-      - name: Confirm the policy on 100 independent seeds
+      # The validation suite decides on 20 flights per aircraft: one more or one less success changes
+      # its verdict. The confirmation suite (eval/confirmation.json) requires 90 % of stops on 100
+      # other flights per aircraft. After a training it only reports; with confirm_only it is the verdict.
+      - name: Confirm the policy on 100 other flights per aircraft
         shell: bash
         env:
           CONFIRM_ONLY: ${{ inputs.confirm_only || false }}
@@ -165,8 +168,9 @@ jobs:
           build/release/ppostudio/bin/ppokit-run eval --project "build/flight-training/$FLIGHT_PROJECT" \
             --suite confirmation --model LATEST \
             | tee build/flight-training/confirmation.log || status=$?
+          echo "::notice::$(grep -E "^evaluation 'confirmation'" build/flight-training/confirmation.log | tail -n 1)"
           {
-            echo "### FlightControl3D $FLIGHT_PROJECT confirmation (100 independent seeds)"
+            echo "### FlightControl3D $FLIGHT_PROJECT confirmation (100 other flights per aircraft)"
             grep -E "^SHA-256|^evaluation 'confirmation'" build/flight-training/confirmation.log || true
           } >> "$GITHUB_STEP_SUMMARY"
           # Exit code 3: the suite ran and did not pass. Anything else is a failure of the run.
@@ -180,10 +184,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: flight-control-training-T6
+          name: flight-control-training
           path: |
-            build/flight-training/T6/checkpoints/**
-            !build/flight-training/T6/checkpoints/archive/**
+            build/flight-training/Fleet/checkpoints/**
+            !build/flight-training/Fleet/checkpoints/archive/**
             build/flight-training/training.log
             build/flight-training/confirmation.log
           if-no-files-found: warn

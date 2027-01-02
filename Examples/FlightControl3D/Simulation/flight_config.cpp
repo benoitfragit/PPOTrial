@@ -37,10 +37,10 @@ using Json = nlohmann::json;
  * @brief Version of the observation, action, guidance, reward and spawn semantics stored in checkpoints.
  *
  * Bump it when the meaning of a network input or output changes without any JSON field
- * changing, so that older checkpoints are refused. Version 8 has the geometric holding
- * guidance.
+ * changing, so that older checkpoints are refused. Version 9 keeps the path
+ * flown by a crash in the reward, and wants a held gear request.
  */
-constexpr int ContractVersion = 8;
+constexpr int ContractVersion = 9;
 /** @brief Accepted value of the scenario "formatVersion" field. */
 constexpr int ConfigurationFormatVersion = 2;
 
@@ -452,9 +452,10 @@ std::string StagePath(std::size_t stage)
 /** @brief Reads "training.startScale": the approach levels and the ordered stages after them. */
 StartScaleSettings ReadStartScale(Section const& section)
 {
-    Keys(section, {"firstDistanceMeters", "levels", "rolloutStartShare", "stages"});
+    Keys(section, {"firstDistanceMeters", "levels", "rolloutStartShare", "previewStartShare", "stages"});
     StartScaleSettings scale{Bounds(section, "firstDistanceMeters"),
-        Integer(section, "levels", MaximumStartLevels), Number(section, "rolloutStartShare"), {}};
+        Integer(section, "levels", MaximumStartLevels), Number(section, "rolloutStartShare"),
+        Number(section, "previewStartShare"), {}};
     auto const& stages = Value(section, "stages");
     if (!stages.is_array() || stages.size() > MaximumStartStages)
     {
@@ -895,6 +896,7 @@ void ValidateStartScale(Config const& config)
         {Above(config.mission.flareHeightMeters, "mission.flareHeightMeters")});
     Require("training.startScale.levels", static_cast<double>(scale.levels), {AtLeast(1)});
     Require("training.startScale.rolloutStartShare", scale.rolloutStartShare, {AtLeast(0), Below(1)});
+    Require("training.startScale.previewStartShare", scale.previewStartShare, {AtLeast(0), Below(1)});
     for (std::size_t stage = 0; stage < scale.stages.size(); ++stage)
     {
         ValidateStage(config, scale.stages[stage], StagePath(stage));
@@ -969,7 +971,7 @@ void Validate(Config const& config)
     auto const* const performance = FindAircraftPerformance(config.aircraft);
     if (performance == nullptr || performance->name != config.performance.name)
     {
-        Fail("aircraft", "'" + config.aircraft + "' is not t6texan2 or pc7 with its performance data");
+        Fail("aircraft", "'" + config.aircraft + "' is not an aircraft with its performance data (flight_aircraft_performance.hpp)");
     }
     ValidateRunway(config);
     ValidateMission(config);

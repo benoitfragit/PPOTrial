@@ -111,6 +111,12 @@ public:
      * @param difficulty Fraction in [0, 1]; seeded episodes use their own EpisodeStart.
      */
     void SetDifficulty(double difficulty) noexcept;
+    /** @brief Whether the current episode tells how the level is flown: an airborne start, not a preview. */
+    bool MeasuresLevel() const noexcept
+    {
+        return startedAirborne_ && !preview_;
+    }
+
     /** @brief Whether the current episode started airborne rather than already rolling. */
     bool StartedAirborne() const noexcept
     {
@@ -181,6 +187,7 @@ private:
     /** @brief Maximum difficulty of airborne training starts. */
     double difficulty_{1.0};
     bool startedAirborne_{true}; /**< See StartedAirborne(). */
+    bool preview_{}; /**< See MeasuresLevel(). */
     ApproachSide trainingSide_{ApproachSide::Left}; /**< Side of the next airborne training start. */
     /** @brief Mean deck pose at the episode start, origin of the deck motion. */
     Runway deckStart_{};

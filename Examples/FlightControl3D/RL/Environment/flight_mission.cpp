@@ -9,7 +9,7 @@
  * 2. guidance and contact detection on the state after the substep, first contact recorded;
  * 3. crash rules, else envelope timeout, else the running Direction cost, the route gates,
  *    the touchdown, the rollout and the time limit;
- * 4. potentials Phi(s') after the outcome update (zero if absorbing), then the shaping
+ * 4. potentials Phi(s') after the outcome update (see ShapingPotentials for the terminal states), then the shaping
  *    gamma_sub * Phi(s') - Phi(s) is added to each channel.
  *
  * Why this order: Phi(s) must be evaluated before the mission changes (phase, route gate),
@@ -118,6 +118,19 @@ void AdvanceRoute(MissionState& mission, Guidance const& guidance) noexcept
     }
 }
 
+/** @brief Measures how much of the way to the runway was lost again; beyond the runway end, all of it is. */
+void MeasureSetback(Config const& config, MissionState& mission, AircraftState const& aircraft,
+    Guidance const& guidance) noexcept
+{
+    double path = PathDistance(config, mission, aircraft);
+    if (mission.nextGate >= mission.route.count)
+    {
+        path += std::max(0.0, guidance.along - config.runway.lengthMeters);
+    }
+    mission.shortestPathMeters = std::min(mission.shortestPathMeters, path);
+    mission.setbackMeters = path - mission.shortestPathMeters;
+}
+
 /**
  * @brief Running cost, route progress, touchdown, rollout and time limit of a substep that
  *        neither crashed nor left the envelope.
@@ -130,8 +143,11 @@ void AdvanceNominal(Config const& config, MissionState& mission, AircraftState c
     {
         // The cost follows the command of the state reached, then the route advances,
         // so the potentials Phi(s') below already see the next gate.
-        SetReward(result, config, Reward::Direction, DirectionCost(guidance, dt));
+        double const cost = DirectionCost(guidance, dt);
+        mission.wrongWaySeconds -= cost;
+        SetReward(result, config, Reward::Direction, cost);
         AdvanceRoute(mission, guidance);
+        MeasureSetback(config, mission, after, guidance);
     }
     if (contact && !mission.touchedDown)
     {
@@ -153,7 +169,7 @@ void AdvanceNominal(Config const& config, MissionState& mission, AircraftState c
  *
  * F = gamma_sub * Phi(s') - Phi(s), with gamma_sub = gamma^(1 / actionSubsteps) so that
  * the substep terms of one action telescope to gamma * Phi(s_next) - Phi(s_now) once the
- * environment discounts them inside the action. A terminal state has zero potential; a
+ * environment discounts them inside the action. A stopped aircraft has zero potential, a crash keeps Path, and a
  * truncated Timeout keeps its potential for the critic bootstrap.
  */
 void AddShaping(Config const& config, MissionState const& mission, AircraftState const& after,
@@ -208,6 +224,12 @@ StepResult AdvanceMission(Config const& config, MissionState& mission, AircraftS
         }
         mission.outcome = Outcome::Crash;
         SetReward(result, config, Reward::Crash, CrashEventValue);
+        if (mission.phase == Phase::Approach)
+        {
+            double const flownSeconds = static_cast<double>(mission.steps) * config.mission.physicsDt;
+            double const rightWaySeconds = flownSeconds - mission.wrongWaySeconds;
+            SetReward(result, config, Reward::Direction, std::min(0.0, rightWaySeconds - CrashFlightSeconds));
+        }
     }
     else if (OutsideLimits(report))
     {

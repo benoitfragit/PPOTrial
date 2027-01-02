@@ -4,13 +4,13 @@
  * @file Examples/FlightControl3D/RL/Environment/flight_world.hpp
  * @brief Layout of the FlightControl3D world row (task.json "world"): what the environment
  *        DLL writes after each step and the Visualiseur reads, group by group.
- * @details The groups follow each other in this order, as in projects/T6/task.json; each
+ * @details The groups follow each other in this order, as in projects/Fleet/task.json; each
  * enum lists the values of one group, in the order of its task.json "fields". Everything
  * the Visualiseur shows of the simulation is here: aircraft, runway and deck, guidance,
  * mission, landing, crash, episode rewards and the convergence diagnostics of the
  * observations and actions.
  *
- * Read next: RL/Environment/flight_environment_library.cpp (writer),
+ * Read next: RL/Environment/flight_environment_library.hpp (writer),
  * RL/Visualiser/flight_visualiser.cpp (reader).
  */
 #pragma once
@@ -139,13 +139,6 @@ enum Mission : std::size_t
     MissionSize
 };
 
-/** @brief Aircraft types of the "aircraft" of a scenario (Mission AircraftType). */
-enum AircraftKind : std::size_t
-{
-    T6Texan2,
-    Pc7
-};
-
 /** @brief "landing": the touchdown and stop of the current episode once it touched down, else of the last one. */
 enum Landing : std::size_t
 {
@@ -241,10 +234,10 @@ inline constexpr std::size_t DiagnosticsAt = EpisodeRewardsAt + EpisodeRewardsSi
 /** @brief Values of one world row. */
 inline constexpr std::size_t Size = DiagnosticsAt + DiagnosticsSize;
 
-// projects/T6/task.json "world" declares the same sizes.
+// projects/Fleet/task.json "world" declares the same sizes.
 static_assert(AircraftSize == 8 && AirfieldSize == 6 && DeckSize == 10 && GuidanceSize == 23, "task.json world");
-static_assert(MissionSize == 25 && LandingSize == 10 && CrashSize == 58 && EpisodeRewardsSize == 14,
+static_assert(MissionSize == 25 && LandingSize == 10 && CrashSize == 61 && EpisodeRewardsSize == 14,
     "task.json world");
-static_assert(DiagnosticsSize == 175 && Size == 329, "task.json world");
+static_assert(DiagnosticsSize == 175 && Size == 332, "task.json world");
 
 } // namespace ppo::examples::flight::world

@@ -1,6 +1,6 @@
 # Les projets : où trouver quoi
 
-Les sept projets ont la même arborescence. Celui qui en connaît un les connaît tous. Le dépôt garde leurs sources ; on les ouvre, on les
+Les six projets ont la même arborescence. Celui qui en connaît un les connaît tous. Le dépôt garde leurs sources ; on les ouvre, on les
 entraîne et on les modifie dans leur copie, au même endroit dans [`install/release`](../README.md#le-dossier-installrelease).
 
 ~~~text
@@ -74,22 +74,21 @@ Les commandes de compilation, pour Windows et pour Linux, sont dans le [README](
 | Repartir de zéro | `ppokit-run train --project <projet> --fresh` |
 | Voir la partie sans le Studio | `ppokit-viewer --view <projet>/runtime/<vue>.so --port <port>` (`.dll` sous Windows), avant `play` ou `train` |
 
-Dans le Studio, **Play** joue le BEST et ouvre la vue. **Evaluate** mesure le BEST de BluePatrol, du T-6 et du PC-7, et le LATEST des
+Dans le Studio, **Play** joue le BEST et ouvre la vue. **Evaluate** mesure le BEST de BluePatrol et de Fleet, et le LATEST des
 autres projets. Pour les deux projets de Cloudbreak, évaluer [en ligne de commande](#cloudbreak--deux-projets-côte-à-côte).
 
 Pour garder plusieurs versions d'un projet, le dupliquer dans `install/release`, à côté de l'original : certains projets lisent des
 fichiers voisins (tableau suivant). Une réinstallation ne touche pas à ces doubles : après une modification du C++, y recopier le
 dossier `runtime/` de l'original.
 
-## Les sept projets
+## Les six projets
 
 | Projet | Ce qu'il apprend | Fichiers qu'il lit hors de son dossier | Reprise de l'entraînement versionné |
 |---|---|---|---|
 | `Examples/Airspace/projects/RLMission` | mission 2D (PPO) | `Examples/Shared/settings`, le BEST de `Examples/Airspace/projects/RLMission` (ses adversaires) | directe |
 | `Examples/Airspace/projects/RLSNA` | interception 2D (PPO) | `Examples/Shared/settings` | directe |
 | `Examples/BlueDefense/projects/BluePatrol` | défense en équipe 2D (MAPPO) | `Examples/Shared/settings`, le BEST de RLMission (les Rouges) | ajouter `--no-curriculum` : il continue sur la scène de `config/scenario.json`, le 4 contre 4 ; sinon il repart de la première étape, `1v0` |
-| `Examples/FlightControl3D/projects/T6` | atterrissage du T-6 (PPO) | aucun | directe |
-| `Examples/FlightControl3D/projects/PC7` | atterrissage du PC-7 (PPO) | aucun | aucune : l'entraînement part de zéro, et déplace d'abord le BEST livré dans `checkpoints/archive/` |
+| `Examples/FlightControl3D/projects/Fleet` | atterrissage de six avions avec un seul réseau, dont deux jamais vus à l'entraînement (PPO) | aucun | directe |
 | `Examples/Cloudbreak/projects/CloudbreakPilot` | pilote de Cloudbreak (PPO) | `../Cloudbreak/config` : le monde du jeu | rien à reprendre : son curriculum est terminé, `train` s'arrête aussitôt |
 | `Examples/Cloudbreak/projects/Cloudbreak` | copilote de Cloudbreak (MAPPO) | `../CloudbreakPilot` : le pilote qu'il commande | nommer l'étape : `--curriculum-stage 3v3-consolidation` ; sinon il repart de la première |
 
@@ -110,11 +109,12 @@ qui a changé : voir [Cloudbreak : deux projets côte à côte](#cloudbreak--deu
 |---|---|---|
 | RLMission, RLSNA | `scenario.json` : la scène d'entraînement ; `rewards.json` : récompenses et longueur d'un épisode ; `evaluation.json` et `evaluation_cases.json` : la scène et les 100 cas d'évaluation | `config/rewards.json` |
 | BluePatrol | `scenario.json` : équipes, zones, départs ; `patrol.json` : hippodrome, formation, défense, récompenses | `config/patrol.json` |
-| T6, PC7 | `scenario.json` : avion, piste, limites, départs, récompenses | `config/scenario.json`, section `reward` |
+| Fleet | `scenario.json` : la liste des avions ; un fichier par avion : piste, limites, départs, récompenses | le fichier de chaque avion, section `reward` : les garder identiques |
 | CloudbreakPilot | `pilot.json` : l'exercice du pilote et le projet du jeu | `task.json`, `weight` de chaque récompense |
 | Cloudbreak | `arena.json` : le terrain ; `rewards.json` : échelles des récompenses ; `mission_control.json` : le pilote commandé ; `aircraft/`, `weapons/`, `red_types/` : un fichier par avion, arme et type d'adversaire | `task.json`, `weight` de chaque récompense |
 
-Pour les projets dont `project.json` a une entrée `settings`, **Environment** du Studio modifie `config/scenario.json` du projet ouvert.
+Pour les projets dont `project.json` a une entrée `settings`, **Environment** du Studio modifie `config/scenario.json` du projet ouvert. Pour Fleet,
+ce fichier n'est que la liste des avions : ouvrir celui de l'avion dans un éditeur de texte.
 
 Une valeur impossible, ou un réglage obligatoire qui manque, arrête le programme : le message donne le fichier, et presque toujours la
 clé à corriger. FlightControl3D, Cloudbreak et BluePatrol (`patrol.json`, et `blueDefense` de `scenario.json`) refusent aussi une clé
@@ -129,9 +129,9 @@ inconnue. Airspace et les réglages communs l'ignorent sans prévenir : relire l
 | `ppokit_graph_network` | exécute et entraîne le réseau de `network.json` ; vient de PPOStudio | tous |
 | `rlmission_environment`, `rlsna_environment` | simulation Airspace | RLMission, RLSNA |
 | `blue_environment` | simulation BlueDefense | BluePatrol |
-| `flight_environment` | simulation JSBSim | T6, PC7 |
+| `flight_environment` | simulation JSBSim des six avions | Fleet |
 | `cloudbreak_environment`, `cloudbreak_pilot_environment` | le jeu, et l'exercice du pilote | Cloudbreak, CloudbreakPilot |
-| `flight_visualiser`, port 47000 | vue affichée par `ppokit-viewer` | T6, PC7 |
+| `flight_visualiser`, port 47000 | vue affichée par `ppokit-viewer` | Fleet |
 | `blue_visualiser`, port 47001 | de même | BluePatrol |
 | `airspace_visualiser`, port 47002 | de même | RLMission, RLSNA |
 | `cloudbreak_visualiser`, port 47002 | de même | Cloudbreak ; CloudbreakPilot n'a pas de vue |
@@ -177,7 +177,7 @@ pilote. Le résultat ne dit pas ce que vaut l'agent.
 ## Vérifier qu'une réorganisation ne change rien
 
 [`tools/regression/compare_trees.py`](../tools/regression/compare_trees.py) fait jouer, entraîner, reprendre et évaluer
-les sept projets de deux installations, puis compare les résultats au bit près. Son en-tête
+les six projets de deux installations, puis compare les résultats au bit près. Son en-tête
 donne les commandes et ce qui n'est pas couvert.
 
 Un chemin d'avant la réorganisation ne se trouve plus ? Voir [L'ancien rangement](ancien-rangement.md).
